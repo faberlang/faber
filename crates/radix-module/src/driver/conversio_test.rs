@@ -1,4 +1,4 @@
-//! Type-conversion (conversio) codegen tests. Each compiles a small Faber program
+//! Type-conversion (conversion) codegen tests. Each compiles a small Faber program
 //! to Rust and asserts the emitted conversion pattern.
 
 use super::compile;
@@ -6,11 +6,11 @@ use crate::codegen::Target;
 use crate::driver::ModuleCompileRequest;
 use crate::test_support::test_session_la;
 
-// ── conversio glyph form ──
+// ── conversion glyph form ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_glyph_form_compiles_to_parse() {
+fn conversion_glyph_form_compiles_to_parse() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit textus raw ← "22"
@@ -26,7 +26,7 @@ fn conversio_glyph_form_compiles_to_parse() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_of_a_literal_emits_its_value() {
+fn conversion_of_a_literal_emits_its_value() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ n ← "22" ↦ numerus
@@ -42,7 +42,7 @@ fn conversio_of_a_literal_emits_its_value() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_emits_parse_not_as_cast() {
+fn conversion_emits_parse_not_as_cast() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit textus raw ← "22"
@@ -59,7 +59,7 @@ fn conversio_emits_parse_not_as_cast() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_with_recovery_emits_unwrap_or() {
+fn conversion_with_recovery_emits_unwrap_or() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ n ← "bad" ↦ numerus ⊥ 0
@@ -74,7 +74,7 @@ fn conversio_with_recovery_emits_unwrap_or() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_to_textus_emits_to_string() {
+fn conversion_to_text_emits_to_string() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ n ← 42
@@ -88,11 +88,11 @@ fn conversio_to_textus_emits_to_string() {
     assert!(output.code.contains(".to_string()"));
 }
 
-// ── textus / octeti conversio ──
+// ── text / bytes conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn textus_to_octeti_conversio_emits_into_bytes() {
+fn text_to_bytes_conversion_emits_into_bytes() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ s ← "hi"
@@ -107,7 +107,7 @@ fn textus_to_octeti_conversio_emits_into_bytes() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn octeti_to_textus_conversio_emits_from_utf8_with_expect() {
+fn bytes_to_text_conversion_emits_from_utf8_with_expect() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ b ← |68 69|
@@ -127,7 +127,7 @@ fn octeti_to_textus_conversio_emits_from_utf8_with_expect() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn octeti_to_textus_conversio_with_recovery_emits_unwrap_or() {
+fn bytes_to_text_conversion_with_recovery_emits_unwrap_or() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ b ← |ff|
@@ -145,7 +145,7 @@ fn octeti_to_textus_conversio_with_recovery_emits_unwrap_or() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ascii_octeti_conversio_emits_correct_lowering() {
+fn ascii_bytes_conversion_emits_correct_lowering() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ a ← 'hi'
@@ -166,11 +166,11 @@ fn ascii_octeti_conversio_emits_correct_lowering() {
     );
 }
 
-// ── scalar conversio ──
+// ── scalar conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn fractus_to_numerus_conversio_emits_checked_truncation() {
+fn float_to_integer_conversion_emits_checked_truncation() {
     // D1.11: float → integer `↦ via Trunc` truncates toward zero and fails when the value is
     // NaN, ±Inf, or out of the target range — never a saturating `as` cast.
     let session = test_session_la(Target::HirRust);
@@ -192,7 +192,7 @@ fn fractus_to_numerus_conversio_emits_checked_truncation() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn fractus_to_bivalens_conversio_emits_nonzero_check() {
+fn float_to_boolean_conversion_emits_nonzero_check() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ b ← 1.5 ↦ bivalens }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -203,7 +203,7 @@ fn fractus_to_bivalens_conversio_emits_nonzero_check() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bivalens_to_numerus_conversio_emits_bool_cast() {
+fn boolean_to_integer_conversion_emits_bool_cast() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ n ← verum ↦ numerus }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -214,7 +214,7 @@ fn bivalens_to_numerus_conversio_emits_bool_cast() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bivalens_to_fractus_conversio_emits_conditional_literals() {
+fn boolean_to_float_conversion_emits_conditional_literals() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ f ← verum ↦ fractus }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -228,7 +228,7 @@ fn bivalens_to_fractus_conversio_emits_conditional_literals() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ascii_to_bivalens_conversio_parses_the_locale_words() {
+fn ascii_to_boolean_conversion_parses_the_locale_words() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ b ← 'hi' ↦ bivalens }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -245,7 +245,7 @@ fn ascii_to_bivalens_conversio_parses_the_locale_words() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn instans_narrow_conversio_emits_ad_praecisionem() {
+fn instant_narrow_conversion_emits_precision_conversion() {
     let session = test_session_la(Target::HirRust);
     let source = "functio narrow(instans<ns> t) → instans { redde t ↦ instans }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -257,11 +257,11 @@ fn instans_narrow_conversio_emits_ad_praecisionem() {
     );
 }
 
-// ── valor conversio codegen ──
+// ── value conversion codegen ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_lista_conversio_emits_from_valor() {
+fn value_to_list_conversion_emits_from_value() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit valor v ← [1, 2, 3]
@@ -278,7 +278,7 @@ fn valor_to_lista_conversio_emits_from_valor() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_tabula_conversio_emits_from_valor() {
+fn value_to_map_conversion_emits_from_value() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit valor v ← { "a": 1 } ↦ valor
@@ -295,7 +295,7 @@ fn valor_to_tabula_conversio_emits_from_valor() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn genus_to_valor_conversio_emits_tabula_boxing() {
+fn class_to_value_conversion_emits_map_boxing() {
     let session = test_session_la(Target::HirRust);
     let source = r"genus Point { varia numerus x varia numerus y }
 incipit {
@@ -313,7 +313,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn lista_to_valor_conversio_emits_from() {
+fn list_to_value_conversion_emits_from() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit lista<numerus> xs ← [1, 2]
@@ -330,7 +330,7 @@ fn lista_to_valor_conversio_emits_from() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn octeti_to_valor_conversio_emits_byte_list_boxing() {
+fn bytes_to_value_conversion_emits_byte_list_boxing() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit lista<b8> bytes ← |de ad|
@@ -347,7 +347,7 @@ fn octeti_to_valor_conversio_emits_byte_list_boxing() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_numerus_conversio_emits_from_valor() {
+fn value_to_integer_conversion_emits_from_value() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit valor v ← 42
@@ -365,7 +365,7 @@ fn valor_to_numerus_conversio_emits_from_valor() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_fractus_conversio_emits_from_valor_with_widen() {
+fn value_to_float_conversion_emits_from_value_with_widen() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit valor v ← 7
@@ -382,7 +382,7 @@ fn valor_to_fractus_conversio_emits_from_valor_with_widen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_octeti_conversio_emits_octeti_match() {
+fn value_to_bytes_conversion_emits_bytes_match() {
     let session = test_session_la(Target::HirRust);
     let source = r#"
 incipit {
@@ -405,7 +405,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_textus_conversio_emits_from_valor() {
+fn value_to_text_conversion_emits_from_value() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit valor v ← "1979-05-27T07:32:00Z"
@@ -422,7 +422,7 @@ fn valor_to_textus_conversio_emits_from_valor() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_numerus_conversio_with_recovery_emits_unwrap_or() {
+fn value_to_integer_conversion_with_recovery_emits_unwrap_or() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit valor v ← "bad"
@@ -439,7 +439,7 @@ fn valor_to_numerus_conversio_with_recovery_emits_unwrap_or() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_to_instans_conversio_emits_try_from_valor() {
+fn value_to_instant_conversion_emits_try_from_value() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit valor v ← "1979-05-27T07:32:00Z"
@@ -455,7 +455,7 @@ fn valor_to_instans_conversio_emits_try_from_valor() {
 }
 
 #[test]
-fn instans_fine_to_coarse_assignment_rejects_without_conversio() {
+fn instant_fine_to_coarse_assignment_rejects_without_conversion() {
     let session = test_session_la(Target::HirRust);
     crate::test_support::assert_compile_fails_with_issue(
         &session,
@@ -496,7 +496,7 @@ fn whole_string_text_order_emits_str_compare() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn instans_cross_precision_compare_emits_partial_cmp_at_coarser() {
+fn instant_cross_precision_compare_emits_partial_cmp_at_coarser() {
     let session = test_session_la(Target::HirRust);
     let source = "functio before(instans<ns> fine, instans<ms> coarse) → bivalens { redde fine ≺ coarse }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -510,7 +510,7 @@ fn instans_cross_precision_compare_emits_partial_cmp_at_coarser() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn instans_cross_precision_approx_eq_emits_partial_cmp_at_coarser() {
+fn instant_cross_precision_approx_eq_emits_partial_cmp_at_coarser() {
     let session = test_session_la(Target::HirRust);
     let source = "functio same(instans<ns> fine, instans<ms> coarse) → bivalens { redde fine ≅ coarse }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -524,7 +524,7 @@ fn instans_cross_precision_approx_eq_emits_partial_cmp_at_coarser() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn instans_cross_precision_approx_not_eq_emits_partial_cmp_at_coarser() {
+fn instant_cross_precision_approx_not_eq_emits_partial_cmp_at_coarser() {
     let session = test_session_la(Target::HirRust);
     let source = "functio differ(instans<ns> fine, instans<ms> coarse) → bivalens { redde fine ≇ coarse }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -538,7 +538,7 @@ fn instans_cross_precision_approx_not_eq_emits_partial_cmp_at_coarser() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn instans_to_textus_conversio_emits_to_rfc3339() {
+fn instant_to_text_conversion_emits_to_rfc3339() {
     let session = test_session_la(Target::HirRust);
     let source = "functio wire(instans t) → textus { redde t ↦ textus }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -550,11 +550,11 @@ fn instans_to_textus_conversio_emits_to_rfc3339() {
     );
 }
 
-// ── collection conversio ──
+// ── collection conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn lista_to_copia_conversio_emits_hashset_collect() {
+fn list_to_set_conversion_emits_hashset_collect() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ s ← [1, 2, 2] ↦ copia<numerus> }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -568,7 +568,7 @@ fn lista_to_copia_conversio_emits_hashset_collect() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn copia_to_lista_conversio_emits_vec_collect() {
+fn set_to_list_conversion_emits_vec_collect() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  varia copia<numerus> s ← vacua\n  s.adde(1)\n  sit _ xs ← s ↦ lista<numerus>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -582,7 +582,7 @@ fn copia_to_lista_conversio_emits_vec_collect() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn named_lista_to_copia_conversio_clones_source_before_consuming() {
+fn named_list_to_set_conversion_clones_source_before_consuming() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit lista<numerus> xs ← [1, 2, 2]\n  sit _ s ← xs ↦ copia<numerus>\n  sit _ n ← xs.longitudo()\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -596,7 +596,7 @@ fn named_lista_to_copia_conversio_clones_source_before_consuming() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn named_copia_to_lista_conversio_clones_source_before_consuming() {
+fn named_set_to_list_conversion_clones_source_before_consuming() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  varia copia<numerus> s ← vacua\n  s.adde(1)\n  sit _ xs ← s ↦ lista<numerus>\n  sit _ ys ← s ↦ lista<numerus>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -612,7 +612,7 @@ fn named_copia_to_lista_conversio_clones_source_before_consuming() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn lista_copia_conversio_emits_swift_set_and_array_initializers() {
+fn list_set_conversion_emits_swift_set_and_array_initializers() {
     let session = test_session_la(Target::HirSwift);
     let source = "incipit {\n  sit lista<numerus> xs ← [1, 2, 2]\n  sit copia<numerus> s ← xs ↦ copia<numerus>\n  sit lista<numerus> ys ← s ↦ lista<numerus>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -628,7 +628,7 @@ fn lista_copia_conversio_emits_swift_set_and_array_initializers() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rvalue_lista_to_copia_conversio_moves_without_clone() {
+fn rvalue_list_to_set_conversion_moves_without_clone() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit { sit _ s ← [1, 2, 2] ↦ copia<numerus> }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -642,7 +642,7 @@ fn rvalue_lista_to_copia_conversio_moves_without_clone() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tensor_to_lista_conversio_emits_planata() {
+fn tensor_to_list_conversion_emits_flatten() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ xs ← t ↦ lista<numerus>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -651,7 +651,7 @@ fn tensor_to_lista_conversio_emits_planata() {
     assert!(code.contains(".planata()"), "expected planata flatten, got:\n{code}");
 }
 
-fn assert_lista_to_tensor_conversio_rust_emit(source: &str, must_contain: &[&str], must_not_contain: &[&str]) {
+fn assert_list_to_tensor_conversion_rust_emit(source: &str, must_contain: &[&str], must_not_contain: &[&str]) {
     let session = test_session_la(Target::HirRust);
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
@@ -666,8 +666,8 @@ fn assert_lista_to_tensor_conversio_rust_emit(source: &str, must_contain: &[&str
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn lista_to_tensor_conversio_emits_structa() {
-    assert_lista_to_tensor_conversio_rust_emit(
+fn list_to_tensor_conversion_emits_structure() {
+    assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit _ t ← [1, 2, 3] ↦ tensor<numerus, [3]> }",
         &["::structa(", "&[3]"],
         &[".len() as i64"],
@@ -676,8 +676,8 @@ fn lista_to_tensor_conversio_emits_structa() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn shaped_lista_to_tensor_conversio_emits_literal_shape() {
-    assert_lista_to_tensor_conversio_rust_emit(
+fn shaped_list_to_tensor_conversion_emits_literal_shape() {
+    assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n  sit tf32[2, 2] t ← flat ↦ tf32[2, 2] }",
         &["::structa(", "&[2, 2]"],
         &[".len() as i64"],
@@ -686,8 +686,8 @@ fn shaped_lista_to_tensor_conversio_emits_literal_shape() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rectangular_lista_literal_to_tensor_conversio_emits_flat_structa() {
-    assert_lista_to_tensor_conversio_rust_emit(
+fn rectangular_list_literal_to_tensor_conversion_emits_flat_structure() {
+    assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit tf32[2, 2] t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2] }",
         &["::structa(vec![1.0, 2.0, 3.0, 4.0], &[2, 2])"],
         &[],
@@ -696,7 +696,7 @@ fn rectangular_lista_literal_to_tensor_conversio_emits_flat_structa() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tabula_to_lista_keys_conversio_emits_keys_cloned() {
+fn map_to_list_keys_conversion_emits_keys_cloned() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit tabula<textus, numerus> m ← { "a": 1, "b": 2 }
@@ -713,7 +713,7 @@ fn tabula_to_lista_keys_conversio_emits_keys_cloned() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tabula_to_lista_values_conversio_emits_values_cloned() {
+fn map_to_list_values_conversion_emits_values_cloned() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit tabula<textus, numerus> m ← { "a": 1, "b": 2 }
@@ -732,7 +732,7 @@ fn tabula_to_lista_values_conversio_emits_values_cloned() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tensor_numerus_to_fractus_conversio_emits_convert_elements() {
+fn tensor_integer_to_float_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↦ tensor<fractus, []>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -746,7 +746,7 @@ fn tensor_numerus_to_fractus_conversio_emits_convert_elements() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tensor_fractus_to_numerus_conversio_emits_convert_elements() {
+fn tensor_float_to_integer_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↦ tensor<numerus, []>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -760,7 +760,7 @@ fn tensor_fractus_to_numerus_conversio_emits_convert_elements() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tensor_numerus_i32_to_i64_conversio_emits_convert_elements() {
+fn tensor_integer_i32_to_i64_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit tensor<i32, []> a ← vacua\n  sit _ b ← a ↦ tensor<i64, []>\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -786,7 +786,7 @@ fn tensor_element_width_lattice_codegen_matrix() {
                 continue;
             }
             let case = format!("{}_to_{}", from.label, to.label);
-            let source = crate::semantic::tensor_element_lattice::conversio_source(from, to);
+            let source = crate::semantic::tensor_element_lattice::conversion_source(from, to);
             let result = compile(&session, "test.fab", &source, ModuleCompileRequest::default());
             assert!(result.success(), "{case}: {:?}", result.diagnostics);
             let code = super::rust_output(result).code;
@@ -807,7 +807,7 @@ fn tensor_element_width_lattice_codegen_matrix() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn verte_static_ascription_emits_as_cast() {
+fn rename_static_ascription_emits_as_cast() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit f32 n ← 1.5
@@ -825,7 +825,7 @@ fn verte_static_ascription_emits_as_cast() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn conversio_glyph_form_roundtrips_through_faber_codegen() {
+fn conversion_glyph_form_roundtrips_through_faber_codegen() {
     let source = r#"incipit {
   sit _ n ← "22" ↦ numerus
   nota n
@@ -841,7 +841,7 @@ fn conversio_glyph_form_roundtrips_through_faber_codegen() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn conversio_with_recovery_roundtrips_through_faber_codegen() {
+fn conversion_with_recovery_roundtrips_through_faber_codegen() {
     let source = r#"incipit {
   sit _ n ← "bad" ↦ numerus ⊥ 0
   nota n

@@ -12,9 +12,6 @@ aliases = ["annotation"]
 related = ["nondum", "cli", "futura"]
 locale = "en"
 
-+++ text stdout
-pong
-
 +++ faber
 # =============================================================================
 # @ — Introduces an annotation for the following declaration or statement.
@@ -45,3 +42,6 @@ fn ping() → string {
 main {
     print ping()
 }
+
++++ text stdout
+pong

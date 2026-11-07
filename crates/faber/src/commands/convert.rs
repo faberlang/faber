@@ -75,9 +75,10 @@ pub struct ConvertCommand {
 /// file, or multiple stdout inputs exits with `USAGE`; unreadable inputs or no discovered files
 /// use `NO_INPUT`. Conversion may refuse with `UNAVAILABLE`, `DATA_ERROR`, or a status classified
 /// from a session/pack diagnostic. Per-file refusals accumulate while later files continue, and
-/// the first non-`FAILURE` refusal status wins over drift and write failures. Without refusals,
-/// report drift exits with `FAILURE`, and a failed direct write exits with `CANT_CREATE`. A refused
-/// document is never passed to the write step; a failed write need not leave its file unchanged.
+/// the first refusal status wins over drift and write failures, including an unclassified
+/// `FAILURE` status. Without refusals, report drift exits with `FAILURE`, and a failed direct write
+/// exits with `CANT_CREATE`. A refused document is never passed to the write step; a failed write
+/// need not leave its file unchanged.
 pub fn cmd_convert(command: &ConvertCommand) {
     validate_target_locale(&command.to);
 
@@ -87,6 +88,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
         }
+        super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
         match convert_single_doc(
             path,
@@ -140,6 +142,9 @@ pub fn cmd_convert(command: &ConvertCommand) {
                 continue;
             }
         };
+        // Re-select per-file manifest policy only after the file has passed discovery and read
+        // admission; otherwise the embedded table would be extracted for an unreadable input.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
 
         let converted = match convert_single_doc(
             path,
@@ -182,7 +187,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
 
     if command.stdout {
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         return;
     }
@@ -191,7 +196,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
     if report_only {
         println!("{}", tally.report_summary(total));
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         if tally.changed > 0 {
             // Drift is a report, not a classed failure.
@@ -201,7 +206,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
     }
     println!("{}", tally.write_summary(total));
     if tally.refused > 0 {
-        std::process::exit(tally.refusal_status);
+        std::process::exit(tally.refusal_status());
     }
     if tally.write_failed > 0 {
         exit_status::exit_cant_create();

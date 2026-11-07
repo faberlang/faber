@@ -33,7 +33,7 @@ fn rejects_same_line_marker_annotation_before_functio() {
 }
 
 #[test]
-fn rejects_same_line_conversio_marker_before_functio() {
+fn rejects_same_line_conversion_marker_before_functio() {
     assert_parse_error_matches(
         "@ conversio functio f(Source err) → Dest { redde finge From(err) }",
         ParseExpectation::Args(&[
@@ -75,6 +75,32 @@ fn statement_payload_sugar_keeps_same_line_block() {
             other => panic!("expected statement annotation, got {other:?}"),
         },
         other => panic!("expected one annotation, got {other:?}"),
+    }
+}
+
+#[test]
+fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
+    fn annotation_meaning(source: &str) -> (String, bool) {
+        let result = parse_ok(source);
+        let program = result.program.as_ref().expect("program");
+        match &program.statements[0].annotations[0].kind {
+            AnnotationKind::Statement(stmt) => {
+                (symbol_name(&result, stmt.name.name).to_owned(), true)
+            }
+            AnnotationKind::Braced(braced) => (
+                symbol_name(&result, braced.name.name).to_owned(),
+                braced.fields.is_empty(),
+            ),
+            other => panic!("expected annotation, got {other:?}"),
+        }
+    }
+
+    let bare = annotation_meaning("@ futura\nfunctio f() → vacuum { }");
+    for braced_source in [
+        "@ futura {}\nfunctio f() → vacuum { }",
+        "@ futura { }\nfunctio f() → vacuum { }",
+    ] {
+        assert_eq!(annotation_meaning(braced_source), bare);
     }
 }
 

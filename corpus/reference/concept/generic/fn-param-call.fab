@@ -9,9 +9,6 @@ syntax = "fn f<T, U>((T) → U g, list<T> xs) → list<U>"
 related = ["generic", "clausura", "lista"]
 locale = "en"
 
-+++ text stdout
-[5, 6]
-
 +++ faber
 # =============================================================================
 # generic — f(x) in argument position
@@ -45,3 +42,6 @@ fn ap<T, U>((T) → U f, list<T> xs) → list<U> {
 main {
     print ap(int x ∴ x + 1, [4, 5])
 }
+
++++ text stdout
+[5, 6]

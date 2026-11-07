@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-clock-wrappers-ok
-
 +++ faber
 # norma:time clock wrappers: now, active, the unit constants, sleep and the
 # interval Ticker. Only monotone and range facts are asserted, never a
@@ -29,3 +26,6 @@ main {
     assert time.monotonic() ≥ mark
     print "clock-wrappers-ok"
 }
+
++++ text stdout
+clock-wrappers-ok

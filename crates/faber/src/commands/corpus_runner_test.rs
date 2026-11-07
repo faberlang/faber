@@ -2,7 +2,7 @@ use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
     judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
-    runner_run_args, single_case,
+    runner_run_args, runner_run_args_with_output_dir, single_case,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,6 +21,7 @@ fn case(args: &[&str]) -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -29,6 +30,7 @@ fn case(args: &[&str]) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -38,6 +40,8 @@ fn case(args: &[&str]) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -97,6 +101,65 @@ fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
     assert_eq!(
         judge_pass(&case, None, None, &output_with_raw_status(0)),
         ("pass", None)
+    );
+}
+
+#[test]
+fn runner_passes_output_paths_from_fresh_file_oracle_directory_as_case_args() {
+    let mut case = case(&["{file:output.pnm}"]);
+    case.file_oracles = vec![super::FileOracle {
+        path: PathBuf::from("output.pnm"),
+        sha256: handroll::sha256_hex(b"pnm"),
+    }];
+    let output = tempfile::tempdir().expect("fresh output directory");
+
+    let args = runner_run_args_with_output_dir(&case, Some(output.path()));
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some(
+            output
+                .path()
+                .join("output.pnm")
+                .to_str()
+                .expect("UTF-8 test path")
+        )
+    );
+    assert!(
+        args.last()
+            .expect("output argument")
+            .starts_with(output.path().to_str().expect("UTF-8 test path"))
+    );
+}
+
+#[test]
+fn runner_target_passes_explicit_device_mode_only_when_configured() {
+    let source = "main { print 1 }\n+++ text stdout\n1\n";
+    let manifest = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\ndevice_mode = \"eligible\"\n";
+    let configured = load(source, manifest).expect("runner device mode is valid");
+    assert_eq!(
+        configured.target.device_mode,
+        Some(crate::cli::DeviceMode::Eligible)
+    );
+    assert_eq!(
+        runner_run_args(&configured),
+        [
+            "run",
+            "--device",
+            "reference",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
+    );
+    assert_eq!(
+        runner_lower_args(&configured),
+        [
+            "check",
+            "--lower",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
     );
 }
 
@@ -386,6 +449,17 @@ fn a_section_only_case_is_a_valid_pass_case() {
     let case = load(only_stdout, &manifest).expect("one stream is enough");
     assert!(case.expect.is_some_and(|item| item.stdout.is_some()));
     assert!(case.stdin.is_none());
+}
+
+#[test]
+fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
+    let stderr =
+        b"engine: runner (explicit reference)\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+    assert_eq!(
+        super::without_engine_route_lines(stderr),
+        b"warn\n",
+        "the harness ignores only routing summaries"
+    );
 }
 
 #[test]
@@ -717,6 +791,45 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
 }
 
 #[test]
+fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles() {
+    let case_source = |target_pin: &str| {
+        format!(
+            "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n{target_pin}\n+++ faber\nmain {{ print 1 }}\n"
+        )
+    };
+    let valid = case_source("phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1");
+    let accepted = load_source(&valid, "runner").expect("valid timeout pin");
+    assert_eq!(accepted.timeout, Duration::from_secs(1));
+
+    for (pin, fragment) in [
+        (
+            "phase = \"run\"\nfailure_kind = \"timeout\"",
+            "timeout requires a run phase, timeout_secs",
+        ),
+        (
+            "phase = \"emit\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1",
+            "timeout requires a run phase",
+        ),
+        (
+            "phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\ndiagnostic_contains = \"slow\"",
+            "no diagnostic/output oracles",
+        ),
+    ] {
+        let source = case_source(pin);
+        let error = load_source(&source, "runner")
+            .err()
+            .expect("invalid timeout pin");
+        assert!(error.contains(fragment), "{fragment}: {error}");
+    }
+
+    let stdout_oracle = "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\nphase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\n[case.targets.runner.expect]\nstdout_contains = \"value\"\n+++ faber\nmain { print 1 }\n";
+    let error = load_source(stdout_oracle, "runner")
+        .err()
+        .expect("stdout oracle is not used");
+    assert!(error.contains("no diagnostic/output oracles"), "{error}");
+}
+
+#[test]
 fn a_single_file_pin_still_goes_through_the_shared_validation() {
     let source =
         "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
@@ -770,6 +883,48 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     let mut plain = case(&[]);
     plain.target.reject_tokens = Vec::new();
     assert!(judge_reject_tokens(&plain, &output(1, "", "")).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut reject = case(&[]);
+    reject.target.outcome = Outcome::KnownFail;
+    reject.target.rejects = true;
+    reject.target.reject_tokens = vec!["SEM010:filum_independence_unproven".to_owned()];
+    reject.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("independence: outer_local_mutation".to_owned()),
+        check_only: true,
+    });
+    let output = |stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(1 << 8),
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+
+    let (status, reason) = super::judge_reject_tokens(
+        &reject,
+        &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: outer_local_mutation\n"),
+    )
+    .expect("diagnostic oracle applies");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+
+    let (status, reason) = super::judge_reject_tokens(
+        &reject,
+        &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: a_different_reason\n"),
+    )
+    .expect("diagnostic oracle applies");
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("reject stderr fragment missing: independence: outer_local_mutation")
+    );
 }
 
 #[test]
@@ -845,14 +1000,17 @@ fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
 }
 
 #[test]
-fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
+fn a_suite_builds_under_the_configured_target_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
     fs::create_dir(repo.join(".git")).expect("repository marker");
     let suite = repo.join("corpus").join("behavior");
     fs::create_dir_all(&suite).expect("suite dir");
     let workspace = super::suite_workspace(&suite);
-    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("target"));
+    assert_eq!(workspace, target_dir.join("corpus/corpus/behavior"));
     assert!(!workspace.starts_with(&suite));
 }
 

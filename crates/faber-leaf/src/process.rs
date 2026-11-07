@@ -193,7 +193,7 @@ fn expect_str<'a>(
     }
 }
 
-/// Collect the child argv from an opener that flattened a `lista<textus>`
+/// Collect the child argv from an opener that flattened a list of text values
 /// into one positional `Str` per element, while still accepting a single
 /// `Arg::Strs` when the list arrived intact. An empty program or command is
 /// rejected here so `genera`, `dimitte` and `captura` share one guard. Remaining strings, including

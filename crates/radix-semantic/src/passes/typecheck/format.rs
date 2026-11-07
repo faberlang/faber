@@ -54,23 +54,23 @@ pub(super) fn check_format_expr(
     span: Span,
 ) -> TypeId {
     let value_ty = checker.check_expr(value);
-    let textus = checker.textus_type();
+    let text_type = checker.text_type();
     let resolved = checker.resolve_inferred_type(value_ty);
     // Keep a stable result type during recovery without cascading a subject error from a
     // value whose own checking already failed.
     if matches!(checker.types.get(resolved), Type::Error) {
-        return textus;
+        return text_type;
     }
     let subject = format_subject(checker.types, resolved);
     if matches!(subject, FormatSubject::Unsupported) {
         checker.invalid_operand_types(ISSUE_FORMAT_TYPE_UNSUPPORTED, span);
-        return textus;
+        return text_type;
     }
     let Some(text) = checker
         .interner
         .map(|interner| interner.resolve(spec).to_owned())
     else {
-        return textus;
+        return text_type;
     };
     // Parse once with the shared grammar, then validate parts against the subject. This keeps
     // semantic diagnostic categories aligned with the formatter used by downstream consumers.
@@ -92,5 +92,5 @@ pub(super) fn check_format_expr(
             checker.invalid_operand_types(ISSUE_FORMAT_SPEC_PRESET_NOT_ALLOWED, span);
         }
     }
-    textus
+    text_type
 }

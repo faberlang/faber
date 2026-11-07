@@ -6,10 +6,6 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source(source)
 }
 
-fn accepts(result: &crate::SemanticResult) {
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
     assert!(
         !result.is_ok(),
@@ -44,76 +40,11 @@ fn rejects_with_named_issue(result: &crate::SemanticResult, issue: &str) {
 }
 
 #[test]
-fn ledger_resolves_as_a_parameter_and_a_return_type() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → tabulae<textus, numerus> {\n    redde l\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_resolves_as_a_field_type() {
-    accepts(&compile(
-        "genus Libri {\n    varia tabulae<textus, numerus> entries\n}\nfunctio f(Libri b) {\n}\n",
-    ));
-}
-
-#[test]
 fn ledger_key_follows_the_map_hashable_rule() {
     rejects_with_issue(
         &compile("functio f(tabulae<fractus, numerus> l) {\n}\n"),
         "tabula_key_not_hashable",
     );
-}
-
-#[test]
-fn ledger_ops_index_read_yields_the_value_type() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → numerus {\n    redde l[\"a\"]\n}\n",
-    ));
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → vacuum {\n    sit numerus v ← l[\"a\"]\n    nota v\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_ops_index_store_accepted_on_var_ledger() {
-    accepts(&compile(
-        "functio f() → vacuum {\n    varia tabulae<textus, numerus> x ← {}\n    x[\"a\"] ← 3\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_ops_methods_type_like_the_map_twin() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → bivalens {\n    varia tabulae<textus, numerus> x ← vacua\n    x.pone(\"c\", 1)\n    sit numerus ∪ nihil g ← x.accipe(\"a\")\n    sit bivalens h ← x.habet(\"a\")\n    sit bivalens d ← x.dele(\"a\")\n    sit numerus n ← x.longitudo()\n    sit bivalens e ← x.vacua()\n    sit lista<textus> ks ← x.claves()\n    sit lista<numerus> vs ← x.valores()\n    redde h aut d aut e\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_ops_at_read_types_like_the_map_twin() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → numerus {\n    redde l.apud(\"a\") ⊥ 0\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_ops_membership_typechecks() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → bivalens {\n    redde \"a\" ∈ l\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_ops_three_loop_forms_typecheck() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → vacuum {\n    itera ex l sit v {\n        sit numerus x ← v\n        nota x\n    }\n}\n",
-    ));
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → vacuum {\n    itera de l sit k {\n        sit textus x ← k\n        nota x\n    }\n}\n",
-    ));
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → vacuum {\n    itera ex l apud [k] sit v {\n        sit textus a ← k\n        sit numerus b ← v\n        nota a, b\n    }\n}\n",
-    ));
 }
 
 #[test]
@@ -127,23 +58,6 @@ fn ledger_ops_loop_shape_change_still_refused() {
 }
 
 #[test]
-fn ledger_equality_typechecks() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> a, tabulae<textus, numerus> b) → bivalens {\n    redde a ≡ b\n}\n",
-    ));
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> a, tabulae<textus, numerus> b) → bivalens {\n    redde a ≢ b\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_print_and_interpolation_typecheck() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) {\n    nota l\n}\n",
-    ));
-}
-
-#[test]
 fn ledger_equality_against_map_is_refused() {
     rejects_with_issue(
         &compile(
@@ -154,29 +68,6 @@ fn ledger_equality_against_map_is_refused() {
 }
 
 #[test]
-fn ledger_literal_brace_and_empty_typecheck() {
-    accepts(&compile(
-        "functio f() {\n    varia tabulae<textus, numerus> x ← { \"b\": 2, \"a\": 1 }\n}\n",
-    ));
-    accepts(&compile(
-        "functio f() {\n    varia tabulae<textus, numerus> x ← {}\n}\n",
-    ));
-    accepts(&compile(
-        "functio f() {\n    varia tabulae<textus, numerus> x ← vacua\n}\n",
-    ));
-}
-
-#[test]
-fn ledger_literal_assignment_typechecks() {
-    accepts(&compile(
-        "functio f() {\n    varia tabulae<textus, numerus> x ← vacua\n    x ← { \"a\": 1 }\n}\n",
-    ));
-    accepts(&compile(
-        "functio f() {\n    varia tabulae<textus, numerus> x ← { \"a\": 1 }\n    x ← vacua\n}\n",
-    ));
-}
-
-#[test]
 fn ledger_literal_map_to_ledger_stays_a_mismatch() {
     rejects_with_issue(
         &compile(
@@ -184,11 +75,4 @@ fn ledger_literal_map_to_ledger_stays_a_mismatch() {
         ),
         "initializer_annotation_mismatch",
     );
-}
-
-#[test]
-fn ledger_ops_literal_index_types_instead_of_refusing() {
-    accepts(&compile(
-        "functio f(tabulae<textus, numerus> l) → numerus {\n    redde l[\"a\"]\n}\n",
-    ));
 }

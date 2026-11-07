@@ -297,7 +297,7 @@ fn text_render_table() {
 }
 
 #[test]
-fn instans_preset_table() {
+fn instant_preset_table() {
     let cases: &[(&str, InstansPreset, &str)] = &[
         (
             "1979-05-27T07:32:00Z",

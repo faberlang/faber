@@ -2,7 +2,7 @@
 //!
 //! These rules distinguish `b8`, `b16`, `b32`, and `b64` bit patterns from numeric values.
 //! `lookup::literal_type` supplies literal magnitudes and expected slots; `ops` and
-//! `scalar_text` supply typed operands and peer context; `convert::check_conversio` supplies
+//! `scalar_text` supply typed operands and peer context; `convert::check_conversion` supplies
 //! typed sources, declared targets, hint symbols, and optional recovery expressions. Unary
 //! complement remains in `ops`; this module neither executes bit operations nor converts data.
 //!
@@ -34,7 +34,7 @@ const BITS_ARITHMETIC_REFUSED: &str = "bits_arithmetic_refused";
 const BITS_OPERAND_MISMATCH: &str = "bits_operand_mismatch";
 /// Diagnostic issue for an oversized magnitude or written negation in a contextual bits slot.
 pub(super) const BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
-/// Diagnostic issue for a shift count outside the shared `Numerus`-family shape check.
+/// Diagnostic issue for a shift count outside the shared `Number`-family shape check.
 const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
 /// Diagnostic issue for incompatible scalar/numeric widths or a 64-bit bits-list/text row.
 const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
@@ -43,14 +43,14 @@ pub(super) const BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowe
 /// Diagnostic issue for a width-changing list conversion lacking a recognized endian hint.
 const BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
 /// Diagnostic issue for a numeric-list target with hints but no bits-list source.
-const CONVERSIO_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
+const CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
 
 /// Classification of the scalar or list element opposite a bits type in a conversion.
 ///
 /// Width matching selects bit-pattern reinterpretation rather than numeric value conversion.
 /// This classifies representations only, not list lengths or runtime payload validity.
 /// Unsupported peers, such as text and policy-wrapped numbers, are excluded by
-/// `bits_conversio_peer` with `None` so that other conversion rules can consider them.
+/// `bits_conversion_peer` with `None` so that other conversion rules can consider them.
 enum BitsConversioPeer {
     /// A bits, integer, or binary floating-point representation of the same width.
     /// The conversion keeps the pattern and interprets it as the target representation.
@@ -211,7 +211,7 @@ impl TypeChecker<'_> {
     /// Equal-width bits compare to boolean or combine bitwise to the normalized left bits
     /// type. Arithmetic is refused even at equal widths. Shifts require bits on the left;
     /// a bits count is a pairing mismatch. Other counts use `ops::integer_shape`, whose
-    /// current `Numerus` classification includes decimal carriers as well as integers.
+    /// current `Number` classification includes decimal carriers as well as integers.
     /// A monomorphic count inference variable is constrained to `numerus`, not to the bits width.
     /// `span` is the diagnostic site chosen by the caller (normally the left operand).
     ///
@@ -292,8 +292,8 @@ impl TypeChecker<'_> {
                 }
                 let count = self.resolve_inferred_type(rhs_ty);
                 if self.is_infer(count) {
-                    let numerus = self.numerus_type();
-                    self.unify_assign_issue(rhs_ty, numerus, span, INTEGER_OPERANDS_REQUIRED);
+                    let number = self.number_type();
+                    self.unify_assign_issue(rhs_ty, number, span, INTEGER_OPERANDS_REQUIRED);
                 } else if self.integer_shape(count).is_none() {
                     self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
                     return Some(self.error_type);
@@ -311,7 +311,7 @@ impl TypeChecker<'_> {
     /// element is not further resolved here. A non-array is also returned unchanged, so
     /// callers must establish list-to-list shape before using the element result. Access
     /// markers on the carrier and bounded/ranged lists are not peeled.
-    fn bits_conversio_cell(&self, ty: TypeId, listed: bool) -> TypeId {
+    fn bits_conversion_cell(&self, ty: TypeId, listed: bool) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         if listed && let Type::Array(elem) = self.types.get(resolved) {
             return *elem;
@@ -329,7 +329,7 @@ impl TypeChecker<'_> {
     /// and ranged numeric types, which are not reduced to storage widths by this match.
     /// Does not bind inference variables or emit diagnostics, though resolving existing
     /// substitutions may path-compress them.
-    fn bits_conversio_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversioPeer> {
+    fn bits_conversion_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversioPeer> {
         use radix_types::NumericWidth as W;
         let other = self.numeric_expected_type(self.resolve_inferred_type(other));
         let same = |bits: u32| {
@@ -366,7 +366,7 @@ impl TypeChecker<'_> {
     ///
     /// A recognized row returns `Some` of the resolved target. `Some(recovery)` supplies an
     /// inline default, checked in place as a target-typed store in either direction. Without
-    /// recovery, only decode requests `check_conversio_propagation_channel` in `convert`.
+    /// recovery, only decode requests `check_conversion_propagation_channel` in `convert`.
     /// Its current failure classifier recognizes `b8` lists as octets, but not `b16`/`b32`
     /// lists, so that delegation does not validate channels for the latter decodes.
     /// Diagnostics from recovery/channel checks do not replace the returned target type.
@@ -376,7 +376,7 @@ impl TypeChecker<'_> {
     /// `span` and return `Some(error_type)` before checking recovery. Width is checked first
     /// so an unsupported text representation is not reported merely as a misplaced hint.
     /// An empty hint list is required: the element width selects the encoding, not byte order.
-    pub(super) fn check_bits_text_conversio(
+    pub(super) fn check_bits_text_conversion(
         &mut self,
         source_ty: TypeId,
         target: TypeId,
@@ -415,9 +415,9 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if let Some(recovery) = recovery {
-            self.note_conversio_recovery_checked(recovery, result);
+            self.note_conversion_recovery_checked(recovery, result);
         } else if decode {
-            self.check_conversio_propagation_channel(source_ty, result, span);
+            self.check_conversion_propagation_channel(source_ty, result, span);
         }
         Some(result)
     }
@@ -425,7 +425,7 @@ impl TypeChecker<'_> {
     /// Checks bits/numeric conversion rows for scalars and dynamic list elements.
     ///
     /// Both type handles must belong to this checker and the source must already be typed.
-    /// `convert::check_conversio` tries the direct octet/numeric-list rows first, then calls
+    /// `convert::check_conversion` tries the direct octet/numeric-list rows first, then calls
     /// this helper before bits-list/text decoding and the general identity fast path.
     /// Scalar bits take precedence over list recognition; mixed scalar/list shapes are not
     /// flattened into element conversions.
@@ -433,7 +433,7 @@ impl TypeChecker<'_> {
     /// Scalars or list elements at the same supported binary width reinterpret the pattern
     /// without hints. Scalar width changes and unsized/decimal peers emit a width mismatch.
     /// A width-changing list-to-list row instead requires a recognized endian hint in
-    /// `params`, resolved with the checker's interner. `conversio_has_endian_hint` recognizes
+    /// `params`, resolved with the checker's interner. `conversion_has_endian_hint` recognizes
     /// `be`, `Be`, `le`, or `Le`; this helper tests presence, not hint uniqueness or validity
     /// of every parameter. Parsing owns clause syntax; lowering checks known hint names and
     /// target-family eligibility. Without an interner, no endian hint is recognized, even
@@ -452,7 +452,7 @@ impl TypeChecker<'_> {
     /// No expressions are visited or rewritten and no propagation channel is requested.
     /// After an admitted result, `convert` checks any supplied recovery expression; on a
     /// local refusal it returns immediately without that check.
-    pub(super) fn check_bits_conversio(
+    pub(super) fn check_bits_conversion(
         &mut self,
         source_ty: TypeId,
         target: TypeId,
@@ -491,13 +491,13 @@ impl TypeChecker<'_> {
                         | Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                 )
             {
-                self.invalid_conversion(CONVERSIO_VIA_TARGET_TAKES_NO_HINT, span);
+                self.invalid_conversion(CONVERSION_VIA_TARGET_TAKES_NO_HINT, span);
                 return Some(self.error_type);
             }
             return None;
         };
-        let source_cell = self.bits_conversio_cell(source_ty, lists);
-        let target_cell = self.bits_conversio_cell(target, lists);
+        let source_cell = self.bits_conversion_cell(source_ty, lists);
+        let target_cell = self.bits_conversion_cell(target, lists);
         let (width, other) = match (
             self.bits_width_of(source_cell),
             self.bits_width_of(target_cell),
@@ -520,10 +520,10 @@ impl TypeChecker<'_> {
         }
         // Unrecognized representations belong to general conversion dispatch, not the
         // width-mismatch diagnostic shared by the fixed binary representations below.
-        let issue = match self.bits_conversio_peer(width, other)? {
+        let issue = match self.bits_conversion_peer(width, other)? {
             BitsConversioPeer::SameWidth if has_hint => BITS_VIA_CLAUSE_NOT_ALLOWED,
             BitsConversioPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
-            BitsConversioPeer::OtherWidth if lists && self.conversio_has_endian_hint(params) => {
+            BitsConversioPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
                 return Some(self.resolve_inferred_type(target));
             }
             BitsConversioPeer::OtherWidth if lists => BITS_VIA_CLAUSE_REQUIRED,

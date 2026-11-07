@@ -132,6 +132,8 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         run: Vec::new(),
         package_run: Vec::new(),
         product: false,
+        release: false,
+        interpreter_requirement: None,
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
@@ -286,7 +288,11 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
-    recipe.run = args(&["python3", "{source}"]);
+    recipe.interpreter_requirement =
+        faber_cli::package::target_recipe::interpreter_requirement("python");
+    if let Some(requirement) = recipe.interpreter_requirement {
+        recipe.run = args(&[requirement.program, "{source}"]);
+    }
     recipe
 }
 

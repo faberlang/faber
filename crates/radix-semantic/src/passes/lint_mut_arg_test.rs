@@ -14,7 +14,7 @@ use crate::{SemanticErrorKind, WarningKind};
 const POP: &str = "functio pop_unus(varia lista<numerus> xs) → vacuum { xs.detrahe() }\n";
 const PEEK: &str = "functio specta(de lista<numerus> xs) → numerus { redde xs.longitudo() }\n";
 
-fn unnecessary_varia(source: &str) -> usize {
+fn unnecessary_mutable(source: &str) -> usize {
     test_support::analyze_source(source)
         .result
         .diagnostics
@@ -29,32 +29,32 @@ fn unnecessary_varia(source: &str) -> usize {
 }
 
 #[test]
-fn varia_passed_only_to_mut_param_is_not_unnecessary() {
+fn mutable_passed_only_to_mut_param_is_not_unnecessary() {
     let source = format!(
         "{POP}incipit {{\n    varia lista<numerus> zs ← [1, 2, 3]\n    pop_unus(varia zs)\n}}"
     );
-    assert_eq!(unnecessary_varia(&source), 0);
+    assert_eq!(unnecessary_mutable(&source), 0);
 }
 
 #[test]
-fn varia_field_passed_only_to_mut_param_is_not_unnecessary() {
+fn mutable_field_passed_only_to_mut_param_is_not_unnecessary() {
     let source = format!(
         "genus Cumulus {{\n    varia lista<numerus> xs\n}}\n{POP}incipit {{\n    varia Cumulus c ← Cumulus {{ xs = [1, 2] }}\n    pop_unus(varia c.xs)\n}}"
     );
-    assert_eq!(unnecessary_varia(&source), 0);
+    assert_eq!(unnecessary_mutable(&source), 0);
 }
 
 #[test]
-fn varia_passed_only_to_ref_param_is_still_unnecessary() {
+fn mutable_passed_only_to_ref_param_is_still_unnecessary() {
     let source = format!(
         "{PEEK}incipit {{\n    varia lista<numerus> zs ← [1, 2, 3]\n    nota specta(zs)\n}}"
     );
-    assert_eq!(unnecessary_varia(&source), 1);
+    assert_eq!(unnecessary_mutable(&source), 1);
 }
 
 #[test]
-fn varia_never_passed_stays_unnecessary() {
+fn mutable_never_passed_stays_unnecessary() {
     let source =
         format!("{POP}incipit {{\n    varia lista<numerus> zs ← [1, 2, 3]\n    nota zs\n}}");
-    assert_eq!(unnecessary_varia(&source), 1);
+    assert_eq!(unnecessary_mutable(&source), 1);
 }

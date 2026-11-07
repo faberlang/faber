@@ -661,7 +661,7 @@ incipit { }
 }
 
 #[test]
-fn closure_cape_binder_is_not_a_capture() {
+fn closure_catch_binder_is_not_a_capture() {
     // The `cape err` binder belongs to the closure body, so reading it is not
     // a capture; only the enclosing local is.
     let captures = function_captures(

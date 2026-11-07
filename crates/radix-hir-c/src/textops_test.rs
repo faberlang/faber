@@ -20,10 +20,14 @@ fn transforming_methods_allocate_in_the_arena() {
         "faber_text_trim(faber_a, l_s)",
         "faber_text_split(faber_a, l_s, \" \")",
         "faber_text_replace(faber_a, l_s, \"a\", \"c\")",
-        "faber_text_slice(faber_a, l_s, INT64_C(1), INT64_C(3))",
     ] {
         assert!(code.contains(call), "{call:?} missing in {code}");
     }
+    assert!(
+        code.contains("faber_text_slice(faber_a, l_s, faber_w"),
+        "{code}"
+    );
+    assert!(code.contains("slice_out_of_range "), "{code}");
 }
 
 #[test]

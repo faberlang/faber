@@ -51,6 +51,20 @@ fn a_binary32_list_is_the_f32_family() {
 }
 
 #[test]
+fn a_binary32_list_lift_uses_the_runner_promoted_display() {
+    let code =
+        emitted("main {\n    let list<f32> xs ← [0.1, 0.2]\n    print xs\n    print xs + xs\n}");
+    assert!(
+        code.contains("faber_list_f32_show(faber_a, l_xs)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_list_f32_show_as_float(faber_a, faber_list_f32_add_lift_pair"),
+        "{code}"
+    );
+}
+
+#[test]
 fn a_store_across_the_float_widths_is_the_c_cast() {
     let code = emitted("main {\n    let f32 a ← 1.5 ∷ f32\n    let float b ← a\n    print a, b\n}");
     assert!(code.contains("((float)1.5)"), "{code}");

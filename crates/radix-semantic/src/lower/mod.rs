@@ -221,8 +221,8 @@ pub struct Lowerer<'a> {
     parameter_ordinals: FxHashMap<radix_hir::DefId, u32>,
 
     /// Locals whose names stay admissible in extent positions: declared-size
-    /// bindings (`const size H ← h` / `const size N = 3`) are size terms, and
-    /// integer-list bindings (locals and value parameters) keep the
+    /// bindings (`let size R ← r` and static `const size N = 3`) are size terms,
+    /// and integer-list bindings (locals and value parameters) keep the
     /// whole-shape value reading. Every other value binding is refused there:
     /// a bare `tf32[2, n]` annotation is an invisible int-to-size crossing,
     /// and refusing it keeps a store and its size witness on the same page.
@@ -964,8 +964,8 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        let textus = self.types.primitive(Primitive::Textus);
-        self.types.array(textus)
+        let text = self.types.primitive(Primitive::Textus);
+        self.types.array(text)
     }
 
     /// Build the synthetic argument record type for a mounted CLI command.
@@ -1026,12 +1026,12 @@ impl<'a> Lowerer<'a> {
             CliType::Bivalens => self.types.primitive(Primitive::Bivalens),
             CliType::Octeti => self.types.octeti_list(),
             CliType::ListaTextus => {
-                let textus = self.types.primitive(Primitive::Textus);
-                self.types.array(textus)
+                let text = self.types.primitive(Primitive::Textus);
+                self.types.array(text)
             }
             CliType::ListaNumerus => {
-                let numerus = self.types.primitive(Primitive::Numerus);
-                self.types.array(numerus)
+                let number = self.types.primitive(Primitive::Numerus);
+                self.types.array(number)
             }
         };
         let value = if rest && !matches!(ty, CliType::ListaTextus | CliType::ListaNumerus) {

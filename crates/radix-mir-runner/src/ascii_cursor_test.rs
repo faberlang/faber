@@ -68,7 +68,7 @@ fn ascii_cursor_one_byte_ascii_value_is_singleton() {
 /// D10.1: text cursors yield one `littera` per Unicode scalar, with no
 /// non-ASCII trap.
 #[test]
-fn textus_cursor_non_ascii_scalars_are_littera() {
+fn text_cursor_non_ascii_scalars_are_littera() {
     let value = eval_cord_cursor(Value::Str("é👍".into())).expect("non-ASCII cursor");
     let Value::Array(cell) = value else {
         panic!("cursor must materialize as an array, got {value:?}");

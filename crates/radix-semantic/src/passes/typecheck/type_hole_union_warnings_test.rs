@@ -266,13 +266,13 @@ fn nested_union_hole_solved_monomorphically_warns_warn017() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let var = InferVar(9_000_101);
     let hole = checker.types.intern(Type::InferUnion(var));
     let list_ty = checker.types.array(hole);
 
     // One direct flow into the nested element hole.
-    checker.unify_assign_issue(hole, numerus, span, "test");
+    checker.unify_assign_issue(hole, number, span, "test");
 
     // Finalize classifies the annotation `lista<∪>` (the hole is nested one
     // level inside the array shape).

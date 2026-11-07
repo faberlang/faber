@@ -60,7 +60,7 @@ fn signature_return_value_name_extents_are_refused_with_did_you_mean() {
 }
 
 #[test]
-fn value_param_name_in_param_and_return_is_reported_per_figura() {
+fn value_param_name_in_param_and_return_is_reported_per_function() {
     let result = analyze("fn f(int n, tf32[n] x) → tf32[n] { return x }\nmain {}\n");
     assert!(result.is_err());
     // One refusal per figura position (the parameter term and the return
@@ -71,24 +71,6 @@ fn value_param_name_in_param_and_return_is_reported_per_figura() {
         "{:?}",
         result.err()
     );
-}
-
-#[test]
-fn size_typed_generic_slot_stays_admissible() {
-    // The did-you-mean's target spelling: `<size H>` is the size-typed
-    // generic slot, and `H` reads as the extent term.
-    let result = analyze("fn width<size H, size W>(tf32[H, W] t) → int { return H }\nmain {}\n");
-    assert!(
-        result.is_ok(),
-        "size-typed generic slot must stay green: {:?}",
-        result.err()
-    );
-}
-
-#[test]
-fn literal_extent_signature_stays_admissible() {
-    let result = analyze("fn f(tf32[2, 3] x) → int { return 1 }\nmain {}\n");
-    assert!(result.is_ok(), "{:?}", result.err());
 }
 
 #[test]

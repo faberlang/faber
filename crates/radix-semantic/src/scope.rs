@@ -5176,6 +5176,7 @@ impl Resolver {
                 })
                 .collect();
 
+        let mut imported_enums = Vec::new();
         let file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface> = snapshot
             .file_interfaces
             .into_iter()
@@ -5215,9 +5216,57 @@ impl Resolver {
                                     decl_param_kinds: Vec::new(),
                                 })
                             }
+                            FileExportSnapshot::Enum {
+                                def_id,
+                                ty,
+                                variants,
+                                shared_fields,
+                            } => {
+                                let variants: Vec<ImportedEnumVariant> = variants
+                                    .into_iter()
+                                    .map(|variant| ImportedEnumVariant {
+                                        def_id: variant.def_id,
+                                        name: variant.name,
+                                        fields: variant
+                                            .fields
+                                            .into_iter()
+                                            .map(|field| ImportedFileStructField {
+                                                name: field.name,
+                                                ty: field.ty,
+                                                optional: field.optional,
+                                                required: field.required,
+                                                modifier: field.modifier,
+                                                visibility: field.visibility,
+                                                init: field.init,
+                                            })
+                                            .collect(),
+                                        payload_unresolved: variant.payload_unresolved,
+                                    })
+                                    .collect();
+                                let shared_fields: Vec<ImportedFileStructField> = shared_fields
+                                    .into_iter()
+                                    .map(|field| ImportedFileStructField {
+                                        name: field.name,
+                                        ty: field.ty,
+                                        optional: field.optional,
+                                        required: field.required,
+                                        modifier: field.modifier,
+                                        visibility: field.visibility,
+                                        init: field.init,
+                                    })
+                                    .collect();
+                                imported_enums.push((def_id, ty, variants, shared_fields));
+                                ImportedFileExport::Type(ImportedFileType {
+                                    ty,
+                                    def_id: Some(def_id),
+                                    methods: Vec::new(),
+                                    decl_param_kinds: Vec::new(),
+                                })
+                            }
                             FileExportSnapshot::Struct {
                                 def_id,
                                 ty,
+                                type_params,
                                 fields,
                                 methods,
                                 is_json,
@@ -5260,10 +5309,9 @@ impl Resolver {
                                     ty,
                                     fields: imported_fields,
                                     methods: imported_methods,
-                                    // Artifact snapshots do not carry
-                                    // declaration params; applied-projection
-                                    // metadata stays degraded on this route.
-                                    type_params: Vec::new(),
+                                    // The artifact retains declaration order so generic
+                                    // applied-field projections validate after loading.
+                                    type_params,
                                 })
                             }
                         };
@@ -5336,6 +5384,29 @@ impl Resolver {
             used_namespaces,
             ..Self::new()
         };
+        for (enum_def, enum_ty, variants, shared_fields) in imported_enums {
+            if resolver.imported_enum_variants.contains_key(&enum_def) {
+                continue;
+            }
+            for variant in &variants {
+                resolver.insert_variant(variant.def_id, enum_def, variant.name, Span::default());
+                if let Some(symbol) = resolver.symbols.get_mut(&variant.def_id) {
+                    symbol.ty = Some(enum_ty);
+                }
+            }
+            resolver.imported_enum_variants.insert(enum_def, variants);
+            resolver.commune_fields.insert(
+                enum_def,
+                shared_fields
+                    .into_iter()
+                    .map(|field| CommuneField {
+                        name: field.name,
+                        ty: field.ty,
+                        span: Span::default(),
+                    })
+                    .collect(),
+            );
+        }
         // Module bindings are what a `module.NAME` read resolves through to
         // reach the namespace's file interface. The names are not bound in any
         // scope: no resolution runs against a restored resolver.
@@ -5364,9 +5435,10 @@ impl Resolver {
     /// builtin registrations, package/visibility policy, function/method axis flags, semantic side
     /// tables, and canonical nominal unification indexes. [`Self::from_snapshot`] does not rebuild
     /// those analysis facts. Conversion scope IDs are omitted, so all restored rows become global.
-    /// Struct exports retain remapped fields/defaults, methods, and implemented contracts. Other
-    /// type exports retain only a type and optional definition ID: interface methods, enum
-    /// variants, and shared union fields do not survive through those payloads.
+    /// Struct exports retain remapped fields/defaults, methods, and implemented contracts. Enum
+    /// exports retain consumer-local variant identities, payload metadata, and shared fields; other
+    /// type exports retain only a type and optional definition ID. Interface methods do not survive
+    /// through those payloads.
     ///
     /// File-interface availability gates, const membership/folded values, library identities, and
     /// device/eligibility contracts are carried alongside exports. Canonical body bytes and their
@@ -5403,15 +5475,65 @@ impl Resolver {
                             ImportedFileExport::Function(sig, _) => {
                                 FileExportSnapshot::Function(sig.clone())
                             }
-                            ImportedFileExport::Type(ty) => FileExportSnapshot::Type {
-                                ty: ty.ty,
-                                def_id: ty.def_id,
-                            },
+                            ImportedFileExport::Type(ty) => {
+                                if let Some(def_id) = ty.def_id
+                                    && let Some(variants) = self.imported_enum_variants.get(&def_id)
+                                {
+                                    let to_wire_field =
+                                        |field: &ImportedFileStructField| StructFieldSnapshot {
+                                            name: field.name,
+                                            ty: field.ty,
+                                            optional: field.optional,
+                                            required: field.required,
+                                            modifier: field.modifier,
+                                            visibility: field.visibility,
+                                            init: field.init.clone(),
+                                        };
+                                    FileExportSnapshot::Enum {
+                                        def_id,
+                                        ty: ty.ty,
+                                        variants: variants
+                                            .iter()
+                                            .map(|variant| radix_hir_fhir::EnumVariantSnapshot {
+                                                def_id: variant.def_id,
+                                                name: variant.name,
+                                                fields: variant
+                                                    .fields
+                                                    .iter()
+                                                    .map(to_wire_field)
+                                                    .collect(),
+                                                payload_unresolved: variant.payload_unresolved,
+                                            })
+                                            .collect(),
+                                        shared_fields: self
+                                            .commune_fields
+                                            .get(&def_id)
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|field| radix_hir_fhir::StructFieldSnapshot {
+                                                name: field.name,
+                                                ty: field.ty,
+                                                optional: false,
+                                                required: true,
+                                                modifier: None,
+                                                visibility: radix_syntax::MemberVisibility::Publica,
+                                                init: None,
+                                            })
+                                            .collect(),
+                                    }
+                                } else {
+                                    FileExportSnapshot::Type {
+                                        ty: ty.ty,
+                                        def_id: ty.def_id,
+                                    }
+                                }
+                            }
                             ImportedFileExport::Struct(strukt) => FileExportSnapshot::Struct {
                                 is_json: strukt.is_json,
                                 implements: strukt.implements.clone(),
                                 def_id: strukt.def_id,
                                 ty: strukt.ty,
+                                type_params: strukt.type_params.clone(),
                                 fields: strukt
                                     .fields
                                     .iter()

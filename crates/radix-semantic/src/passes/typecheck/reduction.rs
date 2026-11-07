@@ -22,7 +22,7 @@
 //! type; a non-error type alone does not prove admission. Temporary scopes and term return
 //! state are restored, but diagnostics, HIR rewrites, and arena/side-table additions are not
 //! rolled back. No files are read and no processes are launched. Later semantic passes,
-//! including `filum_independence`, establish additional legality facts before analyzed HIR
+//! including `thread_independence`, establish additional legality facts before analyzed HIR
 //! can reach source emission or HIR-to-MIR lowering.
 
 use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
@@ -39,7 +39,7 @@ const ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE: &str = "reducta_requires_shaped_it
 /// A non-boolean operator whose term is not a numeric scalar.
 const ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR: &str = "reducta_term_type_non_scalar";
 /// The distributed `filum` carry outside an `@ nucleum` kernel.
-const ISSUE_REDUCTA_FILUM_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
+const ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
 /// The body must hold exactly one `redde`, and it must carry a value.
 const ISSUE_REDUCTA_BODY_REQUIRES_SINGLE_REDDE: &str = "reducta_body_requires_single_redde";
 /// `rumpe` inside a term body: the fold has no enclosing loop to break.
@@ -286,7 +286,7 @@ impl TypeChecker<'_> {
         if mean {
             if self.is_integer(element) {
                 mean_float_element = Some(self.types.primitive(Primitive::Fractus));
-            } else if !self.is_fractus(element) {
+            } else if !self.is_float(element) {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_AXIS_REDUCTION_MEAN_REQUIRES_FLOAT,
@@ -545,7 +545,7 @@ impl TypeChecker<'_> {
 ///
 /// Boolean terms serve all/any/count/first; other operators need plain numeric scalars.
 /// All/any return `bivalens`, count returns the coordinate integer, argmax/argmin return one
-/// integer or a rank-sized coordinate tuple, and sum/product use `summa_result_type`.
+/// integer or a rank-sized coordinate tuple, and sum/product use `sum_result_type`.
 /// First selects the source element, not its predicate term. Grouped results use the bucket
 /// shape and the operator's computed element, not the expected bucket's element type.
 ///
@@ -567,7 +567,7 @@ pub(super) fn check_reduction_expr(
     source: &mut HirExpression,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
-    filum: Option<(DefId, Symbol)>,
+    thread: Option<(DefId, Symbol)>,
     binding: Option<(DefId, Symbol)>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
@@ -627,11 +627,11 @@ pub(super) fn check_reduction_expr(
                 .with_arg("actual", actual.to_string()),
         ),
     }
-    if filum.is_some() {
+    if thread.is_some() {
         if !checker.current_nucleum_entry {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_FILUM_REQUIRES_NUCLEUM_KERNEL,
+                ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL,
                 span,
             );
         }
@@ -650,7 +650,7 @@ pub(super) fn check_reduction_expr(
     let integer = if checker.current_nucleum_entry {
         checker.width_type(radix_types::NumericWidth::I32)
     } else {
-        checker.numerus_type()
+        checker.number_type()
     };
     checker.types.array(integer);
     for (id, _) in coordinates {
@@ -658,7 +658,7 @@ pub(super) fn check_reduction_expr(
     }
     checker.seed_coordinates(dispatch, None, coordinates);
     super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
-    if let Some((id, _)) = filum {
+    if let Some((id, _)) = thread {
         checker.insert_binding(id, integer);
     }
     let expected_group = expected.and_then(|ty| {
@@ -738,7 +738,7 @@ pub(super) fn check_reduction_expr(
         checker.current_return = prev_return;
         checker.inferred_return = prev_inferred;
         checker.allow_inferred_return = prev_allow;
-        check_reducta_body_laws(checker, coordinates, filum, binding, body);
+        check_reducta_body_laws(checker, coordinates, thread, binding, body);
         checker.resolve_inferred_type(term)
     } else {
         element
@@ -775,7 +775,7 @@ pub(super) fn check_reduction_expr(
             checker.types.tuple(vec![integer; rank])
         }
         HirReductionOp::Count | HirReductionOp::ArgMax | HirReductionOp::ArgMin => integer,
-        HirReductionOp::Sum | HirReductionOp::Product => checker.summa_result_type(term_ty),
+        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
         // The selected element, not the predicate term; always optional.
         HirReductionOp::First => element,
         _ => term_ty,
@@ -936,7 +936,7 @@ struct ReductionBodyState {
 pub(super) fn check_reducta_body_laws(
     checker: &mut TypeChecker<'_>,
     coordinates: &[(DefId, Symbol)],
-    filum: Option<(DefId, Symbol)>,
+    thread: Option<(DefId, Symbol)>,
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
@@ -944,7 +944,7 @@ pub(super) fn check_reducta_body_laws(
         own_ids: coordinates
             .iter()
             .map(|(def_id, _)| *def_id)
-            .chain(filum.map(|(def_id, _)| def_id))
+            .chain(thread.map(|(def_id, _)| def_id))
             .chain(std::iter::once(binding.0))
             .collect(),
         redde_count: 0,
@@ -1418,9 +1418,9 @@ impl ReductionBodyState {
         }
         match checker.nucleum_roles.get(&def_id).copied() {
             Some(NucleumRole::Fragment) => {}
-            // A kernel the filum pass inlines into its caller (public or
+            // A kernel the thread pass inlines into its caller (public or
             // private) is a term function here; its body is proved
-            // write-free after typecheck (`filum_independence`).
+            // write-free after typecheck (`thread_independence`).
             Some(NucleumRole::Entry) if checker.inlinable_kernels.contains(&def_id) => {}
             Some(NucleumRole::Entry) => context(checker, span, "entry_callee"),
             None => context(checker, span, "host_callable"),
@@ -1470,7 +1470,7 @@ fn resolve_method_role(
 ///
 /// Requires an annotated nominal receiver and a `(class, method)` definition-table entry;
 /// missing metadata returns false. Does not establish body independence itself: the later
-/// `filum_independence` pass owns that proof.
+/// `thread_independence` pass owns that proof.
 fn is_inlinable_method(
     checker: &TypeChecker<'_>,
     receiver: &HirExpression,

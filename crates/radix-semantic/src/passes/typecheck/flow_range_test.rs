@@ -286,6 +286,20 @@ fn literal_and_affine_axes_fold_and_unresolved_holes_prove_nothing() {
     let hole = infer.fresh_hole(&mut types);
     assert_eq!(axis_bound(&mut types, &mut infer, hole), None);
     assert_eq!(axis(&mut types, &mut infer, IndexExpr::Unspecified), None);
+
+    let six = types.intern_index(IndexExpr::Literal(6));
+    assert_eq!(
+        axis(
+            &mut types,
+            &mut infer,
+            IndexExpr::Divide {
+                numerator: six,
+                divisor: 0,
+            },
+        ),
+        None,
+        "a malformed zero divisor must not panic or establish an axis bound"
+    );
 }
 
 #[test]

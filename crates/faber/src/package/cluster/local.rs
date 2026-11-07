@@ -276,6 +276,11 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Discard unobserved local transfer receipts when their halo group is abandoned.
+    pub fn abandon_transfers(&mut self) {
+        self.transfers.clear();
+    }
+
     /// Sum `elements` little-endian i32 cells at a byte offset into an i64 worker partial.
     ///
     /// The worker checks the version and producer dependency (`after == 0` means ready). The

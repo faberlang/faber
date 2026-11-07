@@ -140,7 +140,7 @@ impl TypeChecker<'_> {
             // Index iteration has a numeric binding type even for sources whose
             // index walk is not currently represented in MIR lowering.
             ref kind if matches!(mode, HirIteraMode::De) && is_iterable_kind(kind) => {
-                self.numerus_type()
+                self.number_type()
             }
             _ => {
                 self.error_issue(

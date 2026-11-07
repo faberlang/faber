@@ -10,7 +10,6 @@ syntax = "vide <expression>"
 related = ["scribe", "mone"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # vide — Writes a debug value to standard error.
@@ -39,3 +38,5 @@ locale = "en"
 main {
     debug "inspecta"
 }
+
++++ text stdout

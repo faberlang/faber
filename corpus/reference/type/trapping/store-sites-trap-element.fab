@@ -8,10 +8,6 @@ syntax = "list<trapping<u8>>"
 related = ["trapping", "store-sites", "store-sites-trap"]
 locale = "en"
 
-+++ text stdout
-[200, 5]
-before
-
 +++ faber
 # =============================================================================
 # trapping — A `trapping<u8>` list element takes an in-range value and aborts the run on one that does not fit.
@@ -45,3 +41,7 @@ main {
     print over
     print "after"
 }
+
++++ text stdout
+[200, 5]
+before

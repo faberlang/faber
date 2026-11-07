@@ -35,7 +35,7 @@ mod reference_parse;
 
 /// Diagnostic code/issue reference lookup in embedded or supplied locale packs.
 pub mod diagnostic_explain;
-/// Announcement and strict-mode refusal of slow engine fallbacks (`ENGINE001`, `ENGINE002`).
+/// Host JIT decline refusal and interpreter-route diagnostics (`ENGINE001`, `ENGINE002`).
 pub mod engine_route;
 /// Tool failure classes, diagnostic classification, and explicit process exits.
 pub mod exit_status;
@@ -47,6 +47,8 @@ pub mod package;
 pub mod postprocess;
 /// Embedded exempla term table and construction of explain registries.
 pub mod reference;
+/// Shared target spelling catalog and feature-derived rows used by `faber targets`.
+pub mod target_catalog;
 
 /// Stable code for product/package diagnostics constructed by [`package_diagnostic_error`].
 ///

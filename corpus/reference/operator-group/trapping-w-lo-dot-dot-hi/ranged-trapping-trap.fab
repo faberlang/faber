@@ -9,10 +9,6 @@ syntax = "let trapping<i32, -2 ‥ 3> boom ← big — traps when big is outside
 related = ["trapping<W, lo ‥ hi>", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-2
-3
-
 +++ faber
 # =============================================================================
 # trapping<W, lo ‥ hi> — the trap names the range
@@ -31,3 +27,7 @@ main {
     let trapping<i32, -2 ‥ 3> boom ← big
     print boom
 }
+
++++ text stdout
+2
+3

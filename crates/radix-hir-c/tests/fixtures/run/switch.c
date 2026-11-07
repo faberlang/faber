@@ -39,7 +39,7 @@ static const char *f_classify(int64_t p_n) {
             } break;
         }
     }
-    faber_trap("function ended without a return");
+    faber_trap_class("function ended without a return", 70);
 }
 
 static const char *f_greet(const char *p_lang) {

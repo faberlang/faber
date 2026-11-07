@@ -115,6 +115,20 @@ pub(crate) fn faber_emit(name: &str, source: &str) -> crate::driver::FaberReemit
     reemit_faber(&session, &pack, name, source)
 }
 
+#[cfg(feature = "hir-faber")]
+#[test]
+fn reemit_preserves_inline_comments_on_their_syntax_boundaries() {
+    let source = "functio f() → vacuum {\n  sit numerus x ← 1 # trailing\n}\n";
+    let result = faber_emit("inline-comment.fab", source);
+    assert!(
+        result.success(),
+        "comment-preserving re-emission failed: {:?}",
+        result.diagnostics
+    );
+    let emitted = result.output.expect("emitted source").code;
+    assert!(emitted.contains("x ← 1 # trailing"), "comment moved or dropped:\n{emitted}");
+}
+
 pub(crate) fn compile_rust_source_with_rustc(code: &str, label: &str) -> std::path::PathBuf {
     crate::backend_smoke::compile_emitted_rust_binary(code, label)
 }
@@ -129,7 +143,7 @@ pub(crate) fn rust_output(result: crate::CompileResult) -> crate::RustOutput {
 // -- lane / target policy --
 
 #[test]
-fn radix_lane_air_rejects_hir_direct_rust_target() {
+fn sqrt_lane_air_rejects_hir_direct_rust_target() {
     let source = r#"
 @ radix lane "air"
 functio loss() → numerus {
@@ -158,7 +172,7 @@ functio loss() → numerus {
 
 #[test]
 #[cfg(feature = "hir-rust")]
-fn radix_lane_air_library_unit_omits_air_fn_on_hir_rust() {
+fn sqrt_lane_air_library_unit_omits_air_fn_on_hir_rust() {
     // Library-shaped: a keepable rust fn that does not reach AIR, plus an
     // AIR-lane fn. HirRust succeeds; rust emit keeps the non-AIR fn and omits AIR.
     let source = r#"
@@ -206,7 +220,7 @@ functio keep() → numerus {
 }
 
 #[test]
-fn radix_lane_kept_rust_caller_of_air_still_targetlane001() {
+fn sqrt_lane_kept_rust_caller_of_air_still_targetlane001() {
     // Not library-shaped: the only rust-emitted fn calls AIR, so it is kept
     // and TARGETLANE001 still fires. Do not use gradientes_simple_loss here.
     let source = r#"
@@ -241,7 +255,7 @@ functio wrapper() → numerus {
 
 #[test]
 #[cfg(feature = "hir-rust")]
-fn radix_lane_air_library_unit_omits_wrapper_that_reaches_air() {
+fn sqrt_lane_air_library_unit_omits_wrapper_that_reaches_air() {
     // Transitive omit: keepable API remains, so AIR and the same-unit wrapper
     // that calls it are both omitted from rust emit.
     let source = r#"
@@ -286,7 +300,7 @@ functio keep() → numerus {
 }
 
 #[test]
-fn radix_lane_air_rejects_hir_direct_swift_target() {
+fn sqrt_lane_air_rejects_hir_direct_swift_target() {
     let source = r#"
 @ radix lane "air"
 functio loss() → numerus {
@@ -315,7 +329,7 @@ functio loss() → numerus {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn radix_lane_hir_direct_allows_explicit_mir_backed_target() {
+fn sqrt_lane_hir_direct_allows_explicit_mir_backed_target() {
     let source = r#"
 @ radix lane "hir-direct"
 functio direct() → numerus {
@@ -346,7 +360,7 @@ functio direct() → numerus {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn radix_lane_air_reaches_mir_backed_target_through_air() {
+fn sqrt_lane_air_reaches_mir_backed_target_through_air() {
     let source = r#"
 @ radix lane "air"
 functio loss() → numerus {
@@ -381,7 +395,7 @@ functio loss() → numerus {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn radix_lane_air_tolerated_for_faber_surface_target() {
+fn sqrt_lane_air_tolerated_for_faber_surface_target() {
     // Faber-surface emit (canonical re-emit / `faber format` / `radix emit -t
     // faber`) preserves `@ radix lane` as an annotation and never lowers to
     // MIR, so the MIR-backed-target lane policy must not reject it.
@@ -416,7 +430,7 @@ functio loss() → numerus {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn radix_lane_air_purity_no_longer_rejected_by_lane_check() {
+fn sqrt_lane_air_purity_no_longer_rejected_by_lane_check() {
     // `@ pure` on an AIR-lane function no longer triggers LANE001.
     // The check was relaxed: AIR functions with @ pure compile to
     // MIR-backed targets without an ABI reject.
@@ -452,7 +466,7 @@ functio loss() → numerus {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn radix_lane_mir_reaches_mir_backed_target_policy() {
+fn sqrt_lane_mir_reaches_mir_backed_target_policy() {
     let source = r#"
 @ radix lane "mir"
 functio sum(numerus a, numerus b) → numerus {

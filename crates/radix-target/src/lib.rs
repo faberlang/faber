@@ -579,13 +579,11 @@ impl Target {
             | Target::MirWasm
             | Target::MirClif => true,
             Target::MirStepper
-            | Target::HirSwift
             | Target::HirHaskell
             | Target::HirPascal
             | Target::HirCobol
             | Target::HirFortran
             | Target::HirOdin
-            | Target::HirC
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirLlvm
@@ -593,12 +591,20 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
-            | Target::MirSexp
             | Target::MirEvm
             | Target::MirBasic
             | Target::MirScena
             | Target::MirFmir
             | Target::MirFmirBinary => false,
+            // The s-expression target emits a runnable Racket entry around the
+            // MIR record/exit shapes its ordinary lowering already carries.
+            Target::MirSexp => true,
+            // The Swift target emits the hand-written argv surface around its
+            // ordinary module body, mirroring the TypeScript narrow slice.
+            Target::HirSwift => true,
+            // The C target emits its own record structs, argv parser, and
+            // dispatcher around the ordinary translation unit.
+            Target::HirC => true,
         }
     }
 
@@ -630,7 +636,15 @@ impl Target {
                 Leaf::Entropy,
             ],
             Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
+            Target::MirClif => &[
+                Leaf::Fs,
+                Leaf::Stdio,
+                Leaf::Process,
+                Leaf::Clock,
+                Leaf::Tcp,
+                Leaf::Http,
+                Leaf::Websocket,
+            ],
             Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython

@@ -108,7 +108,7 @@ impl HirVisitor for CapeBindingCollector {
     }
 }
 
-fn cape_binding_tys(unit: &crate::test_support::AnalyzedFixture) -> Vec<Option<crate::TypeId>> {
+fn catch_binding_tys(unit: &crate::test_support::AnalyzedFixture) -> Vec<Option<crate::TypeId>> {
     let mut collector = CapeBindingCollector { tys: Vec::new() };
     walk_program(&mut collector, unit.hir.as_ref().expect("hir"));
     collector.tys
@@ -182,7 +182,7 @@ functio _numel_forma(lista<numerus> forma) → numerus ⇥ TensorError {
     assert!(!unit.types.equals(foreign_err, enclosing_err));
     assert!(!unit.types.equals(foreign_err, ignotum));
 
-    let bindings = cape_binding_tys(&unit);
+    let bindings = catch_binding_tys(&unit);
     let name_of = |def_id| {
         unit.resolver.get_symbol(def_id).map_or_else(
             || format!("{def_id:?}"),

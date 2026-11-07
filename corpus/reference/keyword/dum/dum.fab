@@ -11,17 +11,6 @@ aliases = ["while"]
 related = ["si", "ergo", "fac"]
 locale = "en"
 
-+++ text stdout
-0
-1
-2
-3
-4
-reliquum: 3
-reliquum: 2
-reliquum: 1
-perfectum!
-
 +++ faber
 test "dum counts up to its condition" {
     mut int computus ← 0
@@ -79,3 +68,14 @@ main {
     }
     print "perfectum!"
 }
+
++++ text stdout
+0
+1
+2
+3
+4
+reliquum: 3
+reliquum: 2
+reliquum: 1
+perfectum!

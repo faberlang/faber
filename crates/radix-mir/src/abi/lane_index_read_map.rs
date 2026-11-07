@@ -293,14 +293,14 @@ pub fn lane_identity_sum(
     };
     let call_destination = call_destination.as_ref().copied()?;
     let call = *call;
-    let crate::MirIntrinsic::FilumReduce(filum) = &call.intrinsic else {
+    let crate::MirIntrinsic::FilumReduce(thread) = &call.intrinsic else {
         return None;
     };
-    if filum.op != MirReduceOp::Sum
-        || filum.form != MirFilumForm::Grid
-        || filum.group.is_some()
-        || filum.coordinates.len() != 1
-        || !is_i32(filum.term_ty, validation)
+    if thread.op != MirReduceOp::Sum
+        || thread.form != MirFilumForm::Grid
+        || thread.group.is_some()
+        || thread.coordinates.len() != 1
+        || !is_i32(thread.term_ty, validation)
         || !is_i32(call.return_ty, validation)
     {
         return None;
@@ -368,21 +368,21 @@ pub fn lane_identity_sum(
         return None;
     }
 
-    let extent_end = 1_usize.checked_add(filum.coordinates.len())?;
+    let extent_end = 1_usize.checked_add(thread.coordinates.len())?;
     let extent_operands = call.args.get(1..extent_end)?;
     // Inline bodies and zero-capture function operands encode the same identity in different MIR
     // forms. Exact argument counts prevent an unexamined capture or extra operand being accepted.
-    let inline_identity = filum.term_captures.is_none()
+    let inline_identity = thread.term_captures.is_none()
         && call.args.len() == extent_end
         && identity_alias_body(
-            &filum.term_body,
-            super::BaseKey::Local(filum.term_result.0),
-            super::BaseKey::Local(filum.term_binder.0),
+            &thread.term_body,
+            super::BaseKey::Local(thread.term_result.0),
+            super::BaseKey::Local(thread.term_binder.0),
             &[],
         );
-    let helper_identity = filum.term_captures == Some(0)
+    let helper_identity = thread.term_captures == Some(0)
         && call.args.len() == extent_end.checked_add(1)?
-        && helper_identity_term(filum, call.args.last()?, program, validation);
+        && helper_identity_term(thread, call.args.last()?, program, validation);
     if !inline_identity && !helper_identity {
         return None;
     }
@@ -454,7 +454,7 @@ pub fn lane_identity_sum(
     }
     // Require the source's actual extent expression, not just a coincidentally equal literal:
     // a partial or unrelated range is not the whole-input identity sum the host may summarize.
-    if extent_definitions.len() != filum.coordinates.len()
+    if extent_definitions.len() != thread.coordinates.len()
         || !extent_operands.iter().enumerate().all(|(axis, operand)| {
             u32::try_from(axis).is_ok_and(|axis| {
                 operand_is_extent_from(operand, source_local, axis, &copies, &extent_definitions)
@@ -617,12 +617,12 @@ fn identity_alias_body(
 /// the i32 term parameter, its coordinate/binder locals match the reduction descriptor in order,
 /// and none of its parameters is assigned. An inline term body cannot accompany this form.
 fn helper_identity_term(
-    filum: &MirFilumReduceOp,
+    thread: &MirFilumReduceOp,
     operand: &MirOperand,
     program: &MirProgram,
     validation: &MirValidationContext<'_>,
 ) -> bool {
-    if !filum.term_body.is_empty() {
+    if !thread.term_body.is_empty() {
         return false;
     }
     let MirOperand::Constant(MirConstant::Function(helper_id)) = operand else {
@@ -639,12 +639,12 @@ fn helper_identity_term(
         || helper.is_async
         || helper.is_generator
         || helper.blocks.len() != 1
-        || helper.params.len() != filum.coordinates.len() + 1
+        || helper.params.len() != thread.coordinates.len() + 1
         || !is_i32(helper.return_ty, validation)
     {
         return false;
     }
-    for (parameter, coordinate) in helper.params.iter().zip(&filum.coordinates) {
+    for (parameter, coordinate) in helper.params.iter().zip(&thread.coordinates) {
         if parameter.local != coordinate.local {
             return false;
         }
@@ -652,7 +652,7 @@ fn helper_identity_term(
     let Some(term_parameter) = helper.params.last() else {
         return false;
     };
-    if term_parameter.local != filum.term_binder || !is_i32(term_parameter.ty, validation) {
+    if term_parameter.local != thread.term_binder || !is_i32(term_parameter.ty, validation) {
         return false;
     }
     let block = &helper.blocks[0];
@@ -670,7 +670,7 @@ fn helper_identity_term(
     identity_alias_body(
         &block.statements,
         result,
-        super::BaseKey::Local(filum.term_binder.0),
+        super::BaseKey::Local(thread.term_binder.0),
         &protected,
     )
 }

@@ -208,15 +208,15 @@ fn mixed_integer_float_equality_uses_numeric_promotion() {
 }
 
 #[test]
-fn scalar_get_ascii1_equals_textus_literal() {
-    // `s.get(i)` yields `ascii<1>`; textus literals are heap `Str`. Equality
-    // joins the carriers by character value per the Textus `accipe` contract.
+fn scalar_get_ascii1_equals_text_literal() {
+    // `s.get(i)` yields `ascii<1>`; text literals are heap `Str`. Equality
+    // joins the carriers by character value per the text `accipe` contract.
     let span = Span::default();
     let ch = scalar_text_index("abc", 0, span).expect("in-range ASCII index");
     assert!(values_equal(&ch, &Value::Str("a".into())));
     assert!(values_equal(&Value::Str("a".into()), &ch));
     assert!(!values_equal(&ch, &Value::Str("b".into())));
-    // Multi-byte / non-ASCII textus is never equal to a one-byte carrier.
+    // Multi-byte / non-ASCII text is never equal to a one-byte carrier.
     assert!(!values_equal(&ch, &Value::Str("ab".into())));
     assert!(!values_equal(&ch, &Value::Str("é".into())));
 }
@@ -260,7 +260,7 @@ fn scalar_f64_addition_remains_double_width() {
 #[test]
 fn mixed_integer_float_ordering_joins_at_float_carrier() {
     // Ordering promotes mixed integer/float operands to the float carrier,
-    // mirroring the `numeric_binop` arithmetic promotion (fractus wins) and
+    // mirroring the `numeric_binop` arithmetic promotion (float wins) and
     // the Rust emitter's join cast `(a as f64) < b`.
     let span = Span::default();
     assert_eq!(
@@ -583,7 +583,7 @@ fn empty_bounded_byte_list_displays_as_an_empty_token_list() {
 }
 
 #[test]
-fn octeti_carrier_without_a_bits_hint_keeps_text_display() {
+fn bytes_carrier_without_a_bits_hint_keeps_text_display() {
     let interner = radix_lexer::Interner::new();
     let empty = handroll::FxHashMap::default();
     let bytes = Value::Octeti(vec![b'a', b'b']);
@@ -650,7 +650,7 @@ fn enum_variant_displays_payload_in_declaration_order() {
     assert_eq!(text, "Nuntius.Pulsus { z = 3, x = 1, y = 2 }");
 }
 
-/// Metadata for a genus `Involucrum { p: Punctum, gradus: lista, titulus }`.
+/// Metadata for a struct `Involucrum { p: Punctum, gradus: lista, titulus }`.
 struct GenusFixture {
     interner: radix_lexer::Interner,
     structs: StructFieldOrder,
@@ -924,7 +924,7 @@ fn dynamic_carrier_list_keeps_unquoted_elements() {
 #[test]
 fn unnamed_variant_and_dynamic_struct_keep_json_shaped_display() {
     // A variant with no registered construction-literal name (defensive
-    // fallback), and a genus shown through a `valor` carrier (a dynamic
+    // fallback), and a struct shown through a `valor` carrier (a dynamic
     // object), are not covered by D2.8.
     let fx = genus_fixture();
     let variants = StructFieldOrder::default();
@@ -1249,7 +1249,7 @@ fn modular_operands_report_the_ring_issue_for_a_zero_divisor() {
 }
 
 #[test]
-fn exact_division_without_a_modular_operand_keeps_the_numerus_issue() {
+fn exact_division_without_a_modular_operand_keeps_the_integer_issue() {
     let error = runner_binop(NumericWidth::U8, false, false, 1, 0, MirBinOp::Div)
         .expect_err("a zero divisor traps");
     assert_eq!(error.issue, "runner_numerus_division_failed");
@@ -1373,7 +1373,7 @@ fn ascii_carried_fields_quote_by_declared_type_not_by_width() {
         value.display(&interner, order, Span::default()).unwrap(),
         r#"Rec { c = 'q', u = "q", cs = ['x'], us = ["x", "abc"] }"#
     );
-    // A nested genus resets the kind: its own fields decide.
+    // A nested struct resets the kind: its own fields decide.
     let outer = interner.intern("outer");
     let outer_def = radix_hir::DefId(5202);
     structs.insert(outer_def, vec![outer]);

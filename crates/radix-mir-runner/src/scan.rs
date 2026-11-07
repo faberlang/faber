@@ -15,10 +15,10 @@
 //! by `filum_grid::combine`, not the general arithmetic/store-policy machinery. Helper execution
 //! and tensor reads use the normal runner paths, so failures and effects propagate without rollback.
 //! A two-pass blocked scan (local block scans, block-prefix fold, then offset application) uses the
-//! same fixed 1,024-lane block width as float grid products. Float sums instead use one exact
-//! per-key accumulator and round each requested prefix once. Within other reductions, terms are
-//! combined left to right; reverse traversal preserves output positions. This module performs no
-//! direct host I/O and does not implement a parallel algorithm.
+//! same fixed 1,024-lane block width as float grid products. Every operator and result type follows
+//! this order; binary32 operations round at each local prefix, block total, prefix, and offset add.
+//! Reverse traversal preserves output positions. This module performs no direct host I/O and does
+//! not implement a parallel algorithm.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
@@ -27,7 +27,6 @@ use radix_types::{NumericWidth, Primitive, Type};
 use std::collections::BTreeMap;
 
 use super::filum_grid::FLOAT_GRID_REDUCE_BLOCK_SIZE;
-use super::runtime::FloatSum;
 
 /// Captures evaluated once at scan entry, followed by a program-local helper function identity.
 type Helper = (Vec<Value>, MirFunctionId);
@@ -50,17 +49,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// including for exclusive prefixes. A failing key can therefore follow observable term
     /// effects. The caller must provide a live runner frame for helper invocation.
     ///
-    /// Sum uses a floating identity for every float result width; float prefixes are computed
-    /// exactly and rounded at each stored prefix. Other reductions use the blocked scalar combiner,
-    /// which only explicitly rounds binary32 operations. Extrema seed from their first term.
+    /// Every operation uses the declared blocked order: local block scans, a left-to-right fold of
+    /// block totals into exclusive offsets, then offset application. Binary32 operations round at
+    /// every combination. Integer and other float carriers retain their native precision.
     ///
     /// # Errors
     ///
     /// Returns unsupported for exclusive min/max, internal errors for inconsistent descriptors,
     /// unsupported accumulator carriers or checked arithmetic overflow, and propagates operand,
     /// helper, source-read and result-construction failures. Out-of-domain keys use the tensor
-    /// invalid-index message. Non-sum float combinations round to binary32 only for direct f32;
-    /// float sums use the exact shared accumulator and declared result width.
+    /// invalid-index message. Binary32 sum/product combinations round at each combine; extrema seed
+    /// from their first term.
     pub(crate) fn eval_scan(
         &mut self,
         op: &MirScanOp,
@@ -208,9 +207,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// Execute the canonical scan order on pre-evaluated terms in traversal order. A floating sum
-/// computes each inclusive or exclusive prefix exactly in the shared float accumulator, then rounds
-/// at the declared width. Other operators use the canonical blocked scan order and scalar combiner.
+/// Execute the canonical scan order on pre-evaluated terms in traversal order. Each block is
+/// scanned locally, block totals are folded into exclusive offsets from left to right, then each
+/// local result is combined with its offset. Binary32 operations round at every combination.
 fn blocked_scan(
     op: MirReduceOp,
     total: MirScanTotal,
@@ -220,24 +219,6 @@ fn blocked_scan(
     float_width: Option<NumericWidth>,
 ) -> Option<Vec<Value>> {
     let mut output = vec![Value::Nil; length];
-    if op == MirReduceOp::Sum
-        && let Some(width) = float_width
-    {
-        let mut sums: BTreeMap<Vec<i128>, FloatSum> = BTreeMap::new();
-        for (position, key, value) in terms {
-            let sum = sums.entry(key).or_default();
-            if total == MirScanTotal::Exclusive {
-                output[position] =
-                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
-            }
-            sum.add(&value)?;
-            if total == MirScanTotal::Inclusive {
-                output[position] =
-                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
-            }
-        }
-        return Some(output);
-    }
     let round_f32 = float_width == Some(NumericWidth::F32);
     let mut block_totals = Vec::with_capacity(terms.len().div_ceil(FLOAT_GRID_REDUCE_BLOCK_SIZE));
 

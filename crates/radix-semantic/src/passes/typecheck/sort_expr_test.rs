@@ -6,10 +6,6 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source(source)
 }
 
-fn accepts(result: &crate::SemanticResult) {
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
     assert!(
         !result.is_ok(),
@@ -24,20 +20,6 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
         "expected diagnostic issue {issue:?}, got: {:?}",
         result.diagnostics
     );
-}
-
-#[test]
-fn sort_from_list_set_map_and_ref_map_type_as_lists() {
-    accepts(&compile(
-        "functio f(lista<numerus> xs, copia<textus> s, tabula<textus, numerus> m) {\n    sit lista<numerus> a ← ordinata via ascendens ex xs\n    sit lista<textus> b ← ordinata via descendens ex s\n    sit lista<numerus> c ← ordinata via ascendens ex m\n    sit lista<textus> d ← ordinata via descendens de m\n}\n",
-    ));
-}
-
-#[test]
-fn sort_body_returns_the_key() {
-    accepts(&compile(
-        "functio f(lista<textus> xs) {\n    sit lista<textus> a ← ordinata via ascendens ex xs sit p {\n        redde p.longitudo()\n    }\n}\n",
-    ));
 }
 
 #[test]

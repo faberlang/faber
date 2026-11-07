@@ -25,7 +25,7 @@ use crate::error::unsupported;
 use crate::expr::{Operand, Value, construct_name, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
-use crate::ty::{Ty, classify, int_width_of_bits};
+use crate::ty::{Elem, Ty, classify, int_width_of_bits};
 use crate::{Emitter, Local};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
@@ -205,6 +205,17 @@ impl Emitter<'_> {
     fn local(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         // The entry's arguments are the one runtime-provided binding.
         let entry_args = local.init.is_none() && self.entry_args == Some(local.name);
+        // A CLI entry's record variable: the prelude already parsed argv into
+        // it, so this statement registers the binding for field reads and
+        // writes nothing.
+        if entry_args && self.cli_entry_var.is_some() {
+            let var = self
+                .cli_entry_var
+                .clone()
+                .ok_or_else(|| unsupported("CLI entry without a parsed record variable"))?;
+            self.cli_bindings.insert(local.def_id, (0, var));
+            return Ok(());
+        }
         if local.is_await || (local.runtime_provided && !entry_args) || local.await_store.is_some()
         {
             return Err(unsupported("await or runtime-provided binding"));
@@ -417,7 +428,7 @@ impl Emitter<'_> {
                     return Err(unsupported("panic with a message that is not text"));
                 }
                 self.support.need(Helper::Trap);
-                self.line(out, &format!("faber_abort({});", message.text));
+                self.line(out, &format!("faber_abort_dynamic({});", message.text));
                 Ok(())
             }
             HirExpressionKind::Adfirma(cond, message) => {
@@ -724,7 +735,7 @@ impl Emitter<'_> {
         self.support.need(Helper::Trap);
         self.line(out, &format!("if (!{test}) {{"));
         self.depth += 1;
-        self.line(out, &format!("faber_abort({failure_text});"));
+        self.line(out, &format!("faber_abort_dynamic({failure_text});"));
         self.depth -= 1;
         self.line(out, "}");
         Ok(())
@@ -1099,7 +1110,11 @@ impl Emitter<'_> {
         self.line(
             out,
             &format!(
-                "if ({source}->keys->len != {source}len) faber_trap(\"map changed size during iteration\");"
+                "if ({source}->keys->len != {source}len) {{ {trap}; }}",
+                trap = crate::trap::c_trap_lit(
+                    "map changed size during iteration",
+                    radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                ),
             ),
         );
         self.line(
@@ -1147,7 +1162,11 @@ impl Emitter<'_> {
         self.line(
             out,
             &format!(
-                "if ({source}->keys->len != {source}len) faber_trap(\"map changed size during iteration\");"
+                "if ({source}->keys->len != {source}len) {{ {trap}; }}",
+                trap = crate::trap::c_trap_lit(
+                    "map changed size during iteration",
+                    radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                ),
             ),
         );
         self.depth -= 1;
@@ -1209,8 +1228,12 @@ impl Emitter<'_> {
             self.line(
                 out,
                 &format!(
-                    "if ({name}->len != {}->len) faber_abort(\"itera lockstep sources must have equal length\");",
-                    names[0]
+                    "if ({name}->len != {}->len) {{ {}; }}",
+                    names[0],
+                    crate::trap::c_abort_lit(
+                        "itera lockstep sources must have equal length",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    ),
                 ),
             );
         }
@@ -1599,7 +1622,14 @@ impl Emitter<'_> {
                     // program, `verum` / `falsum` for a `la` one.
                     Value::Truth => ("%s", format!("({} ? {yes} : {no})", value.text)),
                     Value::List(elem) | Value::Set(elem) => {
-                        ("%s", self.show_list(&value.text, elem)?)
+                        let display = if elem == Elem::Float32
+                            && matches!(&arg.kind, HirExpressionKind::Binary(..))
+                        {
+                            "faber_list_f32_show_as_float(faber_a, {})".to_owned()
+                        } else {
+                            self.show_list("{}", elem)?
+                        };
+                        ("%s", display.replacen("{}", &value.text, 1))
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),

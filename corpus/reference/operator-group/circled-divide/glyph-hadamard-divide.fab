@@ -9,9 +9,6 @@ syntax = "<expression> ⊘ <expression>"
 related = ["tensor", "arithmetic"]
 locale = "en"
 
-+++ text stdout
-[2.0, 2.0, 3.0, 4.0]
-
 +++ faber
 # =============================================================================
 # ⊘ — glyph Hadamard divide (identical-shape elementwise division).
@@ -45,3 +42,6 @@ main {
     let tf32[2, 2] result ← hadamard_divide(numerator, denominator)
     print result.flatten()
 }
+
++++ text stdout
+[2.0, 2.0, 3.0, 4.0]

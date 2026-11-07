@@ -26,9 +26,10 @@
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 radix=$(cd "$here/../.." && pwd)
-faber=$radix/target/debug/faber
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$TMPDIR/target}
+faber=$CARGO_TARGET_DIR/debug/faber
 runtime=$radix/runtime/c
-work=$radix/target/c-tally
+work=$CARGO_TARGET_DIR/c-tally
 cflags=${CFLAGS:--std=c11 -pedantic -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=undefined,address -fno-sanitize-recover=all}
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 

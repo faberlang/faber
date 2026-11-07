@@ -137,7 +137,7 @@ pub(super) fn check_range_product_expr(
             );
             // Recovery placeholder: the binder still gets a numeric type so
             // the body reports its own errors instead of cascading this one.
-            element_tys.push(checker.numerus_type());
+            element_tys.push(checker.number_type());
         }
     }
 

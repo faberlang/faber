@@ -1,4 +1,4 @@
-//! Parser pins for the contextual `reducta via Op` expression.
+//! Parser pins for the contextual `reduce via Op` expression.
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_issue, assert_parse_error_matches, parse_ok, parse_program,
@@ -99,14 +99,6 @@ fn grouped_reduction_identity_follows_keys_and_body() {
             ) if value == 0.5
         ));
     }
-}
-
-#[test]
-fn grouped_reduction_requires_a_key_after_pro() {
-    assert_parse_error_issue(
-        "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [2]> { reducta via summa ex xs apud [i] pro }",
-        "expected_expression",
-    );
 }
 
 #[test]

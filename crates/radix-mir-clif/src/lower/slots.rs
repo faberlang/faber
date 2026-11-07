@@ -1,0 +1,476 @@
+//! Slots, references, constants and type facts: variable declaration, runtime and
+//! function references, literal data, runtime calls, field/variant slots, element tags and bits.
+
+use super::{
+    Decline, FuncRef, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirConstant,
+    MirFunctionId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, Primitive, Rep,
+    RuntimeSymbol, Slot, Type, TypeId, TypeTable, Value, Variable, abi, convert, resolve,
+    rounds_f32, types,
+};
+
+impl FunctionLower<'_, '_> {
+    /// Use a dummy `i8` for unit so slot lookups remain total.
+    pub(super) fn declare(&mut self, slot: Slot, rep: Rep) {
+        if let Some(cl) = rep.cl_type() {
+            let variable = self.builder.declare_var(cl);
+            self.slots.insert(slot, (variable, rep));
+            if rep == Rep::Tensor {
+                self.tensor_slots.push(slot);
+            }
+        } else {
+            let variable = self.builder.declare_var(types::I8);
+            self.slots.insert(slot, (variable, Rep::Unit));
+        }
+    }
+
+    /// Unit gives `None`; handles give placeholder zero for inactive slots.
+    pub(super) fn zero(&mut self, rep: Rep) -> Option<Value> {
+        match rep {
+            Rep::Float => Some(self.builder.ins().f64const(0.0)),
+            Rep::Bool => Some(self.builder.ins().iconst(types::I8, 0)),
+            Rep::Int
+            | Rep::Text
+            | Rep::Char
+            | Rep::Regex
+            | Rep::Match
+            | Rep::Dec
+            | Rep::Inf
+            | Rep::Ins
+            | Rep::Bits(_)
+            | Rep::List
+            | Rep::Record
+            | Rep::Opt
+            | Rep::Map
+            | Rep::Set
+            | Rep::Func
+            | Rep::Tuple
+            | Rep::Tensor => Some(self.builder.ins().iconst(types::I64, 0)),
+            Rep::Unit => None,
+        }
+    }
+
+    /// Require declared function-local storage; missing slots decline.
+    pub(super) fn slot(&self, slot: Slot) -> Lowered<(Variable, Rep)> {
+        self.slots
+            .get(&slot)
+            .copied()
+            .ok_or_else(|| Decline::new(format!("undeclared storage slot {slot:?}")))
+    }
+
+    /// Require a whole place; projections need container operations.
+    pub(super) fn place_slot(&self, place: &MirPlace) -> Lowered<(Variable, Rep)> {
+        if !place.projections.is_empty() {
+            return Err(Decline::new(format!(
+                "place projection {:?} in a slot",
+                place.projections.first()
+            )));
+        }
+        match place.base {
+            MirPlaceBase::Local(id) => self.slot(Slot::Local(id)),
+            MirPlaceBase::Temp(id) => self.slot(Slot::Temp(id)),
+        }
+    }
+
+    /// Cache a function-local import reference, not a module declaration ID.
+    pub(super) fn runtime_ref(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncRef> {
+        if let Some(found) = self.refs.get(symbol.name) {
+            return Ok(*found);
+        }
+        let id = self.state.runtime_id(symbol)?;
+        let reference = self
+            .state
+            .module
+            .declare_func_in_func(id, self.builder.func);
+        self.refs.insert(symbol.name, reference);
+        Ok(reference)
+    }
+
+    /// Cache a reference, queuing newly discovered callees.
+    pub(super) fn function_ref(&mut self, id: MirFunctionId) -> Lowered<FuncRef> {
+        if let Some(found) = self.function_refs.get(&id) {
+            return Ok(*found);
+        }
+        let func_id = self.state.function_id(id)?;
+        let reference = self
+            .state
+            .module
+            .declare_func_in_func(func_id, self.builder.func);
+        self.function_refs.insert(id, reference);
+        Ok(reference)
+    }
+
+    /// Unit gives no value; nil gives zero; large unsigned literals stay wide.
+    pub(super) fn constant(&mut self, constant: &MirConstant) -> Lowered<(Option<Value>, Rep)> {
+        Ok(match constant {
+            MirConstant::Int(value) => (
+                Some(self.builder.ins().iconst(types::I64, *value)),
+                Rep::Int,
+            ),
+            MirConstant::UInt(value) => {
+                if let Ok(value) = i64::try_from(*value) {
+                    (Some(self.builder.ins().iconst(types::I64, value)), Rep::Int)
+                } else {
+                    let constant = self.wide_const(i128::from(*value));
+                    self.huge.insert(constant);
+                    (Some(constant), Rep::Int)
+                }
+            }
+            MirConstant::Magnus(digits) => {
+                let text = self.text_literal(digits.as_bytes())?;
+                let big = self.call_runtime(&abi::INF_DIGITS, &[text])?;
+                (big, Rep::Inf)
+            }
+            MirConstant::Float(value) => (Some(self.builder.ins().f64const(*value)), Rep::Float),
+            MirConstant::Bool(value) => (
+                Some(self.builder.ins().iconst(types::I8, i64::from(*value))),
+                Rep::Bool,
+            ),
+            MirConstant::Unit => (None, Rep::Unit),
+            MirConstant::Nil => (Some(self.builder.ins().iconst(types::I64, 0)), Rep::Opt),
+            MirConstant::Function(id) => (Some(self.plain_function_value(*id)?), Rep::Func),
+            MirConstant::Regex { pattern, flags } => {
+                // Regex flags form an inline group; the pattern body is not string-decoded.
+                let pattern = self.state.input.interner.resolve(*pattern).to_owned();
+                let flags = flags.map(|flags| self.state.input.interner.resolve(flags).to_owned());
+                let mapped: String = flags
+                    .iter()
+                    .flat_map(|flags| flags.chars())
+                    .filter(|flag| matches!(flag, 'i' | 'm' | 's' | 'u' | 'U' | 'x'))
+                    .collect();
+                let text = if mapped.is_empty() {
+                    pattern
+                } else {
+                    format!("(?{mapped}){pattern}")
+                };
+                let literal = self.text_literal(text.as_bytes())?;
+                let program = self.call_runtime(&abi::REGEX_LITERAL, &[literal])?;
+                (program, Rep::Regex)
+            }
+            MirConstant::String(symbol) | MirConstant::Ascii(symbol) => {
+                let text = radix_lexer::textus_literal::decode_textus_literal(
+                    self.state.input.interner.resolve(*symbol),
+                );
+                (Some(self.text_literal(text.as_bytes())?), Rep::Text)
+            }
+            _ => return Err(Decline::new("constant")),
+        })
+    }
+
+    /// Integer literals supply raw bits; other constants decline.
+    pub(super) fn bits_constant(&mut self, constant: &MirConstant) -> Lowered<Value> {
+        let pattern = match constant {
+            MirConstant::Int(literal) => *literal,
+            MirConstant::UInt(literal) => i64::from_ne_bytes(literal.to_ne_bytes()),
+            _ => return Err(Decline::new("bits constant")),
+        };
+        Ok(self.builder.ins().iconst(types::I64, pattern))
+    }
+
+    /// Headered text address, not raw pointer/length bytes.
+    pub(super) fn text_literal(&mut self, bytes: &[u8]) -> Lowered<Value> {
+        let data = self.state.text_data(bytes)?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        Ok(self.builder.ins().symbol_value(self.state.pointer, global))
+    }
+
+    /// Prepend arena; void gives `None`. Panics before arena binding.
+    ///
+    /// The calls that can collect tensors publish this function's tensors first.
+    pub(super) fn call_runtime(
+        &mut self,
+        symbol: &RuntimeSymbol,
+        args: &[Value],
+    ) -> Lowered<Option<Value>> {
+        if abi::device::collects_tensors(symbol) {
+            self.publish_tensors();
+        }
+        self.call_unrooted(symbol, args)
+    }
+
+    /// A runtime call that never collects, so it needs no publication.
+    pub(super) fn call_unrooted(
+        &mut self,
+        symbol: &RuntimeSymbol,
+        args: &[Value],
+    ) -> Lowered<Option<Value>> {
+        let reference = self.runtime_ref(symbol)?;
+        let mut values = Vec::with_capacity(args.len() + 1);
+        values.push(self.arena.expect("arena entry parameter"));
+        values.extend_from_slice(args);
+        let call = self.builder.ins().call(reference, &values);
+        Ok(self.builder.inst_results(call).first().copied())
+    }
+
+    /// Identify base storage independently of projections.
+    pub(super) fn base_slot(place: &MirPlace) -> Slot {
+        match place.base {
+            MirPlaceBase::Local(id) => Slot::Local(id),
+            MirPlaceBase::Temp(id) => Slot::Temp(id),
+        }
+    }
+
+    /// List/vector/octet element type; unsupported types decline.
+    pub(super) fn element_type(&self, list: MirType) -> Lowered<MirType> {
+        match resolve(self.state.input.types, list.semantic_id()) {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
+            Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
+                convert::byte_element(self.state.input.types)
+                    .map(MirType::semantic)
+                    .ok_or_else(|| Decline::new("byte buffer element"))
+            }
+            _ => Err(Decline::new("index of a non-list")),
+        }
+    }
+
+    /// Require a map and recover semantic key/value types.
+    pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::Map(key, value) => Ok((MirType::semantic(*key), MirType::semantic(*value))),
+            _ => Err(Decline::new("key access of a non-map")),
+        }
+    }
+
+    /// Require nominal struct identity for metadata lookup.
+    pub(super) fn struct_def(&self, ty: MirType) -> Lowered<radix_hir::DefId> {
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::Struct(def) => Ok(*def),
+            _ => Err(Decline::new("field of a non-genus")),
+        }
+    }
+
+    /// Sort field spellings for stable anonymous layout; non-records give `None`.
+    pub(super) fn anonymous_fields(&self, ty: MirType) -> Option<Vec<(String, TypeId)>> {
+        let Type::Record(fields) = resolve(self.state.input.types, ty.semantic_id()) else {
+            return None;
+        };
+        let mut named: Vec<(String, TypeId)> = fields
+            .iter()
+            .map(|(name, ty)| (self.state.input.interner.resolve(*name).to_owned(), *ty))
+            .collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(named)
+    }
+    /// Find field position/type for anonymous, nominal or shared-enum fields.
+    pub(super) fn field_slot(
+        &self,
+        ty: MirType,
+        name: radix_lexer::Symbol,
+    ) -> Lowered<(usize, MirType)> {
+        if let Some(fields) = self.anonymous_fields(ty) {
+            let wanted = self.state.input.interner.resolve(name);
+            let index = fields
+                .iter()
+                .position(|(field, _)| field == wanted)
+                .ok_or_else(|| Decline::new("unknown field"))?;
+            return Ok((index, MirType::semantic(fields[index].1)));
+        }
+        if let Type::Enum(def) = resolve(self.state.input.types, ty.semantic_id()) {
+            return self.shared_field_slot(*def, name);
+        }
+        let def = self.struct_def(ty)?;
+        let meta = self.state.input.structs;
+        let index = meta
+            .order
+            .get(&def)
+            .and_then(|order| order.iter().position(|field| *field == name))
+            .ok_or_else(|| Decline::new("unknown field"))?;
+        let field_ty = meta
+            .fields
+            .get(&def)
+            .and_then(|fields| fields.get(&name))
+            .copied()
+            .ok_or_else(|| Decline::new("unknown field"))?;
+        Ok((index, field_ty))
+    }
+
+    /// Require matching variant positions; skip missing orders, use first type.
+    pub(super) fn shared_field_slot(
+        &self,
+        enum_def: radix_hir::DefId,
+        name: radix_lexer::Symbol,
+    ) -> Lowered<(usize, MirType)> {
+        let meta = self.state.input.structs;
+        let variants = meta
+            .enum_variants
+            .get(&enum_def)
+            .ok_or_else(|| Decline::new("field of a non-genus"))?;
+        let mut found: Option<(usize, MirType)> = None;
+        for variant in variants {
+            let Some(order) = meta.order.get(variant) else {
+                continue;
+            };
+            let Some(position) = order.iter().position(|field| *field == name) else {
+                return Err(Decline::new("field absent from a variant"));
+            };
+            let field_ty = self.variant_slot(*variant, name)?.1;
+            match found {
+                None => found = Some((position, field_ty)),
+                Some((seen, _)) if seen == position => {}
+                Some(_) => return Err(Decline::new("shared field at differing positions")),
+            }
+        }
+        found.ok_or_else(|| Decline::new("unknown field"))
+    }
+
+    /// Require both field order/type maps; return zero-based index/type.
+    pub(super) fn variant_slot(
+        &self,
+        variant: radix_hir::DefId,
+        name: radix_lexer::Symbol,
+    ) -> Lowered<(usize, MirType)> {
+        let meta = self.state.input.structs;
+        let index = meta
+            .order
+            .get(&variant)
+            .and_then(|order| order.iter().position(|field| *field == name))
+            .ok_or_else(|| Decline::new("unknown variant field"))?;
+        let field_ty = meta
+            .fields
+            .get(&variant)
+            .and_then(|fields| fields.get(&name))
+            .copied()
+            .ok_or_else(|| Decline::new("unknown variant field"))?;
+        Ok((index, field_ty))
+    }
+
+    /// Recover projected type; tuple indices must be constant.
+    pub(super) fn projected_type(
+        &self,
+        ty: MirType,
+        projection: &MirProjection,
+    ) -> Lowered<MirType> {
+        match projection {
+            MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                match resolve(self.state.input.types, ty.semantic_id()) {
+                    Type::Map(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
+                        index,
+                        ty,
+                        self.state.input.types,
+                    ) {
+                        Ok(Some((_, element))) => Ok(element),
+                        Ok(None) | Err(_) => Err(Decline::new("tuple index")),
+                    },
+                    _ => self.element_type(ty),
+                }
+            }
+            MirProjection::VectorLane(_) => self.element_type(ty),
+            MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
+            MirProjection::VariantField { variant, field } => {
+                Ok(self.variant_slot(*variant, *field)?.1)
+            }
+            MirProjection::ClosureCapture {
+                environment,
+                source,
+            } => Ok(self.capture_slot(*environment, *source)?.1),
+            MirProjection::SharedCell => Ok(ty),
+            MirProjection::MatrixCell { .. } => Err(Decline::new(format!(
+                "place projection {projection:?} type"
+            ))),
+        }
+    }
+
+    /// Apply projections to semantic types, not overridden carriers.
+    pub(super) fn place_type(&self, place: &MirPlace) -> Lowered<MirType> {
+        let mut ty = *self
+            .slot_tys
+            .get(&Self::base_slot(place))
+            .ok_or_else(|| Decline::new("undeclared storage slot"))?;
+        for projection in &place.projections {
+            ty = self.projected_type(ty, projection)?;
+        }
+        Ok(ty)
+    }
+
+    /// Only places/temps provide types here; other operands decline.
+    pub(super) fn operand_type(&self, operand: &MirOperand) -> Lowered<MirType> {
+        match operand {
+            MirOperand::Place(place) => self.place_type(place),
+            MirOperand::Temp(id) => self
+                .slot_tys
+                .get(&Slot::Temp(*id))
+                .copied()
+                .ok_or_else(|| Decline::new("undeclared storage slot")),
+            _ => Err(Decline::new("operand type unknown")),
+        }
+    }
+
+    /// Runtime tag; tuples/functions share the list tag, unit declines.
+    pub(super) fn element_tag(rep: Rep) -> Lowered<i64> {
+        Ok(match rep {
+            Rep::Int => abi::TAG_INT,
+            Rep::Float => abi::TAG_FLOAT,
+            Rep::Bool => abi::TAG_BOOL,
+            Rep::Text => abi::TAG_TEXT,
+            Rep::Char => abi::TAG_CHAR,
+            Rep::Regex => abi::TAG_REGEX,
+            Rep::Match => abi::TAG_MATCH,
+            Rep::Dec => abi::TAG_DEC,
+            Rep::Inf => abi::TAG_INF,
+            Rep::Ins => abi::TAG_INS,
+            Rep::Bits(width) => abi::TAG_BITS + i64::from(width.bits().trailing_zeros() - 3),
+            Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
+            Rep::Record => abi::TAG_STRUCT,
+            Rep::Opt => abi::TAG_OPT,
+            Rep::Map | Rep::Set => abi::TAG_MAP,
+            Rep::Tensor => abi::TAG_TENSOR,
+            Rep::Unit => return Err(Decline::new("unit list element")),
+        })
+    }
+
+    /// Narrow float tags preserve runtime display/ordering width.
+    pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
+        Ok(match rep {
+            Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
+            rep => Self::element_tag(rep)?,
+        })
+    }
+
+    /// Materialize the width-aware tag as ABI `i32`.
+    pub(super) fn cell_tag_value(&mut self, rep: Rep, ty: MirType) -> Lowered<Value> {
+        let tag = Self::cell_tag(self.state.input.types, rep, ty)?;
+        Ok(self.builder.ins().iconst(types::I32, tag))
+    }
+
+    /// Encode float/bool payloads as 64 bits.
+    ///
+    /// A tensor handle encoded as an aggregate payload is pinned: the aggregate lives in the
+    /// arena, which nothing frees during a run, and the collector does not scan it. A transient
+    /// argument list uses [`Self::element_bits_unpinned`].
+    pub(super) fn element_bits(&mut self, value: Value, rep: Rep) -> Value {
+        if rep == Rep::Tensor {
+            self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
+                .expect("tensor pin symbol");
+        }
+        self.element_bits_unpinned(value, rep)
+    }
+
+    /// Encode a payload that is not stored in a long-lived aggregate.
+    pub(super) fn element_bits_unpinned(&mut self, value: Value, rep: Rep) -> Value {
+        match rep {
+            Rep::Float => self
+                .builder
+                .ins()
+                .bitcast(types::I64, MemFlagsData::new(), value),
+            Rep::Bool => self.builder.ins().uextend(types::I64, value),
+            _ => value,
+        }
+    }
+
+    /// Decode payload bits using the static carrier.
+    pub(super) fn element_value(&mut self, bits: Value, rep: Rep) -> Value {
+        match rep {
+            Rep::Float => self
+                .builder
+                .ins()
+                .bitcast(types::F64, MemFlagsData::new(), bits),
+            Rep::Bool => self.builder.ins().ireduce(types::I8, bits),
+            _ => bits,
+        }
+    }
+}

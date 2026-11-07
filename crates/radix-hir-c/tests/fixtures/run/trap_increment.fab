@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Increment narrows like an assignment and traps with the same text.
 main {

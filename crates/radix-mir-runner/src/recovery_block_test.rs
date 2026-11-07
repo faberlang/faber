@@ -674,7 +674,7 @@ fn recovery_region_stops_when_a_region_statement_leaves_the_frame() {
     let (fb, _) = witness_callees(&types, &mut interner);
     let text = text_ty(&types);
 
-    // bad(): %2 = "zz" ↦ numerus ⊥ region; region: %3 = "zz" ↦ numerus (fails,
+    // bad(): %2 = "zz" ↦ integer ⊥ region; region: %3 = "zz" ↦ integer (fails,
     // leaves the frame); %0 = fb(); %2 = %3 + %0; goto join.
     let mut bad = function(
         1,

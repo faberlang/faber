@@ -8,10 +8,6 @@ syntax = "mut V3 b ← a; b.x ← 5.0"
 related = ["genus", "fixum"]
 locale = "en"
 
-+++ text stdout
-5.0
-3
-
 +++ faber
 # =============================================================================
 # mutabilitas — genus alias on bind (D-1, operator ruling 2026-09-24)
@@ -41,3 +37,7 @@ main {
     i.n ← 3
     print o.inner.n
 }
+
++++ text stdout
+5.0
+3

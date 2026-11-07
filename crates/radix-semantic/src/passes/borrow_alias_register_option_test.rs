@@ -51,7 +51,7 @@ fn assert_accepted(body: &str) {
 }
 
 #[test]
-fn vector_copy_of_de_param_allows_element_write() {
+fn vector_copy_of_reference_param_allows_element_write() {
     // R1: `w ← v` copies, so the lane write reaches `w` and never `v`.
     assert_accepted(
         "functio f(de vector<f32, magnitudo 4> v) → vacuum { varia vector<f32, magnitudo 4> w ← v\n w[0] ← 9.0 }",
@@ -59,7 +59,7 @@ fn vector_copy_of_de_param_allows_element_write() {
 }
 
 #[test]
-fn vector_lane_write_into_a_de_param_is_still_rejected() {
+fn vector_lane_write_into_a_reference_param_is_still_rejected() {
     let found = issues("functio f(de vector<f32, magnitudo 4> v) → vacuum { v[0] ← 9.0 }");
     assert!(
         !found.is_empty(),
@@ -68,7 +68,7 @@ fn vector_lane_write_into_a_de_param_is_still_rejected() {
 }
 
 #[test]
-fn vector_alias_of_de_param_allows_reads() {
+fn vector_alias_of_reference_param_allows_reads() {
     assert_accepted(
         "functio f(de vector<f32, magnitudo 4> v) → fractus { sit vector<f32, magnitudo 4> w ← v\n redde w[0] }",
     );
@@ -82,7 +82,7 @@ fn vector_alias_of_mutable_local_still_writes() {
 }
 
 #[test]
-fn matrix_alias_of_de_param_allows_reads() {
+fn matrix_alias_of_reference_param_allows_reads() {
     assert_accepted(
         "functio f(de matrix<f32, [2, 2]> m) → vacuum { sit matrix<f32, [2, 2]> n ← m }",
     );

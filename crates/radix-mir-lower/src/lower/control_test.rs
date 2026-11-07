@@ -3,7 +3,7 @@
 //! The inclusive range `9223372036854775800 … 9223372036854775807` has eight
 //! values and the walk must count all eight without its counter ever
 //! leaving the `i64` carrier: every native backend (clif, llvm) traps a
-//! numerus `+` whose exact result does not fit, so an unguarded
+//! integer `+` whose exact result does not fit, so an unguarded
 //! `counter + stride` at the endpoint aborts a loop that is about to exit.
 //!
 //! The pins here assert the emitted CFG shape, never prose: the advance add
@@ -158,7 +158,7 @@ fn local_add(value: &MirValue) -> Option<LocalAdd> {
         .then_some(LocalAdd { counter: *lhs, stride: *rhs })
 }
 
-/// The walk's advance block: the one block that adds two numerus locals into
+/// The walk's advance block: the one block that adds two integer locals into
 /// a temp and stores that temp back into the counter local. Returns `(block
 /// index, counter, stride)`.
 fn advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId, MirLocalId) {

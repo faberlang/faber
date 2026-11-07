@@ -77,9 +77,10 @@ pub fn codemod_field_modifiers(
 ///
 /// Callers should supply clap-validated mode flags. Discovery produces sorted/deduplicated paths;
 /// no files exits with `NO_INPUT`, and multi-file stdout exits with `USAGE`. Processing continues
-/// after per-file read, rewrite, or write failures. The first classed refusal determines the final
-/// refusal status; otherwise report drift exits 1 and write failures exit with `CANT_CREATE`.
-/// Stdout mode returns success even when its emitted bytes differ from the input.
+/// after per-file read, rewrite, or write failures. The first refusal determines the final
+/// refusal status (including an unclassified `FAILURE` status); otherwise report drift exits 1 and
+/// write failures exit with `CANT_CREATE`. Stdout mode returns success even when its emitted bytes
+/// differ from the input.
 pub fn cmd_field_modifier_codemod(command: &FieldModifierCodemodCommand) {
     let files = match super::format::resolve_convert_paths(&command.paths) {
         Ok(files) => files,
@@ -142,7 +143,7 @@ pub fn cmd_field_modifier_codemod(command: &FieldModifierCodemodCommand) {
 
     if command.stdout {
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         return;
     }
@@ -150,7 +151,7 @@ pub fn cmd_field_modifier_codemod(command: &FieldModifierCodemodCommand) {
     if report_only {
         println!("{}", tally.report_summary(total));
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         if tally.changed > 0 {
             // Drift is a report, not a classed failure.
@@ -160,7 +161,7 @@ pub fn cmd_field_modifier_codemod(command: &FieldModifierCodemodCommand) {
     }
     println!("{}", tally.write_summary(total));
     if tally.refused > 0 {
-        std::process::exit(tally.refusal_status);
+        std::process::exit(tally.refusal_status());
     }
     if tally.write_failed > 0 {
         faber_cli::exit_status::exit_cant_create();

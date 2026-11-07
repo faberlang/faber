@@ -80,7 +80,7 @@ pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH: &str =
 pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
     "itera_lockstep_at_coordinate_cardinality";
 /// Every lockstep source must be a `lista`.
-pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA: &str =
+pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST: &str =
     "itera_lockstep_source_requires_lista";
 /// All lockstep sources must have the same length.
 pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH: &str = "itera_lockstep_length_mismatch";
@@ -196,12 +196,12 @@ enum IteraApud {
 fn itera_apud_coordinates(
     types: &TypeTable,
     dispatch_ty: TypeId,
-    numerus: TypeId,
+    number: TypeId,
     has_coordinates: bool,
     coordinate_count: usize,
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
-        Type::Array(_) => vec![numerus],
+        Type::Array(_) => vec![number],
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -214,7 +214,7 @@ fn itera_apud_coordinates(
         }
         _ => {
             return match apud_arity(types, dispatch_ty, has_coordinates, coordinate_count) {
-                ApudArity::Admitted => IteraApud::Admitted(vec![numerus; coordinate_count]),
+                ApudArity::Admitted => IteraApud::Admitted(vec![number; coordinate_count]),
                 ApudArity::RequiresShaped => IteraApud::RequiresIndexed,
                 ApudArity::Mismatch { expected, actual } => {
                     IteraApud::Mismatch { expected, actual }
@@ -222,7 +222,7 @@ fn itera_apud_coordinates(
             };
         }
     };
-    // Coordinate-free value iteration over a lista or tabula stays legal.
+    // Coordinate-free value iteration over a list or tabula stays legal.
     if !has_coordinates || index_types.len() == coordinate_count {
         return IteraApud::Admitted(if has_coordinates {
             index_types
@@ -254,7 +254,7 @@ impl TypeChecker<'_> {
         ) else {
             return bound;
         };
-        if !self.current_air_function || bound != self.numerus_type() {
+        if !self.current_air_function || bound != self.number_type() {
             return bound;
         }
         self.width_type(radix_types::numeric_range::smallest_width((
@@ -1097,7 +1097,7 @@ impl TypeChecker<'_> {
                 source,
                 coordinates,
                 group,
-                filum,
+                filum: thread,
                 binding,
                 body,
                 identity,
@@ -1111,7 +1111,7 @@ impl TypeChecker<'_> {
                     source,
                     coordinates,
                     group.as_mut(),
-                    *filum,
+                    *thread,
                     *binding,
                     body.as_mut(),
                     identity.as_mut(),
@@ -1126,7 +1126,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group,
                 group_domain,
-                filum,
+                filum: thread,
                 binding,
                 body,
                 ..
@@ -1138,7 +1138,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group.as_mut(),
                 group_domain,
-                *filum,
+                *thread,
                 *binding,
                 body,
                 expr.span,
@@ -1179,7 +1179,7 @@ impl TypeChecker<'_> {
                 source,
                 recovery,
                 params,
-            } => self.check_conversio_assign(
+            } => self.check_conversion_assign(
                 target,
                 source,
                 recovery.as_deref_mut(),
@@ -1275,7 +1275,7 @@ impl TypeChecker<'_> {
                 params,
                 recovery,
                 ..
-            } => self.check_conversio(
+            } => self.check_conversion(
                 source,
                 target,
                 params,
@@ -1296,11 +1296,11 @@ impl TypeChecker<'_> {
                 for arg in args {
                     self.check_expr(arg);
                 }
-                self.textus_type()
+                self.text_type()
             }
             HirExpressionKind::ReadLine(_) => {
-                let textus = self.textus_type();
-                self.types.option(textus)
+                let text = self.text_type();
+                self.types.option(text)
             }
             HirExpressionKind::Adfirma(cond, message) => {
                 let cond_ty = self.check_expr(cond);
@@ -1583,7 +1583,7 @@ impl TypeChecker<'_> {
     /// peeling access markers. Coordinates require `Ex` and its index surface.
     ///
     /// AIR tensor coordinates can narrow to literal extent ranges; other
-    /// nucleum tensor/matrix coordinates use signed 32-bit carriers. Binder
+    /// kernel tensor/matrix coordinates use signed 32-bit carriers. Binder
     /// types and range/extent facts are installed before loop-entry mutation
     /// analysis, which can invalidate unsafe facts. Body scope and range
     /// binders are released afterwards. Diagnostics do not suppress the body
@@ -1644,17 +1644,17 @@ impl TypeChecker<'_> {
         // Arity rule: the `apud` names are exactly what goes in
         // the index brackets to get the element back, so their count
         // equals the iterable's rank — tensor shape length, matrix 2,
-        // lista 1, tabula 1 or its tuple-key arity — never a partial
+        // list 1, tabula 1 or its tuple-key arity — never a partial
         // bind. A rank >= 2 tensor without an `apud` clause is arity
         // 0 != rank. Unindexed iterables (copia, cursors, text, …)
         // reject `apud` fail-closed.
-        let numerus = self.numerus_type();
-        let mut coordinate_types = vec![numerus; coordinate_bindings.len()];
+        let number = self.number_type();
+        let mut coordinate_types = vec![number; coordinate_bindings.len()];
         if matches!(mode, radix_hir::HirIteraMode::Ex) {
             match itera_apud_coordinates(
                 self.types,
                 dispatch_ty,
-                numerus,
+                number,
                 has_coordinates,
                 coordinate_bindings.len(),
             ) {
@@ -1697,7 +1697,7 @@ impl TypeChecker<'_> {
                     ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE,
                     iter.span,
                 );
-                self.numerus_type()
+                self.number_type()
             }
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)

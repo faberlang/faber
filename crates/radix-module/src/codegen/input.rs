@@ -83,6 +83,12 @@ pub trait CodegenAnalysis {
     /// An empty slice supplies no mappings; provider views always return it.
     fn gpu_builtins(&self) -> &[(DefId, MirKernelBuiltin)];
 
+    /// Lane and backward-companion metadata from this unit, when carried.
+    /// Providers currently have no lane metadata and return `None`.
+    fn radix_lanes(&self) -> Option<&crate::semantic::RadixLaneMetadata> {
+        None
+    }
+
     /// Runtime shape equalities and related guards retained at checked boundaries.
     /// Consumers must use the matching HIR/type arena rather than reconstruct shapes.
     fn shape_obligations(&self) -> &ShapeObligationTable;

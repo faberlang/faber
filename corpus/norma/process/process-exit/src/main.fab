@@ -4,9 +4,6 @@ locale = "en"
 [case.expect]
 exit = 3
 
-+++ text stdout
-before-exit
-
 +++ faber
 
 # norma:process.exit_process ends the program with the requested status. The
@@ -17,3 +14,6 @@ main {
     print "before-exit"
     process.exit_process(3)
 }
+
++++ text stdout
+before-exit

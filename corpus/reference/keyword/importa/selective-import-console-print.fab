@@ -9,13 +9,6 @@ syntax = "import from \"norma:console\" const print"
 related = ["importa", "fixum", "nota"]
 locale = "en"
 
-+++ text stdout
-hello
-2.0
-6
-keyword form
-3
-
 +++ faber
 # =============================================================================
 # importa — the console `print` function
@@ -48,3 +41,10 @@ main {
     print "keyword form"
     print n
 }
+
++++ text stdout
+hello
+2.0
+6
+keyword form
+3

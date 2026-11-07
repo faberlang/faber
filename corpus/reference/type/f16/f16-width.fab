@@ -12,8 +12,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # f16 — the bare `f16` type-position width marker
@@ -51,3 +49,5 @@ fn keep_half(f16 x) → f16 {
 fn keep_half_long(f16 x) → f16 {
     return x
 }
+
++++ text stdout

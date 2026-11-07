@@ -158,7 +158,7 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     assert!(f.supported(f16_, b16));
     assert!(f.supported(b16, f16_));
     assert!(f.supported(u64_, b64));
-    assert!(!f.supported(b64, u64_));
+    assert!(f.supported(b64, u64_));
     assert!(matches!(
         numeric_conversion(&f.types, i32_, b32).map(|plan| plan.target()),
         Some(Num::Bits(BitsWidth::B32))
@@ -376,26 +376,26 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let int = f.primitive(Primitive::Numerus);
     let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
     let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let valor = f.primitive(Primitive::Valor);
+    let value = f.primitive(Primitive::Valor);
     let text = f.primitive(Primitive::Textus);
     let float = f.primitive(Primitive::Fractus);
     assert!(f.supported(int, inf));
     assert!(f.supported(inf, u8_));
-    assert!(f.supported(inf, valor));
-    assert!(f.supported(valor, inf));
-    assert!(f.supported(int, valor));
-    assert!(f.supported(valor, text));
-    assert!(f.supported(valor, float));
+    assert!(f.supported(inf, value));
+    assert!(f.supported(value, inf));
+    assert!(f.supported(int, value));
+    assert!(f.supported(value, text));
+    assert!(f.supported(value, float));
     // A 64-bit unsigned cell reaches beyond the carrier.
     assert!(!f.supported(inf, u64_));
-    assert!(!f.supported(valor, u64_));
+    assert!(!f.supported(value, u64_));
 }
 
 fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
     MirType::semantic(types.primitive(primitive))
 }
 
-/// A bare `<textus> ↦ bool` parses the code locale's words; it is not a
+/// A bare `<text> ↦ bool` parses the code locale's words; it is not a
 /// non-empty length test.
 #[test]
 fn text_bivalens_lowers_to_the_word_parse_row() {

@@ -531,10 +531,10 @@ impl TypeChecker<'_> {
                 operand,
             ) => self.word_origin(operand),
             // A `summa` over a collection of words sums exactly like the
-            // width (`summa_result_type`); the element word is what the store
+            // width (`sum_result_type`); the element word is what the store
             // reduces or clamps the total back into.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if args.is_empty() && self.is_summa_method(*name) =>
+                if args.is_empty() && self.is_sum_method(*name) =>
             {
                 let element = self.collection_element_type(receiver.ty?)?;
                 let (word, slot) = self.store_int_slot(element)?;
@@ -546,7 +546,7 @@ impl TypeChecker<'_> {
     }
 
     /// Whether `name` is the canonical (post-typecheck) `summa` method symbol.
-    fn is_summa_method(&self, name: Symbol) -> bool {
+    fn is_sum_method(&self, name: Symbol) -> bool {
         self.interner
             .is_some_and(|interner| interner.resolve(name) == "summa")
     }
@@ -960,7 +960,7 @@ impl TypeChecker<'_> {
     /// `trapping<W>` cell has before a store checks it.
     pub(super) fn bare_float_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::F64 {
-            self.fractus_type()
+            self.float_type()
         } else {
             self.types.sized_numeric(Primitive::Fractus, width)
         }
@@ -1203,7 +1203,7 @@ impl TypeChecker<'_> {
             );
         if literal_shaped {
             // A (negated) literal beyond `u64` fits no bounded
-            // slot; the literal rule reports it (`numerus_literal_out_of_range`).
+            // slot; the literal rule reports it (`number_literal_out_of_range`).
             return None;
         }
         if let Some(value) = exact.to_i128()

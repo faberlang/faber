@@ -2,6 +2,7 @@
 //! name their imports in the emitted object, and unsupported representations
 //! decline before an executable or in-memory image can be produced.
 
+use crate::lower::{ProgramInput, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
@@ -68,7 +69,7 @@ fn local(id: u32, ty: MirType) -> MirLocal {
 
 /// `sermo` is a builtin frame struct: one builtin struct identity stands in
 /// for the conversation handle.
-fn sermo_handle(types: &mut TypeTable) -> MirType {
+fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
@@ -92,16 +93,180 @@ fn runtime_call(
 }
 
 #[test]
-fn sermo_lower_open_and_set_opener_emit_runtime_calls() {
+fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
-    let numerus = ty(&types, Primitive::Numerus);
+    let element_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, extent)));
+    let index_list = MirType::semantic(types.array(integer_id));
+    let element = MirType::semantic(element_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(0))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("host tensor operations lower");
+    for symbol in [
+        crate::abi::device::TENSOR_CREATE.name,
+        crate::abi::device::TENSOR_EMPTY.name,
+        crate::abi::device::TENSOR_GET.name,
+        crate::abi::device::TENSOR_SET.name,
+        crate::abi::device::TENSOR_SUM.name,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "missing {symbol}"
+        );
+    }
+}
+
+#[test]
+fn byte_list_to_value_uses_the_dynamic_box_runtime() {
+    let mut types = TypeTable::new();
+    let byte = types.bits(BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    let value = ty(&types, Primitive::Valor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, bytes), local(1, value)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: bytes,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: bytes,
+                    target_ty: value,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                value,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("byte-list valor conversion lowers");
+    let name = b"__faber_clif_v1_dyn_box";
+    assert!(
+        object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name),
+        "byte-list conversion uses the runtime open-data boxing policy"
+    );
+}
+
+#[test]
+fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, handle), local(1, numerus)],
+        locals: vec![local(0, handle), local(1, number)],
         temps: Vec::new(),
         statements: vec![
             runtime_call(
@@ -152,7 +317,7 @@ fn sermo_lower_open_and_set_opener_emit_runtime_calls() {
 /// The 8.1 program plus a materializing conversion out of the handle.
 fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let target_ty = ty(&types, target);
     let mut interner = Interner::new();
@@ -202,11 +367,11 @@ fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
 }
 
 #[test]
-fn sermo_lower_valor_opener_emits_the_tagged_set_opener() {
+fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
-    let numerus = ty(&types, Primitive::Numerus);
-    let valor = ty(&types, Primitive::Valor);
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
+    let value = ty(&types, Primitive::Valor);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
@@ -215,7 +380,7 @@ fn sermo_lower_valor_opener_emits_the_tagged_set_opener() {
         locals: vec![local(0, handle)],
         temps: vec![MirTemp {
             id: MirTempId(0),
-            ty: valor,
+            ty: value,
             span: sample_span(),
         }],
         statements: vec![
@@ -229,15 +394,15 @@ fn sermo_lower_valor_opener_emits_the_tagged_set_opener() {
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
-                    source_ty: numerus,
-                    target_ty: valor,
+                    source_ty: number,
+                    target_ty: value,
                     params: Vec::new(),
                     recovery: None,
                     struct_defaults: Vec::new(),
                 }),
                 vec![MirOperand::Constant(MirConstant::Int(7))],
                 Some(MirPlace::temp(MirTempId(0))),
-                valor,
+                value,
             ),
             runtime_call(
                 MirIntrinsic::SermoSetOpener,
@@ -280,24 +445,24 @@ fn sermo_lower_valor_opener_emits_the_tagged_set_opener() {
 }
 
 #[test]
-fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
-    // A leaf opener is typed `valor` in HIR while the operand keeps its
+fn conversation_lower_identity_value_opener_boxes_the_scalar() {
+    // A leaf opener is typed `value` in HIR while the operand keeps its
     // own scalar representation, so the conversion is an identity at the
     // type table. The lowering boxes what the operand carries instead of
     // copying a box that is not there.
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
-    let numerus = ty(&types, Primitive::Numerus);
-    let valor = ty(&types, Primitive::Valor);
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
+    let value = ty(&types, Primitive::Valor);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, handle), local(1, numerus)],
+        locals: vec![local(0, handle), local(1, number)],
         temps: vec![MirTemp {
             id: MirTempId(0),
-            ty: valor,
+            ty: value,
             span: sample_span(),
         }],
         statements: vec![
@@ -311,15 +476,15 @@ fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
-                    source_ty: valor,
-                    target_ty: valor,
+                    source_ty: value,
+                    target_ty: value,
                     params: Vec::new(),
                     recovery: None,
                     struct_defaults: Vec::new(),
                 }),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                 Some(MirPlace::temp(MirTempId(0))),
-                valor,
+                value,
             ),
             runtime_call(
                 MirIntrinsic::SermoSetOpener,
@@ -363,14 +528,14 @@ fn sermo_lower_identity_valor_opener_boxes_the_scalar() {
 /// under the nil: the payload read is the null-safe `opt_bits_or`, never
 /// the trapping `opt_bits` unwrap.
 #[test]
-fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
+fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     let mut types = TypeTable::new();
-    let valor = ty(&types, Primitive::Valor);
-    let textus = types.primitive(Primitive::Textus);
-    let map = MirType::semantic(types.map(textus, textus));
+    let value = ty(&types, Primitive::Valor);
+    let text = types.primitive(Primitive::Textus);
+    let map = MirType::semantic(types.map(text, text));
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, valor), local(1, map.clone())],
+        locals: vec![local(0, value), local(1, map.clone())],
         temps: Vec::new(),
         statements: vec![
             MirStatement {
@@ -379,7 +544,7 @@ fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
                     value: MirValue {
                         id: MirValueId(0),
                         kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
-                        ty: valor,
+                        ty: value,
                         span: sample_span(),
                     },
                 },
@@ -389,7 +554,7 @@ fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
-                    source_ty: valor,
+                    source_ty: value,
                     target_ty: map,
                     params: Vec::new(),
                     recovery: None,
@@ -426,9 +591,9 @@ fn sermo_lower_nil_valor_to_map_unbox_reads_the_payload_null_safely() {
 }
 
 #[test]
-fn bounded_sermo_string_list_materialization_checks_capacity() {
+fn bounded_conversation_string_list_materialization_checks_capacity() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let text = types.primitive(Primitive::Textus);
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
@@ -493,9 +658,9 @@ fn bounded_sermo_string_list_materialization_checks_capacity() {
 }
 
 #[test]
-fn sermo_region_recovery_checks_faults_for_every_reply_kind() {
+fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let bits = types.bits(BitsWidth::B8);
     let reply_types = [
         (
@@ -519,7 +684,7 @@ fn sermo_region_recovery_checks_faults_for_every_reply_kind() {
             "__faber_clif_v1_sermo_materialize_bytes",
         ),
         (
-            MirType::semantic(types.array(textus)),
+            MirType::semantic(types.array(text)),
             "__faber_clif_v1_sermo_materialize_strs",
         ),
         (
@@ -558,7 +723,7 @@ fn region_recovery_program(
     target_ty: MirType,
     mut types: TypeTable,
 ) -> (MirProgram, TypeTable, Interner) {
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
@@ -658,7 +823,7 @@ fn region_recovery_program(
 }
 
 #[test]
-fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
+fn conversation_lower_scalar_materialization_emits_the_leaf_call() {
     let (program, types, interner) = open_then_convert(Primitive::Numerus);
     let object = emit_program(
         &program,
@@ -679,7 +844,7 @@ fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
 }
 
 #[test]
-fn sermo_lower_unit_materialization_emits_the_drain_call() {
+fn conversation_lower_unit_materialization_emits_the_drain_call() {
     let (program, types, interner) = open_then_convert(Primitive::Vacuum);
     let object = emit_program(
         &program,
@@ -700,9 +865,9 @@ fn sermo_lower_unit_materialization_emits_the_drain_call() {
 }
 
 #[test]
-fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
+fn conversation_lower_release_storage_marker_emits_no_runtime_call() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -738,12 +903,12 @@ fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
 }
 
 #[test]
-fn sermo_lower_void_materialization_needs_no_destination() {
+fn conversation_lower_void_materialization_needs_no_destination() {
     // The unit conversation is consumed for effects, so the drain
     // statement carries no destination in the MIR the package lowering
     // produces.
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
@@ -798,7 +963,7 @@ fn sermo_lower_void_materialization_needs_no_destination() {
 }
 
 #[test]
-fn sermo_lower_instant_materialization_emits_from_epoch() {
+fn conversation_lower_instant_materialization_emits_from_epoch() {
     let (program, types, interner) = open_then_convert(Primitive::Instans);
     let object = emit_program(
         &program,
@@ -825,24 +990,24 @@ fn sermo_lower_instant_materialization_emits_from_epoch() {
 #[test]
 fn format_string_newline_escape_emits_a_real_newline() {
     let types = TypeTable::new();
-    let textus = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::Textus);
     let mut interner = Interner::new();
     let template = interner.intern(r"x,§\ny");
     let slot = interner.intern("slot");
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, textus)],
+        locals: vec![local(0, text)],
         temps: Vec::new(),
         statements: vec![runtime_call(
             MirIntrinsic::FormatString { template },
             vec![MirOperand::Constant(MirConstant::String(slot))],
             Some(MirPlace::local(MirLocalId(0))),
-            textus,
+            text,
         )],
         terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
             MirLocalId(0),
         )))),
-        return_ty: textus,
+        return_ty: text,
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -868,7 +1033,7 @@ fn format_string_newline_escape_emits_a_real_newline() {
 }
 
 #[test]
-fn sermo_lower_text_materialization_lowers() {
+fn conversation_lower_text_materialization_lowers() {
     let (program, types, interner) = open_then_convert(Primitive::Textus);
     let lowered = emit_program(
         &program,
@@ -880,6 +1045,46 @@ fn sermo_lower_text_materialization_lowers() {
     );
 
     lowered.expect("a textus materialization lowers to the runtime symbol");
+}
+
+#[test]
+fn entry_status_range_check_imports_the_logic_trap() {
+    let types = TypeTable::new();
+    let numerus = ty(&types, Primitive::Numerus);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(256)))),
+        return_ty: numerus,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("entry status check lowers");
+    assert!(
+        object
+            .bytes
+            .windows(b"__faber_clif_v1_trap".len())
+            .any(|window| { window == b"__faber_clif_v1_trap" }),
+        "logic-trap runtime import must be present"
+    );
+    assert!(
+        object
+            .bytes
+            .windows(b"main exit code outside 0..255".len())
+            .any(|window| { window == b"main exit code outside 0..255" }),
+        "status guard must carry its runtime fault text"
+    );
 }
 
 #[test]
@@ -901,13 +1106,16 @@ fn registered_call_handler_refuses_before_opening_a_native_conversation() {
     assert_eq!(error.shape, "call handler conversation");
 }
 
-#[test]
-fn optional_parameter_metadata_refuses_instead_of_unwrapping_none_in_the_callee() {
-    let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let optional = MirType::semantic(types.option(numerus));
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let param_ty = MirType::semantic(numerus);
+/// A callee whose parameter 0 is a plain `number` the metadata marks optional, plus an entry
+/// that runs `statements` with `temps`. The callee's body is empty.
+fn optional_parameter_program(
+    types: &TypeTable,
+    temps: Vec<MirTemp>,
+    statements: Vec<MirStatement>,
+) -> MirProgram {
+    let number = types.primitive(Primitive::Numerus);
+    let vacuum = ty(types, Primitive::Vacuum);
+    let param_ty = MirType::semantic(number);
     let mut program = single_function(FunctionShape {
         params: vec![MirParam {
             local: MirLocalId(0),
@@ -929,27 +1137,95 @@ fn optional_parameter_metadata_refuses_instead_of_unwrapping_none_in_the_callee(
     entry.id = MirFunctionId(1);
     entry.params.clear();
     entry.locals.clear();
-    entry.blocks[0].statements.push(MirStatement {
-        kind: MirStatementKind::Call {
-            destination: None,
-            callee: MirCallee::Function(MirFunctionId(0)),
-            args: vec![MirOperand::Constant(MirConstant::Nil)],
-        },
-        span: sample_span(),
-    });
+    entry.temps = temps;
+    entry.blocks[0].statements = statements;
     program.functions.push(entry);
+    program
+}
+
+fn emit_with_optional_parameter(
+    program: &MirProgram,
+    types: &mut TypeTable,
+) -> Result<crate::ClifObject, crate::ClifError> {
+    let number = types.primitive(Primitive::Numerus);
+    let optional = MirType::semantic(types.option(number));
     let mut structs = StructMeta::default();
     structs
         .optional_params
         .insert((MirFunctionId(0), 0), optional);
-    let error = emit_program(
-        &program,
-        &types,
+    emit_program(
+        program,
+        types,
         &Interner::new(),
         Some(MirFunctionId(1)),
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect_err("plain optional parameter needs omission/default lowering");
-    assert_eq!(error.shape, "optional parameter omission");
+}
+
+#[test]
+fn optional_parameter_metadata_passes_none_as_the_parameter_box() {
+    let mut types = TypeTable::new();
+    let program = optional_parameter_program(
+        &types,
+        Vec::new(),
+        vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args: vec![MirOperand::Constant(MirConstant::Nil)],
+            },
+            span: sample_span(),
+        }],
+    );
+    emit_with_optional_parameter(&program, &mut types)
+        .expect("an optional parameter crosses and lives as its box");
+}
+
+#[test]
+fn optional_parameter_function_value_declines() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![radix_types::ParamType {
+            ty: number,
+            mode: radix_types::SemanticParamMode::Owned,
+            optional: true,
+            sponte: true,
+        }],
+        ret: vacuum,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    }));
+    let program = optional_parameter_program(
+        &types,
+        vec![MirTemp {
+            id: MirTempId(0),
+            ty: function_ty,
+            span: sample_span(),
+        }],
+        vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Temp(MirTempId(0)),
+                    projections: Vec::new(),
+                },
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                        MirFunctionId(0),
+                    ))),
+                    ty: function_ty,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+    );
+    let error = emit_with_optional_parameter(&program, &mut types)
+        .expect_err("optional boxes are inferred from direct calls, not function values");
+    assert_eq!(error.shape, "function value with an optional parameter");
 }

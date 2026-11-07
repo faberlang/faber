@@ -11,9 +11,6 @@ aliases = ["private"]
 related = ["publica", "importa"]
 locale = "en"
 
-+++ text stdout
-privata
-
 +++ faber
 # =============================================================================
 # privata — Marks a declaration as module-private (the default tier).
@@ -43,7 +40,7 @@ privata
 # EXPECTED OUTPUT:
 #   privata
 
-@ private { }
+@ private
 fn privatum() → string {
     return "privata"
 }
@@ -51,3 +48,6 @@ fn privatum() → string {
 main {
     print privatum()
 }
+
++++ text stdout
+privata

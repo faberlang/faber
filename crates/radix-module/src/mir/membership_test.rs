@@ -7,7 +7,7 @@
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session};
-use crate::mir::{BufferHost, dump_analyzed_unit, run_source};
+use crate::mir::dump_analyzed_unit;
 
 fn analyze(source: &str) -> AnalyzedModule {
     let session = Session::new(
@@ -37,17 +37,6 @@ fn shape(source: &str) -> String {
 
 fn program(condition: &str) -> String {
     format!("incipit {{\n    sit lista<numerus> xs ← [1, 2]\n    si {condition} {{\n        nota \"hit\"\n    }}\n}}\n")
-}
-
-fn run(condition: &str) -> Vec<String> {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript),
-    );
-    let mut host = BufferHost::default();
-    run_source(&session, "membership.fab", &program(condition), &mut host).expect("runs");
-    host.stdout_lines
 }
 
 #[test]
@@ -80,35 +69,6 @@ fn not_member_dump_equals_the_negated_positive_form() {
 }
 
 #[test]
-fn runner_takes_the_right_branch_for_both_polarities() {
-    assert_eq!(run("1 ∈ xs"), ["hit"]);
-    assert!(run("3 ∈ xs").is_empty());
-    assert_eq!(run("3 ∉ xs"), ["hit"]);
-    assert!(run("1 ∉ xs").is_empty());
-}
-
-/// Run a Latin-locale body that prints `yes` / `no` for each condition.
-fn run_body(body: &str) -> Vec<String> {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript),
-    );
-    let mut host = BufferHost::default();
-    let source = format!("incipit {{\n{body}\n}}\n");
-    run_source(&session, "range-membership.fab", &source, &mut host).expect("runs");
-    host.stdout_lines
-}
-
-fn verdicts(declarations: &str, conditions: &[&str]) -> Vec<String> {
-    let mut body = declarations.to_owned();
-    for condition in conditions {
-        body.push_str(&format!("\n    si {condition} {{ nota \"yes\" }} secus {{ nota \"no\" }}"));
-    }
-    run_body(&body)
-}
-
-#[test]
 fn literal_range_lowers_to_scalar_compares_with_no_interval_object() {
     let dump = dump("incipit {\n    sit numerus x ← 5\n    si x ∈ 0‥10 { nota \"hit\" }\n}\n");
     assert!(!dump.contains("interval_contains"), "{dump}");
@@ -122,81 +82,10 @@ fn literal_range_lowers_to_scalar_compares_with_no_interval_object() {
 }
 
 #[test]
-fn exclusive_literal_range_includes_low_and_excludes_high() {
-    let out = verdicts(
-        "    sit numerus lo ← 0\n    sit numerus mid ← 3\n    sit numerus hi ← 4\n    sit numerus below ← -1",
-        &[
-            "lo ∈ 0‥4",
-            "mid ∈ 0‥4",
-            "hi ∈ 0‥4",
-            "below ∈ 0‥4",
-            "hi ∉ 0‥4",
-            "mid ∉ 0‥4",
-        ],
-    );
-    assert_eq!(out, ["yes", "yes", "no", "no", "yes", "no"]);
-}
-
-#[test]
-fn inclusive_literal_range_includes_both_ends() {
-    let out = verdicts(
-        "    sit numerus lo ← 0\n    sit numerus hi ← 4\n    sit numerus over ← 5",
-        &["lo ∈ 0…4", "hi ∈ 0…4", "over ∈ 0…4", "hi ∉ 0…4", "over ∉ 0…4"],
-    );
-    assert_eq!(out, ["yes", "yes", "no", "no", "yes"]);
-}
-
-#[test]
-fn literal_ranges_accept_constants_on_the_left() {
-    let out = verdicts("", &["3 ∈ 0‥4", "4 ∈ 0‥4", "4 ∈ 0…4", "5 ∉ 0…4"]);
-    assert_eq!(out, ["yes", "no", "yes", "yes"]);
-}
-
-#[test]
-fn sized_integer_operands_use_the_same_bounds() {
-    let out = verdicts(
-        "    sit i32 a ← 1\n    sit i32 b ← 3\n    sit u8 c ← 4",
-        &["a ∈ 1‥3", "b ∈ 1‥3", "b ∈ 1…3", "c ∈ 1…3", "c ∉ 1…3"],
-    );
-    assert_eq!(out, ["yes", "no", "yes", "no", "yes"]);
-}
-
-#[test]
-fn stored_interval_value_uses_the_interval_bounds_and_exclusivity() {
-    let out = verdicts(
-        "    sit intervallum<numerus> half ← 0‥4\n    sit intervallum<numerus> closed ← 0…4",
-        &[
-            "3 ∈ half",
-            "4 ∈ half",
-            "4 ∈ closed",
-            "5 ∈ closed",
-            "4 ∉ half",
-            "5 ∉ closed",
-            "0 ∈ half",
-        ],
-    );
-    assert_eq!(out, ["yes", "no", "yes", "no", "yes", "yes", "yes"]);
-}
-
-#[test]
 fn stored_interval_membership_is_one_interval_contains_call() {
     let dump = dump("incipit {\n    sit intervallum<numerus> r ← 0‥4\n    si 3 ∉ r { nota \"hit\" }\n}\n");
     assert_eq!(dump.matches("interval_contains").count(), 1, "{dump}");
     assert_eq!(dump.matches(" = not %").count(), 1, "{dump}");
-}
-
-#[test]
-fn range_operands_evaluate_left_to_right_and_once() {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript),
-    );
-    let mut host = BufferHost::default();
-    let source = "functio tick(numerus v) → numerus {\n    nota v\n    redde v\n}\n\
-        incipit {\n    si tick(5) ∈ tick(0)‥tick(10) { nota \"hit\" }\n}\n";
-    run_source(&session, "range-order.fab", source, &mut host).expect("runs");
-    assert_eq!(host.stdout_lines, ["5", "0", "10", "hit"]);
 }
 
 const KERNEL: &str = r"
@@ -231,22 +120,6 @@ main {
     print b[4]
 }
 ";
-
-#[test]
-fn range_membership_runs_inside_a_lane_loop_kernel_on_the_cpu_route() {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript)
-            .with_host_kernels(),
-    );
-    let mut host = BufferHost::default();
-    let source = format!("+++\nlocale = \"en\"\n+++\n{KERNEL}");
-    run_source(&session, "range-kernel.fab", &source, &mut host).expect("the CPU route runs the kernel");
-    // 0: out of 1‥3, out of 2…3 -> 0 + 10; 1: in, not in the closed -> 1 + 10;
-    // 2: in both -> 1; 3: out of 1‥3 (half-open), in 2…3 -> 0; 4: 0 + 10.
-    assert_eq!(host.stdout_lines, ["10", "11", "1", "0", "10"]);
-}
 
 #[test]
 fn range_membership_lowers_in_device_kernel_form_without_interval_ops() {

@@ -13,8 +13,5 @@ entry = "main.fab"
 [paths.templates]
 a2 = "../src"
 
-[build]
-kind = "bin"
-
 [locale]
 locale = "en"

@@ -9,18 +9,6 @@ syntax = "<type> <name> ← _ [ <value>, … ]  |  <type> <name> ← { <field> =
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-1
-a
-3
-6
-1
-2
-9
-30
-3
-2
-
 +++ faber
 # =============================================================================
 # genus — literals that take the cell's type
@@ -70,3 +58,15 @@ main {
     let list<int> ys ← [4, 5]
     print ys.length()
 }
+
++++ text stdout
+1
+a
+3
+6
+1
+2
+9
+30
+3
+2

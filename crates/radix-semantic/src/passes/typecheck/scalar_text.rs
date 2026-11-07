@@ -90,7 +90,7 @@ impl TypeChecker<'_> {
     ) -> bool {
         self.is_interval_bound_helper_name(func_name)
             && INTERVAL_BOUND_PARAM_INDICES.contains(&param_idx)
-            && self.is_textus(param_ty)
+            && self.is_text(param_ty)
     }
 
     /// Return the resolver's interned spelling for an analysis-local definition as owned text.
@@ -130,7 +130,7 @@ impl TypeChecker<'_> {
         let Some(second_param) = sig.params.get(1) else {
             return;
         };
-        if !self.is_textus(second_param.ty) {
+        if !self.is_text(second_param.ty) {
             return;
         }
         for idx in INTERVAL_BOUND_PARAM_INDICES {
@@ -181,7 +181,7 @@ impl TypeChecker<'_> {
     fn literal_is_single_scalar_text(&mut self, lit: &HirLiteral) -> bool {
         match lit {
             HirLiteral::Ascii(sym) => self.ascii_literal_payload_is_single_scalar(*sym),
-            HirLiteral::String(sym) => self.textus_literal_payload_is_single_scalar(*sym),
+            HirLiteral::String(sym) => self.text_literal_payload_is_single_scalar(*sym),
             _ => false,
         }
     }
@@ -199,7 +199,7 @@ impl TypeChecker<'_> {
 
     /// A `textus` literal is single-scalar when its decoded payload holds
     /// exactly one character.
-    fn textus_literal_payload_is_single_scalar(&mut self, sym: Symbol) -> bool {
+    fn text_literal_payload_is_single_scalar(&mut self, sym: Symbol) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
@@ -241,7 +241,7 @@ impl TypeChecker<'_> {
     /// and scalar-order checks, not all text carriers: bounded `textus`, wider bounded ASCII,
     /// and `littera` return false. It does not prove an expression has one scalar.
     pub fn is_text_family(&self, ty: TypeId) -> bool {
-        self.is_textus(ty) || self.is_ascii(ty) || self.is_bounded_ascii_one(ty)
+        self.is_text(ty) || self.is_ascii(ty) || self.is_bounded_ascii_one(ty)
     }
 
     /// Recognize candidates for scalar ordering: one-capacity ASCII, bare ASCII, or `littera`.
@@ -358,29 +358,19 @@ impl TypeChecker<'_> {
         // A whole `textus` cord and an `ascii`/`ascii<1>` char never order
         // against each other: the runner has no such comparison row, so the
         // mixed pair falls through to the numeric-operand rejection instead.
-        if self.is_textus(lhs_ty) != self.is_textus(rhs_ty) {
+        if self.is_text(lhs_ty) != self.is_text(rhs_ty) {
             return false;
         }
         if !self.is_provably_single_scalar_text(lhs) || !self.is_provably_single_scalar_text(rhs) {
             return false;
         }
         if self.is_infer(self.resolve_inferred_type(lhs_ty)) {
-            let textus = self.textus_type();
-            self.unify_assign_issue(
-                lhs_ty,
-                textus,
-                lhs.span,
-                ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED,
-            );
+            let text = self.text_type();
+            self.unify_assign_issue(lhs_ty, text, lhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }
         if self.is_infer(self.resolve_inferred_type(rhs_ty)) {
-            let textus = self.textus_type();
-            self.unify_assign_issue(
-                rhs_ty,
-                textus,
-                rhs.span,
-                ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED,
-            );
+            let text = self.text_type();
+            self.unify_assign_issue(rhs_ty, text, rhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }
         if !self.is_text_family(lhs_ty) || !self.is_text_family(rhs_ty) {
             self.invalid_operand_types(ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED, span);

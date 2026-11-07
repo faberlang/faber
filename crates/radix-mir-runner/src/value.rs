@@ -2742,8 +2742,9 @@ fn display_ledger(
 
 /// Render the rows of a map-shaped value in the order given: each row as
 /// `key: value`, the whole as `{row, row}`. Text keys are enclosed in double quotes without
-/// escaping, while values use bare scalar display, not `display_element` quoting. This is
-/// deliberately a display spelling, not a document encoder.
+/// escaping, and values render as list elements do (`display_element`): typed text is quoted,
+/// while a `valor`/`json` value keeps the bare JSON-like shape. This is deliberately a display
+/// spelling, not a document encoder.
 fn render_map_rows(
     rows: &[(&MapKey, &Value)],
     interner: &Interner,
@@ -2763,7 +2764,7 @@ fn render_map_rows(
             MapKey::Tuple(parts) => display_tuple_key(parts, order.tokens),
             MapKey::Struct(..) | MapKey::Enum(..) | MapKey::Instans(..) => key.document_key(),
         };
-        let val_str = value.display_typed(interner, order, span, float_width)?;
+        let val_str = display_element(value, interner, order, span, float_width)?;
         parts.push(format!("{key_str}: {val_str}"));
     }
     Ok(format!("{{{}}}", parts.join(", ")))
@@ -2852,7 +2853,7 @@ fn display_json_object(
 }
 
 /// Render a `genus` value or `discretio` variant as `Name { field = value, ... }` in
-/// declaration order, quoting text and characters. With no fields a genus prints `Name {}`
+/// declaration order, quoting text and characters. With no fields a struct prints `Name {}`
 /// and a variant prints its bare qualified name. `owner` selects per-field numeric widths
 /// and an optional inherited width; `None` disables that width lookup. Character, tuple,
 /// and raw-bits hints are reset independently from the field's declared metadata so hints
@@ -2974,9 +2975,9 @@ pub fn display_int_at_width(value: i64, width: Option<NumericWidth>) -> String {
 }
 
 /// Render a float at its declared width: non-f64 floats use the shortest
-/// binary32 round-trip spelling (`66.666664`), keeping the fractus `N.0`
+/// binary32 round-trip spelling (`66.666664`), keeping the float `N.0`
 /// integral shape. This path also spells f16/bf16 through f32; it does not itself round to
-/// those slot formats. f64, `None`, and non-float widths use standard fractus display.
+/// those slot formats. f64, `None`, and non-float widths use standard float display.
 #[must_use]
 pub fn display_float_at_width(value: f64, width: Option<NumericWidth>) -> String {
     match width {
@@ -3536,7 +3537,7 @@ fn check_int_width(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// Returns a integer-overflow error at `span` if either range is exceeded, including a
 /// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_neg(v: i64, width: NumericWidth, span: Span) -> Result<i64, RunnerError> {
     check_int_width(-(v as i128), width, span, trap_text::NUMERUS_OVERFLOW)
@@ -3547,7 +3548,7 @@ pub fn width_checked_neg(v: i64, width: NumericWidth, span: Span) -> Result<i64,
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// Returns a integer-overflow error at `span` if either range is exceeded, including a
 /// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_add(
     a: i64,
@@ -3568,7 +3569,7 @@ pub fn width_checked_add(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// Returns a integer-overflow error at `span` if either range is exceeded, including a
 /// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_sub(
     a: i64,
@@ -3589,7 +3590,7 @@ pub fn width_checked_sub(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` if either range is exceeded, including a
+/// Returns a integer-overflow error at `span` if either range is exceeded, including a
 /// u64-width result above `i64::MAX`. Use unsigned helpers for upper-half u64 magnitudes.
 pub fn width_checked_mul(
     a: i64,
@@ -3611,7 +3612,7 @@ pub fn width_checked_mul(
 ///
 /// # Errors
 ///
-/// Returns a numerus-division failure at `span` for zero divisors or an out-of-range quotient.
+/// Returns a integer-division failure at `span` for zero divisors or an out-of-range quotient.
 pub fn width_checked_div(
     a: i64,
     b: i64,
@@ -3635,7 +3636,7 @@ pub fn width_checked_div(
 ///
 /// # Errors
 ///
-/// Returns a numerus-division failure at `span` for zero divisors or an out-of-range remainder.
+/// Returns a integer-division failure at `span` for zero divisors or an out-of-range remainder.
 pub fn width_checked_rem(
     a: i64,
     b: i64,
@@ -3676,7 +3677,7 @@ fn check_uint_width(
 ///
 /// # Errors
 ///
-/// Every nonzero operand returns a numerus-overflow error at `span`.
+/// Every nonzero operand returns a integer-overflow error at `span`.
 pub fn uint_width_checked_neg(
     v: u64,
     _width: NumericWidth,
@@ -3694,7 +3695,7 @@ pub fn uint_width_checked_neg(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` when the result exceeds that width.
+/// Returns a integer-overflow error at `span` when the result exceeds that width.
 pub fn uint_width_checked_add(
     a: u64,
     b: u64,
@@ -3714,7 +3715,7 @@ pub fn uint_width_checked_add(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` when subtraction underflows or the result
+/// Returns a integer-overflow error at `span` when subtraction underflows or the result
 /// exceeds that width.
 pub fn uint_width_checked_sub(
     a: u64,
@@ -3733,7 +3734,7 @@ pub fn uint_width_checked_sub(
 ///
 /// # Errors
 ///
-/// Returns a numerus-overflow error at `span` when the result exceeds that width.
+/// Returns a integer-overflow error at `span` when the result exceeds that width.
 pub fn uint_width_checked_mul(
     a: u64,
     b: u64,
@@ -3753,7 +3754,7 @@ pub fn uint_width_checked_mul(
 ///
 /// # Errors
 ///
-/// Returns a numerus-division failure at `span` when the divisor is zero or the quotient
+/// Returns a integer-division failure at `span` when the divisor is zero or the quotient
 /// exceeds that width.
 pub fn uint_width_checked_div(
     a: u64,
@@ -3772,7 +3773,7 @@ pub fn uint_width_checked_div(
 ///
 /// # Errors
 ///
-/// Returns a numerus-division failure at `span` when the divisor is zero or the remainder
+/// Returns a integer-division failure at `span` when the divisor is zero or the remainder
 /// exceeds that width.
 pub fn uint_width_checked_rem(
     a: u64,
@@ -4138,12 +4139,12 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             crate::exact_int::cmp_numeric(left, right).is_some_and(std::cmp::Ordering::is_eq)
         }
         // Scalar `s[i]`/`accipe` yields the one-byte `ascii<1>` carrier while
-        // literals arrive as heap textus; the declared intrinsic return is
-        // Textus, so equality joins the carriers by character value (a single
-        // ASCII byte). Multi-byte textus never equals an `ascii<1>`.
+        // literals arrive as heap text; the declared intrinsic return is
+        // text, so equality joins the carriers by character value (a single
+        // ASCII byte). Multi-byte text never equals an `ascii<1>`.
         (Value::Ascii(a), Value::Str(b)) => b.as_bytes() == [*a],
         (Value::Str(a), Value::Ascii(b)) => a.as_bytes() == [*b],
-        // `littera` joins the ascii scalar and a one-letter textus by value.
+        // `littera` joins the ascii scalar and a one-letter text by value.
         (Value::Char(a), Value::Ascii(b)) | (Value::Ascii(b), Value::Char(a)) => {
             *a == char::from(*b)
         }
@@ -4185,9 +4186,9 @@ pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
     Ok(Value::Ascii(ch as u8))
 }
 
-/// Scalar `[i]` on a textus/ascii payload: the i-th Unicode character. An
+/// Scalar `[i]` on a text/ascii payload: the i-th Unicode character. An
 /// ASCII character keeps the compact one-byte `ascii<1>` carrier; any other
-/// scalar is a one-character heap textus (the one-byte carrier cannot hold it).
+/// scalar is a one-character heap text (the one-byte carrier cannot hold it).
 /// Counts Unicode scalars, not UTF-8 bytes or grapheme clusters; reaching index `i`
 /// scans the preceding scalars rather than using a byte offset.
 ///
@@ -4264,13 +4265,15 @@ pub fn format_template(
         &[],
         &[],
         &[],
+        &[],
         interner,
         order,
         span,
     )
 }
 
-/// Interpolate with per-argument tuple, raw-bits, and interval hints as well as numeric width.
+/// Interpolate with per-argument tuple, raw-bits, interval and dynamic hints as well as numeric
+/// width. A dynamic hint shows that argument in the `valor`/`json` display, as `print` does.
 /// Placeholder selection follows [`format_template`]. All metadata slices index `args`,
 /// not placeholder occurrences; shorter slices default to absent hints, and excess entries
 /// are ignored. Per-argument hints replace the incoming value hints, while shared field
@@ -4294,6 +4297,7 @@ pub fn format_template_shaped(
     tuples: &[Option<TupleParts>],
     bits: &[Option<radix_types::BitsWidth>],
     intervals: &[bool],
+    dynamic: &[bool],
     interner: &Interner,
     order: FieldOrder<'_>,
     span: Span,
@@ -4333,6 +4337,9 @@ pub fn format_template_shaped(
                     .with_tuple(tuple)
                     .with_bits(bits.get(arg_index).copied().flatten())
                     .with_interval(intervals.get(arg_index).copied().unwrap_or(false));
+                let order = order.with_dynamic(
+                    order.dynamic || dynamic.get(arg_index).copied().unwrap_or(false),
+                );
                 arg.display_typed(interner, order, span, width)
             })
             .transpose()?

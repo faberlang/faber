@@ -71,9 +71,9 @@ pub(super) fn validate_distributed_sum_plan(
         oob_padding: plan.oob_padding,
     };
     validate_reduction_plan(&floor)?;
-    if plan.filum.lane_width != plan.workgroup_x {
+    if plan.thread.lane_width != plan.workgroup_x {
         return Err(PlanValidationError::DistributedSumLaneWidthMismatch {
-            lane_width: plan.filum.lane_width,
+            lane_width: plan.thread.lane_width,
             workgroup_x: plan.workgroup_x,
         });
     }

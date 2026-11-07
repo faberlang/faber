@@ -155,6 +155,75 @@ fn generic_1d_geometry_table() {
 }
 
 #[test]
+fn runtime_elementwise_shapes_cover_equal_and_rank_extension_broadcast_operands() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+
+    let mut runtime = elementwise();
+    for resource in &mut runtime.resources {
+        resource.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        resource.version.shape = None;
+    }
+
+    let output = vec![2, 3];
+    let valid = geometry_for_call(&runtime, &[output.clone(), vec![3], output.clone()])
+        .expect("the runtime bias width is supplied by its call-site extent");
+    assert_eq!(
+        valid,
+        CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::device_program::GENERIC_1D_WORKGROUP_X, 1, 1]
+        }
+    );
+
+    let mismatch = geometry_for_call(&runtime, &[output.clone(), vec![4], output])
+        .expect_err("a runtime bias width unlike the output trailing axis is not covered");
+    assert_eq!(mismatch.code, GEOMETRY_SHAPE_NOT_COVERED);
+}
+
+#[test]
+fn runtime_elementwise_scalar_result_has_no_tensor_shape_relation_to_check() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let mut runtime = unit(
+        CollectionKernelPlan::Elementwise,
+        vec![
+            resource(0, Read, None),
+            resource(1, Write, Some(Vec::new())),
+        ],
+    );
+    runtime.resources[0].version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    let geometry = geometry_for_call(&runtime, &[vec![6], Vec::new()])
+        .expect("a scalar result is not an elementwise tensor output");
+    assert_eq!(
+        geometry,
+        CallGeometry {
+            grid: [1, 1, 1],
+            block: [1, 1, 1]
+        }
+    );
+}
+
+#[test]
+fn runtime_elementwise_readwrite_buffer_is_an_output_domain() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    use MirKernelResourceAccess::ReadWrite;
+
+    let mut runtime = unit(
+        CollectionKernelPlan::Elementwise,
+        vec![resource(0, ReadWrite, None)],
+    );
+    runtime.resources[0].version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    assert_eq!(
+        geometry_for_call(&runtime, &[vec![6]]),
+        Ok(CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::device_program::GENERIC_1D_WORKGROUP_X, 1, 1]
+        })
+    );
+}
+
+#[test]
 fn generic_1d_above_bound_keeps_signature_workgroup_until_index_limit() {
     // max + 1 loses the wide workgroup (existing rule): one thread per block.
     let got = geometry_for_call(&elementwise(), &flat(GENERIC_1D_MAX_ELEMENTS + 1)).expect("ok");
@@ -469,6 +538,20 @@ fn extent_product_overflow_is_an_error() {
         geometry_for_call(&elementwise(), &shapes),
         Err(error(GEOMETRY_EXTENT_OVERFLOW, &[("resource", "2")]))
     );
+}
+
+#[test]
+fn elementwise_runtime_bias_width_mismatch_is_recoverable_before_dispatch() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+
+    let mut runtime = elementwise();
+    for resource in &mut runtime.resources {
+        resource.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        resource.version.shape = None;
+    }
+    let mismatch = geometry_for_call(&runtime, &[vec![3, 4], vec![5], vec![3, 4]])
+        .expect_err("a runtime bias width that differs from the result is not silently reshaped");
+    assert_eq!(mismatch.code, GEOMETRY_SHAPE_NOT_COVERED);
 }
 
 #[test]
@@ -1137,6 +1220,57 @@ fn grouped_grid_reduce_requires_the_output_shape_to_match_its_buckets() {
     let error = launch_stages_for_call(&unit, &[vec![9], vec![9], vec![2, 2]])
         .expect_err("output domain must match group shape");
     assert_eq!(error.code, GEOMETRY_SHAPE_NOT_COVERED);
+}
+
+/// The planned local-prefix launch must fit its flattened 32-bit lane domain.
+#[test]
+fn grouped_scan_lane_limit_refuses_only_an_unaddressable_first_stage() {
+    use crate::kernel_plan::GridReducePartialLayout;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let scan_unit = |group_count| {
+        unit(
+            CollectionKernelPlan::Scan {
+                source_resource: 0,
+                rank: 1,
+                workgroup: 256,
+                blocks_cap: 1024,
+                group_count,
+                partial_layout: GridReducePartialLayout {
+                    value_bytes: 4,
+                    coordinates: 0,
+                    seen: false,
+                },
+                element_bytes: 4,
+                reverse: false,
+            },
+            vec![resource(0, Read, None), resource(1, Write, None)],
+        )
+    };
+
+    let fixture = scan_unit(16_384);
+    let fixture_layout = scan_layout_for_call(&fixture, &[vec![262_144], vec![262_144]])
+        .expect("the acceptance fixture reduces rows to fit the lane range");
+    assert_eq!(fixture_layout.blocks, 1023);
+    assert!(
+        fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup)
+            <= u64::from(u32::MAX)
+    );
+
+    // One 256-lane block over 2^24 buckets requires exactly 2^32 lanes.
+    let too_many_buckets = scan_unit(1 << 24);
+    let error = scan_layout_for_call(&too_many_buckets, &[vec![256], vec![256]])
+        .expect_err("an unaddressable grouped first stage is refused");
+    assert_eq!(error.code, GEOMETRY_SCAN_LANE_COUNT_LIMIT);
+    assert_eq!(
+        error.args,
+        vec![
+            ("elements", "256".to_owned()),
+            ("buckets", "16777216".to_owned()),
+            ("lanes", "4294967296".to_owned()),
+            ("limit", "4294967295".to_owned()),
+        ]
+    );
 }
 
 #[test]

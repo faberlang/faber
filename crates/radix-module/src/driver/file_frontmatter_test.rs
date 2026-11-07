@@ -70,7 +70,7 @@ related = ["discretio", "casu"]
 }
 
 #[test]
-fn package_and_exempla_keys_coexist() {
+fn package_and_examples_keys_coexist() {
     let parsed = parse_file_frontmatter(
         r#"
 sectio = "smoke"
@@ -121,7 +121,7 @@ fn group_accessor_returns_none_for_non_string_value() {
 }
 
 #[test]
-fn sectio_accessor_returns_none_for_non_string_value() {
+fn slice_accessor_returns_none_for_non_string_value() {
     let parsed = parse_file_frontmatter("sectio = [\"a\", \"b\"]").expect("parse");
     assert_eq!(parsed.sectio(), None);
 }

@@ -9,8 +9,9 @@ syntax = "box.values.append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
-+++ text stdout
-before
+[case.expect]
+exit = 70
+stderr_contains = "bounded collection push at capacity"
 
 +++ faber
 class Box {
@@ -23,3 +24,6 @@ main {
     box.values.append(2)
     print "after"
 }
+
++++ text stdout
+before

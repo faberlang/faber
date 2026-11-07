@@ -9,14 +9,6 @@ syntax = "<integer> ↦ <f32|f64>"
 related = ["↦", "⊥", "numerus", "fractus"]
 locale = "en"
 
-+++ text stdout
-9007199254740992.0
-9007199254740996.0
-16777216.0
-16777220.0
-1.0
-2048.0
-
 +++ faber
 # =============================================================================
 # integer to float — explicit rounding at the destination precision
@@ -41,3 +33,11 @@ main {
     print 1 ↦ f64
     print 2048 ↦ f32
 }
+
++++ text stdout
+9007199254740992.0
+9007199254740996.0
+16777216.0
+16777220.0
+1.0
+2048.0

@@ -29,7 +29,7 @@ use radix_lexer::Span;
 
 use super::expr::{
     ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY, ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH,
-    ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+    ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
 };
 
 /// Check source/binder alignment, type loop-local names, and check the body.
@@ -76,7 +76,7 @@ pub(super) fn check_lockstep_expr(
         );
     }
 
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let mut element_tys = Vec::with_capacity(bindings.len());
     let mut literal_lengths: Vec<Option<u64>> = Vec::with_capacity(sources.len());
     let mut tensor_shapes = Vec::new();
@@ -116,7 +116,7 @@ pub(super) fn check_lockstep_expr(
                 // lockstep lowering are available together.
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
                     source.span,
                 );
                 (checker.error_type, None)
@@ -124,7 +124,7 @@ pub(super) fn check_lockstep_expr(
             _ => {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
                     source.span,
                 );
                 (checker.error_type, None)
@@ -158,7 +158,7 @@ pub(super) fn check_lockstep_expr(
 
     checker.push_scope();
     for (def_id, _) in coordinates {
-        checker.insert_binding(*def_id, numerus);
+        checker.insert_binding(*def_id, number);
     }
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding(*def_id, *element);

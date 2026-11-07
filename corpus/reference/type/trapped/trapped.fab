@@ -10,11 +10,6 @@ syntax = "trapped<R, T>"
 related = ["discerne", "iace", "cape"]
 locale = "en"
 
-+++ text stdout
-thrown odd
-returned 4
-twin returned value
-
 +++ faber
 # =============================================================================
 # trapped — the capture boundary's result value
@@ -90,3 +85,8 @@ main {
         }
     }
 }
+
++++ text stdout
+thrown odd
+returned 4
+twin returned value

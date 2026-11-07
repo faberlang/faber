@@ -77,7 +77,7 @@ fn identifiers_and_comments_have_no_keyword_registry_spelling() {
 }
 
 #[test]
-fn conversio_assign_glyph_pins_exact_scalar_mapping() {
+fn conversion_assign_glyph_pins_exact_scalar_mapping() {
     // Visual similarity is never permission to normalize a neighbor glyph.
     assert_eq!('\u{21A4}', '↤');
     assert_ne!('\u{21A4}', '\u{2190}'); // ← ordinary assignment
@@ -88,7 +88,7 @@ fn conversio_assign_glyph_pins_exact_scalar_mapping() {
 }
 
 #[test]
-fn conversio_assign_glyph_lexes_without_error() {
+fn conversion_assign_glyph_lexes_without_error() {
     let result = crate::lex("\u{21A4}");
     assert!(
         result.errors.is_empty(),

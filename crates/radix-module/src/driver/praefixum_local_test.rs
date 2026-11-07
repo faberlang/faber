@@ -142,7 +142,7 @@ fn compile_time_local_may_read_an_evaluated_local_through_a_plain_constant() {
 }
 
 #[test]
-fn mori_in_a_local_body_is_a_build_error_naming_the_local() {
+fn panic_in_a_local_body_is_a_build_error_naming_the_local() {
     let diagnostic = rejection(
         "incipit {\n    fixum numerus z = praefixum {\n        mori \"limes excessus\"\n    }\n    nota z\n}\n",
         "praefixum_failed",

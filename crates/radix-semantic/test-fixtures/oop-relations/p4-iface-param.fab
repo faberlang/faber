@@ -1,13 +1,16 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 interface Greets {
     fn greet() → string
 }
 
 class Hello implements Greets {
-    fn greet() → string { return "hello" }
+
+    fn greet() → string {
+        return "hello"
+    }
 }
 
 fn probe(Hello h) → string {

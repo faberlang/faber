@@ -28,7 +28,6 @@
 use crate::device_program_plans::{
     is_admitted_tensor_unary, is_elementwise_collection_op, is_recipe_op,
 };
-use crate::tensor_type::tensor_literal_dims;
 use crate::{
     MirCollectionOp, MirConstant, MirFunction, MirLayoutKind, MirLocalId, MirOperand, MirPlaceBase,
     MirStatement, MirStatementKind, MirTempId, MirType, MirUnOp, MirValidationContext,
@@ -55,6 +54,9 @@ pub struct ElementwiseInput {
     /// Literal axes of a direct tensor row; empty for rank zero or a non-tensor row, including an
     /// alias around a tensor. No alias normalization is performed by the shape reader.
     pub shape: Vec<u64>,
+    /// Axes whose extents are resolved from the call-time tensor binding.
+    /// Entries in `shape` at these axes are placeholders and are not shape facts.
+    pub runtime_axes: Vec<u32>,
     /// Mapping from a result lane to this input, checked against the plan's final result shape.
     pub index: IndexMapping,
 }
@@ -73,6 +75,9 @@ pub struct ElementwiseOutput {
     pub ty: MirType,
     /// Result axes matching the plan's shape; empty for rank zero or a non-tensor type.
     pub shape: Vec<u64>,
+    /// Axes whose extents are resolved from the call-time result binding.
+    /// Entries in `shape` at these axes are placeholders and are not shape facts.
+    pub runtime_axes: Vec<u32>,
 }
 
 /// Result-type shape and optional physical layout carried by a plan.
@@ -83,6 +88,9 @@ pub struct ElementwiseOutput {
 pub struct ConcreteTensorShape {
     /// Literal axes of a direct tensor type; empty for rank zero or any non-tensor type row.
     pub dims: Vec<u64>,
+    /// Axes whose extents are resolved from the call-time output binding.
+    /// Entries in `dims` at these axes are placeholders and are not shape facts.
+    pub runtime_axes: Vec<u32>,
     /// Semantic element type for a direct tensor row, otherwise the original result type.
     pub element_ty: MirType,
     /// Resolved result layout kind, preferring the type's explicit layout ID when present.
@@ -106,6 +114,15 @@ pub enum IndexMapping {
         operand_shape: Vec<u64>,
         /// Full literal result dimensions, including the added leading axis.
         result_shape: Vec<u64>,
+    },
+    /// Rank-one bias broadcast whose width or result axes are runtime-bound.
+    /// The call-time launch geometry must verify that the bias width equals
+    /// the result's trailing axis before dispatch.
+    RuntimeRankExtension {
+        /// Static source width, or `None` when it is read from a tensor-axis resource.
+        operand_width: Option<u64>,
+        /// Source axis supplying the runtime width (currently axis zero).
+        operand_axis: u32,
     },
     /// Operand dimensions are empty or exactly `[1]`; reuse its single value at every result lane.
     /// Exact shape equality takes precedence, so equal empty or `[1]` shapes use `Identity`.
@@ -627,7 +644,7 @@ pub fn plan_elementwise(
         validation,
         producers,
         forwards,
-        result_shape: result_shape.dims.clone(),
+        result_shape: shape_values(&result_shape.dims, &result_shape.runtime_axes),
         inputs: Vec::new(),
         input_slots: FxHashMap::default(),
         used: FxHashSet::default(),
@@ -682,6 +699,7 @@ pub fn plan_elementwise(
             local: output_local,
             ty: output_ty,
             shape: result_shape.dims.clone(),
+            runtime_axes: result_shape.runtime_axes.clone(),
         },
         shape: result_shape,
         expression,
@@ -964,7 +982,7 @@ fn concrete_shape(
     validation: &MirValidationContext<'_>,
     span: Span,
 ) -> Result<ConcreteTensorShape, ElementwiseBarrierError> {
-    let dims = literal_dims(ty, validation, span)?;
+    let (dims, runtime_axes) = shape_placeholders(dimension_values(ty, validation, span)?);
     let element_ty = match validation.types.get(ty.semantic_id()) {
         Type::Tensor(element, _) => MirType::semantic(*element),
         _ => ty,
@@ -976,44 +994,101 @@ fn concrete_shape(
         .map(|row| row.kind);
     Ok(ConcreteTensorShape {
         dims,
+        runtime_axes,
         element_ty,
         layout,
     })
 }
 
-/// Extract direct tensor rows' literal axes, mapping symbolic/unknown shape failures to a barrier.
-/// Non-tensor rows, including aliases, yield an empty list. Unlike the index evaluator in `figura`,
-/// the tensor helper does not fold affine/divide terms. Neither reader establishes positive extents
-/// or a representable dimension product; this path also retains the full `u64` literal range.
-fn literal_dims(
+/// Extract direct tensor axes, retaining runtime axes as `None`. Non-tensor rows have rank zero.
+fn dimension_values(
     ty: MirType,
     validation: &MirValidationContext<'_>,
     span: Span,
-) -> Result<Vec<u64>, ElementwiseBarrierError> {
+) -> Result<Vec<Option<u64>>, ElementwiseBarrierError> {
     match validation.types.get(ty.semantic_id()) {
-        Type::Tensor(_, _) => tensor_literal_dims(ty, validation)
+        Type::Tensor(_, _) => crate::tensor_type::tensor_dims(ty, validation)
+            .map(|dims| {
+                dims.into_iter()
+                    .map(|dim| match dim {
+                        crate::tensor_type::Dim::Literal(value) => Some(value),
+                        crate::tensor_type::Dim::Runtime => None,
+                    })
+                    .collect()
+            })
             .map_err(|_| ElementwiseBarrierError::UnresolvedShape { span }),
         _ => Ok(Vec::new()),
     }
 }
 
-/// Choose the narrow supported mapping from an external input to the final result dimensions.
-/// Exact identity wins over scalar broadcast. Rank extension admits only one additional leading
-/// result axis with an identical tail; `None` refuses all other reindexing, regardless of equal
-/// element counts or otherwise valid general broadcasting rules.
-fn index_mapping(operand_shape: &[u64], result_shape: &[u64]) -> Option<IndexMapping> {
-    if operand_shape == result_shape {
+/// Store a concrete placeholder for each runtime axis while retaining their axis ordinals.
+fn shape_placeholders(values: Vec<Option<u64>>) -> (Vec<u64>, Vec<u32>) {
+    let mut runtime_axes = Vec::new();
+    let dims = values
+        .into_iter()
+        .enumerate()
+        .map(|(axis, value)| match value {
+            Some(value) => value,
+            None => {
+                if let Ok(axis) = u32::try_from(axis) {
+                    runtime_axes.push(axis);
+                }
+                1
+            }
+        })
+        .collect();
+    (dims, runtime_axes)
+}
+
+fn shape_values(dims: &[u64], runtime_axes: &[u32]) -> Vec<Option<u64>> {
+    dims.iter()
+        .enumerate()
+        .map(|(axis, dim)| {
+            u32::try_from(axis)
+                .ok()
+                .filter(|axis| runtime_axes.contains(axis))
+                .map_or(Some(*dim), |_| None)
+        })
+        .collect()
+}
+
+/// Choose a narrow input mapping while deferring dynamic axis equality to call-time shape checks.
+fn index_mapping(
+    operand_shape: &[Option<u64>],
+    result_shape: &[Option<u64>],
+) -> Option<IndexMapping> {
+    let compatible =
+        |left: Option<u64>, right: Option<u64>| left.is_none() || right.is_none() || left == right;
+    if operand_shape.len() == result_shape.len()
+        && operand_shape
+            .iter()
+            .zip(result_shape)
+            .all(|(&left, &right)| compatible(left, right))
+    {
         return Some(IndexMapping::Identity);
     }
-    if operand_shape.is_empty() || operand_shape == [1] {
+    if operand_shape.is_empty() || operand_shape == [Some(1)] {
         return Some(IndexMapping::BroadcastScalar);
     }
-    if result_shape.len() == operand_shape.len() + 1 {
-        let trailing = &result_shape[1..];
-        if trailing == operand_shape {
+    if result_shape.len() == operand_shape.len() + 1
+        && operand_shape
+            .iter()
+            .zip(&result_shape[1..])
+            .all(|(&left, &right)| compatible(left, right))
+    {
+        if let (Some(operand_dims), Some(result_dims)) = (
+            operand_shape.iter().copied().collect::<Option<Vec<_>>>(),
+            result_shape.iter().copied().collect::<Option<Vec<_>>>(),
+        ) {
             return Some(IndexMapping::RankExtension {
-                operand_shape: operand_shape.to_vec(),
-                result_shape: result_shape.to_vec(),
+                operand_shape: operand_dims,
+                result_shape: result_dims,
+            });
+        }
+        if operand_shape.len() == 1 {
+            return Some(IndexMapping::RuntimeRankExtension {
+                operand_width: operand_shape[0],
+                operand_axis: 0,
             });
         }
     }
@@ -1046,7 +1121,7 @@ struct PlanBuilder<'a, 'b> {
     /// Accepted type-preserving copies, expanded without creating expression nodes.
     forwards: FxHashMap<PlanValue, PureForward>,
     /// Final output dimensions against which every external input is mapped.
-    result_shape: Vec<u64>,
+    result_shape: Vec<Option<u64>>,
     /// External local reads in first traversal-use order.
     inputs: Vec<ElementwiseInput>,
     /// Reverse lookup into `inputs`; repeated local reads must reuse the same input slot.
@@ -1201,14 +1276,16 @@ impl PlanBuilder<'_, '_> {
         }
         let ty = crate::local_ty::local_ty(self.function, local)
             .ok_or(ElementwiseBarrierError::UnresolvedShape { span })?;
-        let shape = literal_dims(ty, self.validation, span)?;
-        let index = index_mapping(&shape, &self.result_shape)
+        let values = dimension_values(ty, self.validation, span)?;
+        let index = index_mapping(&values, &self.result_shape)
             .ok_or(ElementwiseBarrierError::UnresolvedShape { span })?;
+        let (shape, runtime_axes) = shape_placeholders(values);
         let slot = self.inputs.len();
         self.inputs.push(ElementwiseInput {
             local,
             ty,
             shape,
+            runtime_axes,
             index: index.clone(),
         });
         self.input_slots.insert(local, slot);

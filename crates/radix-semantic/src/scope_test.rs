@@ -753,6 +753,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                     FileExportSnapshot::Struct {
                         def_id: DefId(7),
                         ty: TypeId(8),
+                        type_params: Vec::new(),
                         fields: Vec::new(),
                         methods: Vec::new(),
                         is_json: true,
@@ -782,7 +783,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
 
 #[cfg(feature = "hir-fhir")]
 #[test]
-fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
+fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods() {
     use radix_hir_fhir::artifact::{
         FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot, StructMethodSnapshot,
         UnavailableWire,
@@ -820,6 +821,7 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
                         FileExportSnapshot::Struct {
                             def_id: DefId(7),
                             ty: TypeId(8),
+                            type_params: Vec::new(),
                             fields: Vec::new(),
                             methods: vec![StructMethodSnapshot {
                                 def_id: DefId(9),
@@ -1064,6 +1066,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                     FileExportSnapshot::Struct {
                         def_id: DefId(7),
                         ty: TypeId(8),
+                        type_params: vec![genus],
                         fields: vec![StructFieldSnapshot {
                             name: limit,
                             ty: TypeId(3),
@@ -1091,11 +1094,18 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 
     let structs = resolver.imported_file_structs();
     assert_eq!(structs[0].1[0].init, Some(init.clone()));
+    assert_eq!(structs[0].3, vec![genus]);
     let again = resolver.to_snapshot();
-    let FileExportSnapshot::Struct { fields, .. } = &again.file_interfaces[0].1.exports[0].1 else {
+    let FileExportSnapshot::Struct {
+        fields,
+        type_params,
+        ..
+    } = &again.file_interfaces[0].1.exports[0].1
+    else {
         panic!("struct export restored");
     };
     assert_eq!(fields[0].init, Some(init));
+    assert_eq!(type_params, &vec![genus]);
 }
 
 /// A-189: an imported enum's consumer-side variant rows (`imported_enum_variants`)
@@ -1103,17 +1113,11 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 /// snapshot boundary, so a scope rebuilt from a snapshot matches the scope that
 /// produced it.
 ///
-/// Blocked (A-189, both halves): `Resolver::to_snapshot` serializes an enum
-/// export as `FileExportSnapshot::Type { ty, def_id }` — variant names,
-/// variant DefIds (consumer-fresh, unreproducible), payload fields, and
-/// commune shared fields exist nowhere on the FHIR wire. Restoring either
-/// table needs new fields in the `radix-hir-fhir` wire schema (a
-/// `SCHEMA_VERSION` bump; decode enforces exact equality) and is outside this
-/// unit's write scope. Re-enable when the wire carries enum payloads.
+/// The enum export retains the consumer-local variant identities, payload fields, and commune
+/// fields so reconstruction can restore both source-emission spellings and MIR lowering metadata.
 #[cfg(feature = "hir-fhir")]
-#[ignore = "A-189 blocked: imported_enum_variants/commune_fields need enum payload on the FHIR wire (ResolverSnapshot/FileExportSnapshot) = SCHEMA_VERSION bump, outside unit scope"]
 #[test]
-fn resolver_snapshot_round_trips_imported_enum_variants_and_commune_fields() {
+fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
     use crate::TypeTable;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,

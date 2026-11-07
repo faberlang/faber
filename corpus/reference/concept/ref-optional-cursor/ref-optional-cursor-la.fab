@@ -8,10 +8,6 @@ syntax = "de <reference type> ∪ nihil <name> ← <place>"
 related = ["de", "nihil", "sit", "varia"]
 locale = "la"
 
-+++ text stdout
-3
-3
-
 +++ faber
 # =============================================================================
 # de-cursor-optionalis — cursor lectissimus, solum legens, super optionalem
@@ -65,3 +61,7 @@ incipit {
     nota ultimus(a)
     nota longitudo(a)
 }
+
++++ text stdout
+3
+3

@@ -64,7 +64,7 @@ fn entry_candidate(id: u32, return_ty: MirType) -> MirFunction {
 }
 
 #[test]
-fn explicit_entry_function_finds_numerus_returning_sourceless_entry() {
+fn explicit_entry_function_finds_number_returning_sourceless_entry() {
     let types = TypeTable::new();
     let interner = Interner::new();
     let program = MirProgram {
@@ -86,7 +86,7 @@ fn explicit_entry_function_finds_numerus_returning_sourceless_entry() {
 }
 
 #[test]
-fn explicit_entry_function_prefers_vacuum_candidate_over_numerus() {
+fn explicit_entry_function_prefers_vacuum_candidate_over_number() {
     let types = TypeTable::new();
     let interner = Interner::new();
     let program = MirProgram {

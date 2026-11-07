@@ -124,7 +124,7 @@ fn en_file_rejects_latin_null_type_in_union() {
 }
 
 #[test]
-fn en_file_rejects_latin_iuncta_type() {
+fn en_file_rejects_latin_tuple_type() {
     assert_sealed("fn f(iuncta<int, int> p) { }", "iuncta");
 }
 

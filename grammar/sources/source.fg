@@ -713,6 +713,8 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Control | `ergo` | compact statement-body joint |
 # | Control | `fac` | do block / post-test loop |
 # | Control | `itera` | for |
+# | Control | `omnia` | legacy `fac` deferred-fault modifier (en `all`); contextual |
+# | Control | `gregatim` | `fac` deferred-fault modifier (en `batch`); contextual |
 # | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
 # | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 # | Control | `perge` | continue |
@@ -1075,9 +1077,12 @@ insere_expr    := 'insere' STRING
 # `sit`, and `varia` is the writable name. Every declaration writes its type slot
 # (`type_annotation`, `_` to infer); the type-omitted `sit x ← e` (and `varia x`,
 # `de x`, `fixum x`) is `PARSE010 binding_type_slot_required`. Binders carry no
-# type slot. A run-time `fixum`
-# declaration (`fixum T x ← e`) parses whole for recovery and is reported as
-# `PARSE010 runtime_const_retired`; the retired English spelling `var` is
+# type slot. A run-time `fixum` declaration (`fixum T x ← e`) parses whole for
+# recovery and is reported as `PARSE010 runtime_const_retired`; this includes a
+# run-time size lift (`fixum magnitudo N ← e`). A size witness is instead
+# `sit magnitudo N ← e` and needs an initializer; the static size form is
+# `fixum magnitudo N = NATURAL`. Await-directed initializers use run-time
+# `sit`/`varia`, never `fixum`. The retired English spelling `var` is
 # `PARSE010 var_retired` (the writable word is `mut`). `ref_decl` (the `de`
 # mode, en `ref`) names a place and may be re-pointed: it takes `←` only, a
 # `copy`/`own` marker is `PARSE010 ref_local_value_marker`, a pattern is
@@ -1087,9 +1092,9 @@ insere_expr    := 'insere' STRING
 # marker covers the whole cell, so the type slot is `concrete_type`; whether
 # the members are reference types is a semantic rule (`SEM008
 # scalar_access_marker`, `nested_access_marker`), not a grammar one.
-fixum_decl      := ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 figendum_decl := ('figendum' | 'variandum') type_annotation IDENTIFIER '←' expression
-sit_decl      := 'sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl      := ('sit' 'magnitudo' IDENTIFIER '←' expression) | ('sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern '←' expression
 object_destruct := ('sit' | 'varia') object_pattern '←' expression
@@ -1375,7 +1380,7 @@ labeled_type_argument := IDENTIFIER ':' type_annotation
 range_argument  := range_bound range_glyph range_bound
 sized_range_argument := 'magnitudo' range_argument
 range_glyph     := '‥' | '…'
-range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER
+range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
 width_type_sugar := WIDTH_MARKER | LISTA_WIDTH_SUGAR
                 | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
                 | MATRIX_WIDTH_SUGAR shape_suffix
@@ -1783,4 +1788,4 @@ proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'ta
 praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-fac_modifier := 'omnia' | 'machina' | 'idonea'
+fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea'

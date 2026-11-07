@@ -9,12 +9,6 @@ syntax = "for range 0‥3 let i { do { if i ≡ 1 { continue } } catch err { } }
 related = ["rumpe", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-0
-after
-2
-after
-
 +++ faber
 # =============================================================================
 # perge — perge passes through a fac block to the enclosing loop
@@ -51,3 +45,9 @@ main {
         print "after"
     }
 }
+
++++ text stdout
+0
+after
+2
+after

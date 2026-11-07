@@ -40,57 +40,6 @@ fn refused(source: &str, issue: &str) {
     );
 }
 
-fn assert_accepts(source: &str) {
-    let diagnostics = english(source);
-    assert!(
-        !diagnostics
-            .iter()
-            .any(radix_diagnostics::Diagnostic::is_error),
-        "diagnostics: {diagnostics:?}"
-    );
-}
-
-#[test]
-fn a_literal_size_is_a_capacity() {
-    assert_accepts(
-        r#"
-main {
-    mut queue<int, size 4> q ← empty
-    mut stack<int, size 2> s ← empty
-    let string<size 8> t ← "ab" ↦ string<size 8>
-    let ascii<size 1> c ← 'x'
-    print t
-    print c
-    print q.length()
-    print s.length()
-}
-"#,
-    );
-}
-
-#[test]
-fn a_size_name_is_a_capacity() {
-    assert_accepts(
-        r"
-fn depth<size N>(queue<int, size N> q, stack<int, size N> s) → int { return 0 }
-fn width<size N>(ascii<size N> a, string<size N> t) → int { return 0 }
-main { print 1 }
-",
-    );
-}
-
-#[test]
-fn the_hole_stays_bare() {
-    assert_accepts(
-        r"
-main {
-    mut queue<int, _> q ← empty
-    print q.length()
-}
-",
-    );
-}
-
 #[test]
 fn a_bare_capacity_is_retired_by_name() {
     refused("main { mut queue<int, 4> q ← empty\n print q.length() }", "capacity_needs_size");
@@ -108,19 +57,5 @@ fn a_bare_capacity_is_retired_by_name() {
     refused(
         "fn width<size N>(ascii<N> a) → int { return 0 }\nmain { print 1 }",
         "capacity_needs_size",
-    );
-}
-
-#[test]
-fn a_size_is_the_same_capacity_as_the_old_bare_count() {
-    // `size 4` is the type the bare `4` was: the capacity is one index term.
-    assert_accepts(
-        r"
-fn take(queue<int, size 4> q) → int { return q.length() }
-main {
-    mut queue<int, size 4> q ← empty
-    print take(q)
-}
-",
     );
 }

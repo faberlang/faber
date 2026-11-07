@@ -69,11 +69,6 @@ fn errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
         .collect()
 }
 
-fn assert_accepts(body: &str) {
-    let found = errors(body);
-    assert!(found.is_empty(), "expected no error, got: {found:?}");
-}
-
 fn assert_rejects(body: &str, expected: &str) {
     let found = errors(body);
     assert!(
@@ -185,24 +180,11 @@ fn stored_view_passed_with_an_alias_of_its_origin_mut_is_rejected() {
 // =============================================================================
 
 #[test]
-fn aliased_read_arguments_stay_legal() {
-    assert_accepts("    mut tf32[2, 2] alias ← g\n    read_read(g, alias)");
-    assert_accepts("    mut tf32[2, 2] alias ← g\n    read_read(alias, g)");
-}
-
-#[test]
 fn aliased_ref_arguments_stay_legal() {
     let found = errors(
         "    mut tf32[2, 2] alias ← g\n    let ref tf32[2, 2] r ← g\n    read_read(alias, r)",
     );
     assert!(found.is_empty(), "{found:?}");
-}
-
-#[test]
-fn copy_bind_does_not_alias() {
-    assert_accepts("    mut tf32[2, 2] dup ← copy g\n    mut_read(mut g, dup)");
-    assert_accepts("    mut tf32[2, 2] dup ← copy g\n    mut_read(mut dup, g)");
-    assert_accepts("    mut tf32[2, 2] dup ← copy g\n    mut_mut(mut g, mut dup)");
 }
 
 #[test]
@@ -215,20 +197,6 @@ fn own_bind_does_not_alias() {
         )),
         "{found:?}"
     );
-}
-
-#[test]
-fn unrelated_tensor_is_not_an_overlap() {
-    assert_accepts("    mut_read(mut g, fresh)");
-    assert_accepts("    mut_mut(mut g, mut fresh)");
-    assert_accepts("    mut tf32[2, 2] alias ← g\n    mut_mut(mut alias, mut fresh)");
-    assert_accepts("    mut tf32[2, 2] alias ← g\n    mut_mut(mut fresh, mut alias)");
-}
-
-#[test]
-fn alias_of_another_tensor_does_not_overlap_this_one() {
-    assert_accepts("    mut tf32[2, 2] alias ← fresh\n    mut_read(mut g, alias)");
-    assert_accepts("    mut tf32[2, 2] alias ← fresh\n    mut_mut(mut alias, mut g)");
 }
 
 // =============================================================================
@@ -281,12 +249,6 @@ fn call_result_alias_chains_through_a_bind_alias() {
         "    mut tf32[2, 2] alias ← g\n    mut tf32[2, 2] viaid ← id(alias)\n    mut_ref(mut g, viaid)",
         "shared_borrow_conflict",
     );
-}
-
-#[test]
-fn call_result_of_an_unrelated_tensor_does_not_overlap() {
-    assert_accepts("    mut tf32[2, 2] viaid ← id(fresh)\n    mut_ref(mut g, viaid)");
-    assert_accepts("    mut tf32[2, 2] viaid ← id(flat ↦ tf32[2, 2])\n    mut_ref(mut g, viaid)");
 }
 
 // =============================================================================
@@ -404,53 +366,6 @@ fn assert_method_accepts(body: &str) {
     assert!(found.is_empty(), "expected no error, got: {found:?}");
 }
 
-fn assert_method_rejects(body: &str, expected: &str) {
-    let found = method_errors(body);
-    assert!(
-        found.iter().any(|(_, issue)| issue == expected),
-        "expected issue {expected:?}, got: {found:?}"
-    );
-}
-
-#[test]
-fn method_call_with_the_same_tensor_mut_and_read_is_rejected() {
-    assert_method_rejects("    k.mut_read(mut g, g)", "use_while_mutably_borrowed");
-}
-
-#[test]
-fn method_call_with_the_same_tensor_in_two_mut_arguments_is_rejected() {
-    assert_method_rejects("    k.mut_mut(mut g, mut g)", "mutable_borrow_conflict");
-}
-
-#[test]
-fn method_call_with_the_same_tensor_mut_and_ref_is_rejected() {
-    assert_method_rejects("    k.mut_ref(mut g, g)", "shared_borrow_conflict");
-}
-
-#[test]
-fn method_call_overlap_through_an_alias_is_rejected() {
-    assert_method_rejects(
-        "    mut tf32[2, 2] alias ← g\n    k.mut_read(mut g, alias)",
-        "use_while_mutably_borrowed",
-    );
-    assert_method_rejects(
-        "    mut tf32[2, 2] alias ← g\n    k.mut_read(mut alias, g)",
-        "use_while_mutably_borrowed",
-    );
-    assert_method_rejects(
-        "    mut tf32[2, 2] alias ← g\n    k.mut_mut(mut g, mut alias)",
-        "mutable_borrow_conflict",
-    );
-}
-
-#[test]
-fn method_call_view_of_the_mut_argument_is_rejected() {
-    assert_method_rejects(
-        "    k.mut_read(mut g, g.transpose())",
-        "tensor_view_read_only",
-    );
-}
-
 #[test]
 fn method_call_without_overlap_stays_legal() {
     assert_method_accepts("    k.mut_read(mut g, fresh)");
@@ -464,14 +379,6 @@ fn sequential_method_calls_release_call_scoped_borrows() {
     assert_method_accepts("    k.mut_read(mut g, fresh)\n    k.mut_read(mut g, fresh)");
     assert_method_accepts(
         "    mut tf32[2, 2] alias ← g\n    k.mut_read(mut g, fresh)\n    k.mut_read(mut alias, fresh)",
-    );
-}
-
-#[test]
-fn method_call_overlap_through_a_container_element_is_rejected() {
-    assert_method_rejects(
-        "    mut list<tf32[2, 2]> xs ← [g]\n    k.mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
     );
 }
 

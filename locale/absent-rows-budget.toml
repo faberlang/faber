@@ -25,9 +25,9 @@
 # until they translate the rows.
 
 [budget]
-ar = 819
-hi = 883
-"th-TH" = 883
-vi = 745
-"zh-Hans" = 891
-"zh-Hant" = 891
+ar = 818
+hi = 871
+"th-TH" = 871
+vi = 744
+"zh-Hans" = 879
+"zh-Hant" = 879

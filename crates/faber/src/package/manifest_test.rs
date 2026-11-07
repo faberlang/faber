@@ -220,6 +220,24 @@ fn empty_cuda_libdevice_key_fails_closed() {
 }
 
 #[test]
+fn emitted_host_threads_resolve_flag_then_manifest_then_runtime_default() {
+    let with_key = threads_package("emitted-with-key", "threads = 6\n");
+    let resolve = |cli, dir: &Path| {
+        resolve_emitted_host_threads(cli, dir)
+            .expect("resolves")
+            .map(std::num::NonZeroU32::get)
+    };
+    assert_eq!(resolve(Some(3), &with_key), Some(3), "the flag wins");
+    assert_eq!(resolve(None, &with_key), Some(6), "the manifest applies");
+    let without_key = threads_package("emitted-without-key", "");
+    assert_eq!(
+        resolve(None, &without_key),
+        None,
+        "the program default applies"
+    );
+}
+
+#[test]
 fn manifest_threads_apply_only_on_the_cpu_device() {
     let dir = threads_package("reference", "threads = 4\n");
     for selection in [DeviceSelection::Reference, DeviceSelection::Auto] {

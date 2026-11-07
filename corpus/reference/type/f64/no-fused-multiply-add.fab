@@ -8,9 +8,6 @@ syntax = "f64"
 related = ["f32", "f64"]
 locale = "en"
 
-+++ text stdout
-0.0
-
 +++ faber
 # =============================================================================
 # f64 — products round before a surrounding addition or subtraction
@@ -36,3 +33,6 @@ main {
     let f64 result ← a - b * c
     print result
 }
+
++++ text stdout
+0.0

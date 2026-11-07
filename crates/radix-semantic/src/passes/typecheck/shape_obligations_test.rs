@@ -10,7 +10,7 @@ fn first(tf32[4] xs) → tf32[4] {
 }
 
 main {
-    const size N ← 4
+    let size N ← 4
     let tensor<f32, [size N]> a ← tf32[size N] {}
     print first(a)
 }
@@ -554,7 +554,7 @@ fn tensor_param(
     }
 }
 
-fn magnitudo_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
+fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
     radix_hir::HirTypeParam {
         def_id,
         kind: radix_syntax::GenericParamKind::Magnitudo,
@@ -583,7 +583,7 @@ fn entry_relation_count(device_function: bool, static_extent: bool) -> usize {
     let generics = if static_extent {
         vec![]
     } else {
-        vec![magnitudo_param(DefId(9), n)]
+        vec![size_param(DefId(9), n)]
     };
     checker.install_function_shape_sources(&generics, &[first, second]);
     checker
@@ -600,7 +600,7 @@ fn host_function_keeps_the_repeated_size_entry_check() {
 
 #[test]
 fn device_function_records_no_entry_shape_relation() {
-    // Q3: kernels and nucleum fragments are checked at the typed call site
+    // Q3: kernels and kernel fragments are checked at the typed call site
     // and the host launch boundary, never by a runtime call at entry.
     assert_eq!(entry_relation_count(true, false), 0);
 }

@@ -14,8 +14,8 @@ fn span() -> Span {
 fn commune_fields_round_trip_on_union_payload() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text_type = types.primitive(Primitive::Textus);
+    let number_type = types.primitive(Primitive::Numerus);
     let enum_def = DefId(radix_types::USER_DEF_ID_BASE);
     let incompatible_def = DefId(radix_types::USER_DEF_ID_BASE + 1);
     let mismatch_def = DefId(radix_types::USER_DEF_ID_BASE + 2);
@@ -25,7 +25,7 @@ fn commune_fields_round_trip_on_union_payload() {
         type_params: Vec::new(),
         commune_fields: vec![HirVariantField {
             name: message,
-            ty: textus,
+            ty: text_type,
             span: span(),
         }],
         variants: vec![
@@ -41,12 +41,12 @@ fn commune_fields_round_trip_on_union_payload() {
                 fields: vec![
                     HirVariantField {
                         name: interner.intern("expected"),
-                        ty: numerus,
+                        ty: number_type,
                         span: span(),
                     },
                     HirVariantField {
                         name: interner.intern("actual"),
-                        ty: numerus,
+                        ty: number_type,
                         span: span(),
                     },
                 ],
@@ -73,7 +73,7 @@ fn commune_fields_round_trip_on_union_payload() {
     };
     assert_eq!(decoded_enum.commune_fields.len(), 1);
     assert_eq!(decoded_enum.commune_fields[0].name, message);
-    assert_eq!(decoded_enum.commune_fields[0].ty, textus);
+    assert_eq!(decoded_enum.commune_fields[0].ty, text_type);
     assert_eq!(decoded_enum.variants.len(), 2);
     assert!(
         decoded_enum.variants[0].fields.is_empty(),

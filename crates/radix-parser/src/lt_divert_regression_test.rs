@@ -2,7 +2,7 @@
 //! (operator need, handle).
 //!
 //! Contextual-keyword law under test: an identifier stays ordinary unless
-//! grammatically in position. A conversio-type name followed by `<` is a
+//! grammatically in position. A conversion-type name followed by `<` is a
 //! type-argument tail only when the tail is well-formed (`<T,…>` or
 //! `<label: T,…>` for `ratio`) and followed by `(`; otherwise the `<` is a
 //! comparison operator.
@@ -13,18 +13,18 @@
 //! | `val < 5` | parses (ordinary identifier, comparison) |
 //! | `tuple < 5` | parses (ordinary identifier, comparison) |
 //! | `string < 5` (en pack) | parses (mapped spelling, malformed tail restores) |
-//! | `textus > 5` | parses (comparison) |
-//! | `textus < 5` | parses as comparison (was PARSE001) |
+//! | `text > 5` | parses (comparison) |
+//! | `text < 5` | parses as comparison (was PARSE001) |
 //! | `ratio < 5` | parses as comparison (was `ratio_type_arg_label_required`) |
 //! | `iuncta` as declaration name | stays rejected (lexer keyword) |
 //! | `sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }` (la) | keeps parsing |
 //! | `sit record<g: int> r ← record<g: int> { g = 1 }` (en pack) | constructs; head canonicalizes to `ratio` |
 //! | `record < 5` (la) | parses (unmapped spelling, comparison) |
-//! | `textus(5)` | parses; check-phase name resolution rejects the type-name callee |
+//! | `text(5)` | parses; check-phase name resolution rejects the type-name callee |
 //! | `string(5)` (en pack) | parses; check-phase name resolution rejects the type-name callee |
 //! | undefined ordinary identifier + `<` | parses; definedness is a check-phase matter |
 //!
-//! Type-name call spellings parse as ordinary calls; the conversio surface is
+//! Type-name call spellings parse as ordinary calls; the conversion surface is
 //! `value ↦ Type`, and check-phase name resolution rejects a type-name callee
 //! under every locale spelling.
 
@@ -126,12 +126,12 @@ fn ordinary_identifier_less_than_literal_parses() {
 }
 
 #[test]
-fn conversio_type_name_greater_than_parses_as_comparison() {
+fn conversion_type_name_greater_than_parses_as_comparison() {
     assert_init_is_binary("textus > 5");
 }
 
 #[test]
-fn conversio_type_name_less_than_parses_as_comparison() {
+fn conversion_type_name_less_than_parses_as_comparison() {
     // The retired-angle guard's speculative type-arg parse fails on the
     // malformed tail (`5` with no `>`); the error must restore the
     // checkpoint, not escape as PARSE001.
@@ -203,7 +203,7 @@ fn unmapped_record_stays_ordinary_on_latin_surface() {
 }
 
 #[test]
-fn iuncta_stays_rejected_as_declaration_name() {
+fn tuple_stays_rejected_as_declaration_name() {
     let result = crate::test_support::parse_program("varia iuncta ← 5");
     assert!(
         !result.success(),

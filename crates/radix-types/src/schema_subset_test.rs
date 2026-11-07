@@ -35,7 +35,7 @@ fn col(
 /// `PersonaQuaerenda` (`I`) — fixture-contract §3: `id:numerus` required,
 /// `nomen:textus` required (source `plenum`), `activa:bivalens` required
 /// (source `statim`; the source-only predicate column).
-fn persona_quaerenda(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
+fn requested_person_schema(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
     let bivalens = types.primitive(Primitive::Bivalens);
@@ -51,7 +51,7 @@ fn persona_quaerenda(interner: &mut Interner, types: &mut TypeTable) -> SchemaDe
 
 /// `PersonaBrevis` (`O`) — fixture-contract §3: the canonical narrower output
 /// schema over the same relation.
-fn persona_brevis(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
+fn brief_person_schema(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
     SchemaDef {
@@ -68,14 +68,14 @@ fn persona_brevis(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
 // =============================================================================
 
 #[test]
-fn canonical_persona_brevis_subset_persona_quaerenda() {
+fn canonical_brief_person_schema_is_subset_of_requested_person_schema() {
     // The canonical shared plan is `filtrum<PersonaQuaerenda, PersonaBrevis>`
     // (fixture-contract §8): every visible column of O (id, nomen) exists in
     // I by public name with a compatible type, so `O ⊆ I` holds.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let o = persona_brevis(&mut interner, &mut types);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let o = brief_person_schema(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
 
     assert_eq!(schema_subset(&types, &o, &i), Ok(()));
 }
@@ -93,7 +93,7 @@ fn o_column_absent_from_i_fails_with_column_identity() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaAbsurda"),
         columns: vec![
@@ -120,7 +120,7 @@ fn type_incompatible_column_fails_with_column_identity() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaMala"),
         columns: vec![
@@ -189,7 +189,7 @@ fn subset_matches_by_public_name_after_alias_resolution_regardless_of_order() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaBrevis"),
         columns: vec![
@@ -212,7 +212,7 @@ fn same_public_name_different_source_still_matches() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaBrevis"),
         columns: vec![
@@ -231,8 +231,8 @@ fn subset_is_directional() {
     // direction would expose a column I does not declare).
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let o = persona_quaerenda(&mut interner, &mut types);
-    let i = persona_brevis(&mut interner, &mut types);
+    let o = requested_person_schema(&mut interner, &mut types);
+    let i = brief_person_schema(&mut interner, &mut types);
 
     assert_eq!(
         schema_subset(&types, &o, &i),
@@ -366,8 +366,8 @@ fn partiality_invariant_schema_carries_exactly_its_declared_columns() {
     // proof.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let o = persona_brevis(&mut interner, &mut types);
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let o = brief_person_schema(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
 
     // Exactness: declared count only — never the wider relation's arity.
     assert_eq!(schema_column_count(&i), 3);
@@ -392,10 +392,10 @@ fn empty_output_schema_is_trivially_a_subset() {
         name: interner.intern("PersonaVacua"),
         columns: vec![],
     };
-    let i = persona_quaerenda(&mut interner, &mut types);
+    let i = requested_person_schema(&mut interner, &mut types);
     assert_eq!(schema_subset(&types, &o, &i), Ok(()));
 
-    let o2 = persona_brevis(&mut interner, &mut types);
+    let o2 = brief_person_schema(&mut interner, &mut types);
     let i2 = SchemaDef {
         name: interner.intern("SchemaVacua"),
         columns: vec![],

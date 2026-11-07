@@ -36,7 +36,7 @@ fn assert_no_warning(source: &str) {
 }
 
 #[test]
-fn warns_on_unbounded_textus_scalar_index_with_structured_identity() {
+fn warns_on_unbounded_text_scalar_index_with_structured_identity() {
     warning_for(
         r"functio probe(textus xs) → ascii<magnitudo 1> {
     redde xs[0]
@@ -62,7 +62,7 @@ incipit {
 }
 
 #[test]
-fn does_not_warn_on_bounded_textus_or_ascii_scalar_index() {
+fn does_not_warn_on_bounded_text_or_ascii_scalar_index() {
     assert_no_warning(
         r"functio probe(textus<magnitudo 32> xs, ascii<magnitudo 32> ys) → ascii<magnitudo 1> {
     nota ys[0]
@@ -76,7 +76,7 @@ incipit {
 }
 
 #[test]
-fn does_not_warn_on_textus_range_slice() {
+fn does_not_warn_on_text_range_slice() {
     assert_no_warning(
         r"functio probe(textus xs) → textus {
     redde xs[0‥1]
@@ -89,7 +89,7 @@ incipit {
 }
 
 #[test]
-fn does_not_warn_when_iterating_textus_scalars() {
+fn does_not_warn_when_iterating_text_scalars() {
     assert_no_warning(
         r#"incipit {
     sit textus xs ← "ab"

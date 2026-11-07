@@ -83,7 +83,7 @@ pub(crate) enum Num {
     Regex,
     /// A `d64`: an exact decimal behind a handle.
     Dec,
-    /// Open data (`valor`, `json`): a box of one tagged payload.
+    /// Open data (`value`, `json`): a box of one tagged payload.
     Dyn,
     /// An unbounded integer behind a handle.
     Inf,
@@ -269,15 +269,15 @@ pub(crate) fn numeric_conversion(
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && to.width == NumericWidth::I64,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
-        // A trapping integer can expose a same-width pattern, including u64 to b64. The reverse
-        // u64 conversion is refused below because it would promise the whole unsigned domain.
+        // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
+        // carrier until the low bits are extracted by conversion_source_int.
         (Num::Int(from), Num::Bits(width)) => {
             from.policy == IntPolicy::Trap && width.bits() == int_bits(from.width)
         }
+        // A matching trapping integer and bit pattern share their full carrier width. `u64`
+        // keeps its exact value in an `I128` flow when the pattern's high bit is set.
         (Num::Bits(width), Num::Int(to)) => {
-            to.policy == IntPolicy::Trap
-                && to.width != NumericWidth::U64
-                && width.bits() == int_bits(to.width)
+            to.policy == IntPolicy::Trap && width.bits() == int_bits(to.width)
         }
         (Num::Float(float), Num::Bits(width)) | (Num::Bits(width), Num::Float(float)) => {
             matches!(
@@ -396,7 +396,7 @@ fn bits_unsigned_pair(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
 /// A bounded array of trapping integers read as raw bits, such as the literal `[8] ↦ list<b8>`.
 ///
 /// The runner copies a bounded array's cells without converting them, so the elements stay
-/// integers (they display as `8`, not `0x08`) and a later `↦ textus` reads their values. The plan
+/// integers (they display as `8`, not `0x08`) and a later `↦ text` reads their values. The plan
 /// is therefore a plain copy. An unbounded array source converts element by element in the
 /// runner, which has no native route yet.
 fn bounded_ints_as_bits(table: &TypeTable, source: TypeId, from: TypeId, to: TypeId) -> bool {
@@ -538,7 +538,7 @@ pub(crate) fn flat_tensor_conversion(
         return None;
     };
     (resolve(table, *from) == resolve(table, *to)
-        && radix_mir::lista_tensor_conversio::literal_tensor_dims(target, table).is_some())
+        && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
 }
 
@@ -834,10 +834,25 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<Value> {
+        let table = self.state.input.types;
         if !self.is_wide(value) {
             return Ok(value);
         }
-        let table = self.state.input.types;
+        // A wide integer's low 64 bits are the b64 pattern. Preserve those bits without a
+        // checked signed narrowing, which would fail for values above i64::MAX.
+        if matches!(
+            numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ),
+            Some(Plan {
+                target: Num::Bits(_),
+                ..
+            })
+        ) {
+            return Ok(self.builder.ins().ireduce(types::I64, value));
+        }
         match numeric_conversion(
             table,
             conversion.source_ty.semantic_id(),
@@ -1091,7 +1106,7 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        match radix_mir::lista_tensor_conversio::literal_tensor_dims(
+        match radix_mir::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {
@@ -1117,7 +1132,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Build a tensor from a flat list with literal extents, failing as `lista ↦ tensor` does.
+    /// Build a tensor from a flat list with literal extents, failing as `list ↦ tensor` does.
     ///
     /// The bridge returns a zero handle when the list does not fill the shape, which follows the
     /// conversion's recovery or error route with the interpreter's own wording.
@@ -1305,7 +1320,7 @@ impl FunctionLower<'_, '_> {
     /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
     /// absent box) as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `lista<valor>` destination: the document's
+    /// The caller establishes a `value` source and a `list<value>` destination: the document's
     /// elements are already open-data boxes, so none is converted. The runtime returns a fresh list
     /// sharing those element cells, or null for a mismatch, which follows the conversion's
     /// recovery or error route.
@@ -1343,7 +1358,7 @@ impl FunctionLower<'_, '_> {
     /// Copy the byte list an open-data box holds into a `b8` list variable, routing any other
     /// payload, an absent box, or an element outside `0..=255` as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `list<b8>` destination. The runtime returns
+    /// The caller establishes a `value` source and a `list<b8>` destination. The runtime returns
     /// a fresh list of byte patterns, or null for a mismatch, which follows the conversion's
     /// recovery or error route with the interpreter's wording.
     ///
@@ -1377,7 +1392,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Build the json object for a struct value, failing as `valor ↦ json` does on a non-finite
+    /// Build the json object for a struct value, failing as `value ↦ json` does on a non-finite
     /// number.
     ///
     /// The caller establishes a struct source and a `json` destination. The object holds one entry
@@ -1485,7 +1500,7 @@ impl FunctionLower<'_, '_> {
     /// Read an open-data box as a json document: the same box, once the runtime has checked it
     /// is an object root holding only finite numbers, otherwise a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `json` destination. Both are the one boxed
+    /// The caller establishes a `value` source and a `json` destination. Both are the one boxed
     /// representation, so a document passes through unchanged.
     ///
     /// # Errors
@@ -2266,17 +2281,15 @@ impl FunctionLower<'_, '_> {
 
     /// Read a same-width bit pattern as an integer, sign-extending signed narrow targets.
     ///
-    /// The planner guarantees matching widths. `u64` is refused even if this particular pattern
-    /// would fit, because the backend cannot promise the full target domain in its signed carrier.
+    /// The planner guarantees matching widths. A `u64` target is handled by the exact-pattern
+    /// slot path in `explicit_convert`; reaching this helper with it would lose the unsigned
+    /// upper half in the ordinary `i64` carrier.
     fn convert_bits_int(
         &mut self,
         value: Value,
         to: IntKind,
         width: BitsWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        // The upper half of u64 is valid, but does not fit the signed carrier.
-        // Decline the conversion before execution, not only those bit patterns
-        // that happen to set the top bit at run time.
         if to.width == NumericWidth::U64 {
             return Err(Decline::new("b64 to u64 conversion"));
         }
@@ -2570,7 +2583,7 @@ impl FunctionLower<'_, '_> {
             .unwrap_or(10)
     }
 
-    /// `textus ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
+    /// `text ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
     /// parse status for malformed text; the unbounded target has no range to check.
     fn text_to_inf(
         &mut self,
@@ -2588,7 +2601,7 @@ impl FunctionLower<'_, '_> {
         Ok((parsed, Some((failed, Failure::Code(status)))))
     }
 
-    /// `textus ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
+    /// `text ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
     /// otherwise), range-checked against the target.
     fn text_to_int(
         &mut self,
@@ -2618,7 +2631,7 @@ impl FunctionLower<'_, '_> {
     /// This return path currently omits the mutable-parameter write-back used by MIR terminators.
     /// Message materialization/import failures decline; arena setup must already have run.
     fn raise(&mut self, failed: Value, failure: Failure) -> Lowered<()> {
-        // Only a textus-compatible channel carries a conversion failure. Any other channel type
+        // Only a text-compatible channel carries a conversion failure. Any other channel type
         // ends the run as an internal error, as the interpreter does when the failure reaches
         // such a function; `ignotum` is the open-data channel that carries the failure text.
         if let Some(rep) = self.error_rep

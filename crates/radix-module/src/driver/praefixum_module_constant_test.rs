@@ -32,7 +32,7 @@ fn int_of(unit: &AnalyzedModule, name: &str) -> u64 {
 const HELPER: &str = "functio septem() → numerus {\n    redde 7\n}\n";
 
 #[test]
-fn fixum_praefixum_evaluates_at_build_time() {
+fn const_comptime_evaluates_at_build_time() {
     let unit = analyze_ok(&format!(
         "{HELPER}fixum numerus Z = praefixum {{\n    redde septem() + 1\n}}\nincipit {{\n    nota Z\n}}\n"
     ));

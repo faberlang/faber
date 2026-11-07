@@ -8,9 +8,10 @@
 //! Elements are read by logical linear index in row-major order. Scalar non-float reductions fold
 //! left to right; float grid products fold row-major lanes in fixed blocks of 1,024, then fold block
 //! partials left to right. Float sums share the runner's exact binary accumulator and round once to
-//! the term width. Kernel scans share the block width for non-sum reductions. Supplied extents define
-//! traversal coordinates and count; scalar execution does not compare them with the source tensor's
-//! shape or require that the traversal consume every source element.
+//! the term width. Kernel scans share the block width for all operators and fold block totals into
+//! exclusive offsets. Supplied extents define traversal coordinates and count; scalar execution does
+//! not compare them with the source tensor's shape or require that the traversal consume every
+//! source element.
 //! Scalar forms implement sum/product and extrema, with arg forms returning the winner's linear
 //! index. An identity supplies only the empty result, not the initial nonempty accumulator, but
 //! its operand is evaluated even when unused. Grouped sum/count instead build a typed,
@@ -33,7 +34,8 @@ use radix_mir::{MirBinOp, MirConstant, MirFilumForm, MirFilumReduceOp, MirOperan
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
-/// Canonical block size for float products; float sums use the exact shared accumulator.
+/// Canonical block size shared by float products and all kernel scans; float sums use the exact
+/// shared accumulator.
 pub(super) const FLOAT_GRID_REDUCE_BLOCK_SIZE: usize = 1_024;
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {

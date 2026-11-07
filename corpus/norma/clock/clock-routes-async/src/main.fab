@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/clock/clock-routes-async ok
-
 +++ faber
 # Async posture of the clock leaf route tempus:dormiet through the Norma
 # wrapper time.sleep_async. Kept in its own package so a pinned async failure
@@ -18,3 +15,6 @@ async_main {
     assert after - before ≥ 4000000
     print "norma/clock/clock-routes-async ok"
 }
+
++++ text stdout
+norma/clock/clock-routes-async ok

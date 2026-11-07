@@ -1,14 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-[["a", "b", "c"], ["1", "2", "3"]]
-2
-x,y
-1,2
-[]
-[["a", "", "c"]]
-
 +++ faber
 # Pure-module proof for norma:csv, settled rows only (corpus coverage E20).
 # Quoting and the trailing-newline phantom row wait for the RFC 4180 fix
@@ -25,3 +17,11 @@ main {
     print csv.parse("")
     print csv.parse("a,,c")
 }
+
++++ text stdout
+[["a", "b", "c"], ["1", "2", "3"]]
+2
+x,y
+1,2
+[]
+[["a", "", "c"]]

@@ -108,6 +108,7 @@ main {
 hello
 ";
     let expected = "+++ toml
+
 +++ faber
 main {
     print \"hello\"

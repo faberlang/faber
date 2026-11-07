@@ -9,9 +9,6 @@ syntax = "sparse.get(indices) | sparse.set(indices, value)"
 related = ["sparsa", "accipe", "ponde"]
 locale = "en"
 
-+++ text stdout
-4.0 0.0 1
-
 +++ faber
 # =============================================================================
 # sparsa — Sparse tensor accipe/ponde access and zero-removal semantics.
@@ -43,3 +40,6 @@ main {
     let int count ← grid.count_nonzero()
     print stored, absent, count
 }
+
++++ text stdout
+4.0 0.0 1

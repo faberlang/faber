@@ -278,8 +278,8 @@ fn name_slots_accept_keyword_spellings_on_en_pack_surface() {
 #[test]
 fn localized_type_spelling_after_initialized_field_is_not_an_operand() {
     // Regression: the field-boundary guard matched type spellings against the
-    // latin conversio-type list by raw source text. Under a pack that
-    // localizes `textus` → `string`, the guard missed the second field's type
+    // latin conversion-type list by raw source text. Under a pack that
+    // localizes `text` → `string`, the guard missed the second field's type
     // and the retired `true`-prefix predicate check fired (PARSE001) on
     // `bool visible = true` followed by `string name`.
     let mut parser =

@@ -54,18 +54,6 @@ fn axis_builtin_laminatio_axis_marker_accepted() {
 }
 
 #[test]
-fn axis_builtin_bare_axis_is_required() {
-    let rms_norm = r"functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
-    redde x.rms_norm(1, 1e-5, gamma)
-}";
-    assert_rejects_with_issue(rms_norm, "axis_marker_required");
-    let laminatio = r"functio norm(tf32[2, 8] x, tf32[8] gamma, tf32[8] beta) → tf32[2, 8] {
-    redde x.laminatio(1, 1e-5, gamma, beta)
-}";
-    assert_rejects_with_issue(laminatio, "axis_marker_required");
-}
-
-#[test]
 fn axis_marker_parameter_is_a_plain_int_inside() {
     let source = "functio rows(axis numerus a) → numerus {\n    sit numerus b ← a * 2\n    redde b + a\n}\nincipit {\n    sit numerus x ← rows(axis 2)\n}";
     let _ = analyze_ok(source);

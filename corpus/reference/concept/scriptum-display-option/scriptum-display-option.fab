@@ -9,12 +9,6 @@ syntax = "\"<template>\"(<option>)"
 related = ["scriptum", "scriptum-display", "scribe"]
 locale = "en"
 
-+++ text stdout
-absent=none
-present=4
-none
-4
-
 +++ faber
 # =============================================================================
 # scriptum-display-option — an option in a `§` slot
@@ -44,3 +38,9 @@ main {
     print absent
     print present
 }
+
++++ text stdout
+absent=none
+present=4
+none
+4

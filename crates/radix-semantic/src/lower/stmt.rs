@@ -75,7 +75,7 @@ fn binding_pattern_span(pattern: &radix_syntax::BindingPattern) -> Span {
 /// types. Outer `None` means the annotation did not have that shape; an inner
 /// `None` is an unlabeled tuple position. `Some` can contain an empty or entirely
 /// unlabeled vector. Annotation symbols must belong to `interner`.
-fn lista_element_labels(
+fn list_element_labels(
     ty: &radix_syntax::TypeExpr,
     interner: &radix_lexer::Interner,
 ) -> Option<Vec<Option<radix_lexer::Symbol>>> {
@@ -933,7 +933,7 @@ impl Lowerer<'_> {
                         def_id,
                         ty,
                     );
-                    if let Some(labels) = lista_element_labels(ty, self.interner) {
+                    if let Some(labels) = list_element_labels(ty, self.interner) {
                         self.list_element_labels.insert(def_id, labels);
                     }
                 }
@@ -1228,7 +1228,7 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, filum_binding, body) = enter_itera_scope(
+        let (coordinate_bindings, thread_binding, body) = enter_itera_scope(
             self,
             iter_stmt,
             clause,
@@ -1242,7 +1242,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::Itera {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: filum_binding,
+                filum: thread_binding,
                 binding,
                 binding_name,
                 binding_ty: None,
@@ -1262,7 +1262,7 @@ impl Lowerer<'_> {
     /// Lower a lockstep series with ordered source, coordinate, and element lists.
     ///
     /// Pattern/wildcard binders diagnose `itera_lockstep_binder_pattern_unsupported`;
-    /// a `filum` clause diagnoses `itera_filum_requires_single_source`. Both return
+    /// a `filum` clause diagnoses `itera_thread_requires_single_source`. Both return
     /// an error expression before lowering sources or the body. This node carries
     /// only name bindings, not per-binder patterns or lane metadata.
     ///
@@ -1365,7 +1365,7 @@ impl Lowerer<'_> {
     ///
     /// The node has neither coordinates nor lane metadata. Any `apud` clause
     /// diagnoses `itera_apud_requires_ex`, any `filum` clause diagnoses
-    /// `itera_filum_requires_single_source`, and non-name binders also diagnose;
+    /// `itera_thread_requires_single_source`, and non-name binders also diagnose;
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
     fn lower_range_product_itera(
@@ -2098,7 +2098,7 @@ impl Lowerer<'_> {
     ///
     /// Shared by statement lowering and `ClausuraBody::Fac` in expression lowering.
     /// The authored body lowers in its own lexical scope. Without `while_`, it
-    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacMachina`, or
+    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacBatch`, `FacMachina`, or
     /// `FacIdonea` according to the modifier. With `while_`, its statements become
     /// a `Loop` body followed by `si non cond { rumpe }`; testing at the bottom
     /// retains the post-test shape. The condition lowers after the body scope has
@@ -2118,6 +2118,7 @@ impl Lowerer<'_> {
         let mut block = self.lower_block(&stmt.body);
         block.breakable = Some(match stmt.modifier {
             radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
+            radix_syntax::FacModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
             radix_syntax::FacModifier::Machina => radix_hir::HirBreakableKind::FacMachina,
             radix_syntax::FacModifier::Idonea => radix_hir::HirBreakableKind::FacIdonea,
             radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
@@ -2171,6 +2172,9 @@ impl Lowerer<'_> {
             match stmt.modifier {
                 radix_syntax::FacModifier::Omnia => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacOmniaLoop);
+                }
+                radix_syntax::FacModifier::Batch => {
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacBatchLoop);
                 }
                 radix_syntax::FacModifier::Machina => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);
@@ -2254,7 +2258,7 @@ fn enter_itera_scope(
     // Keep lane identity alongside the other loop-head bindings even though
     // this expansion emits no local for it; later target lowering reads the
     // loop node's metadata rather than rediscovering the authored lane name.
-    let filum_binding = iter_stmt.filum.as_ref().map(|ident| {
+    let thread_binding = iter_stmt.filum.as_ref().map(|ident| {
         let def_id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, def_id);
         (def_id, ident.name)
@@ -2284,7 +2288,7 @@ fn enter_itera_scope(
     let mut body = lowerer.lower_ergo_body(&iter_stmt.body);
     body.statements.splice(0..0, pattern_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, filum_binding, body)
+    (coordinate_bindings, thread_binding, body)
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

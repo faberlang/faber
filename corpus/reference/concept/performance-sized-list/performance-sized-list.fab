@@ -8,9 +8,6 @@ syntax = "mut list<T> xs ← [] | mut list<T, size N> xs ← []"
 related = ["lista", "itera", "performance-fast-forms"]
 locale = "en"
 
-+++ text stdout
-19999900000
-
 +++ faber
 # Both branches append the same runtime input sequence of 200,000 values.
 # The benchmark argument repeats construction and summation 50 times; corpus
@@ -52,10 +49,14 @@ main args args {
     for range 0 ‥ repeats let repeat {
         if args.length() ≻ 0 and args[0] ≡ "dynamic" {
             total ← total + dynamic_total(input)
-        } else {
+        }
+        else {
             total ← total + (sized_total(input) ⊥ 0)
         }
         total ← total + 0 * repeat
     }
     print total
 }
+
++++ text stdout
+19999900000

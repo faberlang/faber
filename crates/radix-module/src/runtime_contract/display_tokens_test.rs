@@ -17,7 +17,7 @@ fn display_tokens_en_pack_gives_true_false_none_tuple() {
 }
 
 #[test]
-fn display_tokens_la_pack_gives_verum_falsum_nihil_iuncta() {
+fn display_tokens_la_pack_gives_true_false_none_tuple() {
     let tokens = display_tokens_from_pack(&pack("la"));
     assert_eq!(tokens.true_, "verum");
     assert_eq!(tokens.false_, "falsum");

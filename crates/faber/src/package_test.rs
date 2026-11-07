@@ -402,6 +402,7 @@ fn manifest_target_command_probe() {
                 out_dir_explicit: false,
                 package: true,
                 release: false,
+                threads: None,
                 target: Target::HirFhir,
                 target_explicit: operation.to_str() == Some("build-explicit"),
                 deny_warnings: false,
@@ -2406,7 +2407,7 @@ fn assert_package_corpus_llvm_smoke(relative: &str, label: &str) {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_crea_iunge_exstat_amputa() {
+fn package_mir_bridges_norma_fs_create_join_exists_remove() {
     let dir = test_temp_dir("package-mir-solum-create_dir-delete");
     let entry = dir.join("main.fab");
     fs::write(
@@ -2449,7 +2450,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_tange_scribe_lege() {
+fn package_mir_bridges_norma_fs_touch_write_read() {
     let dir = test_temp_dir("package-mir-solum-touch-write_file");
     let entry = dir.join("main.fab");
     fs::write(
@@ -2821,7 +2822,7 @@ main {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_exscribe_renomina() {
+fn package_mir_bridges_norma_fs_copy_rename() {
     let dir = test_temp_dir("package-mir-solum-copy-rename");
     let entry = dir.join("main.fab");
     fs::write(
@@ -2872,7 +2873,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_mensura_regularene_directoriumne() {
+fn package_mir_bridges_norma_fs_metadata_reports_length_and_path_kinds() {
     let dir = test_temp_dir("package-mir-solum-byte_length");
     let entry = dir.join("main.fab");
     fs::write(
@@ -2921,7 +2922,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_modus_mode_verbs() {
+fn package_mir_bridges_norma_fs_file_mode_operations() {
     let dir = test_temp_dir("package-mir-solum-mode");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3019,7 +3020,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_bridges_norma_fs_funde_octeti() {
+fn package_mir_bridges_norma_fs_write_bytes() {
     let dir = test_temp_dir("package-mir-solum-write_bytes");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3096,7 +3097,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_numerus_operand_executes_without_rust_emit() {
+fn package_mir_cli_root_integer_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-numerus-operand");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3130,7 +3131,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_numerus_operand_rejects_non_numeric() {
+fn package_mir_cli_root_integer_operand_rejects_non_numeric() {
     let dir = test_temp_dir("package-mir-cli-numerus-non-numeric");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3202,7 +3203,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_lista_numerus_operand_executes_without_rust_emit() {
+fn package_mir_cli_root_list_integer_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-lista-numerus-operand");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3235,7 +3236,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_octeti_operand_executes_without_rust_emit() {
+fn package_mir_cli_root_bytes_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-octeti-operand");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3383,7 +3384,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_defaulted_numerus_option_executes_without_rust_emit() {
+fn package_mir_cli_root_defaulted_integer_option_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-defaulted-numerus-option");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3458,7 +3459,7 @@ main args args {
 }
 
 #[test]
-fn package_mir_cli_root_defaulted_numerus_operand_executes_without_rust_emit() {
+fn package_mir_cli_root_defaulted_integer_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-defaulted-numerus-operand");
     let entry = dir.join("main.fab");
     fs::write(
@@ -3737,7 +3738,7 @@ fn run() args args {
 }
 
 #[test]
-fn package_mir_cli_mounted_numerus_operand_executes_without_rust_emit() {
+fn package_mir_cli_mounted_integer_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-mounted-numerus-operand");
     fs::write(
         dir.join("main.fab"),
@@ -3780,7 +3781,7 @@ fn run() args args {
 }
 
 #[test]
-fn package_mir_cli_mounted_rest_numerus_operand_executes_without_rust_emit() {
+fn package_mir_cli_mounted_rest_integer_operand_executes_without_rust_emit() {
     let dir = test_temp_dir("package-mir-cli-mounted-rest-numerus-operand");
     fs::write(
         dir.join("main.fab"),
@@ -5663,7 +5664,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_package_omits_nondum_norma_text_functions_from_output() {
+fn compile_package_emits_imported_norma_text_functions() {
     let dir = test_temp_dir("norma-chorda-mixed");
     let entry = dir.join("main.fab");
     fs::write(
@@ -5961,7 +5962,7 @@ fn assert_format_macro_only_in_expected_sites(code: &str) {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn consolum_eot4_native_output_sinks_canonical() {
+fn console_eot4_native_output_sinks_canonical() {
     let dir = test_temp_dir("consolum-eot4-canonical");
     let entry = dir.join("main.fab");
     fs::write(
@@ -6029,7 +6030,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn consolum_eot4_native_output_sinks_la_surface() {
+fn console_eot4_native_output_sinks_la_surface() {
     let dir = test_temp_dir("consolum-eot4-la");
     let entry = dir.join("main.fab");
     fs::write(
@@ -6099,7 +6100,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn consolum_eot4_input_values_canonical() {
+fn console_eot4_input_values_canonical() {
     let dir = test_temp_dir("consolum-eot4-input-canonical");
     let entry = dir.join("main.fab");
     fs::write(
@@ -6155,7 +6156,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn consolum_eot4_input_values_la_surface() {
+fn console_eot4_input_values_la_surface() {
     let dir = test_temp_dir("consolum-eot4-input-la");
     let entry = dir.join("main.fab");
     fs::write(
@@ -6235,7 +6236,7 @@ incipit {
 
 #[test]
 #[ignore = "runner serves consolum:hauri through faber-leaf process stdin, so BufferHost.with_stdin_bytes is never delivered; at EOF the empty read faults ERR005 IoFault.InvalidArgument on write"]
-fn consolum_eot4_input_interpreted_stdin_roundtrip() {
+fn console_eot4_input_interpreted_stdin_roundtrip() {
     let dir = test_temp_dir("consolum-eot4-input-run");
     let entry = dir.join("main.fab");
     fs::write(
@@ -9462,7 +9463,7 @@ fn publicum() → string {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_package_exports_publica_function_through_file_namespace_alias() {
+fn compile_package_exports_public_function_through_file_namespace_alias() {
     let dir = test_temp_dir("package-publica-file-namespace-function");
     fs::write(
         dir.join("main.fab"),
@@ -10521,7 +10522,7 @@ fn transitive_test_diagnostic_facts(
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn transitive_nested_lista_lista_textus_typechecks() {
+fn transitive_nested_lists_of_text_typecheck() {
     let library_home = test_temp_dir("transitive-nested-lista-library_home");
     write_temp_library_fixture(
         library_home.path(),
@@ -10805,7 +10806,7 @@ main {
 }
 
 #[test]
-fn transitive_library_import_closure_preserves_publica_visibility() {
+fn latin_transitive_library_import_closure_preserves_public_visibility() {
     let library_home = test_temp_dir("transitive-publica-library_home");
     write_temp_library_fixture(
         library_home.path(),
@@ -10875,7 +10876,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn publica_library_import_surfaces_as_nested_namespace_binding() {
+fn latin_public_library_import_surfaces_as_nested_namespace_binding() {
     let library_home = test_temp_dir("publica-reexport-library_home");
     write_temp_library_fixture(
         library_home.path(),
@@ -10932,7 +10933,7 @@ main {
 }
 
 #[test]
-fn privata_transitive_library_import_does_not_surface_as_nested_namespace_binding() {
+fn latin_private_transitive_library_import_does_not_surface_as_nested_namespace_binding() {
     let library_home = test_temp_dir("privata-transitive-library_home");
     write_temp_library_fixture(
         library_home.path(),
@@ -11041,7 +11042,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn transitive_csv_solve_empty_input_returns_vacua() {
+fn transitive_csv_solve_empty_input_returns_empty_values() {
     let dir = test_temp_dir("transitive-csv-empty");
     let entry = dir.join("main.fab");
     fs::write(
@@ -11306,11 +11307,6 @@ kind = "bin"
     assert!(!object.bytes.is_empty(), "expected emitted object bytes");
 }
 
-/// A manifestless `.fab` file that imports a sibling module is package-shaped
-/// for `clif`: the single-file object carries no linked sibling code, so the
-/// imported call declines as CODEGEN001 `external definition call`, while the
-/// package-MIR emitter links the import graph and emits a runnable object.
-/// Files without such imports keep the single-file route.
 #[cfg(feature = "mir-clif")]
 #[test]
 fn clif_file_mode_links_import_declaring_fab_through_the_package_lane() {
@@ -11330,13 +11326,36 @@ main {
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     )
     .expect("sibling");
+    fs::write(
+        dir.join("latin.fab"),
+        r#"+++
+locale = "la"
++++
+importa ex "./auxilium" auxilium
+"#,
+    )
+    .expect("latin entry");
     fs::write(dir.join("plain.fab"), "main {\n    print 1 + 1\n}\n").expect("plain");
 
     let entry = dir.join("main.fab");
+    let latin = dir.join("latin.fab");
     let plain = dir.join("plain.fab");
-    assert!(manifestless_file_declares_non_kernel_import(&entry));
-    assert!(!manifestless_file_declares_non_kernel_import(&plain));
+    fs::write(
+        dir.join("kernel.fab"),
+        "import from \"faber:kernel\" kernel\nmain {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("norma.fab"),
+        "import from \"norma:foo\" foo\nmain {}\n",
+    )
+    .unwrap();
+    let kernel = dir.join("kernel.fab");
+    let norma = dir.join("norma.fab");
+    assert!(!manifestless_file_declares_non_kernel_import(&kernel));
+    assert!(!manifestless_file_declares_non_kernel_import(&norma));
     assert!(use_package_compiler(Target::MirClif, &entry, false));
+    assert!(use_package_compiler(Target::MirClif, &latin, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
 
     // The single-file route still declines the imported call by name: the
@@ -14726,7 +14745,7 @@ fn web4_lib_kind_package_cargo_builds_to_an_rlib() {
 }
 
 #[test]
-fn library_import_refuses_nondum_method_and_function_with_sem017() {
+fn library_import_refuses_unstable_method_and_function_with_sem017() {
     // F1b: an importer of a locked library provider whose
     // interface declares a bodiless `@ unstable` genus method and a bodiless
     // `@ unstable` free function is refused for each call. The importer reads

@@ -10,9 +10,6 @@ syntax = "list<b8>"
 related = ["textus", "lista"]
 locale = "en"
 
-+++ text stdout
-octeti typus notus
-
 +++ faber
 # =============================================================================
 # list<b8> — byte buffer.
@@ -46,3 +43,6 @@ main {
     let list<b8> empty ← ||
     print "octeti typus notus"
 }
+
++++ text stdout
+octeti typus notus

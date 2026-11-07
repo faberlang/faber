@@ -9,11 +9,6 @@ syntax = "<copia>.filter(<clausula>) | <copia>.map(<clausula>)"
 related = ["copia", "lista", "sort"]
 locale = "en"
 
-+++ text stdout
-[3, 4, 5]
-[0, 1]
-3
-
 +++ faber
 # =============================================================================
 # copia — Filters and maps a copia of integers.
@@ -39,3 +34,8 @@ main {
     print sort via asc from paria
     print magni.length()
 }
+
++++ text stdout
+[3, 4, 5]
+[0, 1]
+3

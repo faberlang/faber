@@ -146,7 +146,7 @@ fn argmax_first_index_tie_law_is_the_parallel_combine_law() {
 }
 
 // ---------------------------------------------------------------------------
-// Contract 2 — empty source → nihil; no −1 sentinel path anywhere
+// Contract 2 — empty source → nil; no −1 sentinel path anywhere
 // ---------------------------------------------------------------------------
 
 #[test]

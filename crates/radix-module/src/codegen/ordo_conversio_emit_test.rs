@@ -30,7 +30,7 @@ fn emit(target: Target) -> String {
 }
 
 #[test]
-fn rust_emits_ordo_rows_as_matches() {
+fn rust_emits_enum_rows_as_matches() {
     let code = emit(Target::HirRust);
     assert!(code.contains("Status::actum => 11i64"), "{code}");
     assert!(code.contains("Status::finitum => String::from(\"finitum\")"), "{code}");
@@ -40,7 +40,7 @@ fn rust_emits_ordo_rows_as_matches() {
 }
 
 #[test]
-fn go_emits_ordo_rows_as_switches() {
+fn go_emits_enum_rows_as_switches() {
     let code = emit(Target::HirGo);
     assert!(code.contains("case actum: return 11;"), "{code}");
     assert!(code.contains("case finitum: return \"finitum\";"), "{code}");
@@ -49,7 +49,7 @@ fn go_emits_ordo_rows_as_switches() {
 }
 
 #[test]
-fn ts_emits_ordo_rows_as_switches() {
+fn ts_emits_enum_rows_as_switches() {
     let code = emit(Target::HirTypeScript);
     assert!(code.contains("case \"actum\": return 11;"), "{code}");
     assert!(code.contains("case \"finitum\": return \"finitum\";"), "{code}");
@@ -58,7 +58,7 @@ fn ts_emits_ordo_rows_as_switches() {
 }
 
 #[test]
-fn swift_emits_ordo_rows_as_switches() {
+fn swift_emits_enum_rows_as_switches() {
     let code = emit(Target::HirSwift);
     assert!(code.contains("case .actum: return 11;"), "{code}");
     assert!(code.contains("case .finitum: return \"finitum\";"), "{code}");

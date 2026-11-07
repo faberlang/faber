@@ -44,7 +44,7 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
 }
 
 #[test]
-fn non_finite_literals_fail_closed_in_numerus_contexts() {
+fn non_finite_literals_fail_closed_in_integer_contexts() {
     for source in [
         "incipit { sit numerus bad ← ∞ }",
         "incipit { sit numerus bad ← nonnumerus }",

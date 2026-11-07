@@ -22,8 +22,8 @@ fn types() -> TypeTable {
 }
 
 /// The fixture-contract §8 schemas: `I = PersonaQuaerenda`
-/// (id numerus, nomen textus, activa bivalens) and `O = PersonaBrevis`
-/// (id numerus, nomen textus). `nomen` aliases source `plenum` and `activa`
+/// (id:`numerus`, nomen:`textus`, activa:bivalens) and `O = PersonaBrevis`
+/// (id:`numerus`, nomen:`textus`). `nomen` aliases source `plenum` and `activa`
 /// aliases source `statim` in `I`. All columns share one `TypeTable` so the
 /// `TypeId`s match within the subset proof.
 fn fixture_schemas(types: &TypeTable, interner: &mut Interner) -> (SchemaDef, SchemaDef) {
@@ -288,7 +288,7 @@ fn window_rejects_negative_values_and_accepts_zero() {
 }
 
 #[test]
-fn fractus_values_compare_and_hash_by_canonical_bits() {
+fn float_values_compare_and_hash_by_canonical_bits() {
     // IEEE negative zero and positive zero are equal values; the model keeps
     // one canonical bit form so Eq and Hash agree (design §6.3 `fractus`).
     assert_eq!(PredicateValue::Fractus(-0.0), PredicateValue::Fractus(0.0));

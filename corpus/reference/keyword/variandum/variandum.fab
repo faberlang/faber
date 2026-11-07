@@ -14,9 +14,6 @@ related = ["figendum", "tacebit", "fiet", "promissum"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-4
-
 +++ faber
 # =============================================================================
 # variandum — Await-bind mutable
@@ -37,3 +34,6 @@ incipiet {
     responsum ← responsum + 1
     nota responsum
 }
+
++++ text stdout
+4

@@ -9,9 +9,6 @@ syntax = "@ nucleum { fragment = verum }"
 related = ["nucleum", "annotation-sugar"]
 locale = "la"
 
-+++ text stdout
-5
-
 +++ faber
 # =============================================================================
 # nucleum — braced @ nucleum { fragment = verum } modifier record
@@ -45,3 +42,6 @@ functio identitas(numerus x) → numerus {
 incipit {
     nota identitas(5)
 }
+
++++ text stdout
+5

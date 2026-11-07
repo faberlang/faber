@@ -54,7 +54,7 @@ fn integer(width: NumericWidth) -> Type {
     Type::SizedNumeric(Primitive::Numerus, width)
 }
 
-fn fractus(width: NumericWidth) -> Type {
+fn float(width: NumericWidth) -> Type {
     Type::SizedNumeric(Primitive::Fractus, width)
 }
 
@@ -157,11 +157,11 @@ fn decimal_runtime_binop_normalizes_float_constants() {
 }
 
 #[test]
-fn decimal_conversio_matrix_rounds() {
+fn decimal_conversion_matrix_rounds() {
     let d64 = decimal(NumericWidth::D64);
     let i64 = integer(NumericWidth::I64);
     let u32 = integer(NumericWidth::U32);
-    let f64 = fractus(NumericWidth::F64);
+    let f64 = float(NumericWidth::F64);
 
     assert_eq!(
         run_conversion(
@@ -186,7 +186,7 @@ fn decimal_conversio_matrix_rounds() {
         Value::Int(4_200_000_000),
     );
     assert_eq!(
-        run_conversion(fractus(NumericWidth::F64), d64.clone(), Value::Float(4.2),)
+        run_conversion(float(NumericWidth::F64), d64.clone(), Value::Float(4.2),)
             .expect("fractus to d64"),
         Value::Int(420_000_000),
     );
@@ -268,7 +268,7 @@ fn variant_payload_fields_display_at_their_declared_width() {
     let count = interner.intern("count");
     let def = radix_hir::DefId(21);
     let d64 = types.intern(decimal(NumericWidth::D64));
-    let f32 = types.intern(fractus(NumericWidth::F32));
+    let f32 = types.intern(float(NumericWidth::F32));
     let int = types.intern(integer(NumericWidth::I64));
     let mut context = MirValidationContext::new(&types);
     context.variant_fields.insert(

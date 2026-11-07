@@ -60,13 +60,13 @@ fn fails(row: Row, value: Value, code: bool) -> bool {
 }
 
 #[test]
-fn numerus_to_ascii_is_digits() {
+fn integer_to_ascii_is_digits() {
     assert!(matches!(ok(Row::ToAscii, Value::Int(42), false), Value::Str(s) if s == "42"));
     assert!(matches!(ok(Row::ToAscii, Value::Int(-7), false), Value::Str(s) if s == "-7"));
 }
 
 #[test]
-fn numerus_to_littera_is_one_digit() {
+fn integer_to_littera_is_one_digit() {
     assert!(matches!(
         ok(Row::ToLittera, Value::Int(7), false),
         Value::Char('7')
@@ -80,7 +80,7 @@ fn numerus_to_littera_is_one_digit() {
 }
 
 #[test]
-fn textus_to_littera_needs_exactly_one_scalar() {
+fn text_to_littera_needs_exactly_one_scalar() {
     assert!(matches!(
         ok(Row::ToLittera, Value::Str("ü".into()), false),
         Value::Char('ü')
@@ -94,7 +94,7 @@ fn textus_to_littera_needs_exactly_one_scalar() {
 }
 
 #[test]
-fn littera_to_numerus_parses_the_digit() {
+fn littera_to_integer_parses_the_digit() {
     assert!(matches!(
         ok(Row::LitteraToNumerus, Value::Char('7'), false),
         Value::Int(7)

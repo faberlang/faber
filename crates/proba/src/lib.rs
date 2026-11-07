@@ -543,6 +543,12 @@ fn execution_plan(
     for modifier in modifiers {
         match modifier {
             ProbaModifierView::Erratur => erratur = true,
+            ProbaModifierView::Solum if forbid_solum() => {
+                return ExecutionPlan::Reject {
+                    reason: "faber: solum is forbidden here — a focused case would hide every other case"
+                        .to_owned(),
+                };
+            }
             ProbaModifierView::Omitte(_)
             | ProbaModifierView::Futurum(_)
             | ProbaModifierView::Solum
@@ -597,6 +603,22 @@ fn execution_plan(
 /// Optional process-wide alias for `solum_in`, independent of process environment variables.
 /// The CLI sets it before execution; mutex poisoning is recovered to retain the stored value.
 static SOLUM_IN_ENV: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Whether `solum` (`only`) is forbidden for this process; see [`set_forbid_solum`].
+static FORBID_SOLUM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Forbid `solum` (`only`): a marked case is rejected instead of focusing the run, so it can
+/// never silently hide the other cases. Callers that forbid it must also stop applying focus
+/// (see [`forbid_solum`]); set it before a run, as with [`set_solum_in_environment`].
+pub fn set_forbid_solum(forbid: bool) {
+    FORBID_SOLUM.store(forbid, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`set_forbid_solum`] is on for this process.
+#[must_use]
+pub fn forbid_solum() -> bool {
+    FORBID_SOLUM.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Replace the process-wide environment alias accepted by `solum_in`, in addition to the OS name.
 ///

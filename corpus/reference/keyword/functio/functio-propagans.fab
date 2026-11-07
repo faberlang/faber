@@ -9,10 +9,6 @@ syntax = "functio <name>(<params>) → <type> ⇥ <error-type> <block>"
 related = ["functio", "⇥", "iace", "↦", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-4
-0
-
 +++ faber
 # =============================================================================
 # functio — Failable call propagation: a ⇥-declaring function re-throws a callee error without fac/cape
@@ -76,3 +72,7 @@ main {
     print tractatus(5, 2)
     print tractatus(5, 0)
 }
+
++++ text stdout
+4
+0

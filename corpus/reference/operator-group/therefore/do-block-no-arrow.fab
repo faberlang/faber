@@ -8,12 +8,6 @@ syntax = "() ∴ do { … }"
 related = ["∴", "do", "clausura", "shared-capture"]
 locale = "en"
 
-+++ text stdout
-2
-added 10
-added 5
-17
-
 +++ faber
 # =============================================================================
 # ∴ — A closure whose body is a `do` block and that has no `→` is effect-only: it returns nothing and writes what it captured.
@@ -51,3 +45,9 @@ main {
     add(5)
     print total
 }
+
++++ text stdout
+2
+added 10
+added 5
+17

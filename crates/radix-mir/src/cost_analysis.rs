@@ -133,7 +133,7 @@ pub enum CostFamily {
     TextusToNumerus,
     /// Integer-to-text formatting; floating-point sources do not match this row.
     NumerusToTextus,
-    /// Dynamic `valor` to a struct; checked before the broader JSON/record family.
+    /// Dynamic `value` to a struct; checked before the broader JSON/record family.
     GenusRecordExtraction,
     /// Array/list to tensor or tensor to array/list, independent of element type and shape.
     ListTensor,
@@ -145,7 +145,7 @@ pub enum CostFamily {
     RegisterLista,
     /// Text-to-regular-expression conversion.
     TextusToRegex,
-    /// Dynamic `valor` to JSON, or JSON to a struct.
+    /// Dynamic `value` to JSON, or JSON to a struct.
     ValorJson,
     /// Operand-trace override used by the walker, never returned by the type-pair classifier.
     ConstantOperand,
@@ -283,7 +283,7 @@ pub fn classify_conversion(conversion: &MirConversion, types: &TypeTable) -> Cos
 ///
 /// `Cast` and `Proven` flavors match [`CostFamily::Cast`] without consulting types. Other flavors
 /// use ordered type predicates, ignoring layout, conversion parameters, and recovery facts. In
-/// particular, `valor` to struct takes precedence over JSON-related cases, and numeric pairs are
+/// particular, `value` to struct takes precedence over JSON-related cases, and numeric pairs are
 /// the last fallback before unknown. No match yields [`CostFamily::UnknownExtern`], not a legality
 /// error. Never returns [`CostFamily::ConstantOperand`]; operand tracing is separate from type
 /// classification.
@@ -302,22 +302,22 @@ pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostF
     }
     let source = type_kind(types, conversion.source_ty);
     let target = type_kind(types, conversion.target_ty);
-    if is_octeti(source) && is_numerus(target) {
+    if is_bytes(source) && is_number(target) {
         return CostFamily::OctetiWindowUnpack;
     }
-    if is_textus(source) && is_numerus(target) {
+    if is_text(source) && is_number(target) {
         return CostFamily::TextusToNumerus;
     }
-    if is_numerus(source) && is_textus(target) {
+    if is_number(source) && is_text(target) {
         return CostFamily::NumerusToTextus;
     }
-    if is_valor(source) && is_struct(target) {
+    if is_value(source) && is_struct(target) {
         return CostFamily::GenusRecordExtraction;
     }
     if is_list_tensor_pair(source, target) {
         return CostFamily::ListTensor;
     }
-    if (is_octeti(source) && is_vector(target)) || (is_vector(source) && is_octeti(target)) {
+    if (is_bytes(source) && is_vector(target)) || (is_vector(source) && is_bytes(target)) {
         return CostFamily::RegisterWindow;
     }
     if is_vector(source) && is_vector(target) {
@@ -326,10 +326,10 @@ pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostF
     if (is_vector(source) && is_list(target)) || (is_list(source) && is_vector(target)) {
         return CostFamily::RegisterLista;
     }
-    if is_textus(source) && is_regex(target) {
+    if is_text(source) && is_regex(target) {
         return CostFamily::TextusToRegex;
     }
-    if is_valor_json_pair(source, target) {
+    if is_value_json_pair(source, target) {
         return CostFamily::ValorJson;
     }
     if is_numeric_scalar(source) && is_numeric_scalar(target) {
@@ -374,21 +374,21 @@ fn type_kind(types: &TypeTable, ty: MirType) -> &Type {
 // These predicates consume already alias-resolved types. They deliberately classify broad families,
 // not conversion legality: widths, element types, bounds, and conversion parameters are not
 // checked.
-fn is_textus(ty: &Type) -> bool {
+fn is_text(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. }
     )
 }
 
-fn is_numerus(ty: &Type) -> bool {
+fn is_number(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
     )
 }
 
-fn is_octeti(ty: &Type) -> bool {
+fn is_bytes(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
@@ -399,7 +399,7 @@ fn is_regex(ty: &Type) -> bool {
     matches!(ty, Type::Primitive(Primitive::Regex))
 }
 
-fn is_valor(ty: &Type) -> bool {
+fn is_value(ty: &Type) -> bool {
     matches!(ty, Type::Primitive(Primitive::Valor))
 }
 
@@ -438,8 +438,8 @@ fn is_list_tensor_pair(source: &Type, target: &Type) -> bool {
     (is_list(source) && is_tensor(target)) || (is_tensor(source) && is_list(target))
 }
 
-fn is_valor_json_pair(source: &Type, target: &Type) -> bool {
-    (is_valor(source) && is_json(target)) || (is_json(source) && is_struct(target))
+fn is_value_json_pair(source: &Type, target: &Type) -> bool {
+    (is_value(source) && is_json(target)) || (is_json(source) && is_struct(target))
 }
 
 /// `round(log10(n))` as a class bump. Counts `0` and `1` add nothing.

@@ -51,7 +51,7 @@ incipit {
 }
 ";
 
-/// A Faber kernel function for GPU backends (requires @ nucleum annotation).
+/// A Faber kernel function for GPU backends (requires @ kernel annotation).
 /// GPU kernels need either a single buffer parameter, or named input*/output* parameters.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 const KERNEL_SOURCE: &str = r"
@@ -104,7 +104,7 @@ fn llvm_text_contains_function_definition() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_text_emits_nonempty_for_incipit() {
+fn llvm_text_emits_nonempty_for_main() {
     let session = Session::new(
         Config::default()
             .with_target(Target::MirLlvm)

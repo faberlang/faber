@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 fn pack(int n, float x, string name, list<b8> buf) → string {
     let int count ← n
     let float scale ← x

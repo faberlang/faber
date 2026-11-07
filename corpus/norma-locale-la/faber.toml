@@ -7,9 +7,5 @@ edition = "2026"
 source = "."
 entry = "latin-consumer.fab"
 
-[build]
-kind = "bin"
-target = "rust"
-
 [locale]
 locale = "la"

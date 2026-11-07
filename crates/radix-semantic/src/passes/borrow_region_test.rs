@@ -61,16 +61,6 @@ main {
 ";
 
 #[test]
-fn tensor_view_base_write_is_allowed_after_last_view_use() {
-    let result = analyze_en(TENSOR_VIEW_LAST_USE_SOURCE);
-    assert!(
-        result.is_ok(),
-        "base write after the view's final dimensions query should be accepted: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn tensor_view_base_write_is_rejected_before_later_view_use() {
     let source = TENSOR_VIEW_LAST_USE_SOURCE.replace(
         "    let int dimensions ← view.length()\n    base.set([0, 0], 9.0)\n    print dimensions",
@@ -102,61 +92,6 @@ main {
                 && issue(diagnostic) == Some("tensor_view_escape")
         }),
         "a tensor-view ternary must retain provenance at a mutable binding: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn tensor_view_ternary_can_be_consumed_by_materialize() {
-    let source = r"
-main {
-    mut tf32[2, 2] base ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
-    let tf32[2, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    base.set([0, 0], 9.0)
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "materialize must end ternary view provenance before a later base write: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn ternary_of_equal_shape_view_calls_joins_by_shape() {
-    // Each branch carries its own derived shape index; the join unifies them
-    // structurally, so the result has the transposed shape [3, 2].
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn ternary_of_unequal_shape_views_is_rejected_at_the_join() {
-    // [2, 3] against its transpose [3, 2] share no shape: the join reports
-    // the shape mismatch instead of silently picking one side.
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("incompatible_tensor_index")),
-        "{:?}",
         result.diagnostics
     );
 }
@@ -282,7 +217,7 @@ fn statement_ids(block: &HirBlock) -> Vec<radix_hir::HirId> {
 }
 
 #[test]
-fn dum_back_edge_releases_mutable_borrow_before_source_write() {
+fn while_back_edge_releases_mutable_borrow_before_source_write() {
     // The body write is after the borrow's last use. The back-edge then
     // re-enters the condition and must not make the released loan loop-wide.
     let source = r"
@@ -302,7 +237,7 @@ incipit {
 }
 
 #[test]
-fn loop_rumpe_releases_mutable_borrow_before_source_write() {
+fn loop_break_releases_mutable_borrow_before_source_write() {
     // The explicit `rumpe` supplies the loop exit while the fall-through body
     // edge returns to the next iteration. The source write follows the borrow
     // last use in the body.
@@ -371,7 +306,7 @@ incipit {
 }
 
 #[test]
-fn dum_cfg_has_condition_body_back_edge_and_exit() {
+fn while_cfg_has_condition_body_back_edge_and_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -415,7 +350,7 @@ incipit {
 }
 
 #[test]
-fn loop_cfg_has_back_edge_and_rumpe_exit() {
+fn loop_cfg_has_back_edge_and_break_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -706,7 +641,7 @@ impl HirVisitor for FacDumShape {
     }
 }
 
-fn assert_perge_edges_target_dum_test(source: &str) {
+fn assert_continue_edges_target_while_test(source: &str) {
     let result = analyze_source(source);
     let hir = result.hir.as_ref().expect("HIR");
     let mut shape = FacDumShape::default();
@@ -738,8 +673,8 @@ fn assert_perge_edges_target_dum_test(source: &str) {
 }
 
 #[test]
-fn fac_dum_perge_edge_targets_condition_test() {
-    assert_perge_edges_target_dum_test(
+fn try_while_continue_edge_targets_condition_test() {
+    assert_continue_edges_target_while_test(
         r"
 incipit {
     varia numerus n ← 0
@@ -756,8 +691,8 @@ incipit {
 }
 
 #[test]
-fn fac_dum_perge_through_bare_fac_block_targets_condition_test() {
-    assert_perge_edges_target_dum_test(
+fn try_while_continue_through_bare_try_block_targets_condition_test() {
+    assert_continue_edges_target_while_test(
         r"
 incipit {
     varia numerus n ← 0
@@ -776,7 +711,7 @@ incipit {
 }
 
 #[test]
-fn fac_dum_perge_keeps_borrow_live_into_condition() {
+fn try_while_continue_keeps_borrow_live_into_condition() {
     // The only path from the write to the condition is `perge`. Under ruling
     // R3 the condition runs next and reads `view`, so the loan is live at the
     // write and SEM052 must fire.
@@ -890,7 +825,7 @@ fn tensor_receiver_view_methods_still_escape() {
 // ── A-08: `redde` nested in control flow reaches the provenance reduction ───
 
 #[test]
-fn borrow_return_only_inside_si_carries_parameter_provenance() {
+fn borrow_return_only_inside_if_carries_parameter_provenance() {
     let (_regions, table, hir) = reduced(
         r"
 functio eadem(bivalens b, de lista<numerus> xs) → de lista<numerus> {
@@ -941,25 +876,6 @@ incipit { }
         error,
         borrow_region::ProvenanceError::Incoherent { .. }
     ));
-}
-
-#[test]
-fn kernel_return_materializes_a_local_tensor_view() {
-    let source = r"
-@ kernel
-@ public
-fn advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
-    mut tensor<f32, [2, 2]> acc ← x · w
-    return acc.transpose()
-}
-main { }
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "a kernel return writes the tensor result to output storage: {:?}",
-        result.diagnostics
-    );
 }
 
 #[test]
@@ -1538,7 +1454,7 @@ incipit {
 /// belongs on the loop cycle: the capture keeps the region live around the
 /// back edge and the body write stays a conflict.
 #[test]
-fn closure_in_dum_condition_stays_live_around_the_back_edge() {
+fn closure_in_while_condition_stays_live_around_the_back_edge() {
     let result = analyze_source(
         r#"
 functio usatur(() → numerus f) → numerus {

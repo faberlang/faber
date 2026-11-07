@@ -8,11 +8,6 @@ syntax = "discerne omnia <subject> <block>"
 related = ["discretio", "finge", "ut", "casu"]
 locale = "en"
 
-+++ text stdout
-moveo forum per 8
-loquere salve
-silentium
-
 +++ faber
 # =============================================================================
 # discerne — Multi-feature smoke: discretio, finge, discerne omnia, and per-field ut aliases
@@ -74,3 +69,8 @@ main {
     print narra(b)
     print narra(c)
 }
+
++++ text stdout
+moveo forum per 8
+loquere salve
+silentium

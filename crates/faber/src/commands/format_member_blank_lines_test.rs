@@ -42,7 +42,7 @@ fn format_idempotent(source: &str) -> String {
 }
 
 #[test]
-fn genus_field_blank_lines_survive_and_runs_collapse_to_one() {
+fn class_field_blank_lines_survive_and_runs_collapse_to_one() {
     let source = "class Point {
     mut int x
 
@@ -83,7 +83,7 @@ main {
 }
 
 #[test]
-fn genus_fields_without_blank_lines_stay_tight() {
+fn class_fields_without_blank_lines_stay_tight() {
     let source = "class Point {
     mut int x
     mut int y
@@ -102,7 +102,7 @@ main {
 }
 
 #[test]
-fn no_blank_line_follows_the_opening_brace_of_a_genus() {
+fn no_blank_line_follows_the_opening_brace_of_a_class() {
     let source = "class Point {
 
     mut int x

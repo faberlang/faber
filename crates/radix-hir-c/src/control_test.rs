@@ -20,7 +20,7 @@ fn handled_block_runs_its_catch_arm() {
 }
 
 #[test]
-fn handled_block_carries_a_genus_error() {
+fn handled_block_carries_a_class_error() {
     let code = crate::test_support::emitted(
         "union Fault { Missing { string path } }\nfn risky() → int ⇥ Fault {\n    return 1\n}\nmain {\n    do { print risky() } catch err { print \"caught\" }\n}",
     );
@@ -72,11 +72,11 @@ fn panic_and_assert_abort_with_the_message() {
         "main {\n    let int x ← 1\n    assert x ≡ 1\n    assert x ≡ 1 panic \"one\"\n    panic \"boom\"\n}",
     );
     assert!(
-        code.contains("faber_abort(\"assertion failed\");"),
+        code.contains("faber_abort_dynamic(\"assertion failed\");"),
         "{code}"
     );
-    assert!(code.contains("faber_abort(\"one\");"), "{code}");
-    assert!(code.contains("faber_abort(\"boom\");"), "{code}");
+    assert!(code.contains("faber_abort_dynamic(\"one\");"), "{code}");
+    assert!(code.contains("faber_abort_dynamic(\"boom\");"), "{code}");
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_text_switch_compares_with_strcmp() {
 fn a_module_without_an_entry_fails_as_the_runner_does() {
     let code = emitted("fn f() → int {\n    return 1\n}");
     assert!(
-        code.contains("faber_trap(\"no entry function in MIR program\");"),
+        code.contains("faber_trap_class(") && code.contains(", 70);"),
         "{code}"
     );
 }
@@ -146,7 +146,7 @@ fn a_thread_lane_binder_is_declared_metadata() {
     // `thread f` names a loop lane for later parallel lowering and is ignored
     // on the way to MIR, so the emitted loop is the plain single-source loop.
     let code = emitted(
-        "main {\n    let list<int> xs ← [1, 2]\n    for from xs at [i] thread lane let v {\n        print i, v\n    }\n}",
+        "main {\n    let list<int> xs ← [1, 2]\n    for from xs at [i] thread lane let v { }\n    for from xs at [i] let v {\n        print i, v\n    }\n}",
     );
     assert!(code.contains("faber_i0 < faber_t0->len"), "{code}");
     assert!(!code.contains("lane"), "{code}");

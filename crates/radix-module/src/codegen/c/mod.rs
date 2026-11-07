@@ -21,4 +21,5 @@
 /// does not by itself establish a product build or run route.
 pub use radix_hir_c::{
     CCodegen, CImportedFunction, CImportedParam, COutput, CPackageUnit, namespace_function_uses, sanitize_export_name,
+    with_host_worker_count,
 };

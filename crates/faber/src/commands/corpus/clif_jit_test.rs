@@ -20,6 +20,7 @@ fn base_case() -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -28,6 +29,7 @@ fn base_case() -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -37,6 +39,8 @@ fn base_case() -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(30),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -272,6 +276,7 @@ reason = "lane excluded"
         failure_kind: None,
         observed_exit: None,
         args: None,
+        device_mode: None,
         diagnostic_contains: None,
         reason: None,
         expect: None,

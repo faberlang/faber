@@ -12,7 +12,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # scalaria — Scalar operations on numerus, fractus, and bivalens in function
@@ -57,3 +56,5 @@ fn comparata(int a, int b) → bool {
 fn logica(bool a, bool b) → bool {
     return not a and b
 }
+
++++ text stdout

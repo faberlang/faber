@@ -100,8 +100,8 @@ incipit argumenta args {
     sit f64 dr_host ← aequilibrium.scalars[0] / ((nr - 1) ↦ f64)
     sit f64 dz_host ← aequilibrium.scalars[1] / ((nz - 1) ↦ f64)
     sit paratio_campi.Praeparatio coefficientes ← paratio_campi.praepara(aequilibrium, dr_host, dz_host)
-    fixum magnitudo NR ← nr
-    fixum magnitudo NZ ← nz
+    sit magnitudo NR ← nr
+    sit magnitudo NZ ← nz
     varia tensor<f32, [magnitudo NR, magnitudo NZ, 4]> data ← tf32[magnitudo NR, magnitudo NZ, 4] {}
     varia tensor<f32, [magnitudo NR]> fpol ← tf32[magnitudo NR] {}
     itera ab 0 ‥ nr sit ir {
@@ -146,7 +146,7 @@ incipit argumenta args {
             query_z_host.appende(args[2 * i + 2] ↦ f64)
         }
     }
-    fixum magnitudo N ← query_r_host.longitudo()
+    sit magnitudo N ← query_r_host.longitudo()
     varia tensor<f32, [magnitudo N]> radii ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> altitudines ← tf32[magnitudo N] {}
     itera ab 0 ‥ query_r_host.longitudo() sit i {

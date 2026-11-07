@@ -1,6 +1,7 @@
 //! `faber run --target clif-jit`: the program is compiled in memory and run in
-//! this process, with the same stdout, stderr and exit status as the runner
-//! and as a `--target clif` executable.
+//! this process, with the same program stdout/stderr and exit status as the runner
+//! and as a `--target clif` executable. Route-summary lines are reported separately
+//! and excluded from the parity comparisons.
 //!
 //! Each case is compared against the runner (`faber run --device reference`);
 //! the runner and the linked clif executable agree on these programs (see
@@ -18,6 +19,7 @@ fn faber() -> Command {
     command
 }
 
+#[derive(Debug)]
 struct Outcome {
     stdout: String,
     stderr: String,
@@ -33,8 +35,21 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
+}
+
+fn without_route_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| !line.starts_with("engine: ") && !line.starts_with("kernels: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -111,6 +126,43 @@ fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     }
 }
 
+#[test]
+fn clif_jit_boxes_byte_lists_as_numbers_and_round_trips_them() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "byte_valor",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    nota boxed
+    sit lista<b8> empty ← vacua
+    sit valor empty_boxed ← empty ↦ valor
+    nota empty_boxed
+    sit lista<b8> returned ← boxed ↦ lista<b8>
+    nota returned
+    sit b8 direct ← 222
+    nota direct
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
+    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
+    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(
+        jit.stdout, expected,
+        "clif-jit output; stderr: {}",
+        jit.stderr
+    );
+    assert_eq!(jit.status, runner.status, "exit status");
+}
+
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
 /// the runner's output. The file is package-shaped — a single-file object
 /// carries no linked sibling code, so the imported call would decline as
@@ -151,13 +203,17 @@ fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
     );
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&declined));
     assert_ne!(built.status, Some(0), "clif must decline the exemplar");
-    assert!(
-        built.stderr.contains("clif target declines"),
+    assert_eq!(
+        first_error_code(&built.stderr),
+        Some("CODEGEN001"),
         "unexpected clif refusal:\n{}",
         built.stderr
     );
     assert_eq!(jit.stdout, built.stdout);
-    assert_eq!(jit.stderr, built.stderr);
+    assert_eq!(
+        without_route_lines(&jit.stderr),
+        without_route_lines(&built.stderr)
+    );
     assert_eq!(jit.status, built.status);
 }
 
@@ -254,7 +310,11 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
             );
             assert_eq!(runner.status, Some(status), "{label}: runner status");
             assert_eq!(jit.stdout, runner.stdout, "{label}: stdout");
-            assert_eq!(jit.stderr, runner.stderr, "{label}: stderr");
+            assert_eq!(
+                without_route_lines(&jit.stderr),
+                without_route_lines(&runner.stderr),
+                "{label}: stderr"
+            );
             assert_eq!(jit.status, runner.status, "{label}: exit status");
             if status != 0 && name == "cli_args" {
                 assert!(
@@ -299,7 +359,10 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
             .args(["--", "bob"]),
     );
     assert_eq!(bad.stdout, runner.stdout);
-    assert_eq!(bad.stderr, runner.stderr);
+    assert_eq!(
+        without_route_lines(&bad.stderr),
+        without_route_lines(&runner.stderr)
+    );
     assert_eq!(bad.status, runner.status);
 }
 
@@ -978,11 +1041,10 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
-/// A byte list read as `u64` that reaches a consumer which would narrow it (a print) has no exact
-/// flow either: the JIT declines it by name before running anything, and the default engine runs
-/// it on the interpreter, which prints the full unsigned value.
+/// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
+/// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
-fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -993,25 +1055,16 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n18446744073709551615\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }
 
-/// A raw 64-bit pattern read as `u64` that reaches a consumer which would narrow it (a print)
-/// has no exact flow: the JIT declines it by name before running anything, and the default
-/// engine runs it on the interpreter, which prints the full unsigned value.
+/// A raw 64-bit pattern read as `u64` preserves its unsigned value through CLIF JIT.
 #[test]
-fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -1022,16 +1075,9 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n13836183955189006336\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }

@@ -126,7 +126,7 @@ pub struct FaberCodegen<'a> {
     /// rather than exposing a typed constructor or bare literal produced by analysis.
     pub(crate) inferred_constructor_ids: FxHashSet<radix_hir::HirId>,
     /// `HirId` → authored axis-reduction call facts for the expression
-    /// typecheck expanded from `t.summa(axis n)` / `t.media(axis n)`: those
+    /// typecheck expanded from `t.sum(axis n)` / `t.media(axis n)`: those
     /// nodes re-emit as the authored call, never the grouped reduction.
     pub(crate) axis_sugar: FxHashMap<radix_hir::HirId, radix_hir::HirAxisSugar>,
     /// Initializer-expression ids of authored discard bindings (`sit T _ ← e`)
@@ -262,7 +262,7 @@ impl<'a> FaberCodegen<'a> {
     }
 
     /// Opt in to the explicit kernel-head normalization: every function
-    /// carrying the nucleum marker re-emits the keyword declaration head
+    /// The declaration head carrying the `nucleum` marker re-emits as a keyword declaration.
     /// (`kernel name(..) [mode] ..`), whatever form the author wrote. The
     /// ordinary re-emission keeps the authored distinction. `false` (the default) disables
     /// normalization without clearing authored kernel-head witnesses. This replaces a policy

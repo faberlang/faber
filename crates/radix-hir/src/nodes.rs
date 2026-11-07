@@ -1129,15 +1129,23 @@ pub struct HirImportItem {
 pub enum HirBreakableKind {
     /// `fac { }` try body (not the `cape` handler).
     Fac,
-    /// `fac omnia { }` try body: same breakable semantics as `Fac`; the
-    /// marker stays in HIR for re-emission and enables deferred delivery of
-    /// recoverable kernel errors to the owning handler in runner/device code.
+    /// `fac omnia { }` try body: the legacy spelling, with the same breakable
+    /// semantics as `FacBatch`; the marker stays in HIR for re-emission and
+    /// enables deferred delivery of recoverable kernel errors to the owning
+    /// handler.
     FacOmnia,
+    /// `fac gregatim { }` (en `do batch`) try body: same delivery semantics as
+    /// `FacOmnia`, while preserving the authored modifier for re-emission.
+    FacBatch,
     /// Marker on the synthesized loop block of `fac omnia { } … dum cond`. It
     /// is **not** a breakable scope ([`HirBreakableKind::is_scope`] is false):
     /// host loop control remains ordinary `fac … dum`, while the marker keeps
     /// its authored form and per-iteration delivery information for the runner.
     FacOmniaLoop,
+    /// Marker on the synthesized loop block of `fac gregatim { } … dum cond`.
+    /// Like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope and
+    /// preserves per-iteration delivery with the batch spelling.
+    FacBatchLoop,
     /// `fac machina { }` (en `do device`) try body: a checked device-resident
     /// region. It is a breakable scope like `Fac` and lowers exactly as
     /// `FacOmnia` in V0.
@@ -1160,30 +1168,37 @@ impl HirBreakableKind {
     pub fn is_scope(self) -> bool {
         !matches!(
             self,
-            Self::FacOmniaLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
+            Self::FacOmniaLoop | Self::FacBatchLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
         )
     }
 
     /// Latin keyword key of the modifier the authored `fac` carried, for the
-    /// re-emitter (`omnia`, `machina`, or `idonea`); `None` for a plain `fac`.
+    /// re-emitter (`omnia`, `gregatim`, `machina`, or `idonea`); `None` for a plain `fac`.
     #[must_use]
     pub fn fac_modifier_key(self) -> Option<&'static str> {
         match self {
             Self::Fac => None,
             Self::FacOmnia | Self::FacOmniaLoop => Some("omnia"),
+            Self::FacBatch | Self::FacBatchLoop => Some("gregatim"),
             Self::FacMachina | Self::FacMachinaLoop => Some("machina"),
             Self::FacIdonea | Self::FacIdoneaLoop => Some("idonea"),
         }
     }
 
     /// Whether this modifier defers recoverable kernel-error delivery in a
-    /// handled block (`omnia` and `machina` alike). Delivery can occur before
-    /// block exit, including when a host read synchronizes device data.
+    /// handled block (`omnia`, `gregatim`, and the existing `machina` region).
+    /// Delivery can occur before block exit, including when a host read
+    /// synchronizes device data.
     #[must_use]
     pub fn defers_faults(self) -> bool {
         matches!(
             self,
-            Self::FacOmnia | Self::FacOmniaLoop | Self::FacMachina | Self::FacMachinaLoop
+            Self::FacOmnia
+                | Self::FacOmniaLoop
+                | Self::FacBatch
+                | Self::FacBatchLoop
+                | Self::FacMachina
+                | Self::FacMachinaLoop
         )
     }
 
@@ -1418,7 +1433,7 @@ pub struct HirLocal {
     #[serde(default)]
     pub size_decl: bool,
     /// Static `const size N = 3` (compile-time natural) versus the runtime
-    /// `←` lift; only meaningful when `size_decl` is set. Serde-defaulted so
+    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
     /// older interface snapshots keep loading.
     #[serde(default)]
     pub size_static: bool,

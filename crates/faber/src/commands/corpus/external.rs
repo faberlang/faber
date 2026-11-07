@@ -29,9 +29,10 @@
 //! writes a human summary to stderr. Failure or no applicable cases exits 1; success returns.
 //!
 //! Bad configuration and workspace/write failures terminate through the parent's `fail_*` helpers.
-//! Other fixture, compiler, tool, and comparison failures become case rows. Child timeouts use the
-//! parent's bounded runner; in-process API compilation has no such deadline. Recipes can write
-//! files, create symlinks, and launch arbitrary tools, so the workspace is not a security sandbox.
+//! Other fixture, compiler, tool, and comparison failures become case rows. A bounded run timeout
+//! matches a known-fail timeout pin; without that pin it remains a case failure. In-process API
+//! compilation has no such deadline. Recipes can write files, create symlinks, and launch arbitrary
+//! tools, so the workspace is not a security sandbox.
 
 use super::fixture::{Fixture, stdin_stream};
 use super::{
@@ -629,6 +630,63 @@ fn run_case(
     let source = case_dir.join(format!("main.{extension}"));
     let mut artifact = case_dir.join("program");
     let emitting = Instant::now();
+    if case.input.is_file() && !case.target.reject_tokens.is_empty() {
+        // The service API and some target-specific emitters accept a test-only
+        // source as an empty program, while the CLI check path owns its PKG001
+        // refusal. Judge header oracles through that shared front-end path before
+        // entering any external target route; a clean check still proceeds to the
+        // selected backend, whose target-specific diagnostics remain observable.
+        let check_args = vec![
+            faber.display().to_string(),
+            "check".to_owned(),
+            case.input.display().to_string(),
+        ];
+        let checked = run_bounded(
+            Command::new(faber)
+                .arg("check")
+                .arg(&case.input)
+                .current_dir(&case.dir),
+            Stdio::null(),
+            case.setup_timeout(),
+        );
+        match checked {
+            Ok(output) if !output.status.success() => {
+                let check_diagnostics = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stderr),
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                let (status, reason) = judge_api_emit_failure(case, &check_diagnostics);
+                let mut row = result(
+                    case,
+                    target,
+                    status,
+                    "emit",
+                    reason,
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let mut row = result(
+                    case,
+                    target,
+                    "fail",
+                    "emit",
+                    Some(error.describe("header diagnostics check")),
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+        }
+    }
     // Binary emit (the `clif` object): the API output carries bytes the text
     // channel cannot, so they travel here and replace the text on write.
     #[allow(unused_mut)]
@@ -647,7 +705,7 @@ fn run_case(
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
     let (emitted_code, emit_ms, emit_command) = if package_build {
-        let build_args = vec![
+        let mut build_args = vec![
             faber.display().to_string(),
             "build".to_owned(),
             "-t".to_owned(),
@@ -656,6 +714,9 @@ fn run_case(
             "--out-dir".to_owned(),
             case_dir.display().to_string(),
         ];
+        if recipe.release {
+            build_args.push("--release".to_owned());
+        }
         let built = run_bounded(
             Command::new(faber)
                 .args(&build_args[1..])
@@ -983,7 +1044,7 @@ fn run_case(
         recipe.run.clone()
     };
     run_recipe.extend(case.args.iter().cloned());
-    let run = run_command(
+    let run = run_command_with_error(
         &run_recipe,
         &paths,
         &case_dir,
@@ -993,8 +1054,8 @@ fn run_case(
     row["timing_ms"]["run"] = json!(ms(running));
     let (argv, mut output) = match run {
         Ok(item) => item,
-        Err(reason) => {
-            row["reason"] = json!(reason);
+        Err(error) => {
+            record_run_error(case, error, &mut row);
             return row;
         }
     };
@@ -1014,6 +1075,16 @@ fn run_case(
     lower_library_failure(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
+}
+
+fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
+    if error.timed_out {
+        let (status, reason) = super::judge_run_timeout(case, error.reason);
+        row["status"] = json!(status);
+        row["reason"] = json!(reason);
+    } else {
+        row["reason"] = json!(error.reason);
+    }
 }
 
 /// Re-judge a failed external phase as library-shaped only after the runner independently refuses
@@ -1750,12 +1821,32 @@ fn run_command(
     stdin: Option<&Fixture>,
     limit: Duration,
 ) -> Result<(Vec<String>, Output), String> {
+    run_command_with_error(argv, paths, cwd, stdin, limit).map_err(|error| error.reason)
+}
+
+#[derive(Debug)]
+struct RecipeCommandError {
+    reason: String,
+    timed_out: bool,
+}
+
+fn run_command_with_error(
+    argv: &[String],
+    paths: &Paths<'_>,
+    cwd: &Path,
+    stdin: Option<&Fixture>,
+    limit: Duration,
+) -> Result<(Vec<String>, Output), RecipeCommandError> {
+    let other = |reason: String| RecipeCommandError {
+        reason,
+        timed_out: false,
+    };
     let mut expanded = Vec::new();
     for arg in argv {
         let value = expand(arg, paths);
         if let Some((parent, suffix)) = value.rsplit_once("/*") {
             let mut matches = fs::read_dir(parent)
-                .map_err(|error| format!("cannot expand {value}: {error}"))?
+                .map_err(|error| other(format!("cannot expand {value}: {error}")))?
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .filter(|path| {
@@ -1768,7 +1859,7 @@ fn run_command(
                 .collect::<Vec<_>>();
             matches.sort();
             if matches.is_empty() {
-                return Err(format!("no files match {value}"));
+                return Err(other(format!("no files match {value}")));
             }
             expanded.extend(matches);
         } else {
@@ -1776,15 +1867,18 @@ fn run_command(
         }
     }
     let Some(program) = expanded.first() else {
-        return Err("empty target command".to_owned());
+        return Err(other("empty target command".to_owned()));
     };
-    let input =
-        stdin_stream(stdin).map_err(|error| format!("cannot read stdin fixture: {error}"))?;
+    let input = stdin_stream(stdin)
+        .map_err(|error| other(format!("cannot read stdin fixture: {error}")))?;
     let output = run_bounded(
         Command::new(program).args(&expanded[1..]).current_dir(cwd),
         input,
         limit,
     )
-    .map_err(|error| error.describe(program))?;
+    .map_err(|error| RecipeCommandError {
+        reason: error.describe(program),
+        timed_out: error.is_timeout(),
+    })?;
     Ok((expanded, output))
 }

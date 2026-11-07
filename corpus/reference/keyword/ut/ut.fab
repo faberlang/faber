@@ -11,9 +11,6 @@ aliases = ["as"]
 related = ["ex", "argumenta"]
 locale = "en"
 
-+++ text stdout
-Roma
-
 +++ faber
 # =============================================================================
 # ut — Introduces an alias name.
@@ -48,3 +45,6 @@ fn greet(string loc) → string {
 main {
     print greet("Roma")
 }
+
++++ text stdout
+Roma

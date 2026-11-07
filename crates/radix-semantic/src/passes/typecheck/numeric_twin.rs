@@ -517,14 +517,14 @@ impl TypeChecker<'_> {
         // Bitwise twins on floats and in-place twins on immutable bindings or
         // ref views keep the intrinsic checker's own diagnostics.
         if matches!(twin, Twin::Binary(op) | Twin::InPlaceBinary(op) if is_bitwise(op))
-            && self.is_fractus(receiver_ty)
+            && self.is_float(receiver_ty)
         {
             return None;
         }
         if matches!(
             twin,
             Twin::Unary(HirUnOp::BitNot) | Twin::InPlaceUnary(HirUnOp::BitNot)
-        ) && self.is_fractus(receiver_ty)
+        ) && self.is_float(receiver_ty)
         {
             return None;
         }

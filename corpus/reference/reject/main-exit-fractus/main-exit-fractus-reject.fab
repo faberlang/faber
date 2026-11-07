@@ -9,7 +9,7 @@ syntax = "main exit 3.5 { } — rejected"
 related = ["main", "exit"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:main_exit_requires_integer"
+diagnostics = ["SEM010:main_exit_requires_integer"]
 
 [case.expect]
 check_only = true

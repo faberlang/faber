@@ -653,7 +653,11 @@ fn axis_term(types: &TypeTable, id: IndexId) -> Option<AxisTerm> {
         IndexExpr::Divide { numerator, divisor } => match axis_term(types, *numerator)? {
             AxisTerm::Const(value) => {
                 let divisor = i128::from(*divisor);
-                (divisor > 0 && value % divisor == 0).then_some(AxisTerm::Const(value / divisor))
+                if divisor == 0 || value % divisor != 0 {
+                    None
+                } else {
+                    Some(AxisTerm::Const(value / divisor))
+                }
             }
             AxisTerm::Symbolic(numerator) => Some(AxisTerm::Symbolic(AxisIdentity::Divide {
                 numerator: Box::new(numerator),

@@ -91,12 +91,12 @@ fn param(id: u32, ty: MirType) -> MirParam {
 #[test]
 fn scalar_core_is_capable() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
-    let fractus = ty(&types, Primitive::Fractus);
+    let number = ty(&types, Primitive::Numerus);
+    let float = ty(&types, Primitive::Fractus);
     let bivalens = ty(&types, Primitive::Bivalens);
     let program = single_function(FunctionShape {
-        params: vec![param(0, numerus)],
-        locals: vec![local(1, numerus), local(2, fractus), local(3, bivalens)],
+        params: vec![param(0, number)],
+        locals: vec![local(1, number), local(2, float), local(3, bivalens)],
         temps: Vec::new(),
         statements: vec![
             MirStatement {
@@ -109,7 +109,7 @@ fn scalar_core_is_capable() {
                             lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
                             rhs: MirOperand::Constant(MirConstant::Int(1)),
                         },
-                        ty: numerus,
+                        ty: number,
                         span: sample_span(),
                     },
                 },
@@ -162,11 +162,11 @@ fn text_local_is_capable() {
 }
 
 #[test]
-fn littera_is_capable_and_a_map_of_letters_names_gap() {
+fn letter_is_capable_and_a_map_of_letters_names_gap() {
     let mut types = TypeTable::new();
     let littera = types.primitive(Primitive::Littera);
-    let numerus = types.primitive(Primitive::Numerus);
-    let map = MirType::semantic(types.map(numerus, littera));
+    let number = types.primitive(Primitive::Numerus);
+    let map = MirType::semantic(types.map(number, littera));
     let vacuum = ty(&types, Primitive::Vacuum);
     let shape = |local_ty: MirType| {
         single_function(FunctionShape {
@@ -289,10 +289,10 @@ fn unresolved_param_type_names_layout_gap() {
 #[test]
 fn try_call_is_capable() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: Vec::new(),
         terminator: MirTerminatorKind::TryCall {
@@ -341,10 +341,10 @@ fn error_typed_function_is_capable() {
 #[test]
 fn runtime_call_names_gap() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -442,19 +442,96 @@ fn provider_call_decline_names_the_kernel_route() {
 }
 
 #[test]
+fn host_tensor_route_admits_construction_element_access_and_sum() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let float = MirType::semantic(float);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, float),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                float,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                float,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "host tensor bridge shapes: {verdict:?}"
+    );
+}
+
+#[test]
 fn aggregate_construction_names_gap() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::Construct {
                 destination: MirPlace::local(MirLocalId(0)),
                 aggregate: MirAggregate {
                     kind: MirAggregateKind::Tensor,
-                    ty: numerus,
+                    ty: number,
                     fields: MirAggregateFields::Ordered(Vec::new()),
                 },
             },
@@ -475,9 +552,9 @@ fn aggregate_construction_names_gap() {
 #[test]
 fn vector_value_and_construction_are_capable() {
     let mut types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Fractus);
     let width = types.intern_index(radix_types::IndexExpr::Literal(3));
-    let vector = MirType::semantic(types.intern(Type::Vector(fractus, width)));
+    let vector = MirType::semantic(types.intern(Type::Vector(float, width)));
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, vector)],
@@ -510,10 +587,10 @@ fn vector_value_and_construction_are_capable() {
 #[test]
 fn place_projection_names_gap() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::Assign {
@@ -524,7 +601,7 @@ fn place_projection_names_gap() {
                 value: MirValue {
                     id: MirValueId(0),
                     kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
-                    ty: numerus,
+                    ty: number,
                     span: sample_span(),
                 },
             },
@@ -545,10 +622,10 @@ fn place_projection_names_gap() {
 #[test]
 fn closure_callee_is_capable() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::Call {
@@ -579,10 +656,10 @@ fn closure_callee_is_capable() {
 #[test]
 fn device_constant_is_policy_gap() {
     let types = TypeTable::new();
-    let fractus = ty(&types, Primitive::Fractus);
+    let float = ty(&types, Primitive::Fractus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, fractus)],
+        locals: vec![local(0, float)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::Assign {
@@ -593,7 +670,7 @@ fn device_constant_is_policy_gap() {
                         shape: radix_types::IndexId(0),
                         axis: None,
                     })),
-                    ty: fractus,
+                    ty: float,
                     span: sample_span(),
                 },
             },
@@ -615,10 +692,10 @@ fn device_constant_is_policy_gap() {
 #[test]
 fn bit_operation_names_gap() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::Assign {
@@ -650,10 +727,10 @@ fn bit_operation_names_gap() {
 
 fn cursor_stream_gaps(stepped: bool) -> Vec<String> {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, numerus)],
+        locals: vec![local(0, number)],
         temps: Vec::new(),
         statements: vec![MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -736,9 +813,9 @@ fn bounded_text_is_capable_and_bounded_bytes_are_not() {
 #[test]
 fn references_are_values_or_shared_handles() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let list = types.array(numerus);
-    let read_only = MirType::semantic(types.reference(SemanticMutability::Immutable, numerus));
+    let number = types.primitive(Primitive::Numerus);
+    let list = types.array(number);
+    let read_only = MirType::semantic(types.reference(SemanticMutability::Immutable, number));
     let verdict = local_verdict(&types, read_only);
     assert!(verdict.is_capable(), "a read-only borrow: {verdict:?}");
 
@@ -746,7 +823,7 @@ fn references_are_values_or_shared_handles() {
     let verdict = local_verdict(&types, shared);
     assert!(verdict.is_capable(), "a mutable list handle: {verdict:?}");
 
-    let scalar = MirType::semantic(types.reference(SemanticMutability::Mutable, numerus));
+    let scalar = MirType::semantic(types.reference(SemanticMutability::Mutable, number));
     let verdict = local_verdict(&types, scalar);
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 1, "{gaps:?}");
@@ -756,7 +833,7 @@ fn references_are_values_or_shared_handles() {
 /// `sermo` is a builtin frame struct; the classifier recognizes a conversation
 /// handle by the `SermoOpen` result type, so the fixture only needs one builtin
 /// struct identity to stand in for it.
-fn sermo_handle(types: &mut TypeTable) -> MirType {
+fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
@@ -790,7 +867,11 @@ fn explicit_conversion(source_ty: MirType, target_ty: MirType) -> MirIntrinsic {
     })
 }
 
-fn sermo_materialization_program(handle: MirType, target: MirType, vacuum: MirType) -> MirProgram {
+fn conversation_materialization_program(
+    handle: MirType,
+    target: MirType,
+    vacuum: MirType,
+) -> MirProgram {
     single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, handle), local(1, target)],
@@ -816,14 +897,14 @@ fn sermo_materialization_program(handle: MirType, target: MirType, vacuum: MirTy
 }
 
 #[test]
-fn sync_scalar_sermo_conversation_is_capable() {
+fn sync_scalar_conversation_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
-    let numerus = ty(&types, Primitive::Numerus);
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, handle), local(1, numerus)],
+        locals: vec![local(0, handle), local(1, number)],
         temps: Vec::new(),
         statements: vec![
             runtime_call(
@@ -840,9 +921,9 @@ fn sync_scalar_sermo_conversation_is_capable() {
                 vacuum,
             ),
             runtime_call(
-                explicit_conversion(handle, numerus),
+                explicit_conversion(handle, number),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                numerus,
+                number,
             ),
         ],
         terminator: MirTerminatorKind::Return(None),
@@ -860,19 +941,19 @@ fn sync_scalar_sermo_conversation_is_capable() {
 }
 
 #[test]
-fn sermo_void_materialization_is_capable() {
+fn conversation_void_materialization_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let program = sermo_materialization_program(handle, vacuum, vacuum);
+    let program = conversation_materialization_program(handle, vacuum, vacuum);
 
     assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
 }
 
 #[test]
-fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
+fn conversation_release_storage_marker_is_capable_without_an_abi_row() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -894,9 +975,9 @@ fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
 }
 
 #[test]
-fn sermo_instant_materialization_is_capable() {
+fn conversation_instant_materialization_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let instant = types.primitive(Primitive::Instans);
     let sized_instant = types.sized_instans(InstansPrecision::Nanos);
@@ -905,21 +986,21 @@ fn sermo_instant_materialization_is_capable() {
 
     for target in [instant, sized_instant, instant_alias, nested_instant_alias] {
         let target = MirType::semantic(target);
-        let program = sermo_materialization_program(handle, target, vacuum);
+        let program = conversation_materialization_program(handle, target, vacuum);
         assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
     }
 }
 
 #[test]
-fn sermo_ops_still_name_the_gap_in_storage_order() {
+fn conversation_ops_still_name_the_gap_in_storage_order() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
-    let numerus = ty(&types, Primitive::Numerus);
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
     let bivalens = ty(&types, Primitive::Bivalens);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, handle), local(1, numerus)],
+        locals: vec![local(0, handle), local(1, number)],
         temps: Vec::new(),
         statements: vec![
             // Admitted calls do not mask the directional operations, and the
@@ -930,9 +1011,9 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
                 handle,
             ),
             runtime_call(
-                explicit_conversion(handle, numerus),
+                explicit_conversion(handle, number),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                numerus,
+                number,
             ),
             runtime_call(MirIntrinsic::Sermo(MirSermoOp::Send), Vec::new(), vacuum),
             runtime_call(MirIntrinsic::Sermo(MirSermoOp::Close), Vec::new(), bivalens),
@@ -953,22 +1034,22 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
 }
 
 #[test]
-fn sermo_scalar_and_open_data_materializations_are_capable() {
+fn conversation_scalar_and_open_data_materializations_are_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let textus = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::Textus);
     let bivalens = ty(&types, Primitive::Bivalens);
-    let fractus = ty(&types, Primitive::Fractus);
-    let valor = ty(&types, Primitive::Valor);
+    let float = ty(&types, Primitive::Fractus);
+    let value = ty(&types, Primitive::Valor);
     let byte_element = types.intern(Type::Bits(radix_types::BitsWidth::B8));
     let bytes = MirType::semantic(types.intern(Type::Array(byte_element)));
     let texts = MirType::semantic(types.intern(Type::Array(types.primitive(Primitive::Textus))));
     for (name, target) in [
-        ("textus", textus),
+        ("textus", text),
         ("bivalens", bivalens),
-        ("fractus", fractus),
-        ("valor", valor),
+        ("fractus", float),
+        ("valor", value),
         ("lista<b8>", bytes),
         ("lista<textus>", texts),
     ] {
@@ -1007,9 +1088,9 @@ fn sermo_scalar_and_open_data_materializations_are_capable() {
 #[test]
 fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let text = types.primitive(Primitive::Textus);
-    let union = types.intern(Type::Union(vec![numerus, text]));
+    let union = types.intern(Type::Union(vec![number, text]));
     let alias = types.intern(Type::Alias(radix_hir::DefId(51), union));
     for ty in [union, alias] {
         let mut parameter = param(0, MirType::semantic(ty));
@@ -1032,30 +1113,66 @@ fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
 }
 
 #[test]
-fn b64_to_u64_is_a_compile_time_gap_even_for_a_small_pattern() {
+fn b64_u64_bitcasts_and_wide_consumers_are_capable() {
     let mut types = TypeTable::new();
     let bits = MirType::semantic(types.intern(Type::Bits(radix_types::BitsWidth::B64)));
     let unsigned = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Numerus,
         radix_types::NumericWidth::U64,
     )));
+    let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
-        temps: Vec::new(),
-        statements: vec![runtime_call(
-            explicit_conversion(bits, unsigned),
-            vec![MirOperand::Constant(MirConstant::UInt(1))],
-            unsigned,
-        )],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: unsigned,
+                span: sample_span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: bits,
+                span: sample_span(),
+            },
+        ],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(bits, unsigned),
+                        args: vec![MirOperand::Constant(MirConstant::UInt(1))],
+                        return_ty: unsigned,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(unsigned, bits),
+                        args: vec![MirOperand::Temp(MirTempId(0))],
+                        return_ty: bits,
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Temp(MirTempId(0))],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: unsigned,
         error_ty: None,
         is_async: false,
         is_generator: false,
     });
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps()[0].shape(), "b64 to u64 conversion");
+    assert!(verdict.gaps().is_empty(), "{:?}", verdict.gaps());
 }
 
 #[test]
@@ -1067,7 +1184,7 @@ fn i64_edge_loop_is_lowered() {
     // the i64 local, so the old structural refusal (the endpoint sentinel
     // cannot fit an i64 counter) is obsolete.
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Numerus);
     let bivalens = ty(&types, Primitive::Bivalens);
 
     let assign = |place, kind, result_ty| MirStatement {
@@ -1096,17 +1213,17 @@ fn i64_edge_loop_is_lowered() {
                     MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(
                         9_223_372_036_854_775_800,
                     ))),
-                    numerus,
+                    number,
                 ),
                 assign(
                     end.clone(),
                     MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX))),
-                    numerus,
+                    number,
                 ),
                 assign(
                     stride.clone(),
                     MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
-                    numerus,
+                    number,
                 ),
             ],
             terminator: MirTerminator {
@@ -1146,7 +1263,7 @@ fn i64_edge_loop_is_lowered() {
                         MirOperand::Constant(MirConstant::Int(i64::MAX)),
                         MirOperand::Place(stride.clone()),
                     ),
-                    numerus,
+                    number,
                 ),
                 assign(
                     MirPlace::temp(MirTempId(2)),
@@ -1178,12 +1295,12 @@ fn i64_edge_loop_is_lowered() {
                         MirOperand::Place(index.clone()),
                         MirOperand::Place(stride.clone()),
                     ),
-                    numerus,
+                    number,
                 ),
                 assign(
                     index.clone(),
                     MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
-                    numerus,
+                    number,
                 ),
             ],
             terminator: MirTerminator {
@@ -1208,7 +1325,7 @@ fn i64_edge_loop_is_lowered() {
             source: None,
             name: None,
             params: Vec::new(),
-            locals: vec![local(0, numerus), local(1, numerus), local(2, numerus)],
+            locals: vec![local(0, number), local(1, number), local(2, number)],
             temps: vec![
                 MirTemp {
                     id: MirTempId(0),
@@ -1217,7 +1334,7 @@ fn i64_edge_loop_is_lowered() {
                 },
                 MirTemp {
                     id: MirTempId(1),
-                    ty: numerus,
+                    ty: number,
                     span: sample_span(),
                 },
                 MirTemp {
@@ -1227,7 +1344,7 @@ fn i64_edge_loop_is_lowered() {
                 },
                 MirTemp {
                     id: MirTempId(3),
-                    ty: numerus,
+                    ty: number,
                     span: sample_span(),
                 },
             ],

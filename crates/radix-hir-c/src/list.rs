@@ -438,12 +438,43 @@ impl Emitter<'_> {
         let stride = operands.get(3).map(|operand| operand.text.clone());
         let slot = format!("faber_r{}", self.temps);
         self.temps += 1;
+        // The runner checks the window where the index is evaluated: negative
+        // bounds are the non-negative-index failure, and a window not fully
+        // inside `0‥len` traps with the runner's outside-window words. No
+        // clamp: `to` past the length ends the run instead of shrinking.
+        let bound_guard = |from_cell: &str, end_cell: &str, len_cell: &str| {
+            let guard_end = if inclusive {
+                format!("({end_cell}) + 1")
+            } else {
+                end_cell.to_owned()
+            };
+            format!(
+                "if ({from_cell} < 0 || {end_cell} < 0) {{ \
+                faber_trap(\"expected non-negative numerus index\"); }} \
+                if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
+                char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
+                \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \
+                {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} "
+            )
+        };
         let text = match stride {
             None => {
                 // The inclusive end address is one past the included index;
-                // the helper's own clamp keeps it inside the storage.
-                let upper = if inclusive { format!("({to}) + 1") } else { to };
-                format!("({c_type})faber_list_{suffix}_slice(faber_a, {list}, {from}, {upper})")
+                // the guard admits only the windows the runner admits.
+                let start_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let end_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let len_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let guard = bound_guard(&start_cell, &end_cell, &len_cell);
+                format!(
+                    "(__extension__ ({{ {prelude}\
+                    int64_t {start_cell} = (int64_t)({from}); \
+                    int64_t {end_cell} = (int64_t)({to}); int64_t {len_cell} = ({list})->len; \
+                    {guard}\
+                    ({c_type})faber_list_{suffix}_slice(faber_a, {list}, {start_cell}, {end_cell}); }}))"
+                )
             }
             Some(stride) => {
                 // The r-temp number stays reserved so the names after it do not shift.
@@ -456,11 +487,15 @@ impl Emitter<'_> {
                 self.temps += 1;
                 let to_cell = format!("faber_w{}", self.temps);
                 self.temps += 1;
+                let len_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
                 let comparison = if inclusive { "<=" } else { "<" };
+                let guard = bound_guard(&from_cell, &to_cell, &len_cell);
                 format!(
                     "(__extension__ ({{ {prelude}\
                     int64_t {from_cell} = (int64_t)({from}); int64_t {to_cell} = (int64_t)({to}); \
-                    int64_t {step_cell} = (int64_t)({stride}); \
+                    int64_t {step_cell} = (int64_t)({stride}); int64_t {len_cell} = ({list})->len; \
+                    {guard}\
                     faber_list_{suffix} *{slot} = faber_list_{suffix}_new(faber_a, 0); \
                     if ({step_cell} > 0) {{ \
                         for (int64_t {cursor} = {from_cell}; {cursor} {comparison} {to_cell}; {cursor} += {step_cell}) {{ \
@@ -973,6 +1008,9 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("sorting a list of genus"));
         }
+        if matches!(elem, Elem::Nested(_)) {
+            return Err(unsupported("sorting a nested list"));
+        }
         if elem == Elem::OptionalInt {
             return Err(unsupported("sorting a list of optionals"));
         }
@@ -1010,7 +1048,19 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
         }
-        if elem == Elem::OptionalInt {
+        // A nested list carries only the family-template queries: an indexed
+        // read. The order- and membership-based queries would call the
+        // comparator helpers, which no nested family instantiates.
+        if matches!(elem, Elem::Nested(_))
+            && !(op == MirCollectionOp::Index
+                && entry.return_kind != IntrinsicReturnKind::OptionInner)
+        {
+            return Err(unsupported("nested list method outside the subset"));
+        }
+        if elem == Elem::OptionalInt
+            && !(op == MirCollectionOp::Index
+                && entry.return_kind == IntrinsicReturnKind::OptionInner)
+        {
             return Err(unsupported("list method outside the subset"));
         }
         // Only the optional reads (an end, an indexed element, a removed
@@ -1028,8 +1078,12 @@ impl Emitter<'_> {
             && entry.return_kind == IntrinsicReturnKind::OptionInner);
         let inner = optional_read
             .then(|| {
-                Inner::from_ty(elem.ty())
-                    .ok_or_else(|| unsupported("list element without an optional form"))
+                if elem == Elem::OptionalInt {
+                    Ok(Inner::Int)
+                } else {
+                    Inner::from_ty(elem.ty())
+                        .ok_or_else(|| unsupported("list element without an optional form"))
+                }
             })
             .transpose()?;
         // An element argument or an index argument, evaluated after the list.
@@ -1294,12 +1348,18 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         self.temps += 1;
         let c_type = self.elem_c_type(elem)?;
-        let text = match inner.scalar_struct() {
-            Some(name) => format!(
-                "(__extension__ ({{ {c_type} {slot} = 0; bool {slot}h = {call}; (({name}){{{slot}h, {slot}}}); }}))"
-            ),
-            None => {
-                format!("(__extension__ ({{ {c_type} {slot} = NULL; (void){call}; {slot}; }}))")
+        let text = if elem == Elem::OptionalInt {
+            format!(
+                "(__extension__ ({{ faber_opt_i64 {slot} = {{0}}; bool {slot}h = {call}; {slot}h ? {slot} : ((faber_opt_i64){{0}}); }}))"
+            )
+        } else {
+            match inner.scalar_struct() {
+                Some(name) => format!(
+                    "(__extension__ ({{ {c_type} {slot} = 0; bool {slot}h = {call}; (({name}){{{slot}h, {slot}}}); }}))"
+                ),
+                None => {
+                    format!("(__extension__ ({{ {c_type} {slot} = NULL; (void){call}; {slot}; }}))")
+                }
             }
         };
         Ok(Operand::new(text, Value::Opt(inner)))
@@ -1311,10 +1371,13 @@ impl Emitter<'_> {
     /// display string at runtime; it does not print itself.
     ///
     /// # Errors
-    /// Rejects genus or optional-element lists and propagates element-spelling or display-token literal errors.
+    /// Rejects genus, nested, or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));
+        }
+        if matches!(elem, Elem::Nested(_)) {
+            return Err(unsupported("display of a nested list"));
         }
         if elem == Elem::OptionalInt {
             return Err(unsupported("display of a list of optionals"));
