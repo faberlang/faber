@@ -278,6 +278,37 @@ fn a_denied_warning_refuses_the_c_package_build() {
     );
 }
 
+#[test]
+fn output_directory_c_failures_fill_every_locale_template_field() {
+    let pack = radix::module::locale::LocalePack::from_toml_str(include_str!(
+        "../../../../locale/en/pack.toml"
+    ))
+    .expect("English locale pack");
+    for (issue, step) in [
+        ("c_compile_failed", "compiling"),
+        ("c_link_failed", "linking"),
+    ] {
+        let diagnostic = super::compiler_output_directory_error(
+            Path::new("target/faber/c/out"),
+            Path::new("/usr/bin/cc"),
+            step,
+            issue,
+            std::io::Error::other("permission denied"),
+        );
+        let rendered = radix::module::diagnostics::render_plain_with_pack(&diagnostic, &pack)
+            .unwrap_or_else(|error| panic!("{issue} must render: {error}"));
+        assert!(rendered.contains(step), "{rendered}");
+        assert!(rendered.contains("/usr/bin/cc"), "{rendered}");
+        assert!(rendered.contains("permission denied"), "{rendered}");
+        assert!(
+            !["{step}", "{compiler}", "{detail}"]
+                .iter()
+                .any(|hole| rendered.contains(hole)),
+            "{issue} retained a template field: {rendered}"
+        );
+    }
+}
+
 /// A PATH without a C compiler fails by name before any file is written.
 #[test]
 fn a_path_without_a_c_compiler_refuses_by_name() {
