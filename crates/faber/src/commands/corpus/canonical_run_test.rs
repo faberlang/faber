@@ -52,6 +52,7 @@ fn case(dir: &Path) -> Case {
         dir: dir.to_owned(),
         input: dir.join("main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: Some(Expected {
             exit: 0,
