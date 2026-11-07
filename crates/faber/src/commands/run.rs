@@ -157,8 +157,8 @@ pub(super) fn cmd_run(args: RunArgs) {
             | crate::cli::RunTarget::Swift
             | crate::cli::RunTarget::Go
             | crate::cli::RunTarget::Ts,
-        ) => Some(resolve_emitted_host_workers(&args, &input_path)),
-        _ => None,
+        ) => resolve_emitted_host_workers(&args, &input_path),
+        _ => radix::module::driver::HostWorkerCount::RuntimeDefault,
     };
 
     // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
@@ -172,7 +172,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            emitted_workers.expect("emitted target has worker policy"),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -181,7 +181,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            emitted_workers.expect("emitted target has worker policy"),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -190,7 +190,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            emitted_workers.expect("emitted target has worker policy"),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -200,7 +200,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            emitted_workers.expect("emitted target has worker policy"),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -217,7 +217,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            emitted_workers.expect("emitted target has worker policy"),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -457,8 +457,8 @@ fn default_engine_route(
                         );
                         if stdout_stats {
                             let mut stdout = io::stdout().lock();
-                            let _ = writeln!(stdout, "device: dispatched (measured)");
-                            let _ = stdout.flush();
+                            drop(writeln!(stdout, "device: dispatched (measured)"));
+                            drop(stdout.flush());
                             eprintln!("{peak_note}");
                         } else {
                             println!("device: dispatched (measured)");
@@ -524,7 +524,6 @@ fn default_engine_route(
     }
     #[cfg(not(feature = "mir-clif"))]
     {
-        let _ = (workers, diagnostic_mode);
         EngineRoute::Interpret(Some(HostFallback::NoJitInBuild))
     }
 }
@@ -535,7 +534,7 @@ fn default_engine_route(
 /// from `cmd_run` for an interpreter run, and from the kernel route when the JIT's refusal hands
 /// the run to the interpreter. Without the Metal device runtime it does nothing.
 fn enable_device_counter_report(debug: bool) {
-    let _ = debug;
+    let _debug = debug;
     #[cfg(all(feature = "device-runtime", target_os = "macos"))]
     if debug {
         radix_device_metal::set_report_counters(true);

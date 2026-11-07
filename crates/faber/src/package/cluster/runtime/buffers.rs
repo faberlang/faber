@@ -377,7 +377,7 @@ impl ClusterRuntime {
         }
         if let Some(error) = growth_error {
             for (worker, remote) in allocated {
-                let _ = self.endpoints[worker].release(remote);
+                drop(self.endpoints[worker].release(remote));
             }
             return Err(error);
         }

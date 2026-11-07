@@ -319,7 +319,7 @@ pub fn run_default_engine_or_decline(
                 locale_pack,
             } => (diagnostics, locale_pack),
         };
-    let _ = locale_pack;
+    drop(locale_pack);
     decline_for(&diagnostics)
 }
 
@@ -448,7 +448,7 @@ fn try_kernel_route(
     }
     #[allow(unreachable_code)]
     {
-        let _ = program_args;
+        let _program_args = program_args;
         match entry {
             KernelEntry::Explicit { .. } => Ok(()),
             KernelEntry::Default { routing, .. } => {

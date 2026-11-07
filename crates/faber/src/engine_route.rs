@@ -51,7 +51,7 @@ static REPORTED_KERNELS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Install the run policy. The first call wins; later calls are ignored.
 pub fn configure(strict: bool, pack: Option<LocalePack>) {
-    let _ = POLICY.set(Policy { strict, pack });
+    drop(POLICY.set(Policy { strict, pack }));
 }
 
 /// Whether strict engine mode is on. Without a configured policy it is off.

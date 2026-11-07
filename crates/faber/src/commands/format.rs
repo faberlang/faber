@@ -1302,7 +1302,7 @@ fn canonical_header_blank_lines(toml: &str, kinds: &[HeaderLineKind]) -> String 
                 let separator_ending = if run > 0 {
                     header_line_ending(&out[out.len() - run]).to_owned()
                 } else {
-                    header_line_ending(out.last().expect("nonempty output")).to_owned()
+                    header_line_ending(out.last().map_or("", |line| line)).to_owned()
                 };
                 if run > 0 {
                     out.truncate(out.len() - run);

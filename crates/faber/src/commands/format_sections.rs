@@ -33,7 +33,9 @@ pub(super) fn canonicalize_sections(source: &str) -> (String, Vec<String>) {
         if prefix.trim().is_empty() {
             // Leading trivia before the first marker is invalid in most section forms, but it is
             // still opaque bytes here and must not be lost by a formatter helper.
-            blocks.last_mut().expect("inserted prefix").rank = None;
+            if let Some(block) = blocks.last_mut() {
+                block.rank = None;
+            }
         }
     }
 
@@ -69,7 +71,7 @@ pub(super) fn canonicalize_sections(source: &str) -> (String, Vec<String>) {
         while run_end < blocks.len() && blocks[run_end].rank.is_some() {
             run_end += 1;
         }
-        blocks[run_start..run_end].sort_by_key(|block| block.rank.expect("known section rank"));
+        blocks[run_start..run_end].sort_by_key(|block| block.rank.unwrap_or(u8::MAX));
         run_start = run_end;
     }
 
@@ -164,29 +166,3 @@ fn without_separator(source: &str, start: usize, end: usize) -> usize {
 #[cfg(test)]
 #[path = "format_sections_test.rs"]
 mod tests;
-
-#[cfg(test)]
-mod unit_tests {
-    use super::{canonicalize_sections, section_rank};
-
-    #[test]
-    fn ranks_every_marker_family_by_stream_not_encoding() {
-        assert_eq!(section_rank("+++ toml"), Some(0));
-        assert_eq!(section_rank("+++ faber"), Some(1));
-        assert_eq!(section_rank("+++ faber test"), Some(2));
-        assert_eq!(section_rank("+++ text stdin"), Some(3));
-        assert_eq!(section_rank("+++ base64 stdin sha256:abc"), Some(3));
-        assert_eq!(section_rank("+++ json stdout"), Some(4));
-        assert_eq!(section_rank("+++ jsonl stderr"), Some(5));
-        assert_eq!(section_rank("+++ yaml stdout"), None);
-    }
-
-    #[test]
-    fn markerless_code_is_unchanged() {
-        let source = "main { print 1 }\n";
-        assert_eq!(
-            canonicalize_sections(source),
-            (source.to_owned(), Vec::new())
-        );
-    }
-}
