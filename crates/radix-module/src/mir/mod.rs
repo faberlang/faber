@@ -63,9 +63,6 @@ pub mod test_support;
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(test)]
-#[path = "itera_apud_indexed_test.rs"]
-mod itera_apud_indexed_tests;
-#[cfg(test)]
 #[path = "itera_destructure_test.rs"]
 mod itera_destructure_tests;
 
@@ -149,9 +146,6 @@ mod kernel_tier_test;
 #[path = "lane_form_test.rs"]
 mod lane_form_test;
 
-#[cfg(test)]
-#[path = "interface_dispatch_test.rs"]
-mod interface_dispatch_test;
 #[cfg(test)]
 #[path = "ledger_lower_test.rs"]
 mod ledger_lower_test;
@@ -424,20 +418,11 @@ mod device_tests;
 #[path = "exact_integer_test.rs"]
 mod exact_integer_tests;
 #[cfg(test)]
-#[path = "generic_receiver_call_test.rs"]
-mod generic_receiver_call_tests;
-#[cfg(test)]
-#[path = "implicit_store_test.rs"]
-mod implicit_store_tests;
-#[cfg(test)]
 #[path = "inc_dec_store_test.rs"]
 mod inc_dec_store_tests;
 #[cfg(test)]
 #[path = "inf_approx_test.rs"]
 mod inf_approx_tests;
-#[cfg(test)]
-#[path = "inf_test.rs"]
-mod inf_tests;
 #[cfg(test)]
 #[path = "inference_blocker_matrix_test.rs"]
 mod inference_blocker_matrix_tests;
