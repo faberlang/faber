@@ -816,6 +816,48 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     assert!(judge_reject_tokens(&plain, &output(1, "", "")).is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut reject = case(&[]);
+    reject.target.outcome = Outcome::KnownFail;
+    reject.target.rejects = true;
+    reject.target.reject_tokens = vec!["SEM010:filum_independence_unproven".to_owned()];
+    reject.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("independence: outer_local_mutation".to_owned()),
+        check_only: true,
+    });
+    let output = |stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(1 << 8),
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+
+    let (status, reason) = super::judge_reject_tokens(
+        &reject,
+        &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: outer_local_mutation\n"),
+    )
+    .expect("diagnostic oracle applies");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+
+    let (status, reason) = super::judge_reject_tokens(
+        &reject,
+        &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: a_different_reason\n"),
+    )
+    .expect("diagnostic oracle applies");
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("reject stderr fragment missing: independence: outer_local_mutation")
+    );
+}
+
 #[test]
 fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
     let dir = tempfile::tempdir().expect("tempdir");

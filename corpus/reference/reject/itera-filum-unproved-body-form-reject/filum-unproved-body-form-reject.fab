@@ -1,0 +1,24 @@
++++ toml
+locale = "la"
+term = "itera-filum-unproved-body-form-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The closure body is opaque to the lane proof; move it outside or use an analyzable helper."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unproved_body_form"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The closure body is opaque to the lane proof; move it outside or use an analyzable helper.
+incipit {
+    varia tensor<numerus, [4]> lanes ← vacua
+    itera ex lanes apud [i] filum lane sit value {
+        sit (numerus) → vacuum action ← clausura numerus x → vacuum { nota x }
+    }
+}
