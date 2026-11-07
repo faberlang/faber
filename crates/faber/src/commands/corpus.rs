@@ -2256,7 +2256,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             Err(error) => {
                 return case_error(
                     case,
-                    format!("cannot create file-oracle output directory: {error}"),
+                    &format!("cannot create file-oracle output directory: {error}"),
                     started,
                 );
             }
@@ -2267,7 +2267,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             {
                 return case_error(
                     case,
-                    format!(
+                    &format!(
                         "cannot prepare file-oracle path {}: {error}",
                         oracle.path.display()
                     ),
