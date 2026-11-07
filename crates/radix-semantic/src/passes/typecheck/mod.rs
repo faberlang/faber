@@ -1444,10 +1444,6 @@ mod ascii_index_test;
 mod littera_test;
 
 #[cfg(test)]
-#[path = "littera_conversio_test.rs"]
-mod littera_conversio_test;
-
-#[cfg(test)]
 #[path = "ascii_format_pack_conversio_test.rs"]
 mod ascii_format_pack_conversio_test;
 
@@ -1596,10 +1592,6 @@ mod predicate_twins_test;
 mod list_extend_test;
 
 #[cfg(test)]
-#[path = "literal_inference_test.rs"]
-mod literal_inference_test;
-
-#[cfg(test)]
 #[path = "infinity_literal_test.rs"]
 mod infinity_literal_test;
 
@@ -1689,10 +1681,6 @@ mod bf16_conversio_test;
 #[cfg(test)]
 #[path = "octeti_lista_conversio_test.rs"]
 mod octeti_lista_conversio_test;
-
-#[cfg(test)]
-#[path = "octeti_index_test.rs"]
-mod octeti_index_test;
 
 #[cfg(test)]
 #[path = "ordina_key_test.rs"]

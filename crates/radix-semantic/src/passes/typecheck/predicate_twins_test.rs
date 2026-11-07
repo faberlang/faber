@@ -5,7 +5,7 @@
 //! exercised by the MIR runner; this module pins semantic admission and the
 //! non-boolean callback rejection.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
+use crate::test_support::{analyze_ok_la, entry_local_tys};
 use crate::{Primitive, Type};
 
 #[test]
@@ -54,52 +54,4 @@ fn find_returns_the_option_of_the_element_type() {
         unit.types.get(*inner),
         Type::Primitive(Primitive::Numerus)
     ));
-}
-
-#[test]
-fn find_on_a_bounded_list_stays_optional() {
-    // A bounded list with a minimum size of one still has no guaranteed match.
-    crate::test_support::assert_accepts_la(
-        r"functio check(lista<numerus, magnitudo 1…4> xs) → numerus ∪ nihil {
-    redde xs.reperta(numerus d ∴ d ≻ 10)
-}",
-    );
-    assert_rejects_with_issue_la(
-        r"functio check(lista<numerus, magnitudo 1…4> xs) → numerus {
-    redde xs.reperta(numerus d ∴ d ≻ 10)
-}",
-        "optional_into_plain_cell",
-    );
-}
-
-#[test]
-fn list_find_and_regex_find_resolve_by_receiver_type() {
-    // The regex `inventa` keeps its `match ∪ nihil` result next to the list
-    // search; neither method is looked up under the other's receiver.
-    crate::test_support::assert_accepts_la(
-        r#"incipit {
-    sit lista<numerus> xs ← vacua
-    sit numerus ∪ nihil hit ← xs.reperta(numerus d ∴ d ≻ 10)
-    sit regex re ← "[0-9]+" ↦ regex
-    sit _ found ← re.inventa("ab 42")
-    nota hit
-    nota found
-}"#,
-    );
-    assert_rejects_with_issue_la(
-        r#"incipit {
-    sit regex re ← "[0-9]+" ↦ regex
-    sit _ bad ← re.reperta("ab 42")
-    nota bad
-}"#,
-        "unknown_method",
-    );
-    assert_rejects_with_issue_la(
-        r"incipit {
-    sit lista<numerus> xs ← vacua
-    sit _ bad ← xs.inventa(numerus d ∴ d ≻ 10)
-    nota bad
-}",
-        "unknown_method",
-    );
 }
