@@ -4360,6 +4360,50 @@ fn tiny_linear_device_two_matmul_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device-two-matmul");
 }
 
+#[test]
+fn f32_fractional_power_uses_binary64_intermediates_on_reference_route() {
+    let source = write_single_file(
+        "f32-fractional-power-precision",
+        r#"main {
+    let f32 exponent ← 2.5
+    let f32 a ← 0.375
+    let f32 b ← 1.5
+    let f32 c ← 4.875
+    let f32 d ← 8.25
+    print a.power(exponent)
+    print b.power(exponent)
+    print c.power(exponent)
+    print d.power(exponent)
+}
+"#,
+    );
+    let path = source.to_str().expect("utf8 source path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    assert!(
+        status.success(),
+        "reference route failed:\n{stdout}\n{stderr}"
+    );
+
+    let actual: Vec<f32> = stdout
+        .lines()
+        .map(|line| line.trim().parse().expect("printed f32 power result"))
+        .collect();
+    let bases = [0.375_f32, 1.5, 4.875, 8.25];
+    assert_eq!(
+        actual.len(),
+        bases.len(),
+        "unexpected reference output:\n{stdout}"
+    );
+    for (base, got) in bases.into_iter().zip(actual) {
+        let want = (f64::from(base).powf(2.5)) as f32;
+        let ulps = got.to_bits().abs_diff(want.to_bits());
+        assert!(
+            ulps <= 1,
+            "{base}.power(2.5): got {got:?}, expected {want:?} (distance {ulps} ulps)"
+        );
+    }
+}
+
 /// A whole-grid reduction with a `coalesce` fallback over an empty run-time
 /// sized tensor.
 const EMPTY_REDUCTION_PACKAGE: &str = r#"@ kernel
