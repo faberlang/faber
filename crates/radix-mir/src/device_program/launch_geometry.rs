@@ -27,7 +27,8 @@
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
-    MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize, workgroup_count_for_dispatch,
+    MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize, RUNTIME_SHAPED_ELEMENT_COUNT,
+    workgroup_count_for_dispatch,
 };
 use crate::kernel_plan::{
     CollectionKernelPlan, MatMulDims, RowOpDims, RowReductionFacts, matmul_class_for_extents,
@@ -478,34 +479,43 @@ fn rms_normalization_geometry(
     )
 }
 
-/// Check the call-time elementwise indexing relation before deriving a generic launch.
+/// Check the call-time relation for runtime-shaped elementwise operands before deriving a launch.
 ///
-/// Equal shapes and scalar/[1] broadcasts are admitted. A single rank extension
-/// `[D] -> [B,D]` is admitted only when its actual width equals the output's
-/// trailing axis. Any mismatch is a recoverable shape error before dispatch.
+/// Runtime-shaped buffers carry their actual dimensions through the extent ABI, while their
+/// declared shapes are intentionally absent from `KernelUnit`. Equal shapes and scalar/[1]
+/// broadcasts are admitted, as is the single rank extension `[D] -> [B,D]` when the actual
+/// trailing widths agree. Static elementwise plans were already checked against their declared
+/// shapes and are left alone here. Scalar results have no elementwise output domain to compare.
 fn validate_elementwise_call_shapes(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
 ) -> Result<(), GeometryError> {
-    let output_index = unit
+    if !unit
         .resources
         .iter()
-        .position(|resource| resource.access == MirKernelResourceAccess::Write)
-        .ok_or_else(|| {
-            GeometryError::new(
-                GEOMETRY_SHAPE_NOT_COVERED,
-                vec![(
-                    "reason",
-                    "elementwise launch has no output resource".to_owned(),
-                )],
-            )
-        })?;
+        .any(|resource| resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT)
+    {
+        return Ok(());
+    }
+    let Some(output_index) = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access != MirKernelResourceAccess::Read)
+    else {
+        // A scalar/tuple result may have no device tensor output slot. In that case there is no
+        // output shape law to check; output_count below still selects the launch domain where one
+        // is required.
+        return Ok(());
+    };
     let output = shapes.get(output_index).ok_or_else(|| {
         GeometryError::new(
             GEOMETRY_SHAPE_COUNT,
             vec![("resource", output_index.to_string())],
         )
     })?;
+    if output.is_empty() {
+        return Ok(());
+    }
     let mismatch = || {
         GeometryError::new(
             GEOMETRY_SHAPE_NOT_COVERED,
