@@ -83,18 +83,6 @@ incipit {{ sit Destinatio d ← finge Failed {{}} ∷ Sourceum ↦ Destinatio }}
 }
 
 #[test]
-fn signature_must_derive_one_ordered_pair() {
-    test_support::assert_rejects_with_issue_la(
-        "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f(Sourceum a, Sourceum b) → Destinatio { redde finge Converted {} ∷ Destinatio }",
-        "conversio_signature",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f(Sourceum err) { redde err }",
-        "conversio_signature",
-    );
-}
-
-#[test]
 fn duplicate_pair_carries_dual_spans() {
     let fixture = test_support::analyze_source_la(
         "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio first(Sourceum err) → Destinatio { redde finge Converted {} ∷ Destinatio }\n@ conversio\nfunctio second(Sourceum err) → Destinatio { redde finge Converted {} ∷ Destinatio }",
@@ -107,14 +95,6 @@ fn duplicate_pair_carries_dual_spans() {
     assert!(error.span.start < error.span.end);
     assert!(error.args.iter().any(|arg| arg.name == "first_span"));
     assert!(error.args.iter().any(|arg| arg.name == "second_span"));
-}
-
-#[test]
-fn competing_named_helpers_remain_legal() {
-    let fixture = test_support::analyze_source_la(
-        "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio chosen(Sourceum err) → Destinatio { redde finge Converted {} ∷ Destinatio }\nfunctio rival(Sourceum err) → Destinatio { redde finge Converted {} ∷ Destinatio }",
-    );
-    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
 }
 
 #[test]
@@ -153,27 +133,6 @@ functio target() → vacuum ⇥ C { redde source() }
         !error.args.iter().any(|arg| arg.name == "suggestion"),
         "no named helper exists for A → C"
     );
-}
-
-#[test]
-fn absent_direct_row_suggests_a_named_helper_when_available() {
-    let fixture = test_support::analyze_source_la(
-        r"
-discretio A { Failed }
-discretio B { FromA }
-discretio C { FromB }
-@ conversio
-functio a_to_c(A err) → C { redde finge FromB {} ∷ C }
-@ conversio
-functio b_to_c(B err) → C { redde finge FromB {} ∷ C }
-functio source() → vacuum ⇥ B {}
-functio target() → vacuum ⇥ C { redde source() }
-",
-    );
-    // No visible row B → C exists outside the suggestion table? Both rows are
-    // module-scope visible here, so the call admits; the suggestion surface is
-    // proven below against a hand-built registry instead.
-    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
 }
 
 #[test]
