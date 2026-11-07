@@ -1475,7 +1475,7 @@ fn runtime_extent_count_resource(binding: u32, element_ty: MirType) -> MirKernel
 ///
 /// Dispatch X becomes the maximum output element count so a full-sized folded tail is not
 /// limited to a reduced recipe output. Individual writes still need their own bounds guards.
-/// For admitted literal rank-two RMSNorm/causal-softmax with no extra outputs, row-reduction
+/// For admitted literal rank-two `RMSNorm`/causal-softmax with no extra outputs, row-reduction
 /// geometry replaces this union dispatch. This wrapper supplies no original-function reduction
 /// facts; use the source-aware form for cross-slice keep-dims reads.
 ///
