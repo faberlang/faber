@@ -153,7 +153,7 @@ const CONSOLE_CHILD: &str = "RADIX_ROUTE_SERVE_CONSOLE_CHILD";
 // streams are only observable from outside the process. The test re-executes
 // its own binary and reads the child's real stdout and stderr.
 #[test]
-fn dic_writes_stdout_and_mone_writes_stderr() {
+fn print_writes_stdout_and_warn_writes_stderr() {
     if std::env::var_os(CONSOLE_CHILD).is_some() {
         let host = run_ok(
             "route-console.fab",
@@ -173,7 +173,7 @@ fn dic_writes_stdout_and_mone_writes_stderr() {
     let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
         .args([
             "--exact",
-            &format!("{module}::dic_writes_stdout_and_mone_writes_stderr"),
+            &format!("{module}::print_writes_stdout_and_warn_writes_stderr"),
             "--nocapture",
             "--test-threads=1",
         ])

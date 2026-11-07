@@ -1623,7 +1623,7 @@ functio traverse() → vacuum {
 }
 
 #[test]
-fn llm_pack_kernel_annotation_lowers_to_latin_nucleum_family() {
+fn llm_pack_kernel_annotation_lowers_to_latin_kernel_family() {
     // annotation-locale wave 1: surface `@ kernel` under en → HIR family "kernel".
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
@@ -1688,7 +1688,7 @@ fn validate_locale_pack_ok(pack: &crate::locale::LocalePack) -> bool {
 /// surface for its support keywords (`เริ่ม` incipit, `คงที่` fixum) —
 /// pack-authoritative, no Latin support vocabulary.
 #[test]
-fn localized_tensor_vacua_surface_lowers_to_latin_identity() {
+fn localized_tensor_empty_surface_lowers_to_latin_identity() {
     let latin_source = "incipit {\n  sit tensor<f32, []> empty ← vacua\n}\n";
     let thai_source = "เริ่ม {\n  กำหนด เทนเซอร์<f32, []> empty ← เซตว่าง\n}\n";
 

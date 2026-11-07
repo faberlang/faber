@@ -48,7 +48,7 @@ fn with_locale(locale: &str, body: &str) -> String {
 }
 
 #[test]
-fn la_format_keeps_regio_and_its_comments_first() {
+fn la_format_keeps_module_and_its_comments_first() {
     let formatted = reemit(&with_locale("la", LA_BODY), "la");
     assert_eq!(formatted.trim_end(), LA_BODY.trim_end());
 }
