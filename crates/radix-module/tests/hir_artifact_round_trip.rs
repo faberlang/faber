@@ -68,6 +68,48 @@ fn extract_code(output: &radix_module::Output) -> String {
     }
 }
 
+#[cfg(all(feature = "hir-faber", feature = "hir-fhir"))]
+#[test]
+fn imported_enum_pattern_spelling_survives_fhir_round_trip() {
+    use radix_module::codegen::Target;
+    use radix_module::hir::serialize::from_analyzed;
+    use radix_module::program::analyze_prepared_program_path;
+
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/norma/fs/fs-fault/src/main.fab"
+    ));
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/norma/fs/fs-fault/src/main.fab");
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirFaber),
+    );
+    let direct = analyze_prepared_program_path(&session, &path, source).expect("imported variant source analyzes");
+    let artifact = from_analyzed(&direct, "imported-enum-pattern", "src/main.fab");
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize imported variant artifact");
+    let loaded = load_fhir(&bytes).expect("load imported variant artifact");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let direct_code =
+        extract_code(&generate_from_analyzed(Target::HirFaber, &direct, &surface).expect("emit source analysis"));
+    let loaded_code =
+        extract_code(&generate_from_analyzed(Target::HirFaber, &loaded, &surface).expect("emit loaded artifact"));
+
+    assert!(
+        direct_code.contains("fault.NotFound"),
+        "source names its imported variant: {direct_code}"
+    );
+    assert_eq!(
+        loaded_code, direct_code,
+        "FHIR retains imported enum arm identities and metadata"
+    );
+    assert!(
+        !loaded_code.contains("def_"),
+        "loaded artifact must not print a raw definition id"
+    );
+}
+
 // ── Round-trip runner ─────────────────────────────────────────────────────
 
 /// Run the full serialize→deserialize round-trip for a single fixture

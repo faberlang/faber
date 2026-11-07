@@ -1113,15 +1113,9 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 /// snapshot boundary, so a scope rebuilt from a snapshot matches the scope that
 /// produced it.
 ///
-/// Blocked (A-189, both halves): `Resolver::to_snapshot` serializes an enum
-/// export as `FileExportSnapshot::Type { ty, def_id }` — variant names,
-/// variant DefIds (consumer-fresh, unreproducible), payload fields, and
-/// commune shared fields exist nowhere on the FHIR wire. Restoring either
-/// table needs new fields in the `radix-hir-fhir` wire schema (a
-/// `SCHEMA_VERSION` bump; decode enforces exact equality) and is outside this
-/// unit's write scope. Re-enable when the wire carries enum payloads.
+/// The enum export retains the consumer-local variant identities, payload fields, and commune
+/// fields so reconstruction can restore both source-emission spellings and MIR lowering metadata.
 #[cfg(feature = "hir-fhir")]
-#[ignore = "A-189 blocked: imported_enum_variants/commune_fields need enum payload on the FHIR wire (ResolverSnapshot/FileExportSnapshot) = SCHEMA_VERSION bump, outside unit scope"]
 #[test]
 fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
     use crate::TypeTable;

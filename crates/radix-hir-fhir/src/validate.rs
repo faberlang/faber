@@ -471,6 +471,9 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
                 } => {
                     defs.insert(*def_id);
                 }
+                crate::artifact::FileExportSnapshot::Enum { def_id, .. } => {
+                    defs.insert(*def_id);
+                }
                 crate::artifact::FileExportSnapshot::Function(_)
                 | crate::artifact::FileExportSnapshot::Type { def_id: None, .. } => {}
             }
@@ -2146,8 +2149,8 @@ fn collect_carried_provider_defs(
 /// Library identities and imported nominal/method exports stand in for declarations
 /// absent from local HIR. Type-arena references and conversion-row function uses do
 /// not create membership. A set records existence, not duplicate-definition errors.
-/// Entry-annotation contract IDs and pattern variant IDs are also accepted as
-/// membership sources; the registry is not strictly a declaration-only inventory.
+/// Entry-annotation contract IDs establish membership here, unlike item-annotation contracts;
+/// pattern constructor references are validated against enum declarations separately.
 fn collect_def_registry_for_parts(
     hir: &radix_hir::HirModule,
     libraries: &radix_hir::LibraryRegistry,
@@ -2219,6 +2222,14 @@ fn collect_def_registry_for_parts(
                         registry.insert(method.def_id);
                     }
                 }
+                crate::artifact::FileExportSnapshot::Enum {
+                    def_id, variants, ..
+                } => {
+                    registry.insert(*def_id);
+                    for variant in variants {
+                        registry.insert(variant.def_id);
+                    }
+                }
                 crate::artifact::FileExportSnapshot::Type {
                     def_id: Some(d), ..
                 } => {
@@ -2231,6 +2242,27 @@ fn collect_def_registry_for_parts(
     }
 
     registry
+}
+
+/// Collect only variant identities backed by a declaration, not arbitrary pattern references.
+fn collect_variant_registry(
+    hir: &radix_hir::HirModule,
+    resolver: &crate::artifact::ResolverSnapshot,
+) -> FxHashSet<radix_types::DefId> {
+    let mut variants = FxHashSet::default();
+    for item in &hir.items {
+        if let radix_hir::HirItemKind::Enum(decl) = &item.kind {
+            variants.extend(decl.variants.iter().map(|variant| variant.def_id));
+        }
+    }
+    for (_, interface) in &resolver.file_interfaces {
+        for (_, export) in &interface.exports {
+            if let crate::artifact::FileExportSnapshot::Enum { variants: rows, .. } = export {
+                variants.extend(rows.iter().map(|variant| variant.def_id));
+            }
+        }
+    }
+    variants
 }
 
 /// Register item-owned identities and bindings reachable from their payloads.
@@ -2450,9 +2482,8 @@ fn collect_annotation_defs(
 /// Collect inline binding sites and their descendants from an expression tree.
 ///
 /// Loops, closures, reductions, and catches introduce definitions without a local
-/// statement. Ordinary `Path` references do not create membership, so a dangling
-/// path cannot validate itself merely by occurring in a traversed subtree.
-/// Pattern variant IDs are the exception handled by `collect_pattern_defs`.
+/// statement. Ordinary `Path` and variant-pattern references do not create membership, so a
+/// dangling definition cannot validate itself merely by appearing in the HIR tree.
 fn collect_expr_defs(
     expr: &radix_hir::HirExpression,
     registry: &mut FxHashSet<radix_types::DefId>,
@@ -2804,16 +2835,18 @@ fn collect_expr_defs(
     }
 }
 
-/// Collect binding sites and variant identities accepted by the pattern walk.
-///
-/// Variant constructor references are also inserted into the registry here;
-/// this collection therefore does not independently prove their declarations.
+/// Collect binding sites from a pattern. Variant constructors are references, not declarations;
+/// their identities must come from local enum HIR, a carried imported enum export, or the builtin
+/// identity namespace.
 fn collect_pattern_defs(pat: &radix_hir::HirPattern, registry: &mut FxHashSet<radix_types::DefId>) {
     match pat {
-        radix_hir::HirPattern::Binding(def_id, _)
-        | radix_hir::HirPattern::Alias(def_id, _, _)
-        | radix_hir::HirPattern::Variant(def_id, _) => {
+        radix_hir::HirPattern::Binding(def_id, _) | radix_hir::HirPattern::Alias(def_id, _, _) => {
             registry.insert(*def_id);
+        }
+        radix_hir::HirPattern::Variant(_, subpatterns) => {
+            for pattern in subpatterns {
+                collect_pattern_defs(pattern, registry);
+            }
         }
         radix_hir::HirPattern::TypeTest { binding, .. } => {
             if let Some((def_id, _)) = binding {
@@ -3359,6 +3392,8 @@ struct IntegrityChecks<'a> {
     types: &'a [radix_types::Type],
     /// Accepted local/imported identities, plus carried definitions in the root context.
     def_registry: &'a FxHashSet<radix_types::DefId>,
+    /// Variant identities proven by a local enum or a carried imported-enum export.
+    variant_registry: &'a FxHashSet<radix_types::DefId>,
     /// Node membership for this HIR tree alone, with allocation gaps preserved.
     hir_registry: &'a FxHashSet<radix_hir::HirId>,
     /// Number of dense type slots in the matching snapshot.
@@ -3396,6 +3431,20 @@ impl IntegrityChecks<'_> {
             });
         }
         Ok(())
+    }
+
+    /// Check that a variant identity has a local or carried enum declaration.
+    fn check_variant_def(&self, def_id: radix_types::DefId) -> Result<(), HirArtifactError> {
+        if def_id.is_builtin() || self.variant_registry.contains(&def_id) {
+            return Ok(());
+        }
+        Err(HirArtifactError::MalformedSnapshot {
+            kind: "resolver",
+            detail: format!(
+                "variant definition id {} has no local or imported enum declaration",
+                def_id.0
+            ),
+        })
     }
 
     /// A backward companion identity is synthesized in the companion `DefId`
@@ -4612,6 +4661,7 @@ pub(crate) fn validate_referential_integrity(
                 validate_pattern(inner, checks)?;
             }
             radix_hir::HirPattern::Variant(def_id, subpatterns) => {
+                checks.check_variant_def(*def_id)?;
                 checks.check_def(*def_id)?;
                 for sp in subpatterns {
                     validate_pattern(sp, checks)?;
@@ -4630,7 +4680,13 @@ pub(crate) fn validate_referential_integrity(
                     _ => {}
                 }
             }
-            radix_hir::HirPattern::TypeTest { binding, .. } => {
+            radix_hir::HirPattern::TypeTest {
+                candidate, binding, ..
+            } => {
+                if let Some(def_id) = candidate {
+                    checks.check_variant_def(*def_id)?;
+                    checks.check_def(*def_id)?;
+                }
                 if let Some((def_id, sym)) = binding {
                     checks.check_def(*def_id)?;
                     checks.check_symbol(*sym)?;
@@ -5153,6 +5209,45 @@ pub(crate) fn validate_referential_integrity(
                         checks.check_def(*d)?;
                     }
                 }
+                FileExportSnapshot::Enum {
+                    def_id,
+                    ty,
+                    variants,
+                    shared_fields,
+                } => {
+                    checks.check_def(*def_id)?;
+                    checks.check_type(*ty)?;
+                    if !matches!(
+                        checks.types.get(ty.0 as usize),
+                        Some(radix_types::Type::Enum(type_def)) if type_def == def_id
+                    ) {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "resolver",
+                            detail: format!(
+                                "enum export definition id {} does not match its enum type",
+                                def_id.0
+                            ),
+                        });
+                    }
+                    for field in shared_fields {
+                        checks.check_symbol(field.name)?;
+                        checks.check_type(field.ty)?;
+                        if let Some(init) = &field.init {
+                            validate_field_init(init, checks)?;
+                        }
+                    }
+                    for variant in variants {
+                        checks.check_def(variant.def_id)?;
+                        checks.check_symbol(variant.name)?;
+                        for field in &variant.fields {
+                            checks.check_symbol(field.name)?;
+                            checks.check_type(field.ty)?;
+                            if let Some(init) = &field.init {
+                                validate_field_init(init, checks)?;
+                            }
+                        }
+                    }
+                }
                 FileExportSnapshot::Struct {
                     def_id,
                     ty,
@@ -5233,9 +5328,11 @@ pub(crate) fn validate_referential_integrity(
             let def_registry =
                 collect_def_registry_for_parts(&provider.hir, &libraries, &provider.resolver);
             let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty());
+            let variant_registry = collect_variant_registry(&provider.hir, &provider.resolver);
             let checks = IntegrityChecks {
                 types: provider.types.types(),
                 def_registry: &def_registry,
+                variant_registry: &variant_registry,
                 hir_registry: &hir_registry,
                 type_count: provider.types.type_count(),
                 interner_len: provider.interner.len(),
@@ -5410,9 +5507,11 @@ pub(crate) fn validate_referential_integrity(
     // membership test is correct.
     let hir_registry = collect_hir_registry(artifact);
 
+    let variant_registry = collect_variant_registry(&artifact.hir, &artifact.resolver);
     let checks = IntegrityChecks {
         types: artifact.types.types(),
         def_registry: &def_registry,
+        variant_registry: &variant_registry,
         hir_registry: &hir_registry,
         type_count,
         interner_len,
