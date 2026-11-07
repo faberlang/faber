@@ -1980,6 +1980,10 @@ impl Parser {
 pub mod test_support;
 
 #[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 

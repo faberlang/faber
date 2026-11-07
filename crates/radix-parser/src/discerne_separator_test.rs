@@ -9,7 +9,7 @@
 //! use `et`/`omnia`; the English cases map the same identities to
 //! `and`/`all`. Assertions pin `issue` and structure, never prose.
 
-use crate::test_support::{has_arg, parse_ok, parse_program, symbol_name};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la, symbol_name};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{Expr, ExprKind, Pattern, PatternBind, StmtKind};
@@ -94,7 +94,7 @@ fn subject_names<'a>(result: &'a ParseResult, subjects: &[Expr]) -> Vec<&'a str>
 
 #[test]
 fn et_separates_header_subjects_and_arm_patterns() {
-    let result = parse_ok("discerne a et b { casu x et y { } casu _ et _ { } }");
+    let result = parse_ok_la("discerne a et b { casu x et y { } casu _ et _ { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -104,7 +104,7 @@ fn et_separates_header_subjects_and_arm_patterns() {
 
 #[test]
 fn header_comma_is_one_named_diagnostic_and_recovers_as_et() {
-    let result = parse_program("discerne a, b { casu x et y { } }");
+    let result = parse_program_la("discerne a, b { casu x et y { } }");
     only_issue(&result, "discerne_subject_comma_retired");
     let stmt = discerne_of(&result);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -113,14 +113,14 @@ fn header_comma_is_one_named_diagnostic_and_recovers_as_et() {
 
 #[test]
 fn arm_comma_is_one_named_diagnostic_and_recovers_as_et() {
-    let result = parse_program("discerne a et b { casu x, y { } }");
+    let result = parse_program_la("discerne a et b { casu x, y { } }");
     only_issue(&result, "discerne_pattern_comma_retired");
     assert_eq!(discerne_of(&result).arms[0].patterns.len(), 2);
 }
 
 #[test]
 fn each_comma_diagnostic_is_reported_once_per_position() {
-    let result = parse_program("discerne a, b, c { casu x, y, z { } }");
+    let result = parse_program_la("discerne a, b, c { casu x, y, z { } }");
     assert_eq!(
         issues(&result),
         [
@@ -135,7 +135,7 @@ fn each_comma_diagnostic_is_reported_once_per_position() {
 
 #[test]
 fn comma_after_a_binding_list_stays_a_binding_comma() {
-    let result = parse_ok("discerne a { casu Circulus sit r, Quadratum { } }");
+    let result = parse_ok_la("discerne a { casu Circulus sit r, Quadratum { } }");
     let patterns = &discerne_of(&result).arms[0].patterns;
     assert_eq!(patterns.len(), 1);
     let Pattern::Ident(_, Some(PatternBind::Bindings { bindings, .. })) = &patterns[0] else {
@@ -146,7 +146,7 @@ fn comma_after_a_binding_list_stays_a_binding_comma() {
 
 #[test]
 fn comma_before_a_name_and_binding_introducer_is_the_retired_pattern_comma() {
-    let result = parse_program("discerne a { casu Circulus sit r, Quadratum sit latus { } }");
+    let result = parse_program_la("discerne a { casu Circulus sit r, Quadratum sit latus { } }");
     only_issue(&result, "discerne_pattern_comma_retired");
     let patterns = &discerne_of(&result).arms[0].patterns;
     assert_eq!(patterns.len(), 2);
@@ -160,14 +160,14 @@ fn comma_before_a_name_and_binding_introducer_is_the_retired_pattern_comma() {
 
 #[test]
 fn subjects_are_names_and_member_paths() {
-    let result = parse_ok("discerne ego.status { casu _ { } }");
+    let result = parse_ok_la("discerne ego.status { casu _ { } }");
     let subjects = &discerne_of(&result).subjects;
     let ExprKind::Member(member) = &subjects[0].kind else {
         panic!("expected member subject");
     };
     assert!(matches!(member.object.kind, ExprKind::Ego(_)));
 
-    let result = parse_ok("discerne a.b.c { casu _ { } }");
+    let result = parse_ok_la("discerne a.b.c { casu _ { } }");
     let subjects = &discerne_of(&result).subjects;
     let ExprKind::Member(outer) = &subjects[0].kind else {
         panic!("expected member subject");
@@ -179,7 +179,7 @@ fn subjects_are_names_and_member_paths() {
 #[test]
 fn a_subject_that_is_not_a_path_is_one_named_diagnostic() {
     for header in ["f(x)", "5", "(a)", "a + b", "verum"] {
-        let result = parse_program(&format!("discerne {header} {{ casu _ {{ }} }}"));
+        let result = parse_program_la(&format!("discerne {header} {{ casu _ {{ }} }}"));
         only_issue(&result, "discerne_subject_not_path");
         assert_eq!(discerne_of(&result).subjects.len(), 1, "{header}");
     }
@@ -189,13 +189,13 @@ fn a_subject_that_is_not_a_path_is_one_named_diagnostic() {
 fn a_non_path_subject_before_et_still_reports_once_without_a_cascade() {
     // Recovery reads the whole header as one expression (`et` is also the
     // logical operator there), so the report stays a single named error.
-    let result = parse_program("discerne f(x) et b { casu _ et _ { } }");
+    let result = parse_program_la("discerne f(x) et b { casu _ et _ { } }");
     only_issue(&result, "discerne_subject_not_path");
 }
 
 #[test]
 fn omnia_is_the_exhaustive_marker_only_before_a_subject_path() {
-    let result = parse_ok("discerne omnia a et b { casu x et y { } }");
+    let result = parse_ok_la("discerne omnia a et b { casu x et y { } }");
     let stmt = discerne_of(&result);
     assert!(stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -203,17 +203,17 @@ fn omnia_is_the_exhaustive_marker_only_before_a_subject_path() {
 
 #[test]
 fn omnia_before_a_brace_or_separator_is_the_first_subject() {
-    let result = parse_ok("discerne omnia { casu _ { } }");
+    let result = parse_ok_la("discerne omnia { casu _ { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["omnia"]);
 
-    let result = parse_ok("discerne omnia et b { casu x et y { } }");
+    let result = parse_ok_la("discerne omnia et b { casu x et y { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["omnia", "b"]);
 
-    let result = parse_ok("discerne omnia.estado { casu _ { } }");
+    let result = parse_ok_la("discerne omnia.estado { casu _ { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert!(matches!(stmt.subjects[0].kind, ExprKind::Member(_)));
@@ -260,7 +260,7 @@ fn english_comma_is_the_named_migration_diagnostic() {
 
 #[test]
 fn omnia_stays_a_legal_binding_name_elsewhere() {
-    let result = parse_ok("sit _ omnia ← 1");
+    let result = parse_ok_la("sit _ omnia ← 1");
     assert_eq!(
         result.program.as_ref().expect("program").statements.len(),
         1
