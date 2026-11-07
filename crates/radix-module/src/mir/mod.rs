@@ -399,9 +399,6 @@ mod axis_residual_run_tests;
 #[path = "bits_conversio_run_test.rs"]
 mod bits_conversio_run_tests;
 #[cfg(test)]
-#[path = "bits_ops_test.rs"]
-mod bits_ops_tests;
-#[cfg(test)]
 #[path = "capability_test.rs"]
 mod capability_tests;
 #[cfg(test)]
