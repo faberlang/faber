@@ -88,8 +88,9 @@ pub enum ShapeRelationBoundary {
 /// Field/record axis provenance is encoded in the referenced `IndexExpr::Runtime` terms,
 /// not in a separate key namespace. Function rows distinguish entry and return via each
 /// relation's boundary. Vectors retain producer order; hash-map iteration is not source order.
-/// The typechecker suppresses exact duplicate relations, including span and boundary, and
-/// keeps the first size witness for each generic ordinal. Direct field mutation bypasses this.
+/// Call relations deduplicate by resolved operands and boundary, ignoring span, and retain the
+/// first span. Other relations use exact row equality. Size bindings keep the first witness for
+/// each generic ordinal. Direct field mutation bypasses these guarantees.
 ///
 /// Default construction leaves every collection empty. An absent key or empty vector carries
 /// no retained check/binding, not a proof that arbitrary shapes agree. Public fields permit
