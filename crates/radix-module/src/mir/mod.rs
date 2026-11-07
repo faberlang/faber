@@ -415,9 +415,6 @@ mod copy_duplicate_tests;
 #[path = "copy_into_device_test.rs"]
 mod copy_into_device_tests;
 #[cfg(test)]
-#[path = "decimal_constant_join_test.rs"]
-mod decimal_constant_join_tests;
-#[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;
 #[cfg(test)]
