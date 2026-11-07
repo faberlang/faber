@@ -1326,13 +1326,12 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.extend(entries.iter().filter_map(|field| field.value.as_ref()));
             }
         }
-        K::Widen { operand, .. } => children.push(operand),
+        K::Widen { operand, .. } | K::TypeCheck { expr: operand, .. } => children.push(operand),
         K::Ad {
             opener: Some(opener),
             ..
         } => children.push(opener),
         K::Ref(_, object) | K::Deref(object) => children.push(object),
-        K::TypeCheck { expr, .. } => children.push(expr),
         K::Reduction {
             source,
             group,
