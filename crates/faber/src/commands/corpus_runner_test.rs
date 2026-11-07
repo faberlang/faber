@@ -39,6 +39,8 @@ fn case(args: &[&str]) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 

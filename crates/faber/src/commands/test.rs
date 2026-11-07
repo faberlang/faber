@@ -127,6 +127,9 @@ pub(super) fn cmd_test(args: &TestArgs) {
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
     }
+    if args.forbid_only {
+        proba::set_forbid_solum(true);
+    }
     // Package discovery requires absolute inputs; absolutizing here (same seam
     // as the package build/check/run routes) keeps `.`, relative, and absolute
     // paths resolving to one package root.
@@ -497,7 +500,7 @@ fn run_source_with_options(
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
     // Focus must see the full inventory: filtering away a marked case must not reactivate
     // unmarked cases. Proba later sees singleton batches and cannot recover this scope.
-    let focused = focused || has_solum_cases(&all_cases);
+    let focused = focused || (!proba::forbid_solum() && has_solum_cases(&all_cases));
     let available = if focused {
         focused_cases(&all_cases)
     } else {
@@ -643,7 +646,8 @@ fn run_package_with_options(
     }
     // Package-wide focus is decided before per-unit selection or lowering. A source filter can
     // remove a file before inventory, but a case query cannot narrow the scope of focus.
-    let focused = focused || test_units.iter().any(|(_, cases)| has_solum_cases(cases));
+    let focused = focused
+        || (!proba::forbid_solum() && test_units.iter().any(|(_, cases)| has_solum_cases(cases)));
     if options.list {
         let mut report = ProbaReport::default();
         for (unit_path, all_cases) in test_units {

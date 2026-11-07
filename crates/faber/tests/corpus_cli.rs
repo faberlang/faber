@@ -2024,3 +2024,194 @@ fn corpus_manifest_refuses_the_removed_file_path_keys_naming_them() {
         assert!(message.contains(&format!("`{key}`")), "{key}: {message}");
     }
 }
+
+/// A program with a public `twice` and a `main` printing `twice(4)`, its `+++ faber test`
+/// section holding `tests`, and a stdout section holding `stdout`.
+fn twice_with_tests(tests: &str, stdout: &str) -> String {
+    format!(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn twice(int x) → int {{\n    return x * 2\n}}\n\nmain {{\n    print twice(4)\n}}\n\n+++ faber test\n{tests}\n+++ text stdout\n{stdout}"
+    )
+}
+
+/// Run `faber corpus` on `source` written to `input` (extra arguments after the input).
+fn corpus_on(input: &std::path::Path, source: &str, extra: &[&str]) -> std::process::Output {
+    fs::write(input, source).expect("write input");
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("corpus")
+        .arg(input)
+        .args(extra)
+        .output()
+        .expect("run corpus file")
+}
+
+#[test]
+fn corpus_runs_a_test_section_on_the_runner_and_judges_it_beside_the_program() {
+    let temp = tempfile::tempdir().expect("temporary input directory");
+    let input = temp.path().join("input.fab");
+
+    let pass = corpus_on(
+        &input,
+        &twice_with_tests("test \"doubles\" {\n    assert twice(2) ≡ 4\n}\n", "8\n"),
+        &[],
+    );
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stdout)
+    );
+    let row = &records(&pass.stdout)[0];
+    assert_eq!(row["status"], "pass");
+    assert_eq!(row["tests"]["passed"], 1);
+
+    // A false assertion fails the case: before this step the corpus never ran test sections.
+    let false_assert = corpus_on(
+        &input,
+        &twice_with_tests("test \"doubles\" {\n    assert twice(2) ≡ 5\n}\n", "8\n"),
+        &[],
+    );
+    assert!(!false_assert.status.success());
+    let row = &records(&false_assert.stdout)[0];
+    assert_eq!(row["status"], "fail");
+    assert!(
+        row["reason"].as_str().unwrap().contains("assertion failed"),
+        "{row}"
+    );
+
+    // The program and its tests are separate oracles: a stdout mismatch still fails the case
+    // when the tests pass, and the test counts are kept on the row.
+    let wrong_stdout = corpus_on(
+        &input,
+        &twice_with_tests("test \"doubles\" {\n    assert twice(2) ≡ 4\n}\n", "9\n"),
+        &[],
+    );
+    assert!(!wrong_stdout.status.success());
+    let row = &records(&wrong_stdout.stdout)[0];
+    assert_eq!(row["reason"], "stdout mismatch");
+    assert_eq!(row["tests"]["passed"], 1);
+
+    // A skipped test is counted as skipped, never as a pass.
+    let skipped = corpus_on(
+        &input,
+        &twice_with_tests(
+            "test \"a\" {\n    assert twice(2) ≡ 4\n}\ntest \"b\" skip \"later\" {\n    assert twice(1) ≡ 9\n}\n",
+            "8\n",
+        ),
+        &[],
+    );
+    assert!(
+        skipped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&skipped.stdout)
+    );
+    let row = &records(&skipped.stdout)[0];
+    assert_eq!(row["tests"]["passed"], 1);
+    assert_eq!(row["tests"]["skipped"], 1);
+
+    // `only` fails the case instead of hiding the other tests, which still run.
+    let only = corpus_on(
+        &input,
+        &twice_with_tests(
+            "test \"a\" {\n    assert twice(2) ≡ 4\n}\ntest \"b\" only {\n    assert twice(1) ≡ 2\n}\n",
+            "8\n",
+        ),
+        &[],
+    );
+    assert!(!only.status.success());
+    let row = &records(&only.stdout)[0];
+    assert_eq!(row["status"], "fail");
+    assert_eq!(row["tests"]["passed"], 1);
+    assert!(
+        row["reason"]
+            .as_str()
+            .unwrap()
+            .contains("solum is forbidden"),
+        "{row}"
+    );
+
+    // A test section that does not compile fails the case as tests that did not run.
+    let broken = corpus_on(
+        &input,
+        &twice_with_tests("test \"x\" {\n    assert missing(1) ≡ 2\n}\n", "8\n"),
+        &[],
+    );
+    assert!(!broken.status.success());
+    let row = &records(&broken.stdout)[0];
+    assert!(
+        row["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("tests did not run"),
+        "{row}"
+    );
+}
+
+#[test]
+fn corpus_judges_a_test_only_case_by_its_tests_on_the_runner_alone() {
+    let temp = tempfile::tempdir().expect("temporary input directory");
+    let input = temp.path().join("input.fab");
+
+    let pass = corpus_on(
+        &input,
+        "+++ faber test\ntest \"arith\" {\n    assert 2 + 2 ≡ 4\n}\n",
+        &[],
+    );
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stdout)
+    );
+    assert_eq!(records(&pass.stdout)[0]["tests"]["passed"], 1);
+
+    let fail = corpus_on(
+        &input,
+        "+++ faber test\ntest \"arith\" {\n    assert 2 + 2 ≡ 5\n}\n",
+        &[],
+    );
+    assert!(!fail.status.success());
+    assert_eq!(records(&fail.stdout)[0]["status"], "fail");
+
+    // The program commands still refuse a file that has no program.
+    let check = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .arg(&input)
+        .output()
+        .expect("run check");
+    assert!(!check.status.success());
+    assert!(
+        String::from_utf8_lossy(&check.stderr).contains("PKG001:test_only_source"),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    // The other lanes prove a program's output; a test-only case has none to prove.
+    #[cfg(feature = "mir-clif")]
+    {
+        let clif = corpus_on(
+            &input,
+            "+++ faber test\ntest \"arith\" {\n    assert 2 + 2 ≡ 4\n}\n",
+            &["--target", "clif-jit"],
+        );
+        assert_eq!(records(&clif.stdout)[0]["status"], "not-applicable");
+    }
+}
+
+#[test]
+fn corpus_refuses_a_reject_case_that_carries_a_test_section() {
+    let temp = tempfile::tempdir().expect("temporary input directory");
+    let input = temp.path().join("input.fab");
+    let refused = corpus_on(
+        &input,
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"SEM001:unknown_identifier\"]\n\n+++ faber\nmain {\n    print nope\n}\n\n+++ faber test\ntest \"x\" {\n    assert true\n}\n",
+        &[],
+    );
+    assert!(!refused.status.success());
+    let row = &records(&refused.stdout)[0];
+    assert_eq!(row["type"], "error");
+    assert!(
+        row["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot carry a +++ faber test section"),
+        "{row}"
+    );
+}
