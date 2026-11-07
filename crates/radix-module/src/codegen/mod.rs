@@ -406,6 +406,11 @@ pub fn generate_from_analyzed(
 /// Emit analyzed HIR with output-mode and generated-host worker policy.
 ///
 /// The worker option is target-neutral; only the selected leaf emitter interprets it.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
 pub fn generate_from_analyzed_with_worker_count(
     target: Target,
     analysis: &dyn CodegenAnalysis,
@@ -425,6 +430,11 @@ pub fn generate_from_analyzed_with_worker_count(
 }
 
 /// Compatibility entry point for analyzed HIR with output-mode options but no worker policy.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
 pub fn generate_from_analyzed_with_options(
     target: Target,
     analysis: &dyn CodegenAnalysis,
