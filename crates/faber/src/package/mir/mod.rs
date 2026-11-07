@@ -905,7 +905,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// Owned runtime session; dropped when the dispatcher's ownership is released.
     session: radix_device_core::session::DeviceSession,
     /// Backend selected from admitted class and partition count, not the original request.
-    backend: super::device::DeviceImageBackend,
+    pub(crate) backend: super::device::DeviceImageBackend,
     /// Formatted discovery line without a newline; printing is controlled by the admission route.
     pub(crate) receipt: String,
     /// Time spent opening and admitting the session, in nanoseconds.

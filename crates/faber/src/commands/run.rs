@@ -105,6 +105,18 @@ pub(super) fn cmd_run(args: RunArgs) {
         exit_status::exit_usage();
     }
 
+    // Explicit compiled targets own dispatch and do not return. Name them before handing off.
+    match args.target {
+        Some(crate::cli::RunTarget::Python) => eprintln!("engine: compiled (python)"),
+        Some(crate::cli::RunTarget::C) => eprintln!("engine: compiled (c)"),
+        Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
+        Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
+        Some(crate::cli::RunTarget::Ts) => eprintln!("engine: compiled (typescript)"),
+        Some(crate::cli::RunTarget::LlvmHost) => eprintln!("engine: compiled (llvm)"),
+        Some(crate::cli::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
+        _ => {}
+    }
+
     // Fallbacks are announced (or, under strict engine mode, refused) from several depths of the
     // run, so the policy and the pack that renders it are installed once, before any route.
     faber_cli::engine_route::configure(
@@ -124,6 +136,7 @@ pub(super) fn cmd_run(args: RunArgs) {
     if args.cluster.is_some() {
         #[cfg(feature = "device-runtime")]
         {
+            eprintln!("engine: runner (cluster placement)");
             run_cluster(&args, &input_path, diagnostic_mode);
             return;
         }
@@ -291,7 +304,12 @@ pub(super) fn cmd_run(args: RunArgs) {
     };
 
     if let Some(reason) = &fallback {
+        eprintln!("engine: runner ({})", reason.detail());
         faber_cli::engine_route::note_host_interpreter(reason);
+    } else if selection == DeviceSelection::Reference {
+        eprintln!("engine: runner (explicit reference)");
+    } else {
+        eprintln!("engine: device ({selection:?})");
     }
 
     interpret_path(
@@ -306,6 +324,8 @@ pub(super) fn cmd_run(args: RunArgs) {
         args.stats,
         args.stats_file.as_ref(),
         diagnostic_mode,
+        "runner",
+        fallback.as_ref().map(|reason| reason.detail()),
     );
 }
 
@@ -409,6 +429,27 @@ fn default_engine_route(
                             elapsed_wall_ms(started),
                             0,
                         );
+                        let kernel_engine = (device.runtime.launch_count > 0
+                            || device.runtime.cpu_partitions.is_some()
+                            || device.runtime.cluster.is_some()
+                            || device.runtime.span.is_some())
+                        .then(|| {
+                            let cpu = device.runtime.cpu_partitions.as_ref();
+                            let partitions = cpu
+                                .map(|coverage| coverage.partitions)
+                                .or_else(|| {
+                                    device.runtime.span.as_ref().map(|span| span.partitions)
+                                })
+                                .unwrap_or(1);
+                            run_stats::KernelEngineMetadata {
+                                engine: if cpu.is_some() { "cpu" } else { "gpu" }.to_owned(),
+                                workers: cpu.map_or(0, |coverage| {
+                                    u32::try_from(coverage.workers).unwrap_or(u32::MAX)
+                                }),
+                                partitions: u32::try_from(partitions).unwrap_or(u32::MAX),
+                            }
+                        });
+                        artifact = artifact.with_engine("clif-jit", None, kernel_engine);
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
                         let peak_note = format!(
                             "device: peak allocated {} bytes",
@@ -656,6 +697,8 @@ fn interpret_path(
     stats: bool,
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
+    host_engine: &str,
+    decline_reason: Option<String>,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -759,7 +802,8 @@ fn interpret_path(
                         outcome.stats,
                         elapsed_wall_ms(started),
                         exit,
-                    );
+                    )
+                    .with_engine(host_engine, decline_reason.clone(), None);
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -871,7 +915,8 @@ fn interpret_path(
                         outcome.stats,
                         elapsed_wall_ms(started),
                         exit,
-                    );
+                    )
+                    .with_engine(host_engine, decline_reason.clone(), None);
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }

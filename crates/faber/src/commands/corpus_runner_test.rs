@@ -422,6 +422,17 @@ fn a_section_only_case_is_a_valid_pass_case() {
 }
 
 #[test]
+fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
+    let stderr =
+        b"engine: runner (explicit reference)\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+    assert_eq!(
+        super::without_engine_route_lines(stderr),
+        b"warn\n",
+        "the harness ignores only routing summaries"
+    );
+}
+
+#[test]
 fn a_stderr_only_case_leaves_stdout_unchecked() {
     let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
     let case = load("main {\n}\n+++ text stderr\n\n", &manifest).expect("stderr is the oracle");

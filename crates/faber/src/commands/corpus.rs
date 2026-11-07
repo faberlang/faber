@@ -2395,12 +2395,13 @@ fn judge_output_expectations(
     // case documents the reference wording instead of judging it. A clean-exit
     // case keeps the exact comparison: stderr is then the program's own output
     // (`warn`, `debug`), which every target must reproduce byte for byte.
-    if expected.exit == 0
-        && let Some(reason) =
-            expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
-    {
-        Some(reason)
-    } else if expected
+    if expected.exit == 0 {
+        let stderr = without_engine_route_lines(&output.stderr);
+        if let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&stderr)) {
+            return Some(reason);
+        }
+    }
+    if expected
         .stdout_contains
         .as_ref()
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stdout).contains(fragment))
@@ -2415,6 +2416,16 @@ fn judge_output_expectations(
     } else {
         None
     }
+}
+
+fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
+    let mut filtered = Vec::with_capacity(stderr.len());
+    for line in stderr.split_inclusive(|byte| *byte == b'\n') {
+        if !line.starts_with(b"engine: ") && !line.starts_with(b"kernels: ") {
+            filtered.extend_from_slice(line);
+        }
+    }
+    filtered
 }
 
 /// Judge a run-phase pass: the exit status first, then the output
