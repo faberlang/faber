@@ -30,10 +30,10 @@ use radix_mir::{
 };
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell, UnsafeCell};
+use std::cell::{RefCell, UnsafeCell};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Scalar representation of a typed array, independent of shape and semantic arithmetic policy.
@@ -1127,17 +1127,12 @@ fn encode_scalar(scalar: MirScalarLayout, value: &Value, out: &mut [u8]) -> bool
 
 /// Interior-mutable tensor backing, usually shared by `Arc`, with transport counters.
 ///
-/// Access is closure-scoped. Callers must serialize access and avoid incompatible re-entry from
-/// callbacks: shared borrows may nest, but an exclusive borrow may not overlap any other borrow.
-/// Debug builds detect overlaps and panic; release builds do not check. A guard also releases the
-/// borrow claim when a callback unwinds.
-///
-/// Thread safety of the public `Send`/`Sync` exposure is not verified: there is no lock, the borrow
-/// flag is a non-atomic `Cell`, and boxed storage can contain thread-affine `Rc` values. Closure
-/// lifetimes alone prevent neither concurrent access nor release-build re-entrant aliasing. Safe
-/// callers can violate these assumptions; documenting them does not make the trait implementations
-/// or unchecked borrows sound. Treat this as a single-thread, compatibly borrowed cell, not a
-/// synchronized container.
+/// Access is closure-scoped. Callers must serialize writes and avoid incompatible re-entry from
+/// callbacks. Concurrent reads are permitted only while the backing is immutable; callers must
+/// exclude writes for the duration of those reads. Debug builds use an atomic borrow flag to
+/// detect overlapping accesses; release builds do not check. A guard releases the claim on unwind.
+/// Boxed storage may contain thread-affine `Rc` values, so callers sharing a cell across workers
+/// must also ensure its contents are safe to access on those workers.
 ///
 /// Writes materialize deferred zeros first. Typed shared slice access and equality also
 /// materialize; ordinary scalar/byte reads need not. Relaxed activity counters do not synchronize
@@ -1153,7 +1148,7 @@ pub struct DenseCell {
     inner: UnsafeCell<DenseStorage>,
     /// `> 0`: that many shared borrows; `-1`: one exclusive borrow. Only
     /// maintained when `debug_assertions` is on.
-    borrow: Cell<isize>,
+    borrow: AtomicIsize,
     /// Logical elements requested by bulk boxing from non-boxed storage, including deferred zeros.
     boxed: AtomicU64,
     /// Completed calls to `set`, including calls that rejected the index or value.
@@ -1161,6 +1156,10 @@ pub struct DenseCell {
     /// Where to report this backing's device buffer when the backing is dropped, if a device
     /// owns one.
     watch: OnceLock<ReleaseWatch>,
+    /// Boxed shared backings deep-copy values under `shared_values_lock` before worker reads.
+    shared_values: AtomicBool,
+    /// Serializes cloning boxed values stored in a shared immutable backing.
+    shared_values_lock: Mutex<()>,
 }
 
 /// Tokens of device buffers whose host backing has been dropped, in drop order.
@@ -1206,16 +1205,16 @@ impl Drop for ReleaseWatch {
     }
 }
 
-// SAFETY: not established by this implementation. Transfer assumes serialized access and no
-// thread-affine boxed interiors, but neither restriction is enforced; see the type documentation.
+// SAFETY: transfer is valid only for backings whose contents are safe to move between threads;
+// boxed storage containing thread-affine values remains the caller's responsibility.
 unsafe impl Send for DenseCell {}
-// SAFETY: not established by this implementation. Sharing assumes no concurrent or incompatible
-// nested calls; the non-atomic debug flag cannot establish that across threads.
+// SAFETY: concurrent access must be read-only or externally serialized. Debug builds detect
+// overlapping mutable/read access, but release builds rely on that caller contract.
 unsafe impl Sync for DenseCell {}
 
 /// Releases a borrow-flag claim when the closure returns or unwinds.
 struct BorrowGuard<'a> {
-    flag: &'a Cell<isize>,
+    flag: &'a AtomicIsize,
     exclusive: bool,
 }
 
@@ -1224,11 +1223,11 @@ impl Drop for BorrowGuard<'_> {
     /// permanently poison later access. Release builds never acquired a claim to restore.
     fn drop(&mut self) {
         if cfg!(debug_assertions) {
-            self.flag.set(if self.exclusive {
-                0
+            if self.exclusive {
+                self.flag.store(0, Ordering::Release);
             } else {
-                self.flag.get() - 1
-            });
+                self.flag.fetch_sub(1, Ordering::Release);
+            }
         }
     }
 }
@@ -1241,11 +1240,28 @@ impl DenseCell {
     pub fn new(storage: DenseStorage) -> Self {
         Self {
             inner: UnsafeCell::new(storage),
-            borrow: Cell::new(0),
+            borrow: AtomicIsize::new(0),
             boxed: AtomicU64::new(0),
             stored: AtomicU64::new(0),
             watch: OnceLock::new(),
+            shared_values: AtomicBool::new(false),
+            shared_values_lock: Mutex::new(()),
         }
+    }
+
+    /// Mark a decoded backing as immutable and shared across CPU workers.
+    ///
+    /// Boxed `Value` reads are deep-copied while serialized, keeping their `Rc` interiors
+    /// worker-local. Typed scalar storage needs no additional read handling. The caller must
+    /// prevent all writes for the lifetime of sharing.
+    pub fn mark_shared_read_only(&self) {
+        let boxed = self.read(|storage| {
+            matches!(
+                storage,
+                DenseStorage::Values(_) | DenseStorage::VectorValues { .. }
+            )
+        });
+        self.shared_values.store(boxed, Ordering::Release);
     }
 
     /// Report `token` to `queue` when this backing is dropped. Watching again re-keys the
@@ -1278,18 +1294,33 @@ impl DenseCell {
     /// Hold a shared claim through callback unwinding; no release-build check exists.
     fn read<R>(&self, f: impl FnOnce(&DenseStorage) -> R) -> R {
         if cfg!(debug_assertions) {
-            assert!(
-                self.borrow.get() >= 0,
-                "DenseCell: shared borrow while mutably borrowed"
-            );
-            self.borrow.set(self.borrow.get() + 1);
+            loop {
+                let current = self.borrow.load(Ordering::Acquire);
+                assert!(
+                    current >= 0,
+                    "DenseCell: shared borrow while mutably borrowed"
+                );
+                assert_ne!(
+                    current,
+                    isize::MAX,
+                    "DenseCell: shared borrow count overflow"
+                );
+                let next = current + 1;
+                if self
+                    .borrow
+                    .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    break;
+                }
+            }
         }
         let _guard = BorrowGuard {
             flag: &self.borrow,
             exclusive: false,
         };
-        // SAFETY: the single-thread discipline in the type documentation;
-        // in debug builds the flag above proves no `&mut` is live.
+        // SAFETY: immutable dense backings support concurrent reads; debug builds use the
+        // atomic flag to reject any overlapping mutable access.
         f(unsafe { &*self.inner.get() })
     }
 
@@ -1298,18 +1329,19 @@ impl DenseCell {
     /// storage variant and must not invalidate any outstanding shared reference.
     fn write<R>(&self, f: impl FnOnce(&mut DenseStorage) -> R) -> R {
         if cfg!(debug_assertions) {
-            assert!(
-                self.borrow.get() == 0,
+            assert_eq!(
+                self.borrow
+                    .compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire),
+                Ok(0),
                 "DenseCell: mutable borrow while already borrowed"
             );
-            self.borrow.set(-1);
         }
         let _guard = BorrowGuard {
             flag: &self.borrow,
             exclusive: true,
         };
-        // SAFETY: the single-thread discipline in the type documentation;
-        // in debug builds the flag above proves no other borrow is live.
+        // SAFETY: writes are exclusive under the caller's synchronization discipline; debug
+        // builds reject overlapping readers and writers using the atomic borrow flag.
         let storage = unsafe { &mut *self.inner.get() };
         // A write needs the real array: materialize deferred zeros first.
         // One discriminant compare on every write; reads stay deferred.
@@ -1346,7 +1378,14 @@ impl DenseCell {
     /// Read as [`DenseStorage::get`] does; `None` is an invalid index or undecodable row.
     /// Does not increment bulk-boxing counters or materialize the backing array.
     pub fn get(&self, index: usize) -> Option<Value> {
-        self.read(|storage| storage.get(index))
+        if !self.shared_values.load(Ordering::Acquire) {
+            return self.read(|storage| storage.get(index));
+        }
+        let _guard = self
+            .shared_values_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.read(|storage| storage.get(index).map(|value| value.deep_copy()))
     }
 
     /// Row byte size for materialized or deferred records; `None` for other backings.
@@ -1367,8 +1406,17 @@ impl DenseCell {
     /// Collect [`DenseStorage::to_values`] and count logical elements boxed from non-boxed backings.
     /// Boxed/vector clones do not increment the counter; nested values can remain shared.
     pub fn to_values(&self) -> Vec<Value> {
+        let shared = self.shared_values.load(Ordering::Acquire);
+        let _guard = shared.then(|| {
+            self.shared_values_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        });
         self.read(|storage| {
-            let values = storage.to_values();
+            let mut values = storage.to_values();
+            if shared {
+                values = values.iter().map(Value::deep_copy).collect();
+            }
             if !matches!(
                 storage,
                 DenseStorage::Values(_) | DenseStorage::VectorValues { .. }
@@ -1404,6 +1452,20 @@ impl DenseCell {
     /// Deferred vectors remain deferred. The shared backing borrow lasts through the callback;
     /// it must not re-enter a method that writes or materializes this cell.
     pub fn with_values<R>(&self, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+        if self.shared_values.load(Ordering::Acquire) {
+            let guard = self
+                .shared_values_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let values = self.read(|storage| match storage {
+                DenseStorage::Values(items) | DenseStorage::VectorValues { items, .. } => {
+                    Some(items.iter().map(Value::deep_copy).collect::<Vec<_>>())
+                }
+                _ => None,
+            })?;
+            drop(guard);
+            return Some(f(&values));
+        }
         self.read(|storage| match storage {
             DenseStorage::Values(items) | DenseStorage::VectorValues { items, .. } => {
                 Some(f(items))
@@ -1415,6 +1477,22 @@ impl DenseCell {
     /// Clone the backing without materializing or copying counters. Scalar arrays and record bytes
     /// are independent; boxed values can retain shared interiors.
     pub fn clone_storage(&self) -> DenseStorage {
+        if self.shared_values.load(Ordering::Acquire) {
+            let _guard = self
+                .shared_values_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            return self.read(|storage| match storage {
+                DenseStorage::Values(items) => {
+                    DenseStorage::Values(items.iter().map(Value::deep_copy).collect())
+                }
+                DenseStorage::VectorValues { items, lanes } => DenseStorage::VectorValues {
+                    items: items.iter().map(Value::deep_copy).collect(),
+                    lanes: *lanes,
+                },
+                other => other.clone(),
+            });
+        }
         self.read(DenseStorage::clone)
     }
 
@@ -1433,8 +1511,17 @@ impl DenseCell {
     ///
     /// Panics on an excessive count for boxed or materialized vector storage.
     pub fn values_prefix(&self, count: usize) -> Vec<Value> {
+        let shared = self.shared_values.load(Ordering::Acquire);
+        let _guard = shared.then(|| {
+            self.shared_values_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        });
         self.read(|storage| {
-            let values = storage.values_prefix(count);
+            let mut values = storage.values_prefix(count);
+            if shared {
+                values = values.iter().map(Value::deep_copy).collect();
+            }
             if !matches!(
                 storage,
                 DenseStorage::Values(_) | DenseStorage::VectorValues { .. }
@@ -1522,6 +1609,6 @@ impl PartialEq for DenseCell {
 impl Clone for DenseCell {
     /// Clone backing buffers with reset counters; boxed `Value` interiors may remain shared.
     fn clone(&self) -> Self {
-        Self::new(self.read(DenseStorage::clone))
+        Self::new(self.clone_storage())
     }
 }
