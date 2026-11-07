@@ -2280,7 +2280,11 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let stdin = match stdin_stream(case.stdin.as_ref()) {
         Ok(stream) => stream,
         Err(error) => {
-            return case_error(case, format!("cannot read stdin fixture: {error}"), started);
+            return case_error(
+                case,
+                &format!("cannot read stdin fixture: {error}"),
+                started,
+            );
         }
     };
     let read_ms = ms(reading);
@@ -2301,7 +2305,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
                 "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
             });
         }
-        Err(error) => return case_error(case, error.describe("runner"), started),
+        Err(error) => return case_error(case, &error.describe("runner"), started),
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
@@ -2314,7 +2318,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
             Ok(lowered) => (lower_args, lowered),
-            Err(error) => return case_error(case, error.describe("runner"), started),
+            Err(error) => return case_error(case, &error.describe("runner"), started),
         })
     } else {
         None
@@ -2837,7 +2841,7 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
 /// environment (a stdin fixture that cannot be opened, a child that cannot start or
 /// overran its bound), not a verdict about the program. Such a row must fail
 /// the run: ignoring it would let a broken fixture pass as green.
-fn case_error(case: &Case, reason: String, started: Instant) -> Value {
+fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "runner",
         "status": "fail", "reason": reason,

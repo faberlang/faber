@@ -143,7 +143,7 @@ fn compiler_output_directory_error(
     compiler: &Path,
     step: &str,
     step_issue: &str,
-    error: std::io::Error,
+    error: &std::io::Error,
 ) -> Box<Diagnostic> {
     let detail = format!("failed to create '{}': {error}", path.display());
     Box::new(
