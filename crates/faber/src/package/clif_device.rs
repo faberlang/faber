@@ -1862,14 +1862,14 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(reporter, &receipt);
+            emit_jit_device_stats(&reporter, &receipt);
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
