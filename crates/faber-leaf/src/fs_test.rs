@@ -23,7 +23,7 @@ fn temp_path(label: &str) -> (TestTempDir, PathBuf) {
         let path = temp_root.join(format!("faber-leaf-fs-{label}-{}-{n}", std::process::id()));
         match fs::create_dir(&path) {
             Ok(()) => break path,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => panic!("create test temp directory {}: {error}", path.display()),
         }
     };
@@ -121,7 +121,7 @@ fn missing_file_is_not_found() {
 #[test]
 fn digest_file_streams_large_file() {
     const FILE_BYTES: usize = 64 * 1024 * 1024 + 1;
-    const WRITE_BLOCK: [u8; 64 * 1024] = [0; 64 * 1024];
+    static WRITE_BLOCK: [u8; 64 * 1024] = [0; 64 * 1024];
     let (_temp, path) = temp_path("digest-large");
     let mut file = fs::File::create(&path).expect("create digest fixture");
     let mut remaining = FILE_BYTES;
@@ -156,7 +156,7 @@ fn digest_file_missing_path_retains_io_fault_facts() {
 #[test]
 fn temp_dir_is_non_empty() {
     match serve_ok("solum:temporarium", &[]) {
-        Reply::Str(path) => assert!(!path.is_empty()),
+        Reply::Str(path) => assert_ne!(path, ""),
         other => panic!("unexpected {other:?}"),
     }
 }

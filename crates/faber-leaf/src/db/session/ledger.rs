@@ -92,9 +92,8 @@ impl TokenLedger {
 pub(crate) fn churn_active_count() -> usize {
     let mut ledger = TokenLedger::default();
     for _ in 0..1000 {
-        let tx = match ledger.alloc(TokenState::Transaction) {
-            Ok(token) => token,
-            Err(_) => break,
+        let Ok(tx) = ledger.alloc(TokenState::Transaction) else {
+            break;
         };
         match ledger.alloc(TokenState::Prepared { owner: tx }) {
             Ok(_) => {}
