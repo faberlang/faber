@@ -1105,6 +1105,7 @@ impl TypeChecker<'_> {
             } => {
                 // An axis expansion supplies its own bucket shape.
                 let expected = self.axis_reduction_results.remove(&expr.id).or(expected);
+                let expected_rank = self.axis_reduction_ranks.remove(&expr.id);
                 super::reduction::check_reduction_expr(
                     self,
                     *op,
@@ -1116,6 +1117,7 @@ impl TypeChecker<'_> {
                     body.as_mut(),
                     identity.as_mut(),
                     expected,
+                    expected_rank,
                     expr.span,
                 )
             }
