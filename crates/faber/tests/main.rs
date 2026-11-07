@@ -35,7 +35,7 @@ mod llvm_host_failable_mut_state_test;
 mod llvm_host_trap_parity_test;
 mod locale_lanes_test;
 mod manifest_check_test;
-mod norma_exempla_check_test;
+mod norma_examples_check_test;
 mod norma_integration_check_test;
 mod norma_module_check_test;
 mod norma_sorted_map_test;
