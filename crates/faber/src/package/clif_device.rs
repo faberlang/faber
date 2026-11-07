@@ -414,7 +414,13 @@ fn run_clif_jit_on_device_with(
             };
             let admitted = match admitted {
                 Ok(admitted) => admitted,
-                Err(diagnostics) => return Ok(DeviceJitOutcome::Failed(diagnostics)),
+                Err(diagnostics) => {
+                    return Ok(DeviceJitOutcome::Failed(clif_jit_refusal_diagnostics(
+                        input,
+                        validated,
+                        diagnostics,
+                    )));
+                }
             };
             match run_bound_clif_jit_on_device(
                 &input_path,
@@ -621,7 +627,9 @@ fn run_bound_clif_jit_on_device(
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
-        .map_err(BoundFailure::Failed)?;
+        .map_err(|diagnostics| {
+        BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
+    })?;
     let refuse =
         |diagnostics: Vec<Diagnostic>, dispatcher: SessionDispatcher| BoundFailure::Refused {
             diagnostics,
@@ -691,6 +699,90 @@ fn run_bound_clif_jit_on_device(
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
     Ok(run_image(&image, args))
+}
+
+fn clif_jit_refusal_diagnostics(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    clif_jit_tensor_method_refusal(input, validated, &diagnostics)
+        .map_or(diagnostics, |diagnostic| vec![diagnostic])
+}
+
+/// Give unsupported whole-tensor methods a target-specific refusal instead of exposing the CPU
+/// device route's generic admission error. The CLIF JIT bridge currently has no whole-tensor
+/// matmul or mean kernel facility; these methods must not be mistaken for runnable lane kernels.
+fn clif_jit_tensor_method_refusal(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    diagnostics: &[Diagnostic],
+) -> Option<Diagnostic> {
+    if !diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.issue() == Some("E_DEVICE_NONE_ADMITTED"))
+    {
+        return None;
+    }
+    let types = validated.validation().types.as_table();
+    let operation = validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            let radix_mir::MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return None;
+            };
+            match call.intrinsic {
+                radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
+                    if matches!(
+                        types.get(call.return_ty.semantic_id()),
+                        radix_types::Type::Tensor(element, _)
+                            if matches!(
+                                types.get(*element),
+                                radix_types::Type::SizedNumeric(
+                                    radix_types::Primitive::Fractus,
+                                    radix_types::NumericWidth::F32,
+                                )
+                            )
+                    ) =>
+                {
+                    Some((
+                        "matmul",
+                        "TensorMatMul",
+                        "clif_jit_tensor_matmul_unsupported",
+                    ))
+                }
+                radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMean)
+                    if matches!(
+                        types.get(call.return_ty.semantic_id()),
+                        radix_types::Type::SizedNumeric(
+                            radix_types::Primitive::Fractus,
+                            radix_types::NumericWidth::F32,
+                        )
+                    ) =>
+                {
+                    Some(("mean", "TensorMean", "clif_jit_tensor_mean_unsupported"))
+                }
+                _ => None,
+            }
+        })?;
+    let (method, shape, issue) = operation;
+    Some(
+        Diagnostic::codegen_error(&format!(
+            "clif-jit does not support tensor {method} on its CPU device route"
+        ))
+        .with_arg("issue", issue.to_owned())
+        .with_arg("category", format!("tensor {method}"))
+        .with_arg("shape", shape.to_owned())
+        .with_arg(
+            "detail",
+            format!("the clif-jit CPU device image has no tensor {method} kernel facility"),
+        )
+        .with_file(input.display().to_string()),
+    )
 }
 
 /// A constant CLI status is only expressible when the entry itself returns the status; otherwise
