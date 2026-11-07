@@ -447,11 +447,12 @@ impl<'a> ClifCapability<'a> {
                     .is_none()
                     .then(|| Gap::Policy("device value".to_owned()))
             }
-            Type::Tensor(..)
-            | Type::Matrix(..)
-            | Type::Sparsa(..)
-            | Type::Atomic(_)
-            | Type::TensorEdgePolicy(_) => Some(Gap::Policy("device value".to_owned())),
+            Type::Tensor(..) => Some(Gap::Policy(
+                "device value: tensor conversion requires the device bridge".to_owned(),
+            )),
+            Type::Matrix(..) | Type::Sparsa(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
+                Some(Gap::Policy("device value".to_owned()))
+            }
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
