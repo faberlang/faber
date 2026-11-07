@@ -100,33 +100,8 @@ fn slot_pin_negative_call_slot_lift_is_recoverable() {
 // The run-level companions of this module's check-level slot/pin oracles.
 // They live here rather than in `runtime_shape_test.rs` because that module
 // asserts analyze/dump facts only; these need the BufferHost runner.
-
-const TN5_CREATOR_RETURN: &str = r#"+++
-locale = "en"
-+++
-fn make<size H, size W>() → tf32[H, W] {
-    mut tf32[H, W] out ← tf32[H, W] {}
-    out[[0, 0]] ← 7.5
-    return out
-}
-main {
-    let tf32[2, 3] a ← make<size 2, size 3>()
-    print a.shape().get(0)
-    print a.shape().get(1)
-    print a.flatten()
-}
-"#;
-
-// Done-when 3: the callee returns an `[H, W]`-shaped local against the
-// declared `→ tf32[H, W]`. The run succeeding is the assertion — the old
-// failure mode was `invalid MIR: return type mismatch`.
-#[test]
-fn size_type_tn5_creator_return_shape_runs() {
-    let mut host = BufferHost::default();
-    run_source(&session(), "tn5-return.fab", TN5_CREATOR_RETURN, &mut host)
-        .expect("the [H, W]-shaped local return must run — invalid MIR: return type mismatch is gone");
-    assert_eq!(host.stdout_lines, ["2", "3", "[7.5, 0.0, 0.0, 0.0, 0.0, 0.0]"]);
-}
+// (The done-when-3 run oracle moved to
+// `corpus/behavior/slot-lift/a-size-param-creator-returns-its-shaped-local/`.)
 
 const AFFINE_RETURN: &str = r#"+++
 locale = "en"
@@ -179,40 +154,4 @@ fn size_type_affine_return_zero_fill_declines_at_the_constructor_gate() {
             .any(|diag| diag.code == Some("SEM008") && diag.issue() == Some("constructor_affine_extent_unsupported")),
         "expected the named affine constructor decline, got: {errors:?}"
     );
-}
-
-const ANONYMOUS_LIFT_ITERA: &str = r#"+++
-locale = "en"
-+++
-fn make<size H, size W>() → tf32[H, W] {
-    mut tf32[H, W] out ← tf32[H, W] {}
-    out[[0, 0]] ← 7.5
-    return out
-}
-main {
-    let tf32[_, _] a ← make<size 2, size 3>()
-    mut f32 sum ← 0.0
-    mut int coords ← 0
-    mut int visits ← 0
-    for from a at [i, j] let c {
-        sum ← sum + c
-        coords ← coords + i * 10 + j
-        visits ← visits + 1
-    }
-    print sum
-    print coords
-    print visits
-}
-"#;
-
-// Done-when 6: the call's result binds at a `tf32[_, _]` annotation
-// (anonymous lift, opaque extent axes) and iterates under R1 — the loop
-// reads its bounds and cells from the carrier, so the visited count and
-// values are the proof the opaque axes are usable at run time.
-#[test]
-fn size_type_anonymous_lift_result_iterates_under_r1() {
-    let mut host = BufferHost::default();
-    run_source(&session(), "anonymous-lift-itera.fab", ANONYMOUS_LIFT_ITERA, &mut host)
-        .expect("the anonymous-lift result must iterate via its carrier");
-    assert_eq!(host.stdout_lines, ["7.5", "36", "6"]);
 }

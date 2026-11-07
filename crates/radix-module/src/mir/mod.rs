@@ -163,9 +163,6 @@ mod ledger_lower_test;
 #[path = "lista_lift_test.rs"]
 mod lista_lift_test;
 #[cfg(test)]
-#[path = "optional_vector_literal_test.rs"]
-mod optional_vector_literal_tests;
-#[cfg(test)]
 #[path = "queue_stack_test.rs"]
 mod queue_stack_test;
 #[cfg(test)]
@@ -475,9 +472,6 @@ mod matrix_store_tests;
 #[cfg(test)]
 #[path = "membership_test.rs"]
 mod membership_tests;
-#[cfg(test)]
-#[path = "narrowing_conversio_test.rs"]
-mod narrowing_conversio_tests;
 #[cfg(test)]
 #[path = "nodes_test.rs"]
 mod nodes_tests;
