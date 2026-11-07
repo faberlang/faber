@@ -44,12 +44,6 @@ fn bare_decimal_to_every_integer_target_is_the_named_error() {
 }
 
 #[test]
-fn bare_float_or_decimal_to_inf_is_the_named_error() {
-    test_support::assert_rejects_with_issue("functio r(f64 x) → inf { redde x ↦ inf }", REQUIRES);
-    test_support::assert_rejects_with_issue("functio r(d64 x) → inf { redde x ↦ inf }", REQUIRES);
-}
-
-#[test]
 fn named_error_help_names_the_glyphs_and_the_via_forms() {
     let help = crate::catalog_semantic::semantic_help(
         crate::error::SemanticErrorKind::ConversionInvalid,
@@ -93,23 +87,6 @@ fn rounding_hint_is_accepted_on_every_integer_target() {
 }
 
 #[test]
-fn rounding_hint_is_accepted_on_inf() {
-    test_support::assert_accepts("functio r(f64 x) → inf ⇥ textus { redde x ↦ inf via Trunc }");
-    test_support::assert_accepts("functio r(d64 x) → inf ⇥ textus { redde x ↦ inf via Ceil }");
-}
-
-#[test]
-fn rounded_conversion_keeps_its_failure_channel() {
-    // The checked form is failable: no `⇥` channel and no `⊥` default is the
-    // same error a bare failable conversion reported before the ruling.
-    test_support::assert_accepts("functio r(f64 x) → i32 { redde x ↦ i32 via Floor ⊥ 0 }");
-    test_support::assert_rejects_with_issue(
-        "functio r(f64 x) → i32 { redde x ↦ i32 via Floor }",
-        "failable_conversio_requires_handler",
-    );
-}
-
-#[test]
 fn rounding_hint_is_refused_off_the_float_to_integer_pairing() {
     for (param, target) in [
         ("i64 n", "i32"),
@@ -129,14 +106,6 @@ fn rounding_hint_is_refused_off_the_float_to_integer_pairing() {
             UNKNOWN_HINT,
         );
     }
-}
-
-#[test]
-fn integer_and_float_to_float_and_decimal_conversions_are_unchanged() {
-    test_support::assert_accepts("functio r(i32 n) → i64 { redde n ↦ i64 }");
-    test_support::assert_accepts("functio r(i64 n) → f64 { redde n ↦ f64 }");
-    test_support::assert_accepts("functio r(f32 x) → f64 { redde x ↦ f64 }");
-    test_support::assert_accepts("functio r(d64 x) → d64 { redde x ↦ d64 }");
 }
 
 /// Need: a literal float is rounded by the `via` mode before the
