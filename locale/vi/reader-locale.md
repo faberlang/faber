@@ -105,6 +105,7 @@ Avoid collisions among related rows. A shared Latin key is evaluated in its keyw
 - row: lege - section: keywords - current: đọc - proposed: đọc - confidence: high - equals-latin-key: no - reason: đọc names the read concept in this row
 - row: lineam - section: keywords - current: dòng - proposed: dòng - confidence: high - equals-latin-key: no - reason: dòng names the line concept in this row
 - row: omnia - section: keywords - current: tất_cả - proposed: tất_cả - confidence: high - equals-latin-key: no - reason: tất_cả names the all concept in this row
+- row: gregatim - section: keywords - current: theo_lô - proposed: theo_lô - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: văn_bản_hóa - proposed: định_dạng - confidence: high - equals-latin-key: no - reason: văn_bản_hóa means textualize rather than format a template
 - row: sparge - section: keywords - current: rải - proposed: trải_rộng - confidence: medium - equals-latin-key: no - reason: rải suggests scattering rather than spreading values into a structure
 - row: ut - section: keywords - current: như - proposed: như - confidence: high - equals-latin-key: no - reason: như names the as concept in this row

@@ -101,6 +101,8 @@ axis = "軸"
 lege = "讀取"
 lineam = "行"
 omnia = "全部"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "批量"
 machina = "裝置"
 idonea = "合格"
 scriptum = "格式文字"
@@ -817,8 +819,8 @@ message = "在 '{fac}' 迴圈中，'{cape}' 必須位於 '{dum}' 之前"
 help = "將處理器寫在條件之前：{fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' 區塊只接受一個修飾詞，不能同時使用 '{omnia}' 和 '{machina}'"
-help = "'{machina}' 已在區塊結束時統一交付所有故障；去掉 '{omnia}'"
+message = "'{fac}' 區塊只能有一個修飾詞；'{gregatim}' 和舊式 '{omnia}' 佔用同一個位置"
+help = "只使用一個修飾詞：'{gregatim}' 是批量修飾詞的標準寫法，舊式 '{omnia}' 仍可在同一位置使用"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "逗號不再用於分隔 '{discerne}' 的主體"

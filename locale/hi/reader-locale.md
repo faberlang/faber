@@ -255,6 +255,7 @@ but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `asy
 - row: lege - section: keywords - current: पढ़ो - proposed: पढ़ो - confidence: high - equals-latin-key: no - reason: no mismatch: पढ़ो is the imperative read
 - row: lineam - section: keywords - current: पंक्ति - proposed: पंक्ति - confidence: high - equals-latin-key: no - reason: no mismatch: पंक्ति is the line unit
 - row: omnia - section: keywords - current: सभी - proposed: सभी - confidence: high - equals-latin-key: no - reason: no mismatch: सभी is the wildcard all
+- row: gregatim - section: keywords - current: बैच - proposed: बैच - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: लिखित - proposed: स्वरूपण - confidence: high - equals-latin-key: no - reason: लिखित means written, but the row is template formatting, a rendering operation
 - row: sparge - section: keywords - current: फैलाओ - proposed: फैलाओ - confidence: high - equals-latin-key: no - reason: no mismatch: फैलाओ is the imperative spread
 - row: ut - section: keywords - current: रूपमें - proposed: रूप_में - confidence: medium - equals-latin-key: no - reason: रूपमें fuses two words with no separator, breaking the underscore join rule for multi-word names

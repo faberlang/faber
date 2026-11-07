@@ -202,6 +202,7 @@ than one it guessed.
 - row: lege - section: keywords - current: 讀取 - proposed: 讀取 - confidence: high - equals-latin-key: no - reason: no mismatch: 讀取 is the settled Traditional rendering of the read keyword
 - row: lineam - section: keywords - current: 行 - proposed: 行 - confidence: high - equals-latin-key: no - reason: no mismatch: 行 is the settled Traditional rendering of the line keyword
 - row: omnia - section: keywords - current: 全部 - proposed: 全部 - confidence: high - equals-latin-key: no - reason: no mismatch: 全部 is the settled Traditional rendering of the all keyword
+- row: gregatim - section: keywords - current: 批量 - proposed: 批量 - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: 格式文字 - proposed: 格式文字 - confidence: high - equals-latin-key: no - reason: no mismatch: 格式文字 is the settled Traditional rendering of the format keyword
 - row: sparge - section: keywords - current: 展開 - proposed: 展開 - confidence: high - equals-latin-key: no - reason: no mismatch: 展開 is the settled Traditional rendering of the spread keyword
 - row: ut - section: keywords - current: 作為 - proposed: 作為 - confidence: high - equals-latin-key: no - reason: no mismatch: 作為 is the settled Traditional rendering of the as keyword

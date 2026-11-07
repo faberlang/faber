@@ -142,6 +142,66 @@ main {
 }
 
 #[test]
+fn convert_preserves_batch_and_legacy_all_identity_between_english_and_vietnamese() {
+    let root = tempfile::tempdir().expect("create conversion fixture root");
+    let english_path = root.path().join("fac-modifiers-en.fab");
+    fs::write(
+        &english_path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write English source");
+
+    let vietnamese = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "en",
+        "--to",
+        "vi",
+        "--stdout",
+        "--no-diagnostics",
+        english_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let vietnamese_code = code_only(&vietnamese);
+    assert!(
+        vietnamese_code.contains("làm theo_lô {"),
+        "batch identity should use the Vietnamese spelling:\n{vietnamese}"
+    );
+    assert!(
+        vietnamese_code.contains("làm tất_cả {"),
+        "legacy all identity should use the Vietnamese spelling:\n{vietnamese}"
+    );
+
+    let vietnamese_path = root.path().join("fac-modifiers-vi.fab");
+    fs::write(&vietnamese_path, vietnamese).expect("write converted Vietnamese source");
+    let english = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "vi",
+        "--to",
+        "en",
+        "--stdout",
+        "--no-diagnostics",
+        vietnamese_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let english_code = code_only(&english);
+    assert!(
+        english_code.contains("do batch {"),
+        "batch identity changed on return conversion:\n{english}"
+    );
+    assert!(
+        english_code.contains("do all {"),
+        "legacy all identity changed on return conversion:\n{english}"
+    );
+}
+
+#[test]
 fn convert_multi_file_kernel_package_then_check_converted_package() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");

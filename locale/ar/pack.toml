@@ -101,6 +101,8 @@ axis = "محور"
 lege = "اقرأ"
 lineam = "سطرا"
 omnia = "الكل"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "دفعة"
 machina = "جهاز"
 idonea = "مؤهل"
 scriptum = "حرر"
@@ -773,8 +775,8 @@ message = "يجب أن يأتي '{cape}' قبل '{dum}' في حلقة '{fac}'"
 help = "اكتب المعالج قبل الشرط: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "تقبل كتلة '{fac}' كلمة تعديل واحدة، لا '{omnia}' و'{machina}' معا"
-help = "'{machina}' يسلّم كل الأخطاء مرة واحدة عند نهاية الكتلة؛ احذف '{omnia}'"
+message = "يقبل بلوك '{fac}' مُعدِّلًا واحدًا فقط؛ يشغل '{gregatim}' و'{omnia}' القديم الخانة نفسها"
+help = "استخدم مُعدِّلًا واحدًا فقط: '{gregatim}' هو مُعدِّل الدفعة المعتمد، ويظل '{omnia}' القديم مقبولًا في الخانة نفسها"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "لم تعد الفاصلة تفصل بين موضوعات '{discerne}'"
