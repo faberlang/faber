@@ -30,11 +30,11 @@ fn catch_binds_the_payload_of_a_text_channel() {
 
     let mut collector = CapeBindingCollector { tys: Vec::new() };
     walk_program(&mut collector, unit.hir.as_ref().expect("hir"));
-    let textus = unit.types.primitive(Primitive::Textus);
+    let text = unit.types.primitive(Primitive::Textus);
     assert_eq!(collector.tys.len(), 1, "one catch expected");
     let binding = collector.tys[0].expect("catch binding_ty must be recorded");
     assert!(
-        unit.types.equals(binding, textus),
+        unit.types.equals(binding, text),
         "catch must bind the payload textus, not a carrier or ignotum"
     );
 }

@@ -259,7 +259,7 @@ sized_range_argument ::= 'kích_thước' range_argument
 # [124] range_glyph
 range_glyph ::= '‥' | '…'
 # [125] range_bound
-range_bound ::= '-'? NATURAL | '-'? '∞' | 'kích_thước'? IDENTIFIER
+range_bound ::= '-'? NATURAL | '-'? '∞' | 'kích_thước'? IDENTIFIER (('+' | '-') NATURAL)?
 # [126] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [127] shape_suffix
@@ -2100,8 +2100,9 @@ parser continues to accept the earlier tight spelling.
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
-  and a float, decimal or `inf` width are named `SEM008` refusals.
+  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
+  arbitrary expressions are not admitted as bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is

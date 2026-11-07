@@ -414,9 +414,9 @@ fn object_field_without_value_uses_structured_issue_arg() {
     // Faber source — the parser auto-fills shorthand idents and requires values
     // for string/computed keys. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let map_ty = types.intern(Type::Map(textus, numerus));
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let map_ty = types.intern(Type::Map(text, number));
     let expr_span = Span::new(20, 35);
     let field_name = radix_lexer::Symbol(2);
     let mut program = HirModule {
@@ -468,7 +468,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
     // from valid source. Kept as HIR construction.
     let mut types = TypeTable::new();
     let key_span = Span::new(20, 25);
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let struct_def = DefId(0);
     let field_name = radix_lexer::Symbol(2);
     let struct_ty = types.intern(Type::Struct(struct_def));
@@ -489,7 +489,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
                 fields: vec![radix_hir::HirField {
                     def_id: DefId(1),
                     name: field_name,
-                    ty: numerus,
+                    ty: number,
                     modifier: None,
                     sponte: false,
                     annotations: Vec::new(),
@@ -618,7 +618,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
     // because it requires a typeless, initless local used as a callee with
     // nested malformed calls. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bad_def = DefId(1);
     let outer_def = DefId(10);
     let bad_call = HirExpression {
@@ -660,14 +660,14 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 params: vec![radix_hir::HirParam {
                     def_id: DefId(2),
                     name: radix_lexer::Symbol(3),
-                    ty: numerus,
+                    ty: number,
                     mode: radix_hir::HirParamMode::Owned,
                     optional: false,
                     sponte: false,
                     default: None,
                     span: test_span(),
                 }],
-                ret_ty: Some(numerus),
+                ret_ty: Some(number),
                 err_ty: None,
                 body: None,
                 posture: radix_syntax::CallablePosture::SyncFinite,
@@ -1019,7 +1019,7 @@ fn reports_unknown_variant_pattern_with_structured_event() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Variant(DefId(404), Vec::new());
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1040,7 +1040,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Literal(HirLiteral::Bool(true));
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1477,7 +1477,7 @@ fn occurs_in_catches_all_composite_variants() {
     let resolver = Resolver::new();
 
     // Pre-allocate shape indices that don't need the inference variable.
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let shape = types.intern_index(IndexExpr::Literal(1));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -1488,7 +1488,7 @@ fn occurs_in_catches_all_composite_variants() {
 
     // Negative control: occurs_in on a type WITHOUT the InferVar returns false.
     assert!(
-        !checker.occurs_in(var, numerus),
+        !checker.occurs_in(var, number),
         "primitive must not contain infer var"
     );
 

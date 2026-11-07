@@ -957,8 +957,9 @@ parser continues to accept the earlier tight spelling.
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
-  and a float, decimal or `inf` width are named `SEM008` refusals.
+  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
+  arbitrary expressions are not admitted as bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is

@@ -673,9 +673,8 @@ fn numeric_primitive_with_param_reports_primitive_params() {
 fn reports_incomplete_tensor_type_with_structured_event() {
     let mut interner = Interner::new();
     let tensor = ident(&mut interner, "tensor");
-    let numerus = named_type(ident(&mut interner, "numerus"));
-    let program =
-        func_with_param_type(&mut interner, named_type_with_params(tensor, vec![numerus]));
+    let number = named_type(ident(&mut interner, "numerus"));
+    let program = func_with_param_type(&mut interner, named_type_with_params(tensor, vec![number]));
 
     let mut resolver = Resolver::new();
     let mut types = TypeTable::new();
@@ -1552,15 +1551,15 @@ fn type_alias_union_dedups_alias_even_when_not_typeid_adjacent() {
     let Type::Union(members) = types.get(alias_ty) else {
         panic!("expected union, got {:?}", types.get(alias_ty));
     };
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
     assert_eq!(
         members.len(),
         2,
         "alias member must collapse with its peeled target, got {members:?}"
     );
-    assert!(members.iter().any(|member| types.equals(*member, numerus)));
-    assert!(members.iter().any(|member| types.equals(*member, textus)));
+    assert!(members.iter().any(|member| types.equals(*member, number)));
+    assert!(members.iter().any(|member| types.equals(*member, text)));
 }
 
 #[test]

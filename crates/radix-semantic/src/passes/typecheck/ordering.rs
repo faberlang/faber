@@ -162,7 +162,7 @@ impl TypeChecker<'_> {
             method.params.as_slice(),
             [other] if matches!(self.types.get(other.ty), Type::Param(sym) if *sym == param.name)
         );
-        let returns_numerus = method.ret_ty.is_some_and(|ret| {
+        let returns_number = method.ret_ty.is_some_and(|ret| {
             matches!(
                 self.types.get(ret),
                 Type::Primitive(radix_types::Primitive::Numerus)
@@ -171,7 +171,7 @@ impl TypeChecker<'_> {
         // `err_ty.is_none()`: `compare` may not declare a failure channel —
         // the ordering glyphs are total, so a failable `compare` is a
         // misshapen contract, not a partial order.
-        names_compare && takes_t && returns_numerus && method.err_ty.is_none()
+        names_compare && takes_t && returns_number && method.err_ty.is_none()
     }
 
     /// Classify ordering from built-in carriers and collected nominal/generic witnesses.
@@ -317,12 +317,12 @@ impl TypeChecker<'_> {
         let Some(compare) = self.ordering_method_symbol() else {
             return;
         };
-        let numerus = self.numerus_type();
+        let number = self.number_type();
         let span = lhs.span;
         let placeholder = |id: HirId| HirExpression {
             id,
             kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
-            ty: Some(numerus),
+            ty: Some(number),
             span,
         };
         // Move rather than clone: the original expressions keep their identities in

@@ -41,15 +41,15 @@ use super::*;
 use crate::{AccessMarker, WarningKind};
 
 /// Diagnostic issue for a text/ASCII index outside the integer-or-range surface.
-const ISSUE_TEXTUS_INDEX_MUST_BE_NUMERUS_OR_RANGE: &str = "textus_index_must_be_numerus_or_range";
+const ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "textus_index_must_be_numerus_or_range";
 /// Warning issue for scalar indexing of unbounded text, whose access may be expensive.
-const ISSUE_UNBOUNDED_TEXTUS_INDEX: &str = "unbounded_textus_index";
+const ISSUE_UNBOUNDED_TEXT_INDEX: &str = "unbounded_textus_index";
 /// Diagnostic issue for a byte-container index outside the integer-or-range surface.
-const ISSUE_OCTETI_INDEX_MUST_BE_NUMERUS_OR_RANGE: &str = "octeti_index_must_be_numerus_or_range";
+const ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "octeti_index_must_be_numerus_or_range";
 /// Diagnostic issue for a literal byte window outside the literal's live payload.
-const ISSUE_OCTETI_INDEX_OUT_OF_BOUNDS: &str = "octeti_index_out_of_bounds";
+const ISSUE_BYTES_INDEX_OUT_OF_BOUNDS: &str = "octeti_index_out_of_bounds";
 /// Diagnostic issue for a non-integer collection index or a range in a list store.
-const ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS: &str = "array_index_must_be_numerus";
+const ISSUE_ARRAY_INDEX_MUST_BE_NUMBER: &str = "array_index_must_be_numerus";
 /// Diagnostic issue for a receiver without an admitted bracket-indexing rule.
 const ISSUE_INDEXING_REQUIRES_ARRAY_OR_MAP: &str = "indexing_requires_array_or_map";
 /// Diagnostic issue for a range reaching the generic rule on a non-list receiver.
@@ -63,7 +63,7 @@ const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str = "tensor_index_vector_in
 pub(super) const ISSUE_TENSOR_SCALAR_INDEX_RANK: &str = "tensor_scalar_index_rank";
 /// Diagnostic issue for a tensor bracket index that is neither an integer
 /// scalar nor an admitted integer-list shape; decimal scalars have a separate issue.
-pub(super) const ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA: &str =
+pub(super) const ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST: &str =
     "tensor_bracket_index_integer_or_lista";
 /// Diagnostic issue for a decimal scalar used as a tensor bracket index.
 const ISSUE_TENSOR_BRACKET_INDEX_DECIMAL: &str = "tensor_bracket_index_decimal_rejected";
@@ -321,9 +321,9 @@ impl TypeChecker<'_> {
                 | Type::BoundedTextus { .. }
                 | Type::BoundedAscii { .. }
         ) {
-            let valid_index = self.is_textus_index_type(idx_ty);
+            let valid_index = self.is_text_index_type(idx_ty);
             if !valid_index {
-                self.invalid_operand_types(ISSUE_TEXTUS_INDEX_MUST_BE_NUMERUS_OR_RANGE, index_span);
+                self.invalid_operand_types(ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
             }
             if self.is_range_index(idx_ty) {
                 return self.types.primitive(Primitive::Textus);
@@ -336,7 +336,7 @@ impl TypeChecker<'_> {
                         SemanticErrorKind::Warning(WarningKind::UnboundedTextusIndex),
                         index_span,
                     )
-                    .with_arg("issue", ISSUE_UNBOUNDED_TEXTUS_INDEX),
+                    .with_arg("issue", ISSUE_UNBOUNDED_TEXT_INDEX),
                 );
             }
             // An ASCII element is `littera`; the text scalar access contract
@@ -357,8 +357,8 @@ impl TypeChecker<'_> {
             resolved_kind,
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
         ) {
-            if !self.is_textus_index_type(idx_ty) {
-                self.invalid_operand_types(ISSUE_OCTETI_INDEX_MUST_BE_NUMERUS_OR_RANGE, index_span);
+            if !self.is_text_index_type(idx_ty) {
+                self.invalid_operand_types(ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
             }
             if self.is_range_index(idx_ty) {
                 return self.types.primitive(Primitive::Octeti);
@@ -373,8 +373,8 @@ impl TypeChecker<'_> {
                 Type::Array(elem)
                 | Type::BoundedArray { element: elem, .. }
                 | Type::RangedArray { element: elem, .. } => {
-                    if !self.is_textus_index_type(idx_ty) {
-                        self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
+                    if !self.is_text_index_type(idx_ty) {
+                        self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
                     }
                     return self.types.array(*elem);
                 }
@@ -392,7 +392,7 @@ impl TypeChecker<'_> {
         // widths. Literal bounds are checked by expression-aware callers.
         if let Type::Vector(elem, _) = resolved_kind {
             if !self.is_integer(idx_ty) {
-                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
+                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
             }
             return elem;
         }
@@ -408,7 +408,7 @@ impl TypeChecker<'_> {
                 // guess an element; an integer index gets only the error type,
                 // while a wrong index type also receives a diagnostic here.
                 if !self.is_integer(idx_ty) {
-                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
+                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
                 }
                 return self.error_type;
             }
@@ -423,7 +423,7 @@ impl TypeChecker<'_> {
         match kind {
             Some((Some(elem), None, None)) => {
                 if !self.is_integer(idx_ty) {
-                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index_span);
+                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
                 }
                 elem
             }
@@ -439,7 +439,7 @@ impl TypeChecker<'_> {
     }
     /// Admit integer scalars, integer-bounded ranges, or unions entirely of
     /// integer types. A union of ranges is not accepted by this predicate.
-    fn is_textus_index_type(&mut self, idx_ty: TypeId) -> bool {
+    fn is_text_index_type(&mut self, idx_ty: TypeId) -> bool {
         if self.is_integer(idx_ty) {
             return true;
         }
@@ -494,7 +494,7 @@ impl TypeChecker<'_> {
                 self.invalid_operand_types(ISSUE_TENSOR_SCALAR_INDEX_RANK, index_span);
             }
         } else {
-            self.invalid_operand_types(ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA, index_span);
+            self.invalid_operand_types(ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST, index_span);
         }
         elem
     }
@@ -1265,7 +1265,7 @@ impl TypeChecker<'_> {
         super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
         super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);
         super::tensor_index::check_vector_lane_index(self, obj_ty, index);
-        self.reject_static_octeti_index_oob(object, index);
+        self.reject_static_bytes_index_oob(object, index);
         result
     }
 
@@ -1426,24 +1426,24 @@ impl TypeChecker<'_> {
                 Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
             )
         {
-            self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMERUS, index.span);
+            self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index.span);
             return self.error_type;
         }
         let result = self.check_index_from_type(obj_ty, idx_ty, object.span, index.span);
         super::tensor_index::check_vector_lane_index(self, obj_ty, index);
-        self.reject_static_octeti_index_oob(object, index);
+        self.reject_static_bytes_index_oob(object, index);
         result
     }
 
     /// Reject a compile-time-provable out-of-range index on a byte-list literal.
     ///
     /// Requires a direct byte-list literal, a decodable payload in the interner,
-    /// and literal integer endpoints recognized by `static_octeti_index_window`.
+    /// and literal integer endpoints recognized by `static_bytes_index_window`.
     /// Other shapes (including malformed payloads or unrepresentable positions)
     /// are silently left to other checks. A reversed or oversized recognized
     /// window appends a type-mismatch diagnostic without changing the result type.
     /// This does not prove arbitrary runtime indexing safe.
-    fn reject_static_octeti_index_oob(&mut self, object: &HirExpression, index: &HirExpression) {
+    fn reject_static_bytes_index_oob(&mut self, object: &HirExpression, index: &HirExpression) {
         let HirExpressionKind::Literal(HirLiteral::Octeti(sym)) = object.kind else {
             return;
         };
@@ -1454,12 +1454,12 @@ impl TypeChecker<'_> {
             return;
         };
         let len = bytes.len();
-        if let Some((start, end)) = static_octeti_index_window(index)
+        if let Some((start, end)) = static_bytes_index_window(index)
             && (start > end || end > len)
         {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_OCTETI_INDEX_OUT_OF_BOUNDS,
+                ISSUE_BYTES_INDEX_OUT_OF_BOUNDS,
                 index.span,
             );
         }
@@ -1800,7 +1800,7 @@ fn applied_argument_bindings(
 /// Inclusive `lo…hi` is `[lo, hi+1)`. `None` means the index is not a
 /// recognized literal integer window, including conversion or endpoint overflow.
 /// This is a best-effort static probe, not constant-expression evaluation.
-fn static_octeti_index_window(index: &HirExpression) -> Option<(usize, usize)> {
+fn static_bytes_index_window(index: &HirExpression) -> Option<(usize, usize)> {
     match &index.kind {
         HirExpressionKind::Literal(HirLiteral::Int(n)) => {
             let start = usize::try_from(*n).ok()?;

@@ -1036,30 +1036,66 @@ fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
 }
 
 #[test]
-fn b64_to_u64_is_a_compile_time_gap_even_for_a_small_pattern() {
+fn b64_u64_bitcasts_and_wide_consumers_are_capable() {
     let mut types = TypeTable::new();
     let bits = MirType::semantic(types.intern(Type::Bits(radix_types::BitsWidth::B64)));
     let unsigned = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Numerus,
         radix_types::NumericWidth::U64,
     )));
+    let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
-        temps: Vec::new(),
-        statements: vec![runtime_call(
-            explicit_conversion(bits, unsigned),
-            vec![MirOperand::Constant(MirConstant::UInt(1))],
-            unsigned,
-        )],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: unsigned,
+                span: sample_span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: bits,
+                span: sample_span(),
+            },
+        ],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(bits, unsigned),
+                        args: vec![MirOperand::Constant(MirConstant::UInt(1))],
+                        return_ty: unsigned,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(unsigned, bits),
+                        args: vec![MirOperand::Temp(MirTempId(0))],
+                        return_ty: bits,
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Temp(MirTempId(0))],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: unsigned,
         error_ty: None,
         is_async: false,
         is_generator: false,
     });
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps()[0].shape(), "b64 to u64 conversion");
+    assert!(verdict.gaps().is_empty(), "{:?}", verdict.gaps());
 }
 
 #[test]

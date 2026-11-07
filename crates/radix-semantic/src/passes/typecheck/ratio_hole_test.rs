@@ -27,16 +27,16 @@ incipit {
     };
     assert_eq!(fields.len(), 2);
     let mut saw_f32 = false;
-    let mut saw_numerus = false;
+    let mut saw_number = false;
     for field_ty in fields.values() {
         match result.types.get(*field_ty) {
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => saw_f32 = true,
-            Type::Primitive(Primitive::Numerus) => saw_numerus = true,
+            Type::Primitive(Primitive::Numerus) => saw_number = true,
             other => panic!("unexpected field type {other:?}"),
         }
     }
     assert!(saw_f32, "hole should solve to f32: {fields:?}");
-    assert!(saw_numerus, "w should remain numerus: {fields:?}");
+    assert!(saw_number, "w should remain numerus: {fields:?}");
 }
 
 #[test]

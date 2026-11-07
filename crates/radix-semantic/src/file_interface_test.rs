@@ -115,12 +115,12 @@ fn file_interface_preserves_generic_kinded_args_in_order() {
     // order across the snapshot boundary; sizes never become fake types.
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let width = types.intern_index(IndexExpr::Literal(4));
-    let base = types.array(textus);
+    let base = types.array(text);
     let applied = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Type(textus), AppliedArg::Size(width)],
+        vec![AppliedArg::Type(text), AppliedArg::Size(width)],
     ));
 
     let snapshot =
@@ -617,9 +617,9 @@ fn file_interface_default_rejects_unmapped_definition_references() {
 fn file_interface_round_trips_intersection_without_becoming_union() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let intersection = types.intern(Type::Intersection(vec![numerus, textus]));
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let intersection = types.intern(Type::Intersection(vec![number, text]));
 
     let snapshot =
         snapshot_interface_type(intersection, &types, &interner).expect("snapshot intersection");
@@ -680,17 +680,17 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let (resolver, _, foo) = resolver_with_struct_foo(&mut types, &mut interner);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let t = interner.intern("T");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             name: t,
             sort: GenericParamSort::Typus,
-            constraint: crate::TypeParamConstraint::OneOf(vec![foo, textus]),
+            constraint: crate::TypeParamConstraint::OneOf(vec![foo, text]),
             default: None,
         }],
         params: Vec::new(),
-        ret: textus,
+        ret: text,
         err: None,
         is_async: false,
         is_generator: false,
@@ -919,9 +919,9 @@ fn bounded_byte_list_round_trips_as_bounded_bytes() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let capacity = types.intern_index(IndexExpr::Literal(16));
-    let octeti = types.bounded_octeti(capacity);
+    let bytes = types.bounded_octeti(capacity);
 
-    let snapshot = snapshot_interface_type(octeti, &types, &interner).expect("snapshot octeti");
+    let snapshot = snapshot_interface_type(bytes, &types, &interner).expect("snapshot octeti");
     let mut target_types = TypeTable::new();
     let mut target_interner = Interner::new();
     let imported = import_interface_type(&snapshot, &mut target_types, &mut target_interner)

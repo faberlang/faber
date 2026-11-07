@@ -1,6 +1,6 @@
 //! Typechecking for explicit runtime conversions, static ascriptions, and dereferences.
 //!
-//! `expr.rs` delegates authored `Conversio`, `Verte`, and `Deref` HIR forms here.
+//! `expr.rs` delegates authored `Conversion`, `Verte`, and `Deref` HIR forms here.
 //! This module owns conversion dispatch, cross-family refusals, recovery/channel
 //! checks, and target-shaped constructor checks. Specialized bit, character,
 //! ordinal, stream, and integer-constant rules live in `bits.rs`,
@@ -62,32 +62,32 @@ const ISSUE_INTERVALLUM_CLAMP_BOUND_MISMATCH: &str = "intervallum_clamp_bound_mi
 const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 const ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED: &str = "intervallum_helper_bound_unsupported";
 const ISSUE_SERMO_MATERIALIZE_TARGET_UNSUPPORTED: &str = "sermo_materialize_target_unsupported";
-const ISSUE_INTERVALLUM_MATERIALIZE_LISTA_ELEMENT_MISMATCH: &str =
+const ISSUE_INTERVALLUM_MATERIALIZE_LIST_ELEMENT_MISMATCH: &str =
     "intervallum_materialize_lista_element_mismatch";
 const ISSUE_INTERVALLUM_MATERIALIZE_TENSOR_ELEMENT_MISMATCH: &str =
     "intervallum_materialize_tensor_element_mismatch";
-const ISSUE_VALOR_TO_REGEX_UNSUPPORTED: &str = "valor_to_regex_unsupported";
-const ISSUE_VALOR_TO_SIZED_NUMERIC_UNSUPPORTED: &str = "valor_to_sized_numeric_unsupported";
-const ISSUE_VALOR_TO_CURSOR_BOUNDARY: &str = "valor_to_cursor_boundary";
-const ISSUE_VALOR_TO_PROMISSUM_BOUNDARY: &str = "valor_to_promissum_boundary";
-const ISSUE_PROMISSUM_TO_VALOR_BOUNDARY: &str = "promissum_to_valor_boundary";
-const ISSUE_CURSOR_TO_VALOR_BOUNDARY: &str = "cursor_to_valor_boundary";
-const ISSUE_CONVERSIO_MAP_KEY_NOT_TEXTUS: &str = "conversio_map_key_not_textus";
-const ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED: &str = "numeric_to_octeti_unspecified";
-const ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED: &str = "octeti_to_numerus_unspecified";
-const ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH: &str = "octeti_endian_width_mismatch";
+const ISSUE_VALUE_TO_REGEX_UNSUPPORTED: &str = "valor_to_regex_unsupported";
+const ISSUE_VALUE_TO_SIZED_NUMERIC_UNSUPPORTED: &str = "valor_to_sized_numeric_unsupported";
+const ISSUE_VALUE_TO_CURSOR_BOUNDARY: &str = "valor_to_cursor_boundary";
+const ISSUE_VALUE_TO_PROMISSUM_BOUNDARY: &str = "valor_to_promissum_boundary";
+const ISSUE_PROMISSUM_TO_VALUE_BOUNDARY: &str = "promissum_to_valor_boundary";
+const ISSUE_CURSOR_TO_VALUE_BOUNDARY: &str = "cursor_to_valor_boundary";
+const ISSUE_CONVERSION_MAP_KEY_NOT_TEXT: &str = "conversio_map_key_not_textus";
+const ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED: &str = "numeric_to_octeti_unspecified";
+const ISSUE_BYTES_TO_NUMBER_UNSPECIFIED: &str = "octeti_to_numerus_unspecified";
+const ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH: &str = "octeti_endian_width_mismatch";
 const ISSUE_ASCII_FORMAT_HINT_NOT_CAPACITY: &str = "ascii_format_hint_not_capacity";
 const ISSUE_ASCII_LITERAL_TOO_LONG: &str = "ascii_literal_too_long";
-const ISSUE_TEXTUS_LITERAL_TOO_LONG: &str = "textus_literal_too_long";
+const ISSUE_TEXT_LITERAL_TOO_LONG: &str = "textus_literal_too_long";
 const ISSUE_ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
 const ISSUE_ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii_pack_negative_source";
-const ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED: &str = "octeti_to_fractus_unspecified";
-const ISSUE_OCTETI_TO_TENSOR_UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
-const ISSUE_OCTETI_TO_TENSOR_ELEMENT_UNSUPPORTED: &str = "list_b8_to_tensor_element_unsupported";
-const ISSUE_OCTETI_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_mismatch";
-const ISSUE_OCTETI_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
-const ISSUE_TENSOR_TO_OCTETI_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
-const ISSUE_TENSOR_TO_OCTETI_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
+const ISSUE_BYTES_TO_FLOAT_UNSPECIFIED: &str = "octeti_to_fractus_unspecified";
+const ISSUE_BYTES_TO_TENSOR_UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
+const ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED: &str = "list_b8_to_tensor_element_unsupported";
+const ISSUE_BYTES_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_mismatch";
+const ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
+const ISSUE_TENSOR_TO_BYTES_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
+const ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
 // The conversion `via` hints are integer-family machinery: radix text parse
 // (Hex/Bin/Oct) and endian unpack (Be/Le) reject decimal targets and sources
 // with these named teaching issues instead of a generic mismatch.
@@ -96,10 +96,10 @@ const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_reject
 // A float or decimal does not become an integer bare; the rounding mode is
 // named (`via Floor|Ceil|HalfEven|Trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
-const ISSUE_CONVERSIO_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
-const ISSUE_OCTETI_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
-const ISSUE_LISTA_TO_TEXTUS_UNSUPPORTED: &str = "lista_to_textus_unsupported";
-const ISSUE_TEXTUS_TO_LISTA_UNSUPPORTED: &str = "textus_to_lista_unsupported";
+const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
+const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
+const ISSUE_LIST_TO_TEXT_UNSUPPORTED: &str = "lista_to_textus_unsupported";
+const ISSUE_TEXT_TO_LIST_UNSUPPORTED: &str = "textus_to_lista_unsupported";
 const ISSUE_PROMISSUM_TARGET_BOUNDARY: &str = "promissum_target_boundary";
 const ISSUE_PROMISSUM_SOURCE_BOUNDARY: &str = "promissum_source_boundary";
 const ISSUE_SPARSA_COLLECTION_UNSUPPORTED: &str = "sparsa_collection_unsupported";
@@ -111,26 +111,26 @@ const ISSUE_TENSOR_SHAPE_MISMATCH: &str = "tensor_shape_mismatch";
 const ISSUE_TENSOR_ELEMENT_MISMATCH: &str = "tensor_element_mismatch";
 const ISSUE_INTERVALLUM_CLAMP_OPERAND_TYPE_MISMATCH: &str =
     "intervallum_clamp_operand_type_mismatch";
-const ISSUE_CONVERSIO_FAILURE_CHANNEL_TYPE_MISMATCH: &str =
+const ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH: &str =
     "conversio_failure_channel_type_mismatch";
-const ISSUE_CONVERSIO_RECOVERY_TYPE_MISMATCH: &str = "conversio_recovery_type_mismatch";
+const ISSUE_CONVERSION_RECOVERY_TYPE_MISMATCH: &str = "conversio_recovery_type_mismatch";
 const ISSUE_BIVALENS_RECOVERY_UNSUPPORTED: &str = "bivalens_recovery_unsupported";
-const ISSUE_WORD_CONVERSIO_RECOVERY_UNSUPPORTED: &str = "word_conversio_recovery_unsupported";
+const ISSUE_WORD_CONVERSION_RECOVERY_UNSUPPORTED: &str = "word_conversio_recovery_unsupported";
 const ISSUE_REGEX_CONVERSION_OPERAND_TYPE_MISMATCH: &str = "regex_conversion_operand_type_mismatch";
-const ISSUE_CONVERSIO_FAILURE_CHANNEL_TEXTUS_REQUIRED: &str =
+const ISSUE_CONVERSION_FAILURE_CHANNEL_TEXT_REQUIRED: &str =
     "conversio_failure_channel_textus_required";
-const ISSUE_CONVERSIO_FAILURE_CHANNEL_VALUE_REQUIRED: &str =
+const ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED: &str =
     "conversio_failure_channel_value_required";
-const ISSUE_FAILABLE_CONVERSIO_REQUIRES_HANDLER: &str = "failable_conversio_requires_handler";
+const ISSUE_FAILABLE_CONVERSION_REQUIRES_HANDLER: &str = "failable_conversio_requires_handler";
 const ISSUE_REGEX_OPERAND_UNSUPPORTED: &str = "regex_operand_unsupported";
 const ISSUE_REGEX_RECOVERY_UNSUPPORTED: &str = "regex_recovery_unsupported";
-const ISSUE_UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
+const ISSUE_UNSUPPORTED_CONVERSION: &str = "unsupported_conversio";
 const ISSUE_RECORD_CONVERSION_REQUIRES_RECONSTRUCTION: &str =
     "record_conversion_requires_reconstruction";
 const ISSUE_RATIO_FIELD_MISSING: &str = "ratio_field_missing";
 const ISSUE_UNKNOWN_RECORD_FIELD: &str = "unknown_record_field";
 const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
-const ISSUE_VALOR_VERTE_UNSUPPORTED: &str = "valor_verte_unsupported";
+const ISSUE_VALUE_VERTE_UNSUPPORTED: &str = "valor_verte_unsupported";
 /// An inferred constructor (`_ …`) has no expected type to name its target,
 /// or one of its values stayed untyped for the same reason.
 pub(super) const ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE: &str =
@@ -157,32 +157,32 @@ const ISSUE_MAP_KEY_TYPE_MISMATCH: &str = "map_key_type_mismatch";
 const ISSUE_MAP_SPREAD_KEY_TYPE_MISMATCH: &str = "map_spread_key_type_mismatch";
 const ISSUE_MAP_SPREAD_VALUE_TYPE_MISMATCH: &str = "map_spread_value_type_mismatch";
 const ISSUE_MAP_VALUE_TYPE_MISMATCH: &str = "map_value_type_mismatch";
-const ISSUE_LISTA_TO_TABULA_UNSUPPORTED: &str = "lista_to_tabula_unsupported";
+const ISSUE_LIST_TO_TABULA_UNSUPPORTED: &str = "lista_to_tabula_unsupported";
 const ISSUE_ARRAY_ASCRIPTION_TO_MAP: &str = "array_ascription_to_map";
 const ISSUE_ARRAY_ASCRIPTION_TO_TENSOR: &str = "array_ascription_to_tensor";
 const ISSUE_CROSS_COLLECTION_UNSUPPORTED: &str = "cross_collection_unsupported";
-const ISSUE_LISTA_TO_TENSOR_NESTED: &str = "lista_to_tensor_nested";
-const ISSUE_LISTA_TO_TENSOR_ELEMENT_MISMATCH: &str = "lista_to_tensor_element_mismatch";
-const ISSUE_LISTA_TO_TENSOR_NON_NUMERIC: &str = "lista_to_tensor_non_numeric";
-const ISSUE_LISTA_TO_TENSOR_CAPACITY_MISMATCH: &str = "lista_to_tensor_capacity_mismatch";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_TARGET: &str = "rectangular_lista_literal_target";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_RAGGED: &str = "rectangular_lista_literal_ragged";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_ROW_LENGTH: &str = "rectangular_lista_literal_row_length";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_SHAPE: &str = "rectangular_lista_literal_shape";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_SPREAD: &str = "rectangular_lista_literal_spread";
-const ISSUE_RECTANGULAR_LISTA_LITERAL_LEAF: &str = "rectangular_lista_literal_leaf";
-const ISSUE_LISTA_TO_VECTOR_LITERAL_REQUIRED: &str = "lista_to_vector_literal_required";
-const ISSUE_LISTA_TO_VECTOR_ELEMENT_MISMATCH: &str = "lista_to_vector_element_mismatch";
-const ISSUE_LISTA_TO_VECTOR_LITERAL_WIDTH: &str = "lista_to_vector_literal_width";
-const ISSUE_OCTETI_TO_VECTOR_UNSPECIFIED: &str = "octeti_to_vector_unspecified";
-const ISSUE_VECTOR_TO_OCTETI_UNSPECIFIED: &str = "vector_to_octeti_unspecified";
+const ISSUE_LIST_TO_TENSOR_NESTED: &str = "lista_to_tensor_nested";
+const ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH: &str = "lista_to_tensor_element_mismatch";
+const ISSUE_LIST_TO_TENSOR_NON_NUMERIC: &str = "lista_to_tensor_non_numeric";
+const ISSUE_LIST_TO_TENSOR_CAPACITY_MISMATCH: &str = "lista_to_tensor_capacity_mismatch";
+const ISSUE_RECTANGULAR_LIST_LITERAL_TARGET: &str = "rectangular_lista_literal_target";
+const ISSUE_RECTANGULAR_LIST_LITERAL_RAGGED: &str = "rectangular_lista_literal_ragged";
+const ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH: &str = "rectangular_lista_literal_row_length";
+const ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE: &str = "rectangular_lista_literal_shape";
+const ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD: &str = "rectangular_lista_literal_spread";
+const ISSUE_RECTANGULAR_LIST_LITERAL_LEAF: &str = "rectangular_lista_literal_leaf";
+const ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED: &str = "lista_to_vector_literal_required";
+const ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH: &str = "lista_to_vector_element_mismatch";
+const ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH: &str = "lista_to_vector_literal_width";
+const ISSUE_BYTES_TO_VECTOR_UNSPECIFIED: &str = "octeti_to_vector_unspecified";
+const ISSUE_VECTOR_TO_BYTES_UNSPECIFIED: &str = "vector_to_octeti_unspecified";
 const ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH: &str = "register_window_width_mismatch";
 const ISSUE_REGISTER_OUT_ELEMENT_MISMATCH: &str = "register_out_element_mismatch";
 const ISSUE_REGISTER_BRIDGE_WIDTH_MISMATCH: &str = "register_bridge_width_mismatch";
 const ISSUE_REGISTER_BRIDGE_ELEMENT_UNSUPPORTED: &str = "register_bridge_element_unsupported";
 const ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED: &str = "matrix_materialize_unsupported";
 const ISSUE_DEREF_REQUIRES_REFERENCE: &str = "deref_requires_reference";
-const ISSUE_ARRAY_SPREAD_REQUIRES_LISTA: &str = "array_spread_requires_lista";
+const ISSUE_ARRAY_SPREAD_REQUIRES_LIST: &str = "array_spread_requires_lista";
 const ISSUE_VECTOR_CONSTRUCTOR_FORBIDS_SPREAD: &str = "vector_constructor_forbids_spread";
 const ISSUE_OBJECT_SPREAD_REQUIRES_TABULA: &str = "object_spread_requires_tabula";
 const ISSUE_OBJECT_FIELD_REQUIRES_VALUE: &str = "object_field_requires_value";
@@ -193,16 +193,16 @@ const ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW: &str = "conversio_registry_built
 
 /// Scalar classification for byte refusals and failure-channel predicates.
 ///
-/// `Octeti` includes the primitive and `lista<b8>`; bounded byte carriers are
+/// `Bytes` includes the primitive and `lista<b8>`; bounded byte carriers are
 /// admitted or reclassified by individual rows, not by this enum alone.
 /// Non-byte scalar pairings generally reach the fallback after earlier checks.
-enum PrimitiveConversioFamily {
-    Numerus,
-    Fractus,
+enum PrimitiveConversionFamily {
+    Number,
+    Float,
     Bivalens,
-    Textus,
+    Text,
     Ascii,
-    Octeti,
+    Bytes,
     Regex,
     /// No scalar family: collections, nominals, parameters — the byte rows
     /// do not judge it.
@@ -212,7 +212,7 @@ enum PrimitiveConversioFamily {
 /// The collection family a type belongs to for the cross-collection rows;
 /// `name` gives the diagnostic spelling (the Latin keyword).
 #[derive(Copy, Clone, PartialEq, Eq)]
-enum CollectionConversioFamily {
+enum CollectionConversionFamily {
     Array,
     Set,
     Map,
@@ -221,7 +221,7 @@ enum CollectionConversioFamily {
     Promissum,
 }
 
-impl CollectionConversioFamily {
+impl CollectionConversionFamily {
     /// The diagnostic argument spelling of this family (the source keyword,
     /// not the internal name).
     fn name(self) -> &'static str {
@@ -239,13 +239,13 @@ impl CollectionConversioFamily {
 /// The issue name for a flat `lista ↦ tensor` refusal, or `None` when the
 /// error is not this pass's to report (`NonListaSource` means the pair never
 /// entered the row and checking continues elsewhere).
-fn lista_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
+fn list_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
     match error {
         ListaToTensorError::NonListaSource => None,
-        ListaToTensorError::NestedLista => Some(ISSUE_LISTA_TO_TENSOR_NESTED),
-        ListaToTensorError::ElementMismatch => Some(ISSUE_LISTA_TO_TENSOR_ELEMENT_MISMATCH),
-        ListaToTensorError::NonNumericElement => Some(ISSUE_LISTA_TO_TENSOR_NON_NUMERIC),
-        ListaToTensorError::CapacityMismatch => Some(ISSUE_LISTA_TO_TENSOR_CAPACITY_MISMATCH),
+        ListaToTensorError::NestedLista => Some(ISSUE_LIST_TO_TENSOR_NESTED),
+        ListaToTensorError::ElementMismatch => Some(ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH),
+        ListaToTensorError::NonNumericElement => Some(ISSUE_LIST_TO_TENSOR_NON_NUMERIC),
+        ListaToTensorError::CapacityMismatch => Some(ISSUE_LIST_TO_TENSOR_CAPACITY_MISMATCH),
     }
 }
 
@@ -266,7 +266,7 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
 
 /// Byte width of one element of an `octeti ↦ tensor<E, [..]> via Be|Le`
 /// reinterpretation: the scalar endian row's widths plus the one-byte kinds.
-fn octeti_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
+fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
         other => endian_read_width_bytes(other),
@@ -276,10 +276,10 @@ fn octeti_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
 /// Byte width of one numeric list element in the direct bytes bridge. Unlike
 /// scalar endian conversions, the one-byte integer types are included: their
 /// representation has no byte-order choice.
-fn octeti_lista_element_width_bytes(ty: &Type) -> Option<usize> {
+fn bytes_list_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
-        other => octeti_tensor_element_width_bytes(other),
+        other => bytes_tensor_element_width_bytes(other),
     }
 }
 
@@ -683,19 +683,19 @@ fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
 /// shared analyzer (an absent leaf type, an element mismatch) share the
 /// element-mismatch issue: both mean the literal's elements are not the
 /// target element's.
-fn rectangular_lista_literal_issue(error: RectangularListaLiteralError) -> &'static str {
+fn rectangular_list_literal_issue(error: RectangularListaLiteralError) -> &'static str {
     match error {
-        RectangularListaLiteralError::NonNestedLiteral => ISSUE_LISTA_TO_TENSOR_NESTED,
-        RectangularListaLiteralError::NonLiteralTarget => ISSUE_RECTANGULAR_LISTA_LITERAL_TARGET,
-        RectangularListaLiteralError::Ragged => ISSUE_RECTANGULAR_LISTA_LITERAL_RAGGED,
+        RectangularListaLiteralError::NonNestedLiteral => ISSUE_LIST_TO_TENSOR_NESTED,
+        RectangularListaLiteralError::NonLiteralTarget => ISSUE_RECTANGULAR_LIST_LITERAL_TARGET,
+        RectangularListaLiteralError::Ragged => ISSUE_RECTANGULAR_LIST_LITERAL_RAGGED,
         RectangularListaLiteralError::RowLengthMismatch => {
-            ISSUE_RECTANGULAR_LISTA_LITERAL_ROW_LENGTH
+            ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH
         }
-        RectangularListaLiteralError::ShapeMismatch => ISSUE_RECTANGULAR_LISTA_LITERAL_SHAPE,
-        RectangularListaLiteralError::Spread => ISSUE_RECTANGULAR_LISTA_LITERAL_SPREAD,
-        RectangularListaLiteralError::NonLiteralLeaf => ISSUE_RECTANGULAR_LISTA_LITERAL_LEAF,
+        RectangularListaLiteralError::ShapeMismatch => ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE,
+        RectangularListaLiteralError::Spread => ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD,
+        RectangularListaLiteralError::NonLiteralLeaf => ISSUE_RECTANGULAR_LIST_LITERAL_LEAF,
         RectangularListaLiteralError::AbsentLeafType
-        | RectangularListaLiteralError::ElementMismatch => ISSUE_LISTA_TO_TENSOR_ELEMENT_MISMATCH,
+        | RectangularListaLiteralError::ElementMismatch => ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH,
     }
 }
 
@@ -806,7 +806,7 @@ impl TypeChecker<'_> {
     ///
     /// Foreign or invalid arena IDs can panic during lookup. HIR IDs, type and
     /// index IDs, and hint symbols must belong to the checker's analysis.
-    pub fn check_conversio(
+    pub fn check_conversion(
         &mut self,
         source: &mut HirExpression,
         target: &mut HirConversioTarget,
@@ -828,7 +828,7 @@ impl TypeChecker<'_> {
             if recovery.is_some() {
                 self.invalid_conversion(ISSUE_INTERVALLUM_CLAMP_RECOVERY, span);
             }
-            return self.check_intervallum_clamp_conversio(source_ty, operand, span);
+            return self.check_intervallum_clamp_conversion(source_ty, operand, span);
         }
 
         let HirConversioTarget::Type(target) = target else {
@@ -843,7 +843,7 @@ impl TypeChecker<'_> {
         }
         // A float or decimal into an integer family names its rounding; a
         // rounding hint on any other pairing is an unknown hint.
-        let Ok(rounded) = self.check_rounding_conversio(source_ty, target_resolved, params, span)
+        let Ok(rounded) = self.check_rounding_conversion(source_ty, target_resolved, params, span)
         else {
             // The refusal is reported; the declared target keeps the
             // surrounding expression typed instead of cascading mismatches.
@@ -859,32 +859,33 @@ impl TypeChecker<'_> {
         // width diagnostics: their missing endian hint has a row-specific
         // refusal, while raw bits conversions retain their existing rules.
         if let Some(result_ty) =
-            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
+            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             }
             return result_ty;
         }
         if let Some(result_ty) =
-            self.check_numeric_lista_to_octeti_conversio(source_ty, target_resolved, params, span)
+            self.check_numeric_list_to_bytes_conversion(source_ty, target_resolved, params, span)
         {
             return result_ty;
         }
         // Same-width `bN ↔ uN` rows, and the named refusals for every other
         // number pairing.
-        if let Some(result_ty) = self.check_bits_conversio(source_ty, target_resolved, params, span)
+        if let Some(result_ty) =
+            self.check_bits_conversion(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery.as_deref_mut()
             {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
             return result_ty;
         }
         // `lista<bN> ↦ textus` decodes UTF-8/16/32 and `textus ↦ lista<bN>`
         // encodes; `b64` has no text conversion.
-        if let Some(result_ty) = self.check_bits_text_conversio(
+        if let Some(result_ty) = self.check_bits_text_conversion(
             source_ty,
             target_resolved,
             params,
@@ -894,7 +895,7 @@ impl TypeChecker<'_> {
             return result_ty;
         }
         // `littera` text rows and the `Code` hint.
-        if let Some(result_ty) = self.check_littera_conversio(
+        if let Some(result_ty) = self.check_littera_conversion(
             source_ty,
             target_resolved,
             params,
@@ -904,9 +905,9 @@ impl TypeChecker<'_> {
             return result_ty;
         }
         // Built-in `ordo` rows. Pairs outside the three rows fall through to
-        // the ordinary rules (and their `unsupported_conversio`).
+        // the ordinary rules (and their `unsupported_conversion`).
         if let Some((result_ty, ordo_route)) =
-            self.check_ordo_conversio(source_ty, target_resolved, recovery.as_deref_mut(), span)
+            self.check_ordo_conversion(source_ty, target_resolved, recovery.as_deref_mut(), span)
         {
             *route = ordo_route;
             return result_ty;
@@ -917,13 +918,13 @@ impl TypeChecker<'_> {
         // Recovery is refused; rounded float sources can still fail on NaN
         // or infinity and are checked separately below.
         if self.is_policy_word(target_resolved) {
-            if !rounded && !self.is_policy_word_conversio_source(source_ty) {
-                self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+            if !rounded && !self.is_policy_word_conversion_source(source_ty) {
+                self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
                 return self.error_type;
             }
             if recovery.is_some() {
-                self.invalid_conversion(ISSUE_WORD_CONVERSIO_RECOVERY_UNSUPPORTED, span);
-            } else if self.float_word_conversio_can_fail(source, source_ty)
+                self.invalid_conversion(ISSUE_WORD_CONVERSION_RECOVERY_UNSUPPORTED, span);
+            } else if self.float_word_conversion_can_fail(source, source_ty)
                 && self.current_error.is_some()
             {
                 // A float into a word fails only at NaN and ±∞: an active
@@ -941,8 +942,9 @@ impl TypeChecker<'_> {
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
 
-        if let Some(result_ty) = self.check_json_genus_conversio(source_ty, target_resolved, span) {
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+        if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
+        {
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return result_ty;
         }
 
@@ -950,7 +952,7 @@ impl TypeChecker<'_> {
             &source.kind,
             HirExpressionKind::Ad { route, .. } if self.ad_routes.contains_key(route)
         );
-        if let Some(result_ty) = self.check_sermo_materialize_conversio(
+        if let Some(result_ty) = self.check_sermo_materialize_conversion(
             source_ty,
             target_resolved,
             recovery.is_none(),
@@ -958,25 +960,25 @@ impl TypeChecker<'_> {
             span,
         ) {
             if let Some(recovery) = recovery {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
             return result_ty;
         }
 
         if let Some(result_ty) =
-            self.check_intervallum_materialize_conversio(source_ty, target_resolved, span)
+            self.check_intervallum_materialize_conversion(source_ty, target_resolved, span)
         {
             if let Some(recovery) = recovery {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
             return result_ty;
         }
 
-        if let Some(error_ty) = self.check_valor_conversio(source_ty, target_resolved, span) {
+        if let Some(error_ty) = self.check_value_conversion(source_ty, target_resolved, span) {
             return error_ty;
         }
 
-        if let Some(result_ty) = self.check_ascii_format_pack_conversio(
+        if let Some(result_ty) = self.check_ascii_format_pack_conversion(
             source,
             source_ty,
             target_resolved,
@@ -985,46 +987,46 @@ impl TypeChecker<'_> {
             span,
         ) {
             if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             }
             return result_ty;
         }
 
-        if self.is_bounded_ascii_conversio(source_ty, target_resolved) {
+        if self.is_bounded_ascii_conversion(source_ty, target_resolved) {
             if let Some(error_ty) =
                 self.check_bounded_string_literal_overflow(source, target_resolved, span)
             {
                 return error_ty;
             }
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
-        if self.is_bounded_textus_conversio(source_ty, target_resolved) {
+        if self.is_bounded_text_conversion(source_ty, target_resolved) {
             if let Some(error_ty) =
                 self.check_bounded_string_literal_overflow(source, target_resolved, span)
             {
                 return error_ty;
             }
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
-        if self.is_bounded_octeti_conversio(source_ty, target_resolved) {
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+        if self.is_bounded_bytes_conversion(source_ty, target_resolved) {
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
-        if self.is_bounded_lista_conversio(source_ty, target_resolved) {
+        if self.is_bounded_list_conversion(source_ty, target_resolved) {
             // A literal source has a statically known length: outside the
             // target's length range it is a compile-time refusal, not a
             // recovery value.
             if let Some(error_ty) =
-                self.check_ranged_literal_conversio(source, target_resolved, span)
+                self.check_ranged_literal_conversion(source, target_resolved, span)
             {
                 return error_ty;
             }
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
@@ -1039,11 +1041,11 @@ impl TypeChecker<'_> {
         {
             // The MIR padded-snapshot arm lowers its shape carrier as
             // `lista<numerus>`; intern it here like the flat path does.
-            self.register_lista_to_tensor_conversio_prereqs();
+            self.register_list_to_tensor_conversion_prereqs();
             if let Some(recovery) = recovery {
-                self.note_conversio_recovery_checked(recovery, fill_elem);
+                self.note_conversion_recovery_checked(recovery, fill_elem);
             } else {
-                self.check_conversio_propagation_channel(source_ty, target_resolved, span);
+                self.check_conversion_propagation_channel(source_ty, target_resolved, span);
             }
             return target_resolved;
         }
@@ -1052,30 +1054,30 @@ impl TypeChecker<'_> {
             self.types.get(target_resolved),
             Type::Primitive(Primitive::Regex)
         ) && let Some(error_ty) =
-            self.check_regex_conversio(source, source_ty, recovery.is_some(), span)
+            self.check_regex_conversion(source, source_ty, recovery.is_some(), span)
         {
             return error_ty;
         }
 
         if let Some(error_ty) =
-            self.check_lista_to_textus_conversio(source_ty, target_resolved, target_carrier, span)
+            self.check_list_to_text_conversion(source_ty, target_resolved, target_carrier, span)
         {
             return error_ty;
         }
 
         if let Some(error_ty) =
-            self.check_textus_to_lista_conversio(source_ty, target_resolved, target_carrier, span)
+            self.check_text_to_list_conversion(source_ty, target_resolved, target_carrier, span)
         {
             return error_ty;
         }
 
         if let Some(result_ty) =
-            self.check_numeric_to_bounded_octeti_conversio(source_ty, target_resolved, params, span)
+            self.check_numeric_to_bounded_bytes_conversion(source_ty, target_resolved, params, span)
         {
             return result_ty;
         }
 
-        if let Some(error_ty) = self.check_rejected_primitive_conversio(
+        if let Some(error_ty) = self.check_rejected_primitive_conversion(
             source,
             source_ty,
             target_resolved,
@@ -1086,10 +1088,10 @@ impl TypeChecker<'_> {
         }
 
         if let Some(result_ty) =
-            self.check_octeti_to_lista_conversio(source_ty, target_resolved, params, span)
+            self.check_bytes_to_list_conversion(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             }
             return result_ty;
         }
@@ -1097,12 +1099,12 @@ impl TypeChecker<'_> {
         // `tensor<E, [shape]> ↦ octeti via Be|Le`: the infallible inverse of
         // the row below (the byte length is product(shape) x width).
         if let Some(result_ty) =
-            self.check_tensor_to_octeti_conversio(source_ty, target_resolved, params, span)
+            self.check_tensor_to_bytes_conversion(source_ty, target_resolved, params, span)
         {
             return result_ty;
         }
 
-        if let Some(result_ty) = self.check_octeti_to_tensor_conversio(
+        if let Some(result_ty) = self.check_bytes_to_tensor_conversion(
             source,
             source_ty,
             target_resolved,
@@ -1111,24 +1113,24 @@ impl TypeChecker<'_> {
             span,
         ) {
             if !self.types.equals(result_ty, self.error_type) {
-                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             }
             return result_ty;
         }
 
         if recovery.is_some()
-            && self.is_infallible_numeric_truthiness_conversio(source_ty, target_resolved)
+            && self.is_infallible_numeric_truthiness_conversion(source_ty, target_resolved)
         {
             self.invalid_conversion(ISSUE_BIVALENS_RECOVERY_UNSUPPORTED, span);
         }
 
         if let Some(error_ty) =
-            self.check_promissum_conversio_boundary(source_ty, target_resolved, span)
+            self.check_promissum_conversion_boundary(source_ty, target_resolved, span)
         {
             return error_ty;
         }
 
-        if let Some(error_ty) = self.check_sparse_tensor_conversio(source_ty, target_carrier, span)
+        if let Some(error_ty) = self.check_sparse_tensor_conversion(source_ty, target_carrier, span)
         {
             return error_ty;
         }
@@ -1137,8 +1139,8 @@ impl TypeChecker<'_> {
         // they always need the explicit `↦` — but the crossing itself is
         // exact. This runs before the literal-shaped list/vector/matrix arms,
         // which would otherwise refuse a tensor source as
-        // `lista_to_vector_literal_required`.
-        if let Some(result_ty) = self.check_collection_family_bridge_conversio(
+        // `list_to_vector_literal_required`.
+        if let Some(result_ty) = self.check_collection_family_bridge_conversion(
             source_ty,
             target_resolved,
             recovery.as_deref_mut(),
@@ -1148,52 +1150,52 @@ impl TypeChecker<'_> {
         }
 
         if let Some(result_ty) =
-            self.check_lista_to_matrix_conversio(source, source_ty, target_carrier, span)
+            self.check_list_to_matrix_conversion(source, source_ty, target_carrier, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
-            return self.conversio_written_identity(result_ty, target_carrier, target_resolved);
+            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
         }
 
         if let Some(result_ty) =
-            self.check_register_conversio(source, source_ty, target_carrier, params, span)
+            self.check_register_conversion(source, source_ty, target_carrier, params, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
-            return self.conversio_written_identity(result_ty, target_carrier, target_resolved);
+            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
         }
 
         if !matches!(source.kind, HirExpressionKind::Array(_))
             && let Some(result_ty) =
-                self.check_bounded_lista_to_vector_conversio(source_ty, target_carrier, span)
+                self.check_bounded_list_to_vector_conversion(source_ty, target_carrier, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
-            return self.conversio_written_identity(result_ty, target_carrier, target_resolved);
+            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
         }
 
         if let Some(result_ty) =
-            self.check_lista_to_vector_conversio(source, source_ty, target_carrier, span)
+            self.check_list_to_vector_conversion(source, source_ty, target_carrier, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
-            return self.conversio_written_identity(result_ty, target_carrier, target_resolved);
+            return self.conversion_written_identity(result_ty, target_carrier, target_resolved);
         }
 
         if let Some(witnessed) =
-            super::tensor_index::conversio_value_shape_target(self, source_ty, *target)
+            super::tensor_index::conversion_value_shape_target(self, source_ty, *target)
         {
             // A value-shape target figura (`flat ↦ tensor<f32, shape>`) is
             // authoritative through its binding's shape witness: rewrite the
@@ -1201,21 +1203,21 @@ impl TypeChecker<'_> {
             *target = witnessed;
             let target_resolved = self.resolve_inferred_type(*target);
             if let Some(error_ty) =
-                self.check_collection_conversio(source, source_ty, target_resolved, span)
+                self.check_collection_conversion(source, source_ty, target_resolved, span)
             {
                 return error_ty;
             }
-            self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+            self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
         if let Some(error_ty) =
-            self.check_collection_conversio(source, source_ty, target_resolved, span)
+            self.check_collection_conversion(source, source_ty, target_resolved, span)
         {
             return error_ty;
         }
 
-        if let Some(error_ty) = self.check_tensor_conversio(source_ty, target_carrier, span) {
+        if let Some(error_ty) = self.check_tensor_conversion(source_ty, target_carrier, span) {
             return error_ty;
         }
 
@@ -1223,7 +1225,7 @@ impl TypeChecker<'_> {
             // A record and a genus with exactly the same fields convert field
             // by field in either direction; the lowerers dispatch on the pair.
             if self.record_genus_conversion_is_structural(source_ty, target_resolved) {
-                self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
                 return target_resolved;
             }
             self.invalid_conversion(ISSUE_RECORD_CONVERSION_REQUIRES_RECONSTRUCTION, span);
@@ -1244,9 +1246,9 @@ impl TypeChecker<'_> {
             let channel = self.functions.get(&fn_id).and_then(|sig| sig.err);
             if let Some(channel) = channel {
                 if let Some(recovery) = recovery {
-                    self.note_conversio_recovery_checked(recovery, target_resolved);
+                    self.note_conversion_recovery_checked(recovery, target_resolved);
                 } else if self.current_error.is_none() {
-                    if self.reject_unhandled_conversio(source_ty, target_resolved, span) {
+                    if self.reject_unhandled_conversion(source_ty, target_resolved, span) {
                         return self.error_type;
                     }
                 } else {
@@ -1265,17 +1267,17 @@ impl TypeChecker<'_> {
         if !self
             .types
             .equals(self.resolve_inferred_type(source_ty), target_resolved)
-            && !self.conversio_fallback_allowed(source_ty, target_resolved)
+            && !self.conversion_fallback_allowed(source_ty, target_resolved)
         {
-            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
             return self.error_type;
         }
 
         if let Some(recovery) = recovery {
-            self.note_conversio_recovery_checked(recovery, target_resolved);
+            self.note_conversion_recovery_checked(recovery, target_resolved);
         } else {
-            self.check_conversio_propagation_channel(source_ty, target_resolved, span);
-            if self.numeric_conversio_can_fail(source, source_ty, target_resolved, params) {
+            self.check_conversion_propagation_channel(source_ty, target_resolved, span);
+            if self.numeric_conversion_can_fail(source, source_ty, target_resolved, params) {
                 self.check_text_failure_channel(source_ty, target_resolved, span);
             }
         }
@@ -1288,7 +1290,7 @@ impl TypeChecker<'_> {
     /// target expands to its builtin carrier — so a success that returns the
     /// carrier is the written annotation's own conversion succeeding; the
     /// written identity (alias application included) is the result type.
-    fn conversio_written_identity(
+    fn conversion_written_identity(
         &self,
         result: TypeId,
         carrier: TypeId,
@@ -1304,7 +1306,7 @@ impl TypeChecker<'_> {
     /// Settle a successful `↦` arm: an inline `⊥` value is checked against the
     /// declared target, while a bare conversion propagates through the active
     /// alternate-exit channel.
-    fn settle_conversio_result(
+    fn settle_conversion_result(
         &mut self,
         recovery: Option<&mut HirExpression>,
         source_ty: TypeId,
@@ -1312,9 +1314,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) {
         if let Some(recovery) = recovery {
-            self.note_conversio_recovery_checked(recovery, target_resolved);
+            self.note_conversion_recovery_checked(recovery, target_resolved);
         } else {
-            self.check_conversio_propagation_channel(source_ty, target_resolved, span);
+            self.check_conversion_propagation_channel(source_ty, target_resolved, span);
         }
     }
 
@@ -1326,7 +1328,7 @@ impl TypeChecker<'_> {
     /// since a plain scalar result cannot retain a step. Structural refusals
     /// return the error type; an operand-unification diagnostic can retain the
     /// bound type. The caller diagnoses recovery on this form.
-    fn check_intervallum_clamp_conversio(
+    fn check_intervallum_clamp_conversion(
         &mut self,
         source_ty: TypeId,
         operand: &mut HirExpression,
@@ -1347,7 +1349,7 @@ impl TypeChecker<'_> {
             let Some(bound) = self.intervallum_bound_type(target_intervallum) else {
                 return self.error_type;
             };
-            if !self.is_intervallum_runtime_numerus_bound(bound) {
+            if !self.is_intervallum_runtime_number_bound(bound) {
                 self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
                 return self.error_type;
             }
@@ -1369,7 +1371,7 @@ impl TypeChecker<'_> {
         let Some(bound) = self.intervallum_bound_type(target_intervallum) else {
             return self.error_type;
         };
-        if !self.is_intervallum_runtime_numerus_bound(bound) {
+        if !self.is_intervallum_runtime_number_bound(bound) {
             self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
             return self.error_type;
         }
@@ -1391,7 +1393,7 @@ impl TypeChecker<'_> {
     /// inline recovery; `faber_served` identifies a direct `Ad` source present
     /// in the checker's handler table, selecting a text rather than value
     /// failure payload. The caller checks any inline default.
-    fn check_sermo_materialize_conversio(
+    fn check_sermo_materialize_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1453,7 +1455,7 @@ impl TypeChecker<'_> {
     /// supported runtime integer. `Some(target)` admits that type pairing, not
     /// its runtime count; `Some(error_type)` reports an element/bound refusal.
     /// `None` leaves non-range sources or other target families to later rows.
-    fn check_intervallum_materialize_conversio(
+    fn check_intervallum_materialize_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1477,7 +1479,7 @@ impl TypeChecker<'_> {
                 }
             }
             Type::Array(_) => {
-                self.invalid_conversion(ISSUE_INTERVALLUM_MATERIALIZE_LISTA_ELEMENT_MISMATCH, span);
+                self.invalid_conversion(ISSUE_INTERVALLUM_MATERIALIZE_LIST_ELEMENT_MISMATCH, span);
                 Some(self.error_type)
             }
             Type::Tensor(_, _) => {
@@ -1499,7 +1501,7 @@ impl TypeChecker<'_> {
         bound: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.is_intervallum_runtime_numerus_bound(bound) {
+        if self.is_intervallum_runtime_number_bound(bound) {
             return true;
         }
         self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
@@ -1511,45 +1513,45 @@ impl TypeChecker<'_> {
     ///
     /// Returns only `Some(error_type)` on a diagnosed refusal or `None` to
     /// continue; `None` is not a successful extraction or a runtime shape proof.
-    fn check_valor_conversio(
+    fn check_value_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let source_resolved = self.resolve_inferred_type(source_ty);
-        let source_is_valor = matches!(
+        let source_is_value = matches!(
             self.types.get(source_resolved),
             Type::Primitive(Primitive::Valor)
         );
-        let target_is_valor = matches!(
+        let target_is_value = matches!(
             self.types.get(target_resolved),
             Type::Primitive(Primitive::Valor)
         );
 
-        let issue = if source_is_valor {
+        let issue = if source_is_value {
             match self.types.get(target_resolved) {
-                Type::Primitive(Primitive::Regex) => Some(ISSUE_VALOR_TO_REGEX_UNSUPPORTED),
-                _ if self.valor_extraction_contains_unsupported_sized_numeric(target_resolved) => {
-                    Some(ISSUE_VALOR_TO_SIZED_NUMERIC_UNSUPPORTED)
+                Type::Primitive(Primitive::Regex) => Some(ISSUE_VALUE_TO_REGEX_UNSUPPORTED),
+                _ if self.value_extraction_contains_unsupported_sized_numeric(target_resolved) => {
+                    Some(ISSUE_VALUE_TO_SIZED_NUMERIC_UNSUPPORTED)
                 }
-                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_VALOR_TO_CURSOR_BOUNDARY),
+                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_VALUE_TO_CURSOR_BOUNDARY),
                 Type::Promissum(_) | Type::PromissumFailable(_, _) => {
-                    Some(ISSUE_VALOR_TO_PROMISSUM_BOUNDARY)
+                    Some(ISSUE_VALUE_TO_PROMISSUM_BOUNDARY)
                 }
-                _ if self.valor_extraction_contains_non_textus_map_key(target_resolved) => {
-                    Some(ISSUE_CONVERSIO_MAP_KEY_NOT_TEXTUS)
+                _ if self.value_extraction_contains_non_text_map_key(target_resolved) => {
+                    Some(ISSUE_CONVERSION_MAP_KEY_NOT_TEXT)
                 }
                 _ => None,
             }
-        } else if target_is_valor {
+        } else if target_is_value {
             match self.types.get(source_resolved) {
                 Type::Promissum(_) | Type::PromissumFailable(_, _) => {
-                    Some(ISSUE_PROMISSUM_TO_VALOR_BOUNDARY)
+                    Some(ISSUE_PROMISSUM_TO_VALUE_BOUNDARY)
                 }
-                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_CURSOR_TO_VALOR_BOUNDARY),
-                _ if self.valor_extraction_contains_non_textus_map_key(source_resolved) => {
-                    Some(ISSUE_CONVERSIO_MAP_KEY_NOT_TEXTUS)
+                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_CURSOR_TO_VALUE_BOUNDARY),
+                _ if self.value_extraction_contains_non_text_map_key(source_resolved) => {
+                    Some(ISSUE_CONVERSION_MAP_KEY_NOT_TEXT)
                 }
                 _ => None,
             }
@@ -1567,7 +1569,7 @@ impl TypeChecker<'_> {
     /// A `json`-annotated genus converts to and from the `json` primitive;
     /// any other struct paired with `json` is refused by name. `None` when
     /// the pair is not a struct/`json` pairing at all.
-    fn check_json_genus_conversio(
+    fn check_json_genus_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1593,20 +1595,20 @@ impl TypeChecker<'_> {
 
     /// Whether a `valor ↦ T` extraction asks for a sized numeric this
     /// conversion cannot produce. See
-    /// `valor_extraction_type_needs_missing_width_runtime` for what counts.
-    fn valor_extraction_contains_unsupported_sized_numeric(&self, target: TypeId) -> bool {
+    /// `value_extraction_type_needs_missing_width_runtime` for what counts.
+    fn value_extraction_contains_unsupported_sized_numeric(&self, target: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
-        self.valor_extraction_type_needs_missing_width_runtime(target, false, &mut seen)
+        self.value_extraction_type_needs_missing_width_runtime(target, false, &mut seen)
     }
 
     /// `valor ↦ tabula<K, V>` needs a text key in both directions: a
     /// conversion never parses keys, so a non-text key anywhere inside the
     /// value being extracted is the same error. The walk follows the same
-    /// supported type forms as `valor_extraction_type_needs_missing_width_runtime`
+    /// supported type forms as `value_extraction_type_needs_missing_width_runtime`
     /// so nested `lista<tabula<numerus, V>>` shapes cannot slip through.
-    fn valor_extraction_contains_non_textus_map_key(&self, ty: TypeId) -> bool {
+    fn value_extraction_contains_non_text_map_key(&self, ty: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
-        self.valor_extraction_type_has_non_textus_map_key(ty, &mut seen)
+        self.value_extraction_type_has_non_text_map_key(ty, &mut seen)
     }
 
     /// Walk the supported positions for non-text map keys: map values,
@@ -1614,7 +1616,7 @@ impl TypeChecker<'_> {
     /// applied type arguments. A map's key is tested directly, not recursively.
     /// Unmatched forms, including anonymous records and tuples, are not walked.
     /// `seen` guards recursive types; a repeated node adds no new evidence.
-    fn valor_extraction_type_has_non_textus_map_key(
+    fn value_extraction_type_has_non_text_map_key(
         &self,
         ty: TypeId,
         seen: &mut handroll::FxHashSet<TypeId>,
@@ -1626,8 +1628,7 @@ impl TypeChecker<'_> {
 
         match self.types.get(resolved) {
             Type::Map(key, value) => {
-                !self.is_textus(*key)
-                    || self.valor_extraction_type_has_non_textus_map_key(*value, seen)
+                !self.is_text(*key) || self.value_extraction_type_has_non_text_map_key(*value, seen)
             }
             Type::Array(inner)
             | Type::Set(inner)
@@ -1639,23 +1640,21 @@ impl TypeChecker<'_> {
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
             | Type::Intervallum(inner, _)
-            | Type::Atomic(inner) => {
-                self.valor_extraction_type_has_non_textus_map_key(*inner, seen)
-            }
+            | Type::Atomic(inner) => self.value_extraction_type_has_non_text_map_key(*inner, seen),
             Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
                 fields
                     .fields
                     .values()
-                    .any(|field| self.valor_extraction_type_has_non_textus_map_key(field.ty, seen))
+                    .any(|field| self.value_extraction_type_has_non_text_map_key(field.ty, seen))
             }),
             Type::Union(types) => types
                 .iter()
-                .any(|ty| self.valor_extraction_type_has_non_textus_map_key(*ty, seen)),
+                .any(|ty| self.value_extraction_type_has_non_text_map_key(*ty, seen)),
             Type::Applied(base, args) => {
-                self.valor_extraction_type_has_non_textus_map_key(*base, seen)
+                self.value_extraction_type_has_non_text_map_key(*base, seen)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => {
-                            self.valor_extraction_type_has_non_textus_map_key(*id, seen)
+                            self.value_extraction_type_has_non_text_map_key(*id, seen)
                         }
                         radix_types::AppliedArg::Size(_) => false,
                     })
@@ -1664,7 +1663,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Recursive half of `valor_extraction_contains_unsupported_sized_numeric`.
+    /// Recursive half of `value_extraction_contains_unsupported_sized_numeric`.
     /// A sized float in a visited position is unsupported; a sized integer
     /// is unsupported once the position sits inside a container whose
     /// elements materialize at runtime (collections and map slots propagate
@@ -1672,20 +1671,20 @@ impl TypeChecker<'_> {
     /// field position is exempt). Unmatched forms, including tuples and
     /// anonymous records, are not traversed. `seen` guards recursive types;
     /// the flag is part of the key because it changes the verdict.
-    fn valor_extraction_type_needs_missing_width_runtime(
+    fn value_extraction_type_needs_missing_width_runtime(
         &self,
         ty: TypeId,
-        inside_from_valor_runtime: bool,
+        inside_from_value_runtime: bool,
         seen: &mut handroll::FxHashSet<(TypeId, bool)>,
     ) -> bool {
         let resolved = self.resolve_inferred_type(ty);
-        if !seen.insert((resolved, inside_from_valor_runtime)) {
+        if !seen.insert((resolved, inside_from_value_runtime)) {
             return false;
         }
 
         match self.types.get(resolved) {
             Type::SizedNumeric(Primitive::Fractus, _) => true,
-            Type::SizedNumeric(Primitive::Numerus, _) => inside_from_valor_runtime,
+            Type::SizedNumeric(Primitive::Numerus, _) => inside_from_value_runtime,
             Type::Array(inner)
             | Type::Set(inner)
             | Type::Tensor(inner, _)
@@ -1697,34 +1696,34 @@ impl TypeChecker<'_> {
             | Type::Alias(_, inner)
             | Type::Intervallum(inner, _)
             | Type::Atomic(inner) => {
-                self.valor_extraction_type_needs_missing_width_runtime(*inner, true, seen)
+                self.value_extraction_type_needs_missing_width_runtime(*inner, true, seen)
             }
             Type::Map(key, value) => {
-                self.valor_extraction_type_needs_missing_width_runtime(*key, true, seen)
-                    || self.valor_extraction_type_needs_missing_width_runtime(*value, true, seen)
+                self.value_extraction_type_needs_missing_width_runtime(*key, true, seen)
+                    || self.value_extraction_type_needs_missing_width_runtime(*value, true, seen)
             }
             Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
                 fields.fields.values().any(|field| {
-                    self.valor_extraction_type_needs_missing_width_runtime(field.ty, false, seen)
+                    self.value_extraction_type_needs_missing_width_runtime(field.ty, false, seen)
                 })
             }),
             Type::Union(types) => types.iter().any(|ty| {
-                self.valor_extraction_type_needs_missing_width_runtime(
+                self.value_extraction_type_needs_missing_width_runtime(
                     *ty,
-                    inside_from_valor_runtime,
+                    inside_from_value_runtime,
                     seen,
                 )
             }),
             Type::Applied(base, args) => {
-                self.valor_extraction_type_needs_missing_width_runtime(
+                self.value_extraction_type_needs_missing_width_runtime(
                     *base,
-                    inside_from_valor_runtime,
+                    inside_from_value_runtime,
                     seen,
                 ) || args.iter().any(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => self
-                        .valor_extraction_type_needs_missing_width_runtime(
+                        .value_extraction_type_needs_missing_width_runtime(
                             *id,
-                            inside_from_valor_runtime,
+                            inside_from_value_runtime,
                             seen,
                         ),
                     radix_types::AppliedArg::Size(_) => false,
@@ -1736,7 +1735,7 @@ impl TypeChecker<'_> {
 
     /// `octeti ↦ lista<E>` decodes each element's bytes as one exact numeric
     /// bit pattern. One-byte integers need no endian hint; wider values do.
-    fn check_octeti_to_lista_conversio(
+    fn check_bytes_to_list_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1758,23 +1757,23 @@ impl TypeChecker<'_> {
         // bytes-specific unsupported refusal for nonnumeric list elements.
         if self.is_bytes_list(source_ty)
             && matches!(
-                self.primitive_conversio_family(elem),
-                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+                self.primitive_conversion_family(elem),
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
             )
         {
             return None;
         }
         if self.bits_width_of(elem).is_some() {
-            return self.check_bits_conversio(source_ty, target_resolved, params, span);
+            return self.check_bits_conversion(source_ty, target_resolved, params, span);
         }
-        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
+        let Some(width) = bytes_list_element_width_bytes(self.types.get(elem)) else {
             if matches!(
-                self.primitive_conversio_family(elem),
-                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+                self.primitive_conversion_family(elem),
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
             ) {
                 return None;
             }
-            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
             return Some(self.error_type);
         };
         // Preserve the established refusal for a byte-order hint on a
@@ -1782,12 +1781,12 @@ impl TypeChecker<'_> {
         if width == 1 && !params.is_empty() {
             return None;
         }
-        if width == 1 || self.conversio_has_endian_hint(params) {
+        if width == 1 || self.conversion_has_endian_hint(params) {
             return Some(target_resolved);
         }
-        let issue = match self.primitive_conversio_family(elem) {
-            PrimitiveConversioFamily::Fractus => ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED,
-            _ => ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED,
+        let issue = match self.primitive_conversion_family(elem) {
+            PrimitiveConversionFamily::Float => ISSUE_BYTES_TO_FLOAT_UNSPECIFIED,
+            _ => ISSUE_BYTES_TO_NUMBER_UNSPECIFIED,
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)
@@ -1796,18 +1795,18 @@ impl TypeChecker<'_> {
     /// `lista<E> ↦ octeti` encodes each numeric element into its exact byte
     /// representation. Wider values require an explicit byte order; u8/i8 do
     /// not have one.
-    fn check_numeric_lista_to_octeti_conversio(
+    fn check_numeric_list_to_bytes_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let target_is_octeti = matches!(
+        let target_is_bytes = matches!(
             self.types.get(self.resolve_inferred_type(target_resolved)),
             Type::Primitive(Primitive::Octeti)
         ) || self.is_bytes_list(target_resolved);
-        if !target_is_octeti {
+        if !target_is_bytes {
             return None;
         }
         // A dynamic numeric list targeting `lista<b8>` is a list-to-list
@@ -1829,23 +1828,23 @@ impl TypeChecker<'_> {
             return None;
         };
         if self.bits_width_of(elem).is_some() {
-            return self.check_bits_conversio(source_ty, target_resolved, params, span);
+            return self.check_bits_conversion(source_ty, target_resolved, params, span);
         }
         if !matches!(
-            self.primitive_conversio_family(elem),
-            PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+            self.primitive_conversion_family(elem),
+            PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
         ) {
             return None;
         }
-        let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+        let Some(width) = bytes_list_element_width_bytes(self.types.get(elem)) else {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         };
         if width == 1 && !params.is_empty() {
             return None;
         }
-        if width > 1 && !self.conversio_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+        if width > 1 && !self.conversion_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -1855,10 +1854,10 @@ impl TypeChecker<'_> {
     /// `octeti ↦ W`. The byte length is exactly the element width, so the row
     /// takes no `⊥` recovery and no failure channel. A source without an
     /// exact endian width (`int`, `u8`/`i8`, `f16`, `bf16`, policy floats) or
-    /// a missing/foreign hint stays with `numeric_to_octeti_unspecified`; a
-    /// capacity that is not the literal width is `octeti_endian_width_mismatch`.
+    /// a missing/foreign hint stays with `numeric_to_bytes_unspecified`; a
+    /// capacity that is not the literal width is `bytes_endian_width_mismatch`.
     /// An 8-bit source is not built: an 8-bit value has no byte order.
-    fn check_numeric_to_bounded_octeti_conversio(
+    fn check_numeric_to_bounded_bytes_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1874,8 +1873,8 @@ impl TypeChecker<'_> {
         };
         if self.is_inf_type(source_ty)
             || !matches!(
-                self.primitive_conversio_family(source_ty),
-                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+                self.primitive_conversion_family(source_ty),
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
             )
         {
             return None;
@@ -1883,19 +1882,19 @@ impl TypeChecker<'_> {
         let Some(width) =
             endian_read_width_bytes(self.types.get(self.resolve_inferred_type(source_ty)))
         else {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         };
-        if !self.conversio_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED, span);
+        if !self.conversion_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         }
         let IndexExpr::Literal(capacity) = self.types.get_index(capacity).clone() else {
-            self.invalid_conversion(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH, span);
+            self.invalid_conversion(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH, span);
             return Some(self.error_type);
         };
         if usize::try_from(capacity) != Ok(width) {
-            self.invalid_conversion(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH, span);
+            self.invalid_conversion(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH, span);
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -1906,7 +1905,7 @@ impl TypeChecker<'_> {
     /// hinted order, no numeric conversion. The hint is required for every
     /// element wider than 8 bits and the row cannot fail (the length is
     /// `product(shape) x w`).
-    fn check_tensor_to_octeti_conversio(
+    fn check_tensor_to_bytes_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -1941,14 +1940,14 @@ impl TypeChecker<'_> {
             }
             return Some(target_resolved);
         }
-        if !self.conversio_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_TENSOR_TO_OCTETI_UNSPECIFIED, span);
+        if !self.conversion_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         }
-        if octeti_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
+        if bytes_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
             .is_none()
         {
-            self.invalid_conversion(ISSUE_TENSOR_TO_OCTETI_ELEMENT_UNSUPPORTED, span);
+            self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED, span);
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -1964,7 +1963,7 @@ impl TypeChecker<'_> {
     /// source length is static (a byte-list literal or a constant window), every
     /// extent is a literal and the element is a scalar; otherwise it is a
     /// runtime check (a genus row's width is not known to the checker).
-    fn check_octeti_to_tensor_conversio(
+    fn check_bytes_to_tensor_conversion(
         &mut self,
         source: &HirExpression,
         source_ty: TypeId,
@@ -1973,7 +1972,7 @@ impl TypeChecker<'_> {
         params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !self.is_octeti_tensor_source(source_ty) {
+        if !self.is_bytes_tensor_source(source_ty) {
             return None;
         }
         let Type::Tensor(elem, shape) = self.types.get(target_carrier).clone() else {
@@ -1989,12 +1988,12 @@ impl TypeChecker<'_> {
             self.types.get(self.resolve_inferred_type(elem)),
             Type::Struct(_)
         ) {
-            if !self.conversio_has_endian_hint(params) {
-                self.invalid_conversion(ISSUE_OCTETI_TO_TENSOR_UNSPECIFIED, span);
+            if !self.conversion_has_endian_hint(params) {
+                self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_UNSPECIFIED, span);
                 return Some(self.error_type);
             }
-            if self.conversio_has_big_endian_hint(params) {
-                self.invalid_conversion(ISSUE_OCTETI_TO_TENSOR_RECORD_BIG_ENDIAN, span);
+            if self.conversion_has_big_endian_hint(params) {
+                self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN, span);
                 return Some(self.error_type);
             }
             return Some(target_resolved);
@@ -2011,14 +2010,14 @@ impl TypeChecker<'_> {
                 self.invalid_conversion(super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
                 return Some(self.error_type);
             }
-        } else if !self.conversio_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_OCTETI_TO_TENSOR_UNSPECIFIED, span);
+        } else if !self.conversion_has_endian_hint(params) {
+            self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_UNSPECIFIED, span);
             return Some(self.error_type);
         }
         let Some(width) =
-            octeti_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
+            bytes_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
         else {
-            self.invalid_conversion(ISSUE_OCTETI_TO_TENSOR_ELEMENT_UNSUPPORTED, span);
+            self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED, span);
             return Some(self.error_type);
         };
         let expected = radix_types::i64s_from_literal_index(shape, self.types).and_then(|dims| {
@@ -2026,12 +2025,12 @@ impl TypeChecker<'_> {
                 acc.checked_mul(u128::try_from(*dim).ok()?)
             })
         });
-        if let (Some(expected), Some(actual)) = (expected, self.static_octeti_window_len(source))
+        if let (Some(expected), Some(actual)) = (expected, self.static_bytes_window_len(source))
             && expected != actual as u128
         {
             self.errors.push(
                 SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
-                    .with_arg("issue", ISSUE_OCTETI_TO_TENSOR_LENGTH_MISMATCH)
+                    .with_arg("issue", ISSUE_BYTES_TO_TENSOR_LENGTH_MISMATCH)
                     .with_arg("expected", expected.to_string())
                     .with_arg("actual", actual.to_string()),
             );
@@ -2043,7 +2042,7 @@ impl TypeChecker<'_> {
     /// The byte-string forms of a conversion side: `lista<b8>` (`bytes`) and
     /// the bounded `octeti<N>` form. One helper for every byte row (bulk
     /// decode, endian windows, register targets, the tensor inverse).
-    fn is_octeti_tensor_source(&self, source_ty: TypeId) -> bool {
+    fn is_bytes_tensor_source(&self, source_ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(source_ty)) {
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
             _ => self.is_bytes_list(source_ty),
@@ -2061,13 +2060,13 @@ impl TypeChecker<'_> {
     }
 
     /// The conversion family used by the refusing primitive rows: a byte list
-    /// is the `Octeti` family on either side, every other type keeps its
+    /// is the `Bytes` family on either side, every other type keeps its
     /// ordinary family.
-    fn bytes_conversio_family(&self, ty: TypeId) -> PrimitiveConversioFamily {
+    fn bytes_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         if self.is_bytes_list(ty) {
-            PrimitiveConversioFamily::Octeti
+            PrimitiveConversionFamily::Bytes
         } else {
-            self.primitive_conversio_family(ty)
+            self.primitive_conversion_family(ty)
         }
     }
 
@@ -2078,7 +2077,7 @@ impl TypeChecker<'_> {
     /// only in the current row set; every window needs a static byte length
     /// with `widths × count = N` and a `Be`/`Le` hint. Out-of-set bridges and
     /// wrong widths fail closed.
-    fn check_register_conversio(
+    fn check_register_conversion(
         &mut self,
         source: &HirExpression,
         source_ty: TypeId,
@@ -2098,12 +2097,12 @@ impl TypeChecker<'_> {
                     Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti)
                 ) || self.is_bytes_list(source_resolved) =>
             {
-                if !self.conversio_has_endian_hint(params) {
-                    self.invalid_conversion(ISSUE_OCTETI_TO_VECTOR_UNSPECIFIED, span);
+                if !self.conversion_has_endian_hint(params) {
+                    self.invalid_conversion(ISSUE_BYTES_TO_VECTOR_UNSPECIFIED, span);
                     return Some(self.error_type);
                 }
                 let Some(count) = crate::literal_vector_width(width, self.types) else {
-                    self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_WIDTH, span);
+                    self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
                     return Some(self.error_type);
                 };
                 let Some(element_bytes) = self.register_element_width_bytes(elem) else {
@@ -2111,7 +2110,7 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 };
                 let Some(window_bytes) = self.register_window_len(source, source_resolved) else {
-                    self.invalid_conversion(ISSUE_OCTETI_TO_VECTOR_UNSPECIFIED, span);
+                    self.invalid_conversion(ISSUE_BYTES_TO_VECTOR_UNSPECIFIED, span);
                     return Some(self.error_type);
                 };
                 if u64::from(count) * u64::from(element_bytes) != window_bytes {
@@ -2123,7 +2122,7 @@ impl TypeChecker<'_> {
             // Register-out / bridges from a vector register.
             (Type::Vector(elem, width), target_ty) => {
                 let Some(count) = crate::literal_vector_width(width, self.types) else {
-                    self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_WIDTH, span);
+                    self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
                     return Some(self.error_type);
                 };
                 match target_ty {
@@ -2136,8 +2135,8 @@ impl TypeChecker<'_> {
                         }
                     }
                     Type::BoundedOcteti { capacity } => {
-                        if !self.conversio_has_endian_hint(params) {
-                            self.invalid_conversion(ISSUE_VECTOR_TO_OCTETI_UNSPECIFIED, span);
+                        if !self.conversion_has_endian_hint(params) {
+                            self.invalid_conversion(ISSUE_VECTOR_TO_BYTES_UNSPECIFIED, span);
                             return Some(self.error_type);
                         }
                         let Some(element_bytes) = self.register_element_width_bytes(elem) else {
@@ -2191,7 +2190,7 @@ impl TypeChecker<'_> {
     /// Static byte length of a register-in source: a literal/index window, or
     /// a bounded `octeti<N>` value with a literal capacity.
     fn register_window_len(&self, source: &HirExpression, source_resolved: TypeId) -> Option<u64> {
-        if let Some(len) = self.static_octeti_window_len(source) {
+        if let Some(len) = self.static_bytes_window_len(source) {
             return Some(len as u64);
         }
         match self.types.get(source_resolved) {
@@ -2221,7 +2220,7 @@ impl TypeChecker<'_> {
     /// no grammar row for any `T`; the byte buffer (`octeti`) is a distinct
     /// type and keeps its row. A registered user conversion row for the pair
     /// stays authoritative.
-    fn check_lista_to_textus_conversio(
+    fn check_list_to_text_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2258,16 +2257,16 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        self.invalid_conversion(ISSUE_LISTA_TO_TEXTUS_UNSUPPORTED, span);
+        self.invalid_conversion(ISSUE_LIST_TO_TEXT_UNSUPPORTED, span);
         Some(self.error_type)
     }
 
-    /// Mirror of `check_lista_to_textus_conversio`: a string does
+    /// Mirror of `check_list_to_text_conversion`: a string does
     /// not become a list of anything — the element type does not say which
     /// encoding it is. `textus ↦ lista<bN>` is the encoded text row and is
-    /// handled earlier by `check_bits_text_conversio`; a registered user
+    /// handled earlier by `check_bits_text_conversion`; a registered user
     /// conversion row for the pair stays authoritative.
-    fn check_textus_to_lista_conversio(
+    fn check_text_to_list_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2294,7 +2293,7 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        self.invalid_conversion(ISSUE_TEXTUS_TO_LISTA_UNSUPPORTED, span);
+        self.invalid_conversion(ISSUE_TEXT_TO_LIST_UNSUPPORTED, span);
         Some(self.error_type)
     }
 
@@ -2303,7 +2302,7 @@ impl TypeChecker<'_> {
     /// float, or bool without one. Reports the named issue and returns
     /// `Some(error_type)`, or `None` when neither side is the bytes family
     /// or a hint row covers the pair and checking continues.
-    fn check_rejected_primitive_conversio(
+    fn check_rejected_primitive_conversion(
         &mut self,
         source: &HirExpression,
         source_ty: TypeId,
@@ -2311,7 +2310,7 @@ impl TypeChecker<'_> {
         params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let target_family = self.bytes_conversio_family(target_resolved);
+        let target_family = self.bytes_conversion_family(target_resolved);
         // A bounded `octeti<N>` source is the read inverse of the write row
         // (`W ↦ octeti<N> via Be|Le`): route it to the endian-decode rows when
         // the target is a numeric scalar. Every other pair (bool, text,
@@ -2320,33 +2319,33 @@ impl TypeChecker<'_> {
             Type::BoundedOcteti { .. }
                 if matches!(
                     target_family,
-                    PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+                    PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
                 ) =>
             {
-                PrimitiveConversioFamily::Octeti
+                PrimitiveConversionFamily::Bytes
             }
-            _ => self.bytes_conversio_family(source_ty),
+            _ => self.bytes_conversion_family(source_ty),
         };
         let issue = match (source_family, target_family) {
             (
-                PrimitiveConversioFamily::Numerus
-                | PrimitiveConversioFamily::Fractus
-                | PrimitiveConversioFamily::Bivalens,
-                PrimitiveConversioFamily::Octeti,
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Bivalens,
+                PrimitiveConversionFamily::Bytes,
             ) => {
                 // `inf ↦ octeti via Be|Le` is the one integer row with a
                 // total byte form (minimal two's complement).
-                (!(self.is_inf_type(source_ty) && self.conversio_has_endian_hint(params)))
-                    .then_some(ISSUE_NUMERIC_TO_OCTETI_UNSPECIFIED)
+                (!(self.is_inf_type(source_ty) && self.conversion_has_endian_hint(params)))
+                    .then_some(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED)
             }
-            (PrimitiveConversioFamily::Octeti, PrimitiveConversioFamily::Numerus) => {
-                self.octeti_to_numerus_issue(source, source_ty, target_resolved, params)
+            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Number) => {
+                self.bytes_to_number_issue(source, source_ty, target_resolved, params)
             }
-            (PrimitiveConversioFamily::Octeti, PrimitiveConversioFamily::Fractus) => {
-                self.octeti_to_fractus_issue(source, source_ty, target_resolved, params)
+            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Float) => {
+                self.bytes_to_float_issue(source, source_ty, target_resolved, params)
             }
-            (PrimitiveConversioFamily::Octeti, PrimitiveConversioFamily::Bivalens) => {
-                Some(ISSUE_OCTETI_TO_BIVALENS_UNSUPPORTED)
+            (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Bivalens) => {
+                Some(ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED)
             }
             _ => None,
         };
@@ -2365,15 +2364,15 @@ impl TypeChecker<'_> {
     /// bounded integer targets require 2/4/8-byte endian widths. A literal or
     /// index window must match exactly, while a bounded carrier's capacity is
     /// only an upper bound and is refused only when too small.
-    fn octeti_to_numerus_issue(
+    fn bytes_to_number_issue(
         &self,
         source: &HirExpression,
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
     ) -> Option<&'static str> {
-        if !self.conversio_has_endian_hint(params) {
-            return Some(ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED);
+        if !self.conversion_has_endian_hint(params) {
+            return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
         }
         // `octeti ↦ inf via Be|Le` decodes any length (the exact inverse of
         // the minimal two's-complement encode); no window width.
@@ -2381,12 +2380,12 @@ impl TypeChecker<'_> {
             return None;
         }
         let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
-            return Some(ISSUE_OCTETI_TO_NUMERUS_UNSPECIFIED);
+            return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
         };
-        match self.static_octeti_window_len(source) {
-            Some(got) if got != need => Some(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH),
-            _ => match self.bounded_octeti_literal_capacity(source_ty) {
-                Some(capacity) if capacity < need => Some(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH),
+        match self.static_bytes_window_len(source) {
+            Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
+            _ => match self.bounded_bytes_literal_capacity(source_ty) {
+                Some(capacity) if capacity < need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
                 _ => None,
             },
         }
@@ -2396,23 +2395,23 @@ impl TypeChecker<'_> {
     /// width. A known literal/window length must match exactly; a literal
     /// bounded capacity need only be large enough. `None` leaves the live byte
     /// count to runtime, rather than proving that it equals the target width.
-    fn octeti_to_fractus_issue(
+    fn bytes_to_float_issue(
         &self,
         source: &HirExpression,
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
     ) -> Option<&'static str> {
-        if !self.conversio_has_endian_hint(params) {
-            return Some(ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED);
+        if !self.conversion_has_endian_hint(params) {
+            return Some(ISSUE_BYTES_TO_FLOAT_UNSPECIFIED);
         }
         let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
-            return Some(ISSUE_OCTETI_TO_FRACTUS_UNSPECIFIED);
+            return Some(ISSUE_BYTES_TO_FLOAT_UNSPECIFIED);
         };
-        match self.static_octeti_window_len(source) {
-            Some(got) if got != need => Some(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH),
-            _ => match self.bounded_octeti_literal_capacity(source_ty) {
-                Some(capacity) if capacity < need => Some(ISSUE_OCTETI_ENDIAN_WIDTH_MISMATCH),
+        match self.static_bytes_window_len(source) {
+            Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
+            _ => match self.bounded_bytes_literal_capacity(source_ty) {
+                Some(capacity) if capacity < need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
                 _ => None,
             },
         }
@@ -2423,7 +2422,7 @@ impl TypeChecker<'_> {
     /// `octeti<2>` holds at most two bytes, so `↦ u32` fails closed at
     /// typecheck. A capacity larger than `need` stays accepted (the live
     /// length may equal `need`, checked at run time).
-    fn bounded_octeti_literal_capacity(&self, source_ty: TypeId) -> Option<usize> {
+    fn bounded_bytes_literal_capacity(&self, source_ty: TypeId) -> Option<usize> {
         match self.types.get(self.resolve_inferred_type(source_ty)) {
             Type::BoundedOcteti { capacity } => match self.types.get_index(*capacity) {
                 IndexExpr::Literal(capacity) => usize::try_from(*capacity).ok(),
@@ -2434,7 +2433,7 @@ impl TypeChecker<'_> {
     }
 
     /// Whether a `Be` clause is among `params` (the record row admits `Le` only).
-    fn conversio_has_big_endian_hint(&self, params: &[Symbol]) -> bool {
+    fn conversion_has_big_endian_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
@@ -2448,7 +2447,7 @@ impl TypeChecker<'_> {
     /// Symbols must come from the checker's interner. An empty slice or absent
     /// interner yields `false`; this membership query does not reject extra or
     /// conflicting hint names, validate width, or emit diagnostics.
-    pub(super) fn conversio_has_endian_hint(&self, params: &[Symbol]) -> bool {
+    pub(super) fn conversion_has_endian_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
@@ -2468,7 +2467,7 @@ impl TypeChecker<'_> {
     /// the missing/inapplicable hint diagnostic has already been appended.
     /// Recognition depends on `numeric_fact` and the available interner; this
     /// helper does not reject unrelated extra hints.
-    fn check_rounding_conversio(
+    fn check_rounding_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2495,7 +2494,7 @@ impl TypeChecker<'_> {
             numeric_fact(self.types.get(source)).map(|fact| fact.family),
             Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
         );
-        let to_integer = self.is_integer_conversio_operand(target_resolved);
+        let to_integer = self.is_integer_conversion_operand(target_resolved);
         match (from_real && to_integer, hint) {
             (true, None) => {
                 self.invalid_conversion(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING, span);
@@ -2503,7 +2502,7 @@ impl TypeChecker<'_> {
             }
             (false, Some(hint)) => {
                 self.invalid_conversion_with_args(
-                    ISSUE_CONVERSIO_VIA_UNKNOWN_HINT,
+                    ISSUE_CONVERSION_VIA_UNKNOWN_HINT,
                     span,
                     &[("hint", hint)],
                 );
@@ -2551,7 +2550,7 @@ impl TypeChecker<'_> {
     /// A nonnegative integer literal can constrain a capacity hole to its digit
     /// count; runtime sources leave the hole for finalization to diagnose.
     /// `None` means no format hint or a target outside this row.
-    fn check_ascii_format_pack_conversio(
+    fn check_ascii_format_pack_conversion(
         &mut self,
         source: &HirExpression,
         source_ty: TypeId,
@@ -2560,17 +2559,17 @@ impl TypeChecker<'_> {
         has_recovery: bool,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !self.conversio_has_ascii_format_hint(params) {
+        if !self.conversion_has_ascii_format_hint(params) {
             return None;
         }
         match self.types.get(target_resolved) {
             Type::BoundedAscii { capacity } => {
                 let capacity = *capacity;
-                if let PrimitiveConversioFamily::Numerus =
-                    self.primitive_conversio_family(source_ty)
+                if let PrimitiveConversionFamily::Number =
+                    self.primitive_conversion_family(source_ty)
                 {
                 } else {
-                    self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSIO, span);
+                    self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
                     return Some(self.error_type);
                 }
                 // `n ↦ ascii<N> via Hex` is integer digit packing; a scaled
@@ -2626,7 +2625,7 @@ impl TypeChecker<'_> {
     /// Whether a `Hex`/`Bin`/`Oct` format clause is among the `via` params
     /// (`crate::numeric_width::is_ascii_format_hint` owns the accepted
     /// spellings). With no interner available no hint is seen.
-    fn conversio_has_ascii_format_hint(&self, params: &[Symbol]) -> bool {
+    fn conversion_has_ascii_format_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
@@ -2678,7 +2677,7 @@ impl TypeChecker<'_> {
 
     /// Compile-time window length: a whole byte-list literal, or a constant
     /// `lo‥hi` / `lo…hi` index. Unknown length is a runtime check.
-    fn static_octeti_window_len(&self, source: &HirExpression) -> Option<usize> {
+    fn static_bytes_window_len(&self, source: &HirExpression) -> Option<usize> {
         match &source.kind {
             HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
                 let raw = self.interned_literal_payload(*sym)?;
@@ -2696,7 +2695,7 @@ impl TypeChecker<'_> {
     /// Both-promises and neither-promise pairs return `None` for continued
     /// checking. `PromissumFailable` is not classified by this particular guard;
     /// it is recognized separately by the `valor` and collection checks.
-    fn check_promissum_conversio_boundary(
+    fn check_promissum_conversion_boundary(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2725,7 +2724,7 @@ impl TypeChecker<'_> {
     /// any other pairing involving sparse storage is refused. `None` covers
     /// both an admitted pair and an unrelated pair, so dispatch must continue.
     /// `Some(error_type)` means a named refusal was appended.
-    fn check_sparse_tensor_conversio(
+    fn check_sparse_tensor_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2763,7 +2762,7 @@ impl TypeChecker<'_> {
     /// helper's element-conversion permission. `None` means no refusal here,
     /// including for unrelated pairs; it does not settle recovery or channels.
     /// `Some(error_type)` reports the first applicable shape/element refusal.
-    fn check_tensor_conversio(
+    fn check_tensor_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2817,7 +2816,7 @@ impl TypeChecker<'_> {
     /// the extent and element refusals reuse the tensor issues. Pairs outside
     /// these four (non-static extents, another rank, every other family
     /// pairing) are not this bridge and keep their existing refusal.
-    fn check_collection_family_bridge_conversio(
+    fn check_collection_family_bridge_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2835,7 +2834,7 @@ impl TypeChecker<'_> {
             self.invalid_conversion(ISSUE_TENSOR_ELEMENT_MISMATCH, span);
             return Some(self.error_type);
         }
-        self.settle_conversio_result(recovery, source_ty, target_resolved, span);
+        self.settle_conversion_result(recovery, source_ty, target_resolved, span);
         Some(target_resolved)
     }
 
@@ -2956,7 +2955,7 @@ impl TypeChecker<'_> {
     /// element context before rectangularity analysis. Remaining families use
     /// slot equality, not element conversion. This guard does not check runtime
     /// counts or settle defaults/channels.
-    fn check_collection_conversio(
+    fn check_collection_conversion(
         &mut self,
         source: &mut HirExpression,
         source_ty: TypeId,
@@ -2975,34 +2974,34 @@ impl TypeChecker<'_> {
                     _ => None,
                 };
                 if let Some(shape) = target_shape {
-                    super::tensor_index::constrain_conversio_target_hole_from_flat_count(
+                    super::tensor_index::constrain_conversion_target_hole_from_flat_count(
                         self, source, shape, span,
                     );
                 }
-                self.register_lista_to_tensor_conversio_prereqs();
+                self.register_list_to_tensor_conversion_prereqs();
                 return None;
             }
             Err(ListaToTensorError::NonListaSource) => {}
             Err(ListaToTensorError::NestedLista) => {
-                return self.check_rectangular_lista_literal_conversio(
+                return self.check_rectangular_list_literal_conversion(
                     source,
                     target_resolved,
                     span,
                 );
             }
-            Err(error) => return self.reject_lista_to_tensor_conversio(error, span),
+            Err(error) => return self.reject_list_to_tensor_conversion(error, span),
         }
-        let source_shape = self.collection_conversio_shape(source_resolved)?;
-        let target_shape = self.collection_conversio_shape(target_resolved)?;
+        let source_shape = self.collection_conversion_shape(source_resolved)?;
+        let target_shape = self.collection_conversion_shape(target_resolved)?;
         if source_shape.family == target_shape.family {
             return None;
         }
 
-        if self.is_allowed_collection_conversio(&source_shape, &target_shape) {
+        if self.is_allowed_collection_conversion(&source_shape, &target_shape) {
             return None;
         }
 
-        let issue = Self::collection_conversio_rejection_issue(&source_shape, &target_shape);
+        let issue = Self::collection_conversion_rejection_issue(&source_shape, &target_shape);
         self.invalid_conversion_with_args(
             issue,
             span,
@@ -3017,9 +3016,9 @@ impl TypeChecker<'_> {
     /// `lista ↦ vector<T, size N>`: only a list literal can enter a register
     /// vector. A literal source takes the `∷` vector-target element checks;
     /// every other source — element type match or not — is the named
-    /// `lista_to_vector_literal_required` refusal, and the width must be a
+    /// `list_to_vector_literal_required` refusal, and the width must be a
     /// literal before any of it is judged.
-    fn check_lista_to_vector_conversio(
+    fn check_list_to_vector_conversion(
         &mut self,
         source: &mut HirExpression,
         source_ty: TypeId,
@@ -3031,7 +3030,7 @@ impl TypeChecker<'_> {
         };
 
         if crate::literal_vector_width(width, self.types).is_none() {
-            self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_WIDTH, span);
+            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
             return Some(self.error_type);
         }
 
@@ -3042,14 +3041,14 @@ impl TypeChecker<'_> {
 
         let source_resolved = self.resolve_inferred_type(source_ty);
         let Type::Array(source_elem) = self.types.get(source_resolved).clone() else {
-            self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_REQUIRED, span);
+            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED, span);
             return Some(self.error_type);
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH, span);
             return Some(self.error_type);
         }
-        self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_REQUIRED, span);
+        self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED, span);
         Some(self.error_type)
     }
 
@@ -3057,7 +3056,7 @@ impl TypeChecker<'_> {
     /// list with a literal capacity that exactly matches the vector width
     /// materializes into the register; unbounded `lista<T>` stays
     /// literal-only.
-    fn check_bounded_lista_to_vector_conversio(
+    fn check_bounded_list_to_vector_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -3076,7 +3075,7 @@ impl TypeChecker<'_> {
             return None;
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH, span);
             return Some(self.error_type);
         }
         match self.types.get_index(capacity) {
@@ -3084,7 +3083,7 @@ impl TypeChecker<'_> {
                 Some(target_resolved)
             }
             _ => {
-                self.invalid_conversion(ISSUE_LISTA_TO_VECTOR_LITERAL_WIDTH, span);
+                self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
                 Some(self.error_type)
             }
         }
@@ -3097,7 +3096,7 @@ impl TypeChecker<'_> {
     /// source materializes into a literal or dimension-neutral (parametric)
     /// shape on an element-type contract: the runtime extent is the
     /// materialization's own contract, never a static check.
-    fn check_lista_to_matrix_conversio(
+    fn check_list_to_matrix_conversion(
         &mut self,
         source: &mut HirExpression,
         source_ty: TypeId,
@@ -3116,11 +3115,7 @@ impl TypeChecker<'_> {
                 self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
                 return Some(self.error_type);
             }
-            return self.check_lista_source_materializes_to_matrix(
-                source_ty,
-                target_resolved,
-                span,
-            );
+            return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if rows > 4 || columns > 4 {
             self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
@@ -3130,14 +3125,10 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Array(row_elements) = &mut source.kind else {
             // A runtime list source materializes into a literal shape;
             // the element type is the static contract, the extent is runtime.
-            return self.check_lista_source_materializes_to_matrix(
-                source_ty,
-                target_resolved,
-                span,
-            );
+            return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if row_elements.len() != usize::from(rows) {
-            self.invalid_conversion(ISSUE_RECTANGULAR_LISTA_LITERAL_SHAPE, span);
+            self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE, span);
             return Some(self.error_type);
         }
 
@@ -3145,7 +3136,7 @@ impl TypeChecker<'_> {
             match row {
                 HirArrayElement::Spread(expr) => {
                     self.check_expr(expr);
-                    self.invalid_conversion(ISSUE_RECTANGULAR_LISTA_LITERAL_SPREAD, span);
+                    self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD, span);
                     return Some(self.error_type);
                 }
                 HirArrayElement::Infer(_) => {
@@ -3158,11 +3149,11 @@ impl TypeChecker<'_> {
                 HirArrayElement::Expr(row_expr) => {
                     let HirExpressionKind::Array(cells) = &mut row_expr.kind else {
                         self.check_expr(row_expr);
-                        self.invalid_conversion(ISSUE_LISTA_TO_TENSOR_NESTED, span);
+                        self.invalid_conversion(ISSUE_LIST_TO_TENSOR_NESTED, span);
                         return Some(self.error_type);
                     };
                     if cells.len() != usize::from(columns) {
-                        self.invalid_conversion(ISSUE_RECTANGULAR_LISTA_LITERAL_ROW_LENGTH, span);
+                        self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH, span);
                         return Some(self.error_type);
                     }
                     for cell in cells.iter_mut() {
@@ -3170,7 +3161,7 @@ impl TypeChecker<'_> {
                             HirArrayElement::Spread(expr) => {
                                 self.check_expr(expr);
                                 self.invalid_conversion(
-                                    ISSUE_RECTANGULAR_LISTA_LITERAL_SPREAD,
+                                    ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD,
                                     span,
                                 );
                                 return Some(self.error_type);
@@ -3189,7 +3180,7 @@ impl TypeChecker<'_> {
                                     cell_ty,
                                     target_elem,
                                     cell_expr.span,
-                                    ISSUE_LISTA_TO_TENSOR_ELEMENT_MISMATCH,
+                                    ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH,
                                 );
                             }
                         }
@@ -3203,7 +3194,7 @@ impl TypeChecker<'_> {
     /// Runtime `lista<T>` → `matrix<T, [R, C]>` materialization: the element
     /// type must match; the runtime extent (R×C cells) is the conversion's
     /// own contract. Bounded and unbounded listas both materialize.
-    fn check_lista_source_materializes_to_matrix(
+    fn check_list_source_materializes_to_matrix(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -3227,7 +3218,7 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LISTA_TO_TENSOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH, span);
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -3239,7 +3230,7 @@ impl TypeChecker<'_> {
     /// analysis. `None` when the analysis accepts the literal and the caller's
     /// ordinary collection checks continue; a refusal reports the analysis's
     /// named issue.
-    fn check_rectangular_lista_literal_conversio(
+    fn check_rectangular_list_literal_conversion(
         &mut self,
         source: &mut HirExpression,
         target_resolved: TypeId,
@@ -3247,23 +3238,23 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         if !matches!(source.kind, HirExpressionKind::Array(_)) {
             self.invalid_conversion(
-                rectangular_lista_literal_issue(RectangularListaLiteralError::NonNestedLiteral),
+                rectangular_list_literal_issue(RectangularListaLiteralError::NonNestedLiteral),
                 span,
             );
             return Some(self.error_type);
         }
 
-        if let Some(expected) = self.expected_nested_lista_literal_type(target_resolved) {
+        if let Some(expected) = self.expected_nested_list_literal_type(target_resolved) {
             self.check_expr_with_expected(source, Some(expected));
         }
 
         match analyze_rectangular_lista_literal(source, target_resolved, self.types) {
             Ok(_) => {
-                self.register_lista_to_tensor_conversio_prereqs();
+                self.register_list_to_tensor_conversion_prereqs();
                 None
             }
             Err(error) => {
-                self.invalid_conversion(rectangular_lista_literal_issue(error), span);
+                self.invalid_conversion(rectangular_list_literal_issue(error), span);
                 Some(self.error_type)
             }
         }
@@ -3316,18 +3307,18 @@ impl TypeChecker<'_> {
     /// Intern the `lista<numerus>` shape carrier the MIR flat and padded
     /// list→tensor rows lower through, so the type exists even when no
     /// source spelled it.
-    fn register_lista_to_tensor_conversio_prereqs(&mut self) {
+    fn register_list_to_tensor_conversion_prereqs(&mut self) {
         ensure_lista_numerus_type(self.types);
     }
 
     /// Report the named issue for a flat list→tensor refusal. `None` (no
     /// diagnostic) when the error means the pair never entered the row.
-    fn reject_lista_to_tensor_conversio(
+    fn reject_list_to_tensor_conversion(
         &mut self,
         error: ListaToTensorError,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let issue = lista_to_tensor_issue(error)?;
+        let issue = list_to_tensor_issue(error)?;
         self.invalid_conversion(issue, span);
         Some(self.error_type)
     }
@@ -3336,7 +3327,7 @@ impl TypeChecker<'_> {
     /// literal checking. This interns both list types without checking rank;
     /// rectangularity analysis owns the rank-two restriction. `None` means
     /// the supplied target is not directly a tensor.
-    fn expected_nested_lista_literal_type(&mut self, target_resolved: TypeId) -> Option<TypeId> {
+    fn expected_nested_list_literal_type(&mut self, target_resolved: TypeId) -> Option<TypeId> {
         let Type::Tensor(elem, _) = self.types.get(target_resolved).clone() else {
             return None;
         };
@@ -3346,43 +3337,43 @@ impl TypeChecker<'_> {
 
     /// The collection family of a type, with its element (or key/value) slot,
     /// for the cross-collection rules; `None` for non-collection types.
-    fn collection_conversio_shape(&self, ty: TypeId) -> Option<CollectionConversioShape> {
+    fn collection_conversion_shape(&self, ty: TypeId) -> Option<CollectionConversionShape> {
         match self.types.get(ty) {
             Type::Array(elem)
             | Type::BoundedArray { element: elem, .. }
-            | Type::RangedArray { element: elem, .. } => Some(CollectionConversioShape {
-                family: CollectionConversioFamily::Array,
+            | Type::RangedArray { element: elem, .. } => Some(CollectionConversionShape {
+                family: CollectionConversionFamily::Array,
                 elem: Some(*elem),
                 key: None,
                 value: None,
             }),
-            Type::Set(elem) => Some(CollectionConversioShape {
-                family: CollectionConversioFamily::Set,
+            Type::Set(elem) => Some(CollectionConversionShape {
+                family: CollectionConversionFamily::Set,
                 elem: Some(*elem),
                 key: None,
                 value: None,
             }),
-            Type::Map(key, value) => Some(CollectionConversioShape {
-                family: CollectionConversioFamily::Map,
+            Type::Map(key, value) => Some(CollectionConversionShape {
+                family: CollectionConversionFamily::Map,
                 elem: None,
                 key: Some(*key),
                 value: Some(*value),
             }),
-            Type::Tensor(elem, _) => Some(CollectionConversioShape {
-                family: CollectionConversioFamily::Tensor,
+            Type::Tensor(elem, _) => Some(CollectionConversionShape {
+                family: CollectionConversionFamily::Tensor,
                 elem: Some(*elem),
                 key: None,
                 value: None,
             }),
-            Type::Cursor(elem) => Some(CollectionConversioShape {
-                family: CollectionConversioFamily::Cursor,
+            Type::Cursor(elem) => Some(CollectionConversionShape {
+                family: CollectionConversionFamily::Cursor,
                 elem: Some(*elem),
                 key: None,
                 value: None,
             }),
             Type::Promissum(elem) | Type::PromissumFailable(elem, _) => {
-                Some(CollectionConversioShape {
-                    family: CollectionConversioFamily::Promissum,
+                Some(CollectionConversionShape {
+                    family: CollectionConversionFamily::Promissum,
                     elem: Some(*elem),
                     key: None,
                     value: None,
@@ -3396,25 +3387,25 @@ impl TypeChecker<'_> {
     /// against copia, tensor, or cursor with equal elements, and a tabula
     /// into a list of either its key or its value type. Every other family
     /// pairing is refused.
-    fn is_allowed_collection_conversio(
+    fn is_allowed_collection_conversion(
         &self,
-        source: &CollectionConversioShape,
-        target: &CollectionConversioShape,
+        source: &CollectionConversionShape,
+        target: &CollectionConversionShape,
     ) -> bool {
         match (source.family, target.family) {
             (
-                CollectionConversioFamily::Array,
-                CollectionConversioFamily::Set
-                | CollectionConversioFamily::Tensor
-                | CollectionConversioFamily::Cursor,
+                CollectionConversionFamily::Array,
+                CollectionConversionFamily::Set
+                | CollectionConversionFamily::Tensor
+                | CollectionConversionFamily::Cursor,
             )
             | (
-                CollectionConversioFamily::Set
-                | CollectionConversioFamily::Tensor
-                | CollectionConversioFamily::Cursor,
-                CollectionConversioFamily::Array,
+                CollectionConversionFamily::Set
+                | CollectionConversionFamily::Tensor
+                | CollectionConversionFamily::Cursor,
+                CollectionConversionFamily::Array,
             ) => self.collection_elems_match(source.elem, target.elem),
-            (CollectionConversioFamily::Map, CollectionConversioFamily::Array) => {
+            (CollectionConversionFamily::Map, CollectionConversionFamily::Array) => {
                 let (Some(key), Some(value), Some(elem)) = (source.key, source.value, target.elem)
                 else {
                     return false;
@@ -3437,13 +3428,13 @@ impl TypeChecker<'_> {
     /// The named refusal for a disallowed family pairing; list into tabula
     /// has its own teaching issue, every other pairing shares
     /// `cross_collection_unsupported`.
-    fn collection_conversio_rejection_issue(
-        source: &CollectionConversioShape,
-        target: &CollectionConversioShape,
+    fn collection_conversion_rejection_issue(
+        source: &CollectionConversionShape,
+        target: &CollectionConversionShape,
     ) -> &'static str {
         match (source.family, target.family) {
-            (CollectionConversioFamily::Array, CollectionConversioFamily::Map) => {
-                ISSUE_LISTA_TO_TABULA_UNSUPPORTED
+            (CollectionConversionFamily::Array, CollectionConversionFamily::Map) => {
+                ISSUE_LIST_TO_TABULA_UNSUPPORTED
             }
             _ => ISSUE_CROSS_COLLECTION_UNSUPPORTED,
         }
@@ -3454,7 +3445,7 @@ impl TypeChecker<'_> {
     /// Covers bounded-to-bounded resizing, bounded-to-bare ASCII/text, and bare
     /// ASCII-to-bounded. It does not prove a live prefix fits the destination;
     /// only literal overflow is checked separately by this dispatcher.
-    fn is_bounded_ascii_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
+    fn is_bounded_ascii_conversion(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
         matches!(
             (
                 self.types.get(self.resolve_inferred_type(source_ty)),
@@ -3515,7 +3506,7 @@ impl TypeChecker<'_> {
             let issue = if ascii {
                 ISSUE_ASCII_LITERAL_TOO_LONG
             } else {
-                ISSUE_TEXTUS_LITERAL_TOO_LONG
+                ISSUE_TEXT_LITERAL_TOO_LONG
             };
             self.invalid_operand_types_with_args(
                 issue,
@@ -3530,7 +3521,7 @@ impl TypeChecker<'_> {
     /// The explicit bounded-byte bridges. Bounded → unbounded copies the
     /// initialized prefix; unbounded → bounded keeps `N` for the host carrier
     /// to enforce with a fail-closed overflow when `len > N`.
-    fn is_bounded_octeti_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
+    fn is_bounded_bytes_conversion(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
         matches!(
             (
                 self.types.get(self.resolve_inferred_type(source_ty)),
@@ -3549,7 +3540,7 @@ impl TypeChecker<'_> {
     /// The explicit bounded-text bridges. Bounded → unbounded copies the
     /// initialized scalar prefix; unbounded → bounded keeps `N` for the host
     /// carrier to enforce with a fail-closed overflow.
-    fn is_bounded_textus_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
+    fn is_bounded_text_conversion(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
         matches!(
             (
                 self.types.get(self.resolve_inferred_type(source_ty)),
@@ -3569,7 +3560,7 @@ impl TypeChecker<'_> {
     /// nothing is spread into it, so a length outside the target's range is
     /// refused here (`Some(error)`); every other source is checked when the
     /// conversion runs.
-    fn check_ranged_literal_conversio(
+    fn check_ranged_literal_conversion(
         &mut self,
         source: &HirExpression,
         target_resolved: TypeId,
@@ -3595,7 +3586,7 @@ impl TypeChecker<'_> {
     /// The explicit bounded-list bridges. Bounded → unbounded copies the
     /// initialized prefix; unbounded → bounded keeps `N` for the host carrier
     /// to enforce with a fail-closed overflow.
-    fn is_bounded_lista_conversio(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
+    fn is_bounded_list_conversion(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
         match (
             self.types.get(self.resolve_inferred_type(source_ty)),
             self.types.get(self.resolve_inferred_type(target_ty)),
@@ -3625,17 +3616,17 @@ impl TypeChecker<'_> {
     /// The scalar family of a type for the refusing rows (see
     /// `PrimitiveConversioFamily`); a byte list reads as the bytes family
     /// and everything off the scalar map is `Other`.
-    fn primitive_conversio_family(&self, ty: TypeId) -> PrimitiveConversioFamily {
+    fn primitive_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, _)
-            | Type::RangedInt { .. } => PrimitiveConversioFamily::Numerus,
+            | Type::RangedInt { .. } => PrimitiveConversionFamily::Number,
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, _)
-            | Type::PolicyFloat(_, _) => PrimitiveConversioFamily::Fractus,
-            Type::Primitive(Primitive::Bivalens) => PrimitiveConversioFamily::Bivalens,
-            Type::Primitive(Primitive::Textus) => PrimitiveConversioFamily::Textus,
-            Type::Primitive(Primitive::Ascii) => PrimitiveConversioFamily::Ascii,
+            | Type::PolicyFloat(_, _) => PrimitiveConversionFamily::Float,
+            Type::Primitive(Primitive::Bivalens) => PrimitiveConversionFamily::Bivalens,
+            Type::Primitive(Primitive::Textus) => PrimitiveConversionFamily::Text,
+            Type::Primitive(Primitive::Ascii) => PrimitiveConversionFamily::Ascii,
             // `'x'` is `ascii<1>`: the same conversion family as bare ascii,
             // so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
             // Multi-char `ascii<N>` converts through the bounded-string
@@ -3643,17 +3634,17 @@ impl TypeChecker<'_> {
             Type::BoundedAscii { capacity }
                 if matches!(self.types.get_index(*capacity), IndexExpr::Literal(1)) =>
             {
-                PrimitiveConversioFamily::Ascii
+                PrimitiveConversionFamily::Ascii
             }
-            Type::Primitive(Primitive::Octeti) => PrimitiveConversioFamily::Octeti,
+            Type::Primitive(Primitive::Octeti) => PrimitiveConversionFamily::Bytes,
             // `octeti` (en `bytes`) is `lista<b8>`: the byte-string family.
             Type::Array(element)
                 if self.bits_width_of(*element) == Some(radix_types::BitsWidth::B8) =>
             {
-                PrimitiveConversioFamily::Octeti
+                PrimitiveConversionFamily::Bytes
             }
-            Type::Primitive(Primitive::Regex) => PrimitiveConversioFamily::Regex,
-            _ => PrimitiveConversioFamily::Other,
+            Type::Primitive(Primitive::Regex) => PrimitiveConversionFamily::Regex,
+            _ => PrimitiveConversionFamily::Other,
         }
     }
 
@@ -3664,7 +3655,7 @@ impl TypeChecker<'_> {
     /// words have narrower rules before those escapes. This is not a complete
     /// conversion table: returning `true` relies on the earlier family guards
     /// and establishes neither a runtime representation nor infallibility.
-    fn conversio_fallback_allowed(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
+    fn conversion_fallback_allowed(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
         let source = self.resolve_inferred_type(source_ty);
         let target = target_resolved;
 
@@ -3686,8 +3677,8 @@ impl TypeChecker<'_> {
         // `saturatus<W>` converts only to and from integer families (a
         // range-checked narrowing, never a clamp or a text parse).
         if self.is_saturating_word(source) || self.is_saturating_word(target) {
-            return self.is_integer_conversio_operand(source)
-                && self.is_integer_conversio_operand(target);
+            return self.is_integer_conversion_operand(source)
+                && self.is_integer_conversion_operand(target);
         }
 
         for ty in [source, target] {
@@ -3708,21 +3699,21 @@ impl TypeChecker<'_> {
         }
 
         // Bounded `octeti<N>` → numeric scalar is the endian-decode read row
-        // vetted by `check_rejected_primitive_conversio` above; the fallback
+        // vetted by `check_rejected_primitive_conversion` above; the fallback
         // need not re-judge the family.
         if matches!(self.types.get(source), Type::BoundedOcteti { .. })
             && matches!(
-                self.primitive_conversio_family(target),
-                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
+                self.primitive_conversion_family(target),
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
             )
         {
             return true;
         }
 
-        let source_family = self.primitive_conversio_family(source);
-        let target_family = self.primitive_conversio_family(target);
-        let is_scalar = |family: PrimitiveConversioFamily, ty: TypeId| -> bool {
-            !matches!(family, PrimitiveConversioFamily::Other)
+        let source_family = self.primitive_conversion_family(source);
+        let target_family = self.primitive_conversion_family(target);
+        let is_scalar = |family: PrimitiveConversionFamily, ty: TypeId| -> bool {
+            !matches!(family, PrimitiveConversionFamily::Other)
                 || matches!(
                     self.types.get(ty),
                     Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
@@ -3796,7 +3787,7 @@ impl TypeChecker<'_> {
 
     /// A float source into a policy word can fail at run time (NaN, ±∞)
     /// unless the source is a finite literal.
-    fn float_word_conversio_can_fail(&self, source: &HirExpression, source_ty: TypeId) -> bool {
+    fn float_word_conversion_can_fail(&self, source: &HirExpression, source_ty: TypeId) -> bool {
         let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         matches!(
             self.types.get(source_ty),
@@ -3806,9 +3797,9 @@ impl TypeChecker<'_> {
 
     /// Sources of a `wrapping`/`saturating` conversion: integers of any policy
     /// family, and `d64`. Float and other sources are not admitted.
-    fn is_policy_word_conversio_source(&self, ty: TypeId) -> bool {
+    fn is_policy_word_conversion_source(&self, ty: TypeId) -> bool {
         let ty = self.resolve_inferred_type(ty);
-        self.is_integer_conversio_operand(ty)
+        self.is_integer_conversion_operand(ty)
             || matches!(
                 self.types.get(self.peel_alias_chain(ty)),
                 Type::SizedNumeric(Primitive::Numerus, width) if *width == NumericWidth::D64
@@ -3830,7 +3821,7 @@ impl TypeChecker<'_> {
 
     /// Integer operand of a saturating-word conversion: `numerus<W>` (not a
     /// decimal width), `modulus<W>`, or `saturatus<W>`.
-    fn is_integer_conversio_operand(&self, ty: TypeId) -> bool {
+    fn is_integer_conversion_operand(&self, ty: TypeId) -> bool {
         match self.types.get(self.peel_alias_chain(ty)) {
             Type::Primitive(Primitive::Numerus)
             | Type::ModularWord(_)
@@ -3913,13 +3904,13 @@ impl TypeChecker<'_> {
     /// For a recognized failable pair, delegates to `check_text_failure_channel`
     /// to infer a sink or report an absent/incompatible one. This returns no
     /// success token: diagnostics and inference changes stay on the checker.
-    pub(super) fn check_conversio_propagation_channel(
+    pub(super) fn check_conversion_propagation_channel(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
         span: radix_lexer::Span,
     ) {
-        if !self.conversio_can_propagate_failure(source_ty, target_resolved) {
+        if !self.conversion_can_propagate_failure(source_ty, target_resolved) {
             return;
         }
         self.check_text_failure_channel(source_ty, target_resolved, span);
@@ -3930,7 +3921,7 @@ impl TypeChecker<'_> {
     /// error, the same rule failable calls meet. The `main {}` body is
     /// exempt: an unhandled failure there panics. Returns `true` when the
     /// conversion was rejected.
-    fn reject_unhandled_conversio(
+    fn reject_unhandled_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -3942,7 +3933,7 @@ impl TypeChecker<'_> {
         let source = self.format_union_constituent_type(self.resolve_inferred_type(source_ty));
         let target = self.format_union_constituent_type(target_resolved);
         self.invalid_operand_types_with_args(
-            ISSUE_FAILABLE_CONVERSIO_REQUIRES_HANDLER,
+            ISSUE_FAILABLE_CONVERSION_REQUIRES_HANDLER,
             span,
             &[("source", source), ("target", target)],
         );
@@ -3971,16 +3962,16 @@ impl TypeChecker<'_> {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
             ErrorSink::Trap(var) => self.trap_sink_type(var),
         }) else {
-            self.reject_unhandled_conversio(source_ty, target_resolved, span);
+            self.reject_unhandled_conversion(source_ty, target_resolved, span);
             return;
         };
         // A bare failable `↦` inside a `capta` accumulates its text
         // failure payload into the trap hole, exactly as a failable call's
         // error type does (`reject_failable_call`).
         if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
-            let textus = self.textus_type();
+            let text = self.text_type();
             self.unify_assign_issue(
-                textus,
+                text,
                 error_ty,
                 span,
                 super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
@@ -3989,12 +3980,12 @@ impl TypeChecker<'_> {
         }
         let error_ty = self.resolve_inferred_type(error_ty);
         if self.is_infer(error_ty) {
-            let textus = self.textus_type();
+            let text = self.text_type();
             self.unify_assign_issue(
-                textus,
+                text,
                 error_ty,
                 span,
-                ISSUE_CONVERSIO_FAILURE_CHANNEL_TYPE_MISMATCH,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
             );
             return;
         }
@@ -4004,7 +3995,7 @@ impl TypeChecker<'_> {
         ) {
             return;
         }
-        self.invalid_conversion(ISSUE_CONVERSIO_FAILURE_CHANNEL_TEXTUS_REQUIRED, span);
+        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_TEXT_REQUIRED, span);
     }
 
     /// Check the failure payload of a bare stream materialization.
@@ -4016,7 +4007,7 @@ impl TypeChecker<'_> {
     /// `valor`-to-sink function; its own declared failure channel must compose
     /// through the same sink before its ID is placed in `pending_conversion`.
     ///
-    /// That ID is expression-scoped checker scratch, not a field on `Conversio`.
+    /// That ID is expression-scoped checker scratch, not a field on `Conversion`.
     /// The expression walker saves/restores the slot, while MIR's runtime
     /// conversion lowering selects a stream failure row from analyzed metadata.
     /// This helper does not create a persistent adaptation witness in HIR.
@@ -4062,7 +4053,7 @@ impl TypeChecker<'_> {
                 value_ty,
                 error_ty,
                 span,
-                ISSUE_CONVERSIO_FAILURE_CHANNEL_TYPE_MISMATCH,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
             );
             return;
         }
@@ -4083,7 +4074,7 @@ impl TypeChecker<'_> {
             self.pending_conversion = Some(fn_id);
             return;
         }
-        self.invalid_conversion(ISSUE_CONVERSIO_FAILURE_CHANNEL_VALUE_REQUIRED, span);
+        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED, span);
     }
 
     /// Check a registered function's declared failure payload against the sink.
@@ -4122,7 +4113,7 @@ impl TypeChecker<'_> {
                 channel,
                 error_ty,
                 span,
-                ISSUE_CONVERSIO_FAILURE_CHANNEL_TYPE_MISMATCH,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
             );
             return true;
         }
@@ -4157,7 +4148,7 @@ impl TypeChecker<'_> {
     /// own carrier bound. Returns `false` when either type has no `NumericFact`,
     /// so this predicate is not a total proof of numeric infallibility. Policy
     /// targets are handled before this query, and hint admission is separate.
-    fn numeric_conversio_can_fail(
+    fn numeric_conversion_can_fail(
         &self,
         source: &HirExpression,
         source_ty: TypeId,
@@ -4277,10 +4268,10 @@ impl TypeChecker<'_> {
     /// JSON genus rows, instans parses, text/ascii into numeric or regex,
     /// bytes into text or ascii, list into tensor or a length-ranged list,
     /// and bytes into a tensor. Infallible pairs never look for a channel.
-    fn conversio_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
+    fn conversion_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
         let source = self.resolve_inferred_type(source_ty);
         let target = self.resolve_inferred_type(target_resolved);
-        if self.is_ordo_from_numerus(source, target) {
+        if self.is_ordo_from_number(source, target) {
             return true;
         }
         if matches!(self.types.get(source), Type::Primitive(Primitive::Valor))
@@ -4306,20 +4297,20 @@ impl TypeChecker<'_> {
             );
         }
         match (
-            self.primitive_conversio_family(source),
-            self.primitive_conversio_family(target),
+            self.primitive_conversion_family(source),
+            self.primitive_conversion_family(target),
         ) {
             (
-                PrimitiveConversioFamily::Textus | PrimitiveConversioFamily::Ascii,
-                PrimitiveConversioFamily::Numerus
-                | PrimitiveConversioFamily::Fractus
-                | PrimitiveConversioFamily::Regex,
+                PrimitiveConversionFamily::Text | PrimitiveConversionFamily::Ascii,
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Regex,
             )
             | (
-                PrimitiveConversioFamily::Textus | PrimitiveConversioFamily::Octeti,
-                PrimitiveConversioFamily::Ascii,
+                PrimitiveConversionFamily::Text | PrimitiveConversionFamily::Bytes,
+                PrimitiveConversionFamily::Ascii,
             )
-            | (PrimitiveConversioFamily::Octeti, PrimitiveConversioFamily::Textus) => true,
+            | (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Text) => true,
             _ => matches!(
                 (self.types.get(source), self.types.get(target)),
                 (
@@ -4341,7 +4332,7 @@ impl TypeChecker<'_> {
     /// Whether the pair is a numeric→`bivalens` truthiness conversion that
     /// cannot fail — the one shape where a `⊥` default is meaningless and
     /// gets its own refusal.
-    fn is_infallible_numeric_truthiness_conversio(
+    fn is_infallible_numeric_truthiness_conversion(
         &self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -4350,12 +4341,12 @@ impl TypeChecker<'_> {
         let target = self.resolve_inferred_type(target_resolved);
         matches!(
             (
-                self.primitive_conversio_family(source),
-                self.primitive_conversio_family(target)
+                self.primitive_conversion_family(source),
+                self.primitive_conversion_family(target)
             ),
             (
-                PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus,
-                PrimitiveConversioFamily::Bivalens
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float,
+                PrimitiveConversionFamily::Bivalens
             )
         )
     }
@@ -4485,9 +4476,9 @@ impl TypeChecker<'_> {
     /// # Errors
     ///
     /// Retains expression/store diagnostics and appends
-    /// `conversio_recovery_type_mismatch` if final assignment fails. Child HIR
+    /// `conversion_recovery_type_mismatch` if final assignment fails. Child HIR
     /// and inference changes remain even when the default is ill typed.
-    pub(super) fn note_conversio_recovery_checked(
+    pub(super) fn note_conversion_recovery_checked(
         &mut self,
         recovery: &mut HirExpression,
         target_resolved: TypeId,
@@ -4501,7 +4492,7 @@ impl TypeChecker<'_> {
             recovery_ty,
             target_resolved,
             recovery.span,
-            ISSUE_CONVERSIO_RECOVERY_TYPE_MISMATCH,
+            ISSUE_CONVERSION_RECOVERY_TYPE_MISMATCH,
         );
     }
 
@@ -4511,7 +4502,7 @@ impl TypeChecker<'_> {
     /// assignment-unified with text; recovery is diagnosed without inspecting
     /// its expression. Both cases can append diagnostics and still return
     /// `None`, meaning dispatch continues rather than proving acceptance.
-    fn check_regex_conversio(
+    fn check_regex_conversion(
         &mut self,
         source: &mut HirExpression,
         source_ty: TypeId,
@@ -4520,14 +4511,14 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let source_resolved = self.resolve_inferred_type(source_ty);
         if self.is_ascii(source_resolved) {
-            let textus = self.textus_type();
+            let text = self.text_type();
             self.unify_assign_issue(
                 source_ty,
-                textus,
+                text,
                 source.span,
                 ISSUE_REGEX_CONVERSION_OPERAND_TYPE_MISMATCH,
             );
-        } else if !self.is_textus(source_resolved) {
+        } else if !self.is_text(source_resolved) {
             self.invalid_conversion(ISSUE_REGEX_OPERAND_UNSUPPORTED, span);
             return Some(self.error_type);
         }
@@ -4640,7 +4631,7 @@ impl TypeChecker<'_> {
             && self.list_slot_carries_optional(effective_target);
         // WHY: a JSON-object literal ascribed to a map, or listed inside an
         // ascribed list whose slot is a map, is typed against that map exactly
-        // as a declaration cell types it, so `json_nested_value_requires_valor`
+        // as a declaration cell types it, so `json_nested_value_requires_value`
         // and per-entry value checks apply to both spellings.
         let json_literal_source = matches!(
             &source.kind,
@@ -4687,7 +4678,7 @@ impl TypeChecker<'_> {
             self.types.get(source_resolved),
             Type::Primitive(Primitive::Valor)
         ) {
-            self.invalid_conversion(ISSUE_VALOR_VERTE_UNSUPPORTED, span);
+            self.invalid_conversion(ISSUE_VALUE_VERTE_UNSUPPORTED, span);
             return self.error_type;
         }
 
@@ -5284,10 +5275,7 @@ impl TypeChecker<'_> {
                             );
                         }
                         _ => {
-                            self.invalid_operand_types(
-                                ISSUE_ARRAY_SPREAD_REQUIRES_LISTA,
-                                expr.span,
-                            );
+                            self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
                         }
                     }
                 }
@@ -5369,8 +5357,8 @@ impl TypeChecker<'_> {
         for field in entries {
             match &mut field.key {
                 HirObjectKey::Ident(_) | HirObjectKey::String(_) => {
-                    let textus = self.textus_type();
-                    self.unify_join(textus, key_ty, span, ISSUE_MAP_KEY_TYPE_MISMATCH);
+                    let text = self.text_type();
+                    self.unify_join(text, key_ty, span, ISSUE_MAP_KEY_TYPE_MISMATCH);
                 }
                 HirObjectKey::Computed(key) => {
                     // A key lands in the declared key type as a store.
@@ -5485,9 +5473,9 @@ fn sparse_tensor_pair(
 /// One side of a cross-collection conversion: the family plus the element
 /// slot (or key/value slots for a map). A `None` slot means the family has
 /// no such position.
-struct CollectionConversioShape {
+struct CollectionConversionShape {
     /// Coarse family used for dispatch and diagnostic spelling, not a full type.
-    family: CollectionConversioFamily,
+    family: CollectionConversionFamily,
     /// Element/result slot for non-map families; `None` for maps.
     elem: Option<TypeId>,
     /// Map key slot; `None` for every other family.

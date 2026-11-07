@@ -40,16 +40,16 @@ fn expect_structured_error<'a>(
 #[test]
 fn reports_use_after_move() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let func_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Move,
             optional: false,
             sponte: false,
         }],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -95,7 +95,7 @@ fn reports_use_after_move() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -153,7 +153,7 @@ fn reports_use_after_move() {
 #[test]
 fn reports_mutable_borrow_conflict() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let shared = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Ref(
@@ -195,7 +195,7 @@ fn reports_mutable_borrow_conflict() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -252,24 +252,24 @@ fn reports_mutable_borrow_conflict() {
 #[test]
 fn allows_repoint_of_reference_parameter() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let assign = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Assign(
             Box::new(HirExpression {
                 id: radix_hir::HirId(2),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             Box::new(HirExpression {
                 id: radix_hir::HirId(3),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(42)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
         ),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -285,7 +285,7 @@ fn allows_repoint_of_reference_parameter() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::De,
                     optional: false,
                     sponte: false,
@@ -331,16 +331,16 @@ fn allows_repoint_of_reference_parameter() {
 #[test]
 fn reports_use_after_move_in_assignment_index() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let move_callee_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Move,
             optional: false,
             sponte: false,
         }],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -362,14 +362,14 @@ fn reports_use_after_move_in_assignment_index() {
                 expr: HirExpression {
                     id: radix_hir::HirId(3),
                     kind: HirExpressionKind::Path(DefId(2)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
             }],
             None,
         ),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
     let assign = HirExpression {
@@ -387,21 +387,21 @@ fn reports_use_after_move_in_assignment_index() {
                     Box::new(HirExpression {
                         id: radix_hir::HirId(7),
                         kind: HirExpressionKind::Path(DefId(2)),
-                        ty: Some(numerus),
+                        ty: Some(number),
                         span: test_span(),
                     }),
                 ),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             Box::new(HirExpression {
                 id: radix_hir::HirId(8),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(42)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
         ),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -418,7 +418,7 @@ fn reports_use_after_move_in_assignment_index() {
                     HirParam {
                         def_id: DefId(1),
                         name: radix_lexer::Symbol(2),
-                        ty: numerus,
+                        ty: number,
                         mode: HirParamMode::Owned,
                         optional: false,
                         sponte: false,
@@ -428,7 +428,7 @@ fn reports_use_after_move_in_assignment_index() {
                     HirParam {
                         def_id: DefId(2),
                         name: radix_lexer::Symbol(3),
-                        ty: numerus,
+                        ty: number,
                         mode: HirParamMode::Owned,
                         optional: false,
                         sponte: false,
@@ -482,16 +482,16 @@ fn reports_use_after_move_in_assignment_index() {
 #[test]
 fn reports_reference_passed_to_in_position() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let callee_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::MutRef,
             optional: false,
             sponte: false,
         }],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -513,14 +513,14 @@ fn reports_reference_passed_to_in_position() {
                 expr: HirExpression {
                     id: radix_hir::HirId(3),
                     kind: HirExpressionKind::Path(DefId(1)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
             }],
             None,
         ),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -536,7 +536,7 @@ fn reports_reference_passed_to_in_position() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::De,
                     optional: false,
                     sponte: false,
@@ -586,11 +586,11 @@ fn reports_reference_passed_to_in_position() {
 #[test]
 fn warns_when_in_parameter_is_never_mutated() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let read = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Path(DefId(1)),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -606,7 +606,7 @@ fn warns_when_in_parameter_is_never_mutated() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: types.access_marker(AccessMarker::Mut, numerus),
+                    ty: types.access_marker(AccessMarker::Mut, number),
                     mode: HirParamMode::In,
                     optional: false,
                     sponte: false,
@@ -656,11 +656,11 @@ fn warns_when_in_parameter_is_never_mutated() {
 #[test]
 fn warns_when_from_parameter_is_never_consumed() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let read = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Path(DefId(1)),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -676,7 +676,7 @@ fn warns_when_from_parameter_is_never_consumed() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: types.access_marker(AccessMarker::Own, numerus),
+                    ty: types.access_marker(AccessMarker::Own, number),
                     mode: HirParamMode::Ex,
                     optional: false,
                     sponte: false,
@@ -727,17 +727,17 @@ fn warns_when_from_parameter_is_never_consumed() {
 fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
     use super::borrow::analyze_modes;
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let own_numerus = types.access_marker(AccessMarker::Own, numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let own_number = types.access_marker(AccessMarker::Own, number);
     let func_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: own_numerus,
+            ty: own_number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
         }],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -760,7 +760,7 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
                 expr: HirExpression {
                     id: radix_hir::HirId(4),
                     kind: HirExpressionKind::Path(DefId(1)),
-                    ty: Some(own_numerus),
+                    ty: Some(own_number),
                     span: test_span(),
                 },
                 span: test_span(),
@@ -774,7 +774,7 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
     let read = HirExpression {
         id: radix_hir::HirId(5),
         kind: HirExpressionKind::Path(DefId(1)),
-        ty: Some(own_numerus),
+        ty: Some(own_number),
         span: test_span(),
     };
 
@@ -790,7 +790,7 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: own_numerus,
+                    ty: own_number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -848,7 +848,7 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
 #[test]
 fn reports_write_while_borrowed_via_mutating_method_call() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     // Shared borrow of local
@@ -859,7 +859,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(2),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
         ),
@@ -874,7 +874,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(4),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             radix_lexer::Symbol(100),
@@ -886,7 +886,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
                 expr: HirExpression {
                     id: radix_hir::HirId(5),
                     kind: HirExpressionKind::Literal(HirLiteral::Int(5)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
@@ -909,7 +909,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -968,7 +968,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
 #[test]
 fn allows_consecutive_mutating_method_calls_on_same_receiver() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let method_call = |expr_id, receiver_id, arg_id, value| HirExpression {
@@ -977,7 +977,7 @@ fn allows_consecutive_mutating_method_calls_on_same_receiver() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(receiver_id),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             radix_lexer::Symbol(100),
@@ -989,7 +989,7 @@ fn allows_consecutive_mutating_method_calls_on_same_receiver() {
                 expr: HirExpression {
                     id: radix_hir::HirId(arg_id),
                     kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
@@ -1012,7 +1012,7 @@ fn allows_consecutive_mutating_method_calls_on_same_receiver() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -1065,7 +1065,7 @@ fn allows_consecutive_mutating_method_calls_on_same_receiver() {
 #[test]
 fn allows_non_mutating_method_call_while_borrowed() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     // Shared borrow of local
     let shared = HirExpression {
@@ -1075,7 +1075,7 @@ fn allows_non_mutating_method_call_while_borrowed() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(2),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
         ),
@@ -1090,7 +1090,7 @@ fn allows_non_mutating_method_call_while_borrowed() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(4),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             radix_lexer::Symbol(101),
@@ -1102,14 +1102,14 @@ fn allows_non_mutating_method_call_while_borrowed() {
                 expr: HirExpression {
                     id: radix_hir::HirId(5),
                     kind: HirExpressionKind::Literal(HirLiteral::Int(5)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
             }],
             None,
         ),
-        ty: Some(numerus),
+        ty: Some(number),
         span: test_span(),
     };
 
@@ -1125,7 +1125,7 @@ fn allows_non_mutating_method_call_while_borrowed() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -1178,7 +1178,7 @@ fn allows_non_mutating_method_call_while_borrowed() {
 #[test]
 fn mutating_method_call_marks_param_as_mutated() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     // Method call on 'in' param returning Vacuum (mutating)
@@ -1188,7 +1188,7 @@ fn mutating_method_call_marks_param_as_mutated() {
             Box::new(HirExpression {
                 id: radix_hir::HirId(2),
                 kind: HirExpressionKind::Path(DefId(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: test_span(),
             }),
             radix_lexer::Symbol(100),
@@ -1200,7 +1200,7 @@ fn mutating_method_call_marks_param_as_mutated() {
                 expr: HirExpression {
                     id: radix_hir::HirId(3),
                     kind: HirExpressionKind::Literal(HirLiteral::Int(5)),
-                    ty: Some(numerus),
+                    ty: Some(number),
                     span: test_span(),
                 },
                 span: test_span(),
@@ -1223,7 +1223,7 @@ fn mutating_method_call_marks_param_as_mutated() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::In,
                     optional: false,
                     sponte: false,
@@ -1272,7 +1272,7 @@ fn mutating_method_call_marks_param_as_mutated() {
 #[test]
 fn bodyless_function_with_in_param_has_no_warning() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1286,7 +1286,7 @@ fn bodyless_function_with_in_param_has_no_warning() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::In,
                     optional: false,
                     sponte: false,
@@ -1323,7 +1323,7 @@ fn bodyless_function_with_in_param_has_no_warning() {
 #[test]
 fn bodyless_function_with_from_param_has_no_warning() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1337,7 +1337,7 @@ fn bodyless_function_with_from_param_has_no_warning() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Ex,
                     optional: false,
                     sponte: false,
@@ -1374,7 +1374,7 @@ fn bodyless_function_with_from_param_has_no_warning() {
 #[test]
 fn bodyless_function_with_owned_param_is_ok() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1388,7 +1388,7 @@ fn bodyless_function_with_owned_param_is_ok() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -1425,7 +1425,7 @@ fn bodyless_function_with_owned_param_is_ok() {
 #[test]
 fn empty_function_body_has_no_borrow_errors() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1439,7 +1439,7 @@ fn empty_function_body_has_no_borrow_errors() {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -1597,9 +1597,9 @@ fn dual_explicit_ref_program(param_ty: radix_types::TypeId) -> HirModule {
 #[test]
 fn analyze_modes_does_not_reject_unmarked_explicit_ref_conflict() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let result = analyze_modes(
-        &dual_explicit_ref_program(numerus),
+        &dual_explicit_ref_program(number),
         &Resolver::new(),
         &types,
         &Interner::new(),
@@ -1614,8 +1614,8 @@ fn analyze_modes_does_not_reject_unmarked_explicit_ref_conflict() {
 #[test]
 fn analyze_modes_rejects_mut_root_explicit_ref_conflict() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let mut_ty = types.access_marker(AccessMarker::Mut, numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let mut_ty = types.access_marker(AccessMarker::Mut, number);
     let result = analyze_modes(
         &dual_explicit_ref_program(mut_ty),
         &Resolver::new(),
@@ -1638,7 +1638,7 @@ fn analyze_modes_rejects_mut_root_explicit_ref_conflict() {
 /// must release at call end, so rust-lifetime qualification accepts the
 /// program.
 fn const_into_mut_sequential_use_program(types: &mut TypeTable) -> HirModule {
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     // `poke(a)` with a named `poke` Path (callee.ty unset).
     let poke_call = HirExpression {
         id: radix_hir::HirId(4),
@@ -1679,7 +1679,7 @@ fn const_into_mut_sequential_use_program(types: &mut TypeTable) -> HirModule {
                 params: vec![HirParam {
                     def_id: DefId(1),
                     name: radix_lexer::Symbol(2),
-                    ty: numerus,
+                    ty: number,
                     mode: HirParamMode::In,
                     optional: false,
                     sponte: false,
@@ -1707,11 +1707,11 @@ fn const_into_mut_sequential_use_program(types: &mut TypeTable) -> HirModule {
                     kind: HirStatementKind::Local(radix_hir::HirLocal {
                         def_id: DefId(2),
                         name: radix_lexer::Symbol(3),
-                        ty: Some(numerus),
+                        ty: Some(number),
                         init: Some(HirExpression {
                             id: radix_hir::HirId(2),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(3)),
-                            ty: Some(numerus),
+                            ty: Some(number),
                             span: test_span(),
                         }),
                         mutable: false,

@@ -24,7 +24,7 @@
 //! diagnostics have no errors, before module-constant folding and target-sensitive HIR rewrites.
 //! When helper inference is enabled, its proof-only HIR clone marks eligible helpers as kernels
 //! without changing their authored roles in retained HIR. Findings are hard `TypeMismatch`
-//! diagnostics, normally with issue `filum_independence_unproven` and a reason; reduction effects
+//! diagnostics, normally with issue `thread_independence_unproven` and a reason; reduction effects
 //! and invalid exits use distinct issues. A refusal prevents later error-gated phases from running.
 //! Inputs stay immutable; only temporary state and a thread-local coordinate-work counter change.
 //! No files are read or written, no processes are launched, and no source program is executed.
@@ -394,10 +394,10 @@ impl Aliases {
             }
             // The `↦` tensor conversion mints the same fresh storage: its
             // lowering is the `TensorFromFlat` collection op shared with
-            // explicit tensor construction (`lower_lista_to_tensor_conversio`).
+            // explicit tensor construction (`lower_list_to_tensor_conversion`).
             // Fresh storage at creation is a property of the lowering, not
             // the spelling, so the fact shape mirrors the factories' above.
-            // Only the flat-list sources prove: the three `lower_conversio`
+            // Only the flat-list sources prove: the three `lower_conversion`
             // arms that lower through a fresh tensor aggregate. A tensor
             // source converts by sharing its buffer, and a routed row or `⊥`
             // recovery can yield an aliased value: unknown decline.
@@ -409,7 +409,7 @@ impl Aliases {
                 implicit: None,
                 ..
             } if source.ty.is_some_and(|source_ty| {
-                lowers_lista_to_fresh_tensor(source, source_ty, *target, types)
+                lowers_list_to_fresh_tensor(source, source_ty, *target, types)
             }) =>
             {
                 Facts::fresh(root)
@@ -577,7 +577,7 @@ fn param_root(
 }
 
 /// Whether this conversion yields storage no other root names: one of the
-/// `lower_conversio` arms that constructs a fresh tensor aggregate and fills
+/// `lower_conversion` arms that constructs a fresh tensor aggregate and fills
 /// it through `TensorFromFlat` (the padded bounded-list snapshot, the flat
 /// list, or the rectangular list literal; the same predicates the lowering
 /// arm dispatches on), or a list literal whose untyped constants adopt the
@@ -588,7 +588,7 @@ fn param_root(
 /// predicate no longer names it. Its source is a list built in place,
 /// which no existing tensor can alias, so the conversion result is fresh
 /// whichever lowering arm builds it.
-fn lowers_lista_to_fresh_tensor(
+fn lowers_list_to_fresh_tensor(
     source: &HirExpression,
     source_ty: TypeId,
     target: TypeId,
@@ -1430,7 +1430,7 @@ impl BodyProof<'_> {
     /// sequential inside the iteration and owns nothing new.
     fn nested_loop(
         &mut self,
-        filum: bool,
+        thread: bool,
         coordinates: &[(DefId, Symbol)],
         binding: DefId,
         mutable: bool,
@@ -1446,7 +1446,7 @@ impl BodyProof<'_> {
                 step,
                 kind,
             },
-        ) = (filum, &source.kind)
+        ) = (thread, &source.kind)
         {
             // A counted range yields values, not storage elements: only its
             // bounds read, once, before the first iteration.
@@ -1477,7 +1477,7 @@ impl BodyProof<'_> {
         }
         self.fetch(source, coords.clone());
         self.receiver(source);
-        if !filum {
+        if !thread {
             self.visit_block(body);
             return;
         }
@@ -1734,26 +1734,33 @@ impl HirVisitor for BodyProof<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Itera {
-                filum,
+                filum: thread,
                 coordinates,
                 binding,
                 mutable,
                 iter,
                 body,
                 ..
-            } if filum.is_some() && !self.frames.is_empty() => {
+            } if thread.is_some() && !self.frames.is_empty() => {
                 // A parallel loop inside a helper would nest under the call.
                 self.decline(expr.span, "unproved_loop_form");
             }
             HirExpressionKind::Itera {
-                filum,
+                filum: thread,
                 coordinates,
                 binding,
                 mutable,
                 iter,
                 body,
                 ..
-            } => self.nested_loop(filum.is_some(), coordinates, *binding, *mutable, iter, body),
+            } => self.nested_loop(
+                thread.is_some(),
+                coordinates,
+                *binding,
+                *mutable,
+                iter,
+                body,
+            ),
             // A reduction folds inside the iteration: its accumulator is not
             // loop-carried state, and its pure term reads the source at the
             // reduction's own coordinates, so a written source still fails.

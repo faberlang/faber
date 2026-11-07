@@ -2,7 +2,7 @@
 //!
 //! A failable conversion needs a `⊥` default, an enclosing catch (`fac/cape`
 //! or `capta`), or an enclosing function that declares `⇥ E`; otherwise it is
-//! `SEM011:failable_conversio_requires_handler`, the rule failable calls
+//! `SEM011:failable_conversion_requires_handler`, the rule failable calls
 //! already meet. The `incipit` (main) body itself is exempt for conversions
 //! and for failable calls (an unhandled failure directly there panics on
 //! every backend, fi6c). Helpers called from main, closures and
