@@ -248,6 +248,19 @@ pub(super) fn cmd_run(args: RunArgs) {
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
         // before anything ran; the interpreter route below reports that failure, text and status.
         Some(crate::cli::RunTarget::ClifJit) => {
+            let (selection, workers) = match resolve_route_options(&args, &input_path) {
+                Ok(options) => options,
+                Err(diagnostic) => {
+                    let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                    eprint_run_diagnostics(
+                        std::slice::from_ref(diagnostic.as_ref()),
+                        diagnostic_mode,
+                        None,
+                        eprint_route_diagnostics,
+                    );
+                    std::process::exit(status);
+                }
+            };
             package::cmd_run_clif_jit(
                 &input_path,
                 args.locale.as_deref(),
@@ -260,6 +273,8 @@ pub(super) fn cmd_run(args: RunArgs) {
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
+                selection,
+                cpu_device_shape(&args, workers),
                 package_prep_reason(&input_path, args.locale.as_deref()).is_some(),
                 &args.args,
                 diagnostic_mode,

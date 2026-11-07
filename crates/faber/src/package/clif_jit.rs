@@ -144,6 +144,8 @@ pub fn cmd_run_clif_jit(
         radix::module::driver::Config,
         Option<radix::module::locale::LocalePack>,
     )>,
+    selection: radix::program::mir::DeviceSelection,
+    shape: crate::package::mir::CpuDeviceShape,
     package_prep: bool,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -160,6 +162,8 @@ pub fn cmd_run_clif_jit(
         KernelEntry::Explicit {
             analysis,
             diagnostic_mode,
+            selection,
+            shape,
             package_prep,
         },
         input,
@@ -365,6 +369,10 @@ enum KernelEntry<'a> {
             radix::module::driver::Config,
             Option<radix::module::locale::LocalePack>,
         )>,
+        /// Resolved device selection; reference has no device session and is refused for kernels.
+        selection: radix::program::mir::DeviceSelection,
+        /// Requested worker and partition shape for device-session admission.
+        shape: crate::package::mir::CpuDeviceShape,
         /// How a claimed failure's diagnostics are rendered.
         diagnostic_mode: radix::services::DiagnosticMode,
         /// The entry declares an `@ cli` surface the JIT must bind.
@@ -402,12 +410,16 @@ fn try_kernel_route(
             KernelEntry::Explicit {
                 analysis,
                 diagnostic_mode,
+                selection,
+                shape,
                 package_prep,
             } => {
                 if run_if_kernel_package(
                     analysis,
                     input,
                     program_args,
+                    selection,
+                    shape,
                     diagnostic_mode,
                     package_prep,
                 ) {

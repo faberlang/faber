@@ -614,6 +614,40 @@ fn the_strict_engine_manifest_key_must_be_a_boolean() {
     assert!(result.stdout.is_empty(), "{result:?}");
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
+    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
+    assert_eq!(oracle.status, Some(0), "{oracle:?}");
+    assert_eq!(oracle.stdout, b"1001000.0\n");
+
+    for (shape, expected) in [
+        (
+            &["--device", "cpu", "--threads", "3", "--partitions", "2"][..],
+            "kernels: cpu, 3 workers, 2 partitions",
+        ),
+        (
+            &["--device", "cpu", "--threads", "1", "--partitions", "2"][..],
+            "kernels: cpu, 1 workers, 2 partitions",
+        ),
+    ] {
+        let result = outcome(
+            faber()
+                .args(["run", "--target", "clif-jit"])
+                .args(shape)
+                .arg(&package),
+        );
+        assert_eq!(result.status, Some(0), "{shape:?}: {result:?}");
+        assert_eq!(result.stdout, oracle.stdout, "{shape:?}: stdout");
+        assert!(
+            result.stderr.lines().any(|line| line.starts_with(expected)),
+            "{shape:?}: expected worker receipt `{expected}`, got: {}",
+            result.stderr
+        );
+    }
+}
+
 /// A program that declares kernels runs its host half on the JIT by default, on the device the
 /// run selects with the worker and partition shape it asks for, and prints what the interpreted
 /// host prints. The device receipt appears once.

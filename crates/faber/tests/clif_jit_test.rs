@@ -100,6 +100,38 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
 }
 
 #[test]
+fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(dir.path(), "hello", "main { print \"hello\" }\n");
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .arg(&source),
+    );
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert_eq!(result.stdout, "hello\n");
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus/acceptance/cpu-proba-kernels");
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(result.status, Some(64), "{result:?}");
+    assert!(
+        result.stderr.contains("--device reference"),
+        "the refusal names the unsupported selection: {}",
+        result.stderr
+    );
+}
+
+#[test]
 fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, text, status) in cases() {
