@@ -9,9 +9,9 @@
 //!
 //! Compilation first returns an image or an unprinted failure. The explicit JIT
 //! command reports failures and never falls back. The command layer may also try
-//! the default engine for eligible runs: a compile-time decline then returns a
-//! [`DefaultDecline`] for interpretation, which the command announces before the
-//! interpreter starts. Once an image starts, no fallback is possible; retrying
+//! the default engine for eligible runs: a host compile-time decline returns a
+//! [`DefaultDecline`] for the route policy to refuse or, for other reasons, announce
+//! before interpretation. Once an image starts, no fallback is possible; retrying
 //! would duplicate program output and effects.
 //!
 //! Accepted images keep their executable code alive across the runtime call.
@@ -21,8 +21,8 @@
 //! entry points own process termination, not an isolated/reentrant execution
 //! session for an embedding application. Reader and diagnostic locale selection
 //! remain separate configuration inputs. `commands::run` owns engine eligibility
-//! and interpreter fallback; this module only distinguishes compile decline from
-//! the irreversible handoff to an accepted image.
+//! and the host-decline refusal policy; this module only distinguishes compile decline
+//! from the irreversible handoff to an accepted image.
 
 use std::path::{Path, PathBuf};
 
@@ -209,15 +209,14 @@ pub fn cmd_run_clif_jit(
 /// exactly as the ordinary MIR-runner fallback does.
 #[derive(Debug)]
 pub enum DefaultDecline {
-    /// The JIT, or its kernel-package route, declined: the interpreter runs the program, and the
-    /// caller announces this reason before it starts.
+    /// The JIT, or its kernel-package route, declined. The caller reports the reason; host JIT
+    /// declines are refused by default, while other reasons can lead to interpretation.
     Announce(crate::engine_route::HostFallback),
     /// There is nothing to announce: the input does not compile or configure, or its device cannot
     /// be admitted, and the interpreter route reports that failure itself without running anything.
     Silent,
-    /// The kernel-package route prepared the package, the JIT refused its host half, and the
-    /// interpreter has already run the program over that same preparation (the refusal was
-    /// announced first). Holds the run's outcome: the caller reports a failure, as the interpreted
+    /// The kernel-package route prepared the package and completed its interpreted execution over
+    /// that preparation. Holds the run's outcome: the caller reports a failure, as the interpreted
     /// device route does, and must not run the input again.
     Interpreted(Result<(), Vec<Diagnostic>>),
 }
@@ -241,8 +240,8 @@ pub struct KernelRouting<'a> {
     pub selection: radix::program::mir::DeviceSelection,
     /// CPU workers and partitions the device session is opened with.
     pub shape: crate::package::mir::CpuDeviceShape,
-    /// Product setup the interpreter route performs before it starts. It runs only if the JIT
-    /// refuses the host half and the interpreter takes over, so a JIT run never sees it.
+    /// Product setup the interpreter route would perform before it starts. A host JIT decline is
+    /// refused before this setup under the default policy.
     pub before_interpreter: &'a dyn Fn(),
     /// Why the JIT must prepare this unit like the interpreter's package route (it declares an
     /// `@ cli` entry, or is a lone file importing a sibling module), or `None`. A kernel-free
@@ -253,8 +252,8 @@ pub struct KernelRouting<'a> {
     /// How a device failure the JIT-run program raises is rendered, as the interpreter's route
     /// renders it.
     pub rendering: &'a FailureRendering,
-    /// Whether a run artifact was requested. A kernel-free input falls back to the interpreter,
-    /// which owns the ordinary host meter.
+    /// Whether a run artifact was requested. A kernel-free input that needs host-only stats uses
+    /// the interpreter, which owns the ordinary host meter.
     pub stats: bool,
     /// Sink for a device receipt after a JIT-host program finishes dispatching.
     #[cfg(feature = "device-runtime")]
@@ -273,11 +272,10 @@ pub struct KernelRouting<'a> {
 /// partition shape. Any other program compiles through the same route as [`cmd_run_clif_jit`].
 /// When the compiler returns a JIT image the program runs exactly as the explicit target runs
 /// it and this function never returns. A [`DefaultDecline`] means the lane declined at compile
-/// time and nothing program-visible has run, so the caller must interpret the input as the
-/// ordinary MIR-runner fallback does; the exception is [`DefaultDecline::Interpreted`], where a
-/// kernel program's host half was refused and the interpreter already ran it over the package
-/// preparation the attempt had made, so the package is analyzed and lowered once. The fallback is
-/// decided only from that compile-time result: a program that accepted and then trapped or exited
+/// time and nothing program-visible has run; host JIT declines are refused by the caller, while
+/// other reasons may select the MIR interpreter. [`DefaultDecline::Interpreted`] carries a kernel
+/// package route's already-completed interpreter outcome. The route is decided only from the
+/// compile-time result: a program that accepted and then trapped or exited
 /// nonzero on the JIT owns its process inside `run_image` and is never re-run, so there is no
 /// double output and no second side effect.
 ///
@@ -324,7 +322,7 @@ pub fn run_default_engine_or_decline(
 }
 
 /// Classify a compile-time decline: a failure of the source itself is the interpreter route's to
-/// report, while anything else is the JIT's own refusal and is announced with its text.
+/// report, while anything else is the JIT's own host refusal and carries its decline text.
 fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
     let mut errors = diagnostics
         .iter()

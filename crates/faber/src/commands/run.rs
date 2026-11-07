@@ -12,11 +12,12 @@
 //! the CPU device-session route. Otherwise an explicit target delegates to its engine; an absent
 //! compiled-target feature is a usage error. With no target, eligible inputs try Cranelift JIT when
 //! compiled in; a program that declares kernels runs its host half on the JIT against the device
-//! session the resolved `--device`, `--threads` and `--partitions` select. Only a compile-time
-//! decline permits interpretation: an execution failure is never retried. Runner-only options,
-//! ZIP archives, CLI entries, and certain imports prevent this JIT attempt. Every landing on the
-//! interpreter other than `--device reference` is announced once (`ENGINE001`) before the program
-//! starts, and `--strict-engine` or `[run] strict-engine` turns it into a refusal.
+//! session the resolved `--device`, `--threads` and `--partitions` select. A host JIT compile
+//! decline is refused before interpretation; an execution failure is never retried. Runner-only
+//! options, ZIP archives, CLI entries, and certain imports can select other interpreter routes.
+//! Host JIT declines are refused by default, while other interpreter landings are announced once
+//! (`ENGINE001`) and strict engine mode refuses them. `--device reference` explicitly selects the
+//! interpreter without an ENGINE diagnostic.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
 //! CLI counts must be positive; route resolution checks device/worker/partition compatibility
@@ -161,11 +162,11 @@ pub(super) fn cmd_run(args: RunArgs) {
         _ => None,
     };
 
-    // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
-    // oracle (`--device reference`), or a failure the interpreter route reports without running.
+    // `Some` names an interpreter landing that is announced or refused before execution; `None`
+    // is the oracle (`--device reference`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
-        // An explicit interpreter and a default-engine decline converge here; keep their execution
-        // and failure handling shared so fallback cannot acquire different semantics.
+        // An explicit interpreter and non-JIT fallback reasons converge here. Host JIT declines
+        // are refused by the shared diagnostic path before interpretation begins.
         Some(crate::cli::RunTarget::Runner) => None,
         Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
             &input_path,
@@ -272,8 +273,9 @@ pub(super) fn cmd_run(args: RunArgs) {
             );
             exit_status::exit_usage();
         }
-        // The default engine tries the Cranelift JIT first and falls back to the MIR interpreter on
-        // any compile-time decline. Explicit reference runs stay on the interpreter.
+        // The default engine tries the Cranelift JIT first. An accepted image owns the run, while
+        // compile-time host declines are refused by default; explicit reference runs stay on the
+        // interpreter without an ENGINE diagnostic.
         None => match default_engine_route(&args, &input_path, diagnostic_mode) {
             EngineRoute::Interpret(fallback) => fallback,
             EngineRoute::Finished => return,
@@ -331,9 +333,9 @@ pub(super) fn cmd_run(args: RunArgs) {
 
 /// What the no-target route's JIT attempt left for `cmd_run` to do.
 enum EngineRoute {
-    /// The interpreter route follows. `Some` names why the host half executes on the slow MIR
-    /// interpreter, to be announced before it starts; `None` is the oracle (`--device reference`)
-    /// or a failure the interpreter route reports itself without running anything.
+    /// The interpreter route follows. `Some` names a host interpreter landing to announce before it
+    /// starts; compile-time JIT declines are refused instead. `None` is the oracle
+    /// (`--device reference`) or a failure the interpreter route reports itself without running.
     Interpret(Option<faber_cli::engine_route::HostFallback>),
     /// The run is over: the JIT refused the host half of a kernel program and the interpreter
     /// already ran it, over the package preparation the JIT attempt had made. A failure of that
@@ -341,12 +343,13 @@ enum EngineRoute {
     Finished,
 }
 
-/// Run the no-target route's JIT attempt, or say why the run belongs to the interpreter.
+/// Decide whether the no-target route runs JIT, explicitly interprets, or refuses a host decline.
 ///
 /// `EngineRoute::Interpret(None)` means the interpreter route follows without an announcement:
 /// `--device reference` is the oracle by request, and a route-resolution, configuration, source or
 /// device-admission failure is reported by the interpreter route itself before any program code
-/// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
+/// runs. `Interpret(Some(_))` names a host interpreter landing; a host-side JIT compile decline
+/// is refused before interpretation.
 /// An accepted JIT image owns the process and never returns.
 ///
 /// Options only the interpreter serves (shuffle seeds and ZIP archives) skip the attempt with their
@@ -361,9 +364,9 @@ enum EngineRoute {
 /// choose the route: the kernel route decides from its single preparation, and when it must
 /// interpret a kernel program it does so over that same preparation (`Finished`).
 ///
-/// A declined attempt can still read and analyze inputs but never executes program code, except
-/// the kernel route's own interpreter run. Cluster placement is handled before this helper is
-/// called.
+/// A declined attempt can read and analyze inputs but never executes host program code. A
+/// kernel-host decline is refused by the device route before host interpretation. Cluster
+/// placement is handled before this helper is called.
 fn default_engine_route(
     args: &RunArgs,
     input_path: &Path,

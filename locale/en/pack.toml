@@ -6466,14 +6466,14 @@ help = "Use tensor sources with the same known rank and a proved equal extent on
 # `faber run` engine is the Cranelift JIT. Every run that lands on a slower
 # route says so once, with the cause in `detail`. `ENGINE001` is the host half
 # on the MIR interpreter; `ENGINE002` is one device kernel on the interpreted
-# CPU lane engine (`kernel` is its name). The `refused` issue is the same fact
-# as an error when strict engine mode (`--strict-engine`, `[run] strict-engine`)
-# forbids the fallback.
+# CPU lane engine (`kernel` is its name). Host JIT declines are default refusals;
+# other host reasons are notes unless strict engine mode is enabled. The
+# `refused` issue supplies the matching strict-mode context or default guidance.
 [diagnostics.ENGINE001]
 message = "running on the MIR interpreter (slow): {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter (strict engine mode): {detail}"
+message = "refusing to run on the MIR interpreter{mode}: {detail}{guidance}"
 
 [diagnostics.ENGINE002]
 message = "kernel `{kernel}` runs on the interpreted lane engine (slow): {detail}"

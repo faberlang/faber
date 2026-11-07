@@ -1,19 +1,19 @@
-//! Loud engine routing for `faber run`: every slow fallback is announced, and strict mode refuses it.
+//! Loud engine routing for `faber run`: interpreter routes are announced, and selected routes refuse.
 //!
 //! The default run engine is the Cranelift JIT for the host program and native lane kernels for
 //! the CPU device. Each of them can decline a program and leave it to a slower interpreter: the
-//! MIR interpreter for the host half, the interpreted lane engine for one kernel. A decline is a
-//! routing fact, not an error, so it used to be silent and a slow run looked like a slow program.
-//! This module reports every such landing once, as an informational catalog diagnostic
-//! (`ENGINE001` for the host half, `ENGINE002` for a kernel), and under strict engine mode turns
-//! the same fact into an error that ends the run with the unavailable exit class.
+//! MIR interpreter for the host half, the interpreted lane engine for one kernel. A host-side
+//! compile-time JIT decline is refused by default; `--device reference` is the explicit way to
+//! request the MIR interpreter. Other interpreter landings are reported as informational catalog
+//! diagnostics (`ENGINE001` for the host half, `ENGINE002` for a kernel), and strict engine mode
+//! also refuses those landings.
 //!
 //! The explicit oracle route (`--device reference`) is the interpreter by request and never
 //! reports here. Callers decide where the oracle ends; this module only renders and counts.
 //!
 //! Policy is process-wide, set once by `faber run` before any route is chosen, because the kernel
 //! decline is discovered deep inside device image assembly, far from the command that owns the
-//! flag. Without a configured policy every fallback is a note rendered in English.
+//! flag. Without a configured policy, host JIT declines are refused and other routes are notes.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
@@ -29,7 +29,7 @@ pub const HOST_INTERPRETER_CODE: &str = "ENGINE001";
 /// Catalog code for one device kernel that executes on the interpreted lane engine.
 pub const LANE_INTERPRETER_CODE: &str = "ENGINE002";
 
-/// Diagnostic `issue` of the strict-mode error form of either code.
+/// Diagnostic `issue` of the error form of either engine-route code.
 const REFUSED_ISSUE: &str = "refused";
 
 /// Longest decline text carried into a note; longer text is cut with an ellipsis.
@@ -145,26 +145,57 @@ pub fn one_line(text: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// Build the `ENGINE001` diagnostic: a note, or under `strict` the error form of the same fact.
+/// Whether a host route is refused even without `--strict-engine`.
+#[must_use]
+fn refuses_by_default(reason: &HostFallback) -> bool {
+    matches!(
+        reason,
+        HostFallback::JitDeclined(_) | HostFallback::KernelHostDeclined(_)
+    )
+}
+
+/// Build the `ENGINE001` diagnostic: a note, or an error when the route is refused.
 #[must_use]
 pub fn host_interpreter_diagnostic(reason: &HostFallback, strict: bool) -> Diagnostic {
     let detail = reason.detail();
-    let (severity, message) = if strict {
+    let default_refusal = refuses_by_default(reason);
+    let refused = strict || default_refusal;
+    let (severity, message, mode, guidance) = if default_refusal {
+        (
+            Severity::Error,
+            format!(
+                "refusing to run on the MIR interpreter: {detail}; use `--device reference` to run on the interpreter"
+            ),
+            String::new(),
+            "; use `--device reference` to run on the interpreter".to_owned(),
+        )
+    } else if strict {
         (
             Severity::Error,
             format!("refusing to run on the MIR interpreter (strict engine mode): {detail}"),
+            " (strict engine mode)".to_owned(),
+            String::new(),
         )
     } else {
         (
             Severity::Info,
             format!("running on the MIR interpreter (slow): {detail}"),
+            String::new(),
+            String::new(),
         )
     };
-    finish(
+    let diagnostic = finish(
         Diagnostic::new(severity, message).with_code(HOST_INTERPRETER_CODE),
-        strict,
+        refused,
     )
-    .with_arg("detail", detail)
+    .with_arg("detail", detail);
+    if refused {
+        diagnostic
+            .with_arg("mode", mode)
+            .with_arg("guidance", guidance)
+    } else {
+        diagnostic
+    }
 }
 
 /// Build the `ENGINE002` diagnostic for one kernel: a note, or under `strict` the error form.
@@ -192,10 +223,10 @@ pub fn lane_interpreter_diagnostic(kernel: &str, detail: &str, strict: bool) -> 
     .with_arg("detail", detail)
 }
 
-/// Tag a strict-mode error with its issue and the unavailable exit class.
-fn finish(diagnostic: Diagnostic, strict: bool) -> Diagnostic {
+/// Tag a refused route with the unavailable exit class.
+fn finish(diagnostic: Diagnostic, refused: bool) -> Diagnostic {
     let diagnostic = diagnostic.with_phase(DiagnosticPhase::Tool);
-    if strict {
+    if refused {
         diagnostic
             .with_arg("issue", REFUSED_ISSUE)
             .with_arg(exit_status::CLASS_ARG, exit_status::CLASS_UNAVAILABLE)
@@ -214,13 +245,13 @@ fn render(diagnostic: &Diagnostic) -> String {
 
 /// Report that the host half of this run executes on the MIR interpreter, once, before it starts.
 ///
-/// Under strict engine mode this prints the refusal and ends the process with the unavailable
-/// exit class, so no program code has run. Otherwise it prints one note line on stderr.
+/// Host-side JIT compile declines are refused with the unavailable exit class unless the caller
+/// explicitly selected `--device reference`. Strict engine mode also refuses other interpreter
+/// landings; the remaining non-strict reasons are informational notes.
 pub fn note_host_interpreter(reason: &HostFallback) {
-    let strict = is_strict();
-    let diagnostic = host_interpreter_diagnostic(reason, strict);
+    let diagnostic = host_interpreter_diagnostic(reason, is_strict());
     eprintln!("{}", render(&diagnostic));
-    if strict {
+    if diagnostic.issue().is_some() {
         exit_status::exit_for_run_diagnostic(&diagnostic);
     }
 }

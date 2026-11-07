@@ -1,21 +1,20 @@
-//! The default engine of a plain `faber run` (no `--target`): the clif-jit
-//! lane first, falling back to the runner on any compile-time decline
-//! (operator ruling 2026-10-29).
+//! The default engine of a plain `faber run` (no `--target`): clif-jit runs accepted host
+//! programs. A compile-time decline of the host half is refused by default; only explicit
+//! `--device reference` runs that program on the interpreter.
 //!
 //! The boundary pinned here:
 //!
 //! * a program the Cranelift lowering accepts runs on clif-jit — proven with
 //!   an AIR exemplar only that lane can execute (`genus/air-struct-literal`:
 //!   the runner refuses it with `TARGETLANE001`);
-//! * a program the lowering declines at compile time (the named capability
-//!   refusals) falls back to the runner with matching program stdout/stderr and
-//!   exit status after route summaries are removed, while the explicit
-//!   `--target clif-jit` still refuses it;
+//! * a program the lowering declines at compile time is refused before any program code runs,
+//!   with an `ENGINE001` error naming the decline; explicit `--device reference` runs it on the
+//!   interpreter, while explicit `--target clif-jit` still reports its code-generation refusal;
 //! * the fallback is decided only from the compile-time result: a program
 //!   that traps on clif-jit owns its process there and is never re-run;
-//! * explicit `--device reference` selects the MIR runner and says nothing; every other landing
-//!   on the interpreter is announced by exactly one `ENGINE001` line before the program runs, and
-//!   `--strict-engine` (or `[run] strict-engine`) refuses it with exit status 69;
+//! * explicit `--device reference` selects the MIR runner and says nothing; other eligible
+//!   interpreter landings are announced by exactly one `ENGINE001` line before the program runs,
+//!   and `--strict-engine` (or `[run] strict-engine`) refuses those landings with exit status 69;
 //! * a program that declares kernels runs its host half on the JIT against the device session
 //!   `--device`, `--threads` and `--partitions` select, byte-identical to the interpreter host;
 
@@ -309,8 +308,9 @@ fn cli_options_and_file_imports_bind_on_the_jit() {
     assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
 }
 
-/// The `--debug` engine line names an accepted JIT run, and every note is stderr-only: stdout
-/// stays the program's own on both sides of the decision.
+/// The `--debug` engine line names an accepted JIT run. A declined host program instead fails
+/// before its output, and the same source runs quietly when the interpreter is explicitly asked
+/// for with `--device reference`.
 #[test]
 fn the_engine_note_lives_behind_debug_on_stderr() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -325,22 +325,48 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
         noted.stderr
     );
 
-    let refused = dir.path().join("omitted.fab");
+    let declined = dir.path().join("declined.fab");
     fs::write(
-        &refused,
-        "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print pag()\n}\n",
+        &declined,
+        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
     )
     .expect("fixture");
-    // A decline no longer needs `--debug`: the interpreter fallback is announced on every run.
     for flags in [&["run"][..], &["run", "--debug"][..]] {
-        let noted = outcome(faber().args(flags).arg(&refused));
-        assert_eq!(noted.status, Some(0));
-        assert_eq!(noted.stdout, b"1\n");
-        assert_eq!(host_notes(&noted.stderr).len(), 1, "{}", noted.stderr);
+        let refusal = outcome(faber().args(flags).arg(&declined));
+        assert_eq!(refusal.status, Some(69), "{refusal:?}");
+        assert!(
+            refusal.stdout.is_empty(),
+            "the program never ran: {refusal:?}"
+        );
+        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(
+            !refusal.stderr.contains("strict engine mode"),
+            "{refusal:?}"
+        );
+        assert!(
+            host_notes(&refusal.stderr).is_empty(),
+            "an error, not a note"
+        );
     }
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "reference"])
+            .arg(&declined),
+    );
+    assert_eq!(reference.status, Some(0), "{reference:?}");
+    assert_eq!(reference.stdout, b"before\n18446744073709551615\n");
+    assert!(
+        reference
+            .stderr
+            .lines()
+            .all(|line| !line.contains("ENGINE00"))
+    );
 }
 
-/// A package directory holding one entry that the JIT declines (`optional` parameter omission).
+/// A declined package whose JIT host lowering cannot represent a u64 conversion.
 fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     let package = dir.join("declined");
     let source_dir = package.join("src");
@@ -354,14 +380,14 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     .expect("package manifest");
     fs::write(
         source_dir.join("main.fab"),
-        "fn pag(int p optional coalesce 1) \u{2192} int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
+        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
     )
     .expect("package entry");
     package
 }
 
-/// Every reason a run lands on the interpreter is announced by exactly one `ENGINE001` line
-/// naming it, ahead of the program's own output, and the program still runs.
+/// Interpreter reasons unrelated to a host JIT compile decline are announced by exactly one
+/// `ENGINE001` line naming them, ahead of the program's own output, and the program still runs.
 #[test]
 fn every_interpreter_landing_is_announced_once_with_its_reason() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -374,7 +400,7 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
             "--stats",
-            b"before\n1\n",
+            b"before\n18446744073709551615\n",
         ),
         (
             "shuffle seed",
@@ -505,6 +531,10 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             .find(|line| line.starts_with("error[ENGINE001:refused]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
+        if name == "jit decline" {
+            assert!(refusal.contains("--device reference"), "{refusal}");
+            assert!(!refusal.contains("strict engine mode"), "{refusal}");
+        }
     }
 
     let accepted = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
@@ -838,8 +868,8 @@ main {{
 
 /// A kernel fault is reported before any later host effect, on every route. The faulting launch
 /// is queued, not yet read back, when the program reaches a console write (a conversation the
-/// JIT host lowers natively) or a file write (a conversation it declines, so the interpreter runs
-/// it); neither may happen. The clean input proves each program does write.
+/// JIT host lowers natively) or a file write (a conversation it handles through its bridge); neither
+/// may happen after a fault. The clean input proves each program does write.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn a_kernel_fault_is_reported_before_a_later_host_effect() {
@@ -922,7 +952,7 @@ main args args {{
         faulted.stderr
     );
 
-    // File write: the default engine runs it, the interpreter or the JIT.
+    // File write: the JIT handles the operation through its host bridge.
     let clean = outcome(
         faber()
             .args(["run", "--device", "cpu"])
@@ -1297,13 +1327,12 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
 }
 
-/// A kernel program whose host half the JIT declines (a file write is an interpreter-only
-/// conversation) runs on the interpreter against the same device, announced once, with the kernel
-/// still compiled natively. Stdout and the file written match the interpreted route's, and strict
-/// mode refuses the host half by name before anything runs.
+/// A kernel program whose host half the JIT declines (this fixture includes a host u64 conversion
+/// the JIT cannot lower) is refused before the host program runs. An explicit reference route
+/// still executes it quietly.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn a_declined_host_half_runs_on_the_interpreter_against_the_same_device() {
+fn a_declined_host_half_is_refused_unless_reference_was_requested() {
     let dir = tempfile::tempdir().expect("scratch");
     let written = dir.path().join("effect.out");
     let source = dir.path().join("declined.fab");
@@ -1328,6 +1357,9 @@ main {{
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
     poke(src, 0 ↦ i32, mut dst)
     print dst[[1]]
+    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
+    let u64 number ← raw ↦ u64 via Le
+    print number
     do {{
         fsys.write_file("{}", "written")
     }}
@@ -1342,42 +1374,31 @@ main {{
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert_eq!(oracle.stdout, b"3.0\n", "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\n18446744073709551615\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
     fs::remove_file(&written).expect("reset");
 
     let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
-    assert_eq!(result.status, Some(0), "{result:?}");
-    assert_eq!(result.stdout, oracle.stdout, "stdout");
-    assert_eq!(fs::read(&written).expect("the run writes"), b"written");
-    fs::remove_file(&written).expect("reset");
-    let host = host_notes(&result.stderr);
-    assert_eq!(host.len(), 1, "one host note: {}", result.stderr);
+    assert_eq!(result.status, Some(69), "{result:?}");
     assert!(
-        host[0].contains("clif-jit declined the host half of this kernel program"),
-        "{}",
-        host[0]
+        result.stdout.is_empty(),
+        "the host program never ran: {result:?}"
+    );
+    assert!(!written.exists(), "the file write never ran");
+    assert!(
+        has_diagnostic_identity(&result.stderr, "error[ENGINE001:refused]"),
+        "{result:?}"
     );
     assert!(
         result
             .stderr
-            .lines()
-            .any(|line| { line.starts_with("engine: runner (clif-jit declined: ") }),
-        "the summary carries the JIT decline reason: {}",
-        result.stderr
+            .contains("clif-jit declined the host half of this kernel program"),
+        "{result:?}"
     );
+    assert!(result.stderr.contains("--device reference"), "{result:?}");
     assert!(
-        result
-            .stderr
-            .lines()
-            .any(|line| line.starts_with("kernels: cpu,")),
-        "the native CPU kernel route and counts are reported: {}",
-        result.stderr
-    );
-    assert!(
-        lane_notes(&result.stderr).is_empty(),
-        "the kernel compiles natively: {}",
-        result.stderr
+        host_notes(&result.stderr).is_empty(),
+        "an error, not a note"
     );
 
     let strict = outcome(
@@ -1393,8 +1414,7 @@ main {{
             .stderr
             .lines()
             .any(|line| line.starts_with("error[ENGINE001:refused]")),
-        "{}",
-        strict.stderr
+        "{strict:?}"
     );
 }
 
