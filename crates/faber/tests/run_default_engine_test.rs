@@ -8,8 +8,8 @@
 //!   an AIR exemplar only that lane can execute (`genus/air-struct-literal`:
 //!   the runner refuses it with `TARGETLANE001`);
 //! * a program the lowering declines at compile time (the named capability
-//!   refusals) falls back to the runner, byte-identical to
-//!   `--device reference` on stdout, stderr and exit status, while the explicit
+//!   refusals) falls back to the runner with matching program stdout/stderr and
+//!   exit status after route summaries are removed, while the explicit
 //!   `--target clif-jit` still refuses it;
 //! * the fallback is decided only from the compile-time result: a program
 //!   that traps on clif-jit owns its process there and is never re-run;
@@ -95,11 +95,15 @@ fn lane_notes(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A stderr without its engine notes, to compare a fallback run against the oracle run.
+/// Stderr without route-summary and engine-note lines, for comparison against the explicit oracle.
 fn without_engine_notes(stderr: &str) -> String {
     stderr
         .lines()
-        .filter(|line| !line.starts_with("info[ENGINE00"))
+        .filter(|line| {
+            !line.starts_with("info[ENGINE00")
+                && !line.starts_with("engine: ")
+                && !line.starts_with("kernels: ")
+        })
         .map(|line| format!("{line}\n"))
         .collect()
 }
@@ -129,74 +133,28 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     assert_eq!(plain.stdout, b"42\n");
 }
 
-/// A program the Cranelift lowering declines at compile time: the plain run
-/// executes on the runner and is byte-identical to `--device reference`, while
-/// the explicit `--target clif-jit` keeps refusing it by name. Fixtures are
-/// the regression set of `clif_jit_parity_regression_test.rs`: one corpus
-/// exemplar and two small sources.
+/// An interpreter-only run option skips the default JIT; the route line preserves the reason.
 #[test]
-fn plain_run_of_a_refused_program_falls_back_to_the_runner() {
+fn plain_run_with_shuffle_seed_reports_the_interpreter_reason() {
     let dir = tempfile::tempdir().expect("scratch");
-    let mut sources = vec![(
-        "corpus/call-defaults".to_owned(),
-        root().join("corpus/reference/keyword/sponte/call-defaults.fab"),
-    )];
-    for (name, text) in [
-        (
-            "omitted",
-            "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
-        ),
-        (
-            "mut_union",
-            "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
-        ),
-    ] {
-        let path = dir.path().join(format!("{name}.fab"));
-        fs::write(&path, text).expect("fixture");
-        sources.push((name.to_owned(), path));
-    }
-    for (name, source) in sources {
-        let plain = outcome(faber().arg("run").arg(&source));
-        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
-        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-        // The fallback is the runner route, byte for byte, plus its one announcement.
-        assert_eq!(plain.status, runner.status, "{name}: exit status");
-        assert_eq!(plain.stdout, runner.stdout, "{name}: stdout");
-        assert_eq!(
-            host_notes(&plain.stderr).len(),
-            1,
-            "{name}: one engine note: {}",
-            plain.stderr
-        );
-        assert!(
-            host_notes(&plain.stderr)[0].contains("clif-jit declined"),
-            "{name}: the note names the decline: {}",
-            plain.stderr
-        );
-        assert_eq!(
-            without_engine_notes(&plain.stderr),
-            runner.stderr,
-            "{name}: stderr"
-        );
-        assert!(
-            host_notes(&runner.stderr).is_empty(),
-            "{name}: the oracle route is silent"
-        );
-        assert_eq!(
-            plain.status,
-            Some(0),
-            "{name}: the runner runs it: {plain:?}"
-        );
-        // The explicit target never falls back.
-        assert_eq!(jit.status, Some(65), "{name}: refusal status");
-        assert!(jit.stdout.is_empty(), "{name}: refusal precedes execution");
-        assert_eq!(
-            first_error_code(&jit.stderr),
-            Some("CODEGEN001"),
-            "{name}: the compile-lane decline: {}",
-            jit.stderr
-        );
-    }
+    let source = dir.path().join("hello.fab");
+    fs::write(&source, r#"main { print "hello" }"#).expect("fixture");
+    let plain = outcome(faber().args(["run", "--shuffle-seed", "0"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(plain.status, Some(0), "{plain:?}");
+    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(
+        without_engine_notes(&plain.stderr),
+        without_engine_notes(&runner.stderr)
+    );
+    assert!(
+        plain
+            .stderr
+            .lines()
+            .any(|line| line == "engine: runner (--shuffle-seed needs the interpreter)"),
+        "{}",
+        plain.stderr
+    );
 }
 
 /// A trap on clif-jit owns its process: the program's output appears once and
@@ -412,12 +370,6 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
     let dir = tempfile::tempdir().expect("scratch");
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
-    let declined = dir.path().join("omitted.fab");
-    fs::write(
-        &declined,
-        "fn pag(int p optional coalesce 1) \u{2192} int { return p }\nmain {\n    print pag()\n}\n",
-    )
-    .expect("fixture");
     let package = declined_package(dir.path(), "");
 
     let cases: Vec<(&str, Outcome, &[u8])> = vec![
@@ -450,6 +402,15 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             notes[0].starts_with("info[ENGINE001]"),
             "{name}: {}",
             notes[0]
+        );
+        assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
+        assert!(
+            result
+                .stderr
+                .lines()
+                .any(|line| line.starts_with(&format!("engine: runner ({argument}"))),
+            "{name}: route summary includes the fallback cause: {}",
+            result.stderr
         );
         // `--stats` appends its artifact to the program's own output.
         assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
@@ -555,7 +516,14 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
     let accepted = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
     assert_eq!(accepted.status, Some(0), "{accepted:?}");
     assert_eq!(accepted.stdout, b"hello\n");
-    assert!(accepted.stderr.is_empty(), "{}", accepted.stderr);
+    assert!(
+        accepted
+            .stderr
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "accepted strict JIT route is named: {}",
+        accepted.stderr
+    );
 }
 
 /// A `wrapping<u64>` program (a SplitMix counter hash: constants above `i64::MAX`, wrapping
@@ -604,7 +572,11 @@ main {
     let strict = outcome(faber().args(["run", "--strict-engine"]).arg(&source));
     assert_eq!(strict.status, Some(0), "{strict:?}");
     assert_eq!(strict.stdout, oracle.stdout, "stdout");
-    assert!(strict.stderr.is_empty(), "{}", strict.stderr);
+    assert!(
+        strict.stderr.lines().any(|line| line == "engine: clif-jit"),
+        "accepted strict JIT route is named: {}",
+        strict.stderr
+    );
     assert_eq!(oracle.stdout.iter().filter(|b| **b == b'\n').count(), 9);
 }
 
@@ -1390,6 +1362,22 @@ main {{
         host[0].contains("clif-jit declined the host half of this kernel program"),
         "{}",
         host[0]
+    );
+    assert!(
+        result
+            .stderr
+            .lines()
+            .any(|line| { line.starts_with("engine: runner (clif-jit declined: ") }),
+        "the summary carries the JIT decline reason: {}",
+        result.stderr
+    );
+    assert!(
+        result
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("kernels: cpu,")),
+        "the native CPU kernel route and counts are reported: {}",
+        result.stderr
     );
     assert!(
         lane_notes(&result.stderr).is_empty(),

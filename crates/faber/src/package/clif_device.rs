@@ -269,6 +269,12 @@ struct Resume {
     dispatcher: SessionDispatcher,
     /// The device discovery line, printed before the interpreter runs.
     receipt: String,
+    /// Kernel backend selected at admission.
+    kernel_engine: String,
+    /// CPU execution workers, or zero for a GPU backend.
+    workers: u32,
+    /// Admitted logical partitions.
+    partitions: u32,
     /// Time spent admitting the session, in nanoseconds.
     admit_ns: u64,
     /// Whether the session was admitted to trace kernel calls.
@@ -393,6 +399,7 @@ fn run_clif_jit_on_device_with(
                 validated,
                 exit_code,
                 &args,
+                shape,
                 route.clone(),
                 emit,
             ) {
@@ -447,11 +454,19 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         || "the JIT refused the host program".to_owned(),
         |diagnostic| diagnostic.message.clone(),
     );
+    eprintln!(
+        "engine: runner (clif-jit declined: {})",
+        crate::engine_route::one_line(&reason)
+    );
     crate::engine_route::note_host_interpreter(
         &crate::engine_route::HostFallback::KernelHostDeclined(reason),
     );
     before_interpreter();
     eprintln!("{}", resume.receipt);
+    eprintln!(
+        "kernels: {}, {} workers, {} partitions",
+        resume.kernel_engine, resume.workers, resume.partitions
+    );
     crate::package::mir::run_dispatched_device_session(
         input,
         resume.dispatcher,
@@ -536,6 +551,7 @@ fn run_bound_clif_jit_on_device(
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
+    shape: CpuDeviceShape,
     route: Route<'_>,
     emit: EmitHost,
 ) -> Result<Infallible, BoundFailure> {
@@ -561,6 +577,24 @@ fn run_bound_clif_jit_on_device(
         )]));
     }
     let receipt = admitted.receipt.clone();
+    let kernel_engine = match admitted.backend {
+        crate::package::device::DeviceImageBackend::Cpu => "cpu",
+        crate::package::device::DeviceImageBackend::Metal
+        | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
+        crate::package::device::DeviceImageBackend::Cuda
+        | crate::package::device::DeviceImageBackend::CudaSpanned
+        | crate::package::device::DeviceImageBackend::CudaNvvm
+        | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
+    };
+    let workers = if kernel_engine == "cpu" {
+        shape
+            .workers
+            .or_else(crate::package::mir::default_cpu_workers)
+            .map_or(1, std::num::NonZeroU32::get)
+    } else {
+        0
+    };
+    let partitions = shape.partitions.get();
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
@@ -571,6 +605,9 @@ fn run_bound_clif_jit_on_device(
             resume: Box::new(Resume {
                 dispatcher,
                 receipt: receipt.clone(),
+                kernel_engine: kernel_engine.to_owned(),
+                workers,
+                partitions,
                 admit_ns,
                 trace_kernels,
             }),
@@ -600,6 +637,7 @@ fn run_bound_clif_jit_on_device(
     };
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
+        eprintln!("engine: clif-jit");
         // The interpreted route prints this at admission; the default route held it back so a
         // refusal above leaves the interpreter to print it once.
         eprintln!("{receipt}");
@@ -607,6 +645,7 @@ fn run_bound_clif_jit_on_device(
             eprintln!("debug: engine: clif-jit (default, device bridge)");
         }
     }
+    eprintln!("kernels: {kernel_engine}, {workers} workers, {partitions} partitions");
     let report = matches!(
         &route,
         Route::Default {
@@ -716,6 +755,9 @@ fn run_bound_cli_host(
             }
         };
     let image = radix::module::ClifJitOutput { program };
+    if matches!(&route, Route::Default { .. }) {
+        eprintln!("engine: clif-jit");
+    }
     if let Route::Default {
         debug_note: true, ..
     } = &route

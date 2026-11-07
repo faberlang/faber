@@ -702,6 +702,135 @@ main {
     assert_eq!(strict_artifact["device"]["untimed_launches"], 3);
 }
 
+#[test]
+fn run_reports_engine_for_explicit_clif_and_reference_routes() {
+    let dir = temp_dir("engine-lines");
+    let entry = dir.join("main.fab");
+    std::fs::write(&entry, r#"main { print "route" }"#).expect("write source");
+
+    let clif = run_faber_binary(&entry, &["--target", "clif-jit"]);
+    assert!(
+        clif.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&clif.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "explicit JIT route line is unconditional: {}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+
+    let default_jit = run_faber_binary(&entry, &[]);
+    assert!(
+        default_jit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&default_jit.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "default JIT handoff is named: {}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+
+    let runner = run_faber_binary(&entry, &["--device", "reference"]);
+    assert!(
+        runner.status.success(),
+        "{}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&runner.stderr)
+            .lines()
+            .any(|line| line == "engine: runner (explicit reference)"),
+        "reference route line is explicit: {}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+}
+
+#[test]
+fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
+    let dir = temp_dir("kernel-engine-stats");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).expect("create source directory");
+    std::fs::write(
+        dir.join("faber.toml"),
+        r#"[package]
+name = "engine-stats"
+version = "0.1.0"
+edition = "2026"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        src.join("main.fab"),
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e { out[[i]] ← 1.0 }
+}
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> s ← tf32[4] {}
+    for range 0 ‥ 3 let n { fill(d, mut s) }
+    print s[[0]]
+}
+"#,
+    )
+    .expect("write kernel program");
+    let stats_file = dir.join("run-stats.json");
+    let stats_path = stats_file.to_str().expect("UTF-8 stats path");
+    let output = run_faber_binary(
+        &dir,
+        &[
+            "--device",
+            "cpu",
+            "--partitions",
+            "2",
+            "--stats",
+            "--stats-file",
+            stats_path,
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "engine: clif-jit"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line.starts_with("kernels: cpu,")),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = stdout
+        .lines()
+        .find(|line| line.starts_with("{\"kind\":\"faber-run-stats\","))
+        .expect("--stats JSON line");
+    let from_stdout: serde_json::Value = serde_json::from_str(json).expect("stdout JSON");
+    let from_file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stats_file).expect("read --stats-file artifact"))
+            .expect("stats-file JSON");
+    for artifact in [&from_stdout, &from_file] {
+        assert_eq!(artifact["host_engine"], "clif-jit");
+        assert_eq!(artifact["kernel_engine"], "cpu");
+        assert!(artifact["workers"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(artifact["partitions"], 2);
+    }
+}
+
 /// Drive the cargo-built `faber` binary (never PATH) for the process-level
 /// refusal proofs: nonzero exit, naming diagnostic, and no stats artifact.
 fn run_faber_binary(package: &Path, flags: &[&str]) -> std::process::Output {

@@ -1,6 +1,7 @@
 //! `faber run --target clif-jit`: the program is compiled in memory and run in
-//! this process, with the same stdout, stderr and exit status as the runner
-//! and as a `--target clif` executable.
+//! this process, with the same program stdout/stderr and exit status as the runner
+//! and as a `--target clif` executable. Route-summary lines are reported separately
+//! and excluded from the parity comparisons.
 //!
 //! Each case is compared against the runner (`faber run --device reference`);
 //! the runner and the linked clif executable agree on these programs (see
@@ -40,6 +41,14 @@ fn first_error_code(stderr: &str) -> Option<&str> {
         let (identity, _) = rest.split_once(']')?;
         Some(identity.split_once(':').map_or(identity, |(code, _)| code))
     })
+}
+
+fn without_route_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| !line.starts_with("engine: ") && !line.starts_with("kernels: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -193,13 +202,17 @@ fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
     );
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&declined));
     assert_ne!(built.status, Some(0), "clif must decline the exemplar");
-    assert!(
-        built.stderr.contains("clif target declines"),
+    assert_eq!(
+        first_error_code(&built.stderr),
+        Some("CODEGEN001"),
         "unexpected clif refusal:\n{}",
         built.stderr
     );
     assert_eq!(jit.stdout, built.stdout);
-    assert_eq!(jit.stderr, built.stderr);
+    assert_eq!(
+        without_route_lines(&jit.stderr),
+        without_route_lines(&built.stderr)
+    );
     assert_eq!(jit.status, built.status);
 }
 
@@ -296,7 +309,11 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
             );
             assert_eq!(runner.status, Some(status), "{label}: runner status");
             assert_eq!(jit.stdout, runner.stdout, "{label}: stdout");
-            assert_eq!(jit.stderr, runner.stderr, "{label}: stderr");
+            assert_eq!(
+                without_route_lines(&jit.stderr),
+                without_route_lines(&runner.stderr),
+                "{label}: stderr"
+            );
             assert_eq!(jit.status, runner.status, "{label}: exit status");
             if status != 0 && name == "cli_args" {
                 assert!(
@@ -341,7 +358,10 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
             .args(["--", "bob"]),
     );
     assert_eq!(bad.stdout, runner.stdout);
-    assert_eq!(bad.stderr, runner.stderr);
+    assert_eq!(
+        without_route_lines(&bad.stderr),
+        without_route_lines(&runner.stderr)
+    );
     assert_eq!(bad.status, runner.status);
 }
 
