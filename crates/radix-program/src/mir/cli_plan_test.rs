@@ -29,9 +29,9 @@ fn import_semantic_type_preserves_nested_compound_shape() {
     let output =
         super::import_semantic_type_with_nominal(&source, &mut target, input, &mut imported, None);
 
-    let numerus_target = target.primitive(radix_types::Primitive::Numerus);
-    let array_target = target.ensure_array(numerus_target);
-    let tuple_target = target.tuple(vec![array_target, numerus_target]);
+    let number_target = target.primitive(radix_types::Primitive::Numerus);
+    let array_target = target.ensure_array(number_target);
+    let tuple_target = target.tuple(vec![array_target, number_target]);
     let intervallum_target = target.intervallum(tuple_target);
     assert_eq!(output, intervallum_target);
 
