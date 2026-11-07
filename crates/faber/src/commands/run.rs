@@ -329,7 +329,9 @@ pub(super) fn cmd_run(args: &RunArgs) {
         eprintln!("engine: device ({selection:?})");
     }
 
-    let decline_reason = fallback.as_ref().map(EngineRoute::detail);
+    let decline_reason = fallback
+        .as_ref()
+        .map(faber_cli::engine_route::HostFallback::detail);
     interpret_path(
         &input_path,
         &args.args,
