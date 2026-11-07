@@ -131,6 +131,9 @@ pub mod lower;
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;
+#[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
 /// Hash-map implementation re-exported from `handroll` for semantic table APIs.
 pub use handroll::FxHashMap;
 /// Hash-set implementation re-exported from `handroll` for semantic set APIs.
