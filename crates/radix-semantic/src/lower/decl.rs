@@ -48,8 +48,8 @@ use radix_lexer::{Span, Symbol};
 use radix_syntax::{
     AstMutability, AstParamMode, BindingPattern, CallablePosture, ClassDecl, ClassMember,
     ClassMemberKind, EnumDecl, EnumValue, FuncDecl, ImportDecl, ImportKind, InterfaceDecl,
-    InterfaceMethod, Param, SchemaDecl, Stmt, TypeAliasDecl, TypeParam, UnionDecl, VarDecl,
-    Variant,
+    InterfaceMethod, Param, SchemaDecl, SizeDecl, Stmt, TypeAliasDecl, TypeParam, UnionDecl,
+    VarDecl, Variant,
 };
 
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
@@ -98,6 +98,32 @@ fn callable_posture_label(posture: CallablePosture) -> &'static str {
 }
 
 impl Lowerer<'_> {
+    /// Lower a module-scope static size into an ordinary compile-time constant item.
+    /// It is not an executable implicit-entry local; its value is pre-scanned for
+    /// signature type lowering, including signatures written before the declaration.
+    pub(super) fn lower_module_size(&mut self, stmt: &Stmt, decl: &SizeDecl) -> Option<HirItem> {
+        if !decl.is_static {
+            return None;
+        }
+        let def_id = self.def_id_for(decl.name.name);
+        let ty = self.types.primitive(Primitive::Numerus);
+        let value = self.lower_compile_time_initializer(&decl.init);
+        Some(HirItem {
+            annotations: Vec::new(),
+            id: self.next_hir_id(),
+            def_id,
+            kind: HirItemKind::Constant(HirConst {
+                name: decl.name.name,
+                ty: Some(ty),
+                value,
+                mutable: false,
+                is_await: false,
+                statica: Some(radix_hir::HirStatic { authored: None }),
+            }),
+            span: stmt.span,
+        })
+    }
+
     // CALLABLE POSTURE
 
     /// Combine written posture with `futura`/`cursor` markers without hiding disagreement.
