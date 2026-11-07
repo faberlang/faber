@@ -94,6 +94,8 @@ mod float_math_test;
 #[cfg(test)]
 mod genus_list_test;
 #[cfg(test)]
+mod instans_test;
+#[cfg(test)]
 mod item_test;
 #[cfg(test)]
 mod leaf_routes_test;
