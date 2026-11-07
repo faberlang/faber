@@ -1926,6 +1926,8 @@ impl Lowerer<'_> {
                             |parameter| radix_types::RuntimeExtentId::ScalarParameter { parameter },
                         );
                         Ok(self.types.intern_index(IndexExpr::Runtime(source)))
+                    } else if let Some(value) = self.module_static_sizes.get(&ident.name).copied() {
+                        Ok(self.types.intern_index(IndexExpr::Literal(value)))
                     } else {
                         crate::lower_figura_expr(figura, self.resolver, self.types)
                     }

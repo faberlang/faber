@@ -119,6 +119,19 @@ pub fn reject_genus_collection_keys(
     Ok(())
 }
 
+/// Construct the named refusal for a bounded buffer whose element has no typed zero.
+#[must_use]
+pub fn bounded_element_zero_unsupported(target: &str, element: &str) -> CodegenError {
+    CodegenError {
+        message: format!("bounded buffer element {element} has no typed zero on {target}"),
+        args: vec![
+            DiagnosticArg::new("issue", "bounded_element_zero_unsupported"),
+            DiagnosticArg::new("target", target),
+            DiagnosticArg::new("element", element),
+        ],
+    }
+}
+
 /// Construct the unsupported glyph-product diagnostic for a caller-selected target.
 ///
 /// Does not check whether rejection is appropriate. `op` should have a glyph spelling; other

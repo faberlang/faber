@@ -75,10 +75,18 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        if op == Op::Sum && group.is_none() {
-            // Reference execution keeps host reduction terms in an exact accumulator rather than
-            // lowering this language reduction to an ordinary rounded add loop. A flat nested form
-            // carries no authored lane binder or coordinate binders.
+        if op == Op::Sum
+            && group.is_none()
+            && matches!(
+                self.normalized_type(expr.ty?),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(Primitive::Fractus, _)
+                    | Type::PolicyFloat(_, _)
+            )
+        {
+            // Exact host float sums use the runtime reduction recipe. Integer sums keep the
+            // ordinary sequential fold: routing them through the float-only declared recipe
+            // makes valid narrow integer reductions fail MIR validation.
             let form = if self.is_host_kernel_lowering() {
                 MirFilumForm::Nested
             } else {

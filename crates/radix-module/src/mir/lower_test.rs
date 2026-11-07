@@ -5552,6 +5552,29 @@ fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
 }
 
 #[test]
+fn ungrouped_integer_host_sum_keeps_the_sequential_fold() {
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = crate::driver::analyze_source(
+        &session,
+        "host-sum.fab",
+        r"fn total(ti8[3] values) → i8 {
+    return reduce via sum from values
+}",
+        AnalyzeRequest::default(),
+    )
+    .expect("integer tensor sum analysis succeeds");
+    let dump = dump_analyzed_unit(unit.application_view()).expect("integer tensor sum lowers");
+    assert!(
+        !dump.contains("filum_reduce"),
+        "integer sums must retain the ordinary fold instead of the float-only reduction recipe:\n{dump}"
+    );
+    assert!(
+        dump.contains("tensor_get"),
+        "the sequential fold must read tensor elements:\n{dump}"
+    );
+}
+
+#[test]
 fn thread_reduction_sum_lowers_to_declared_plan_entry() {
     // SFR-5: the `filum` spelling lowers to the declared `FilumReduce` (the
     // kernel-plan entry), never inline base-lane MIR.

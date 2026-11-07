@@ -3,7 +3,8 @@
 //! A registered enum fault is prefixed with its stable code (`runtime.rs::fault_code_for_display_name`)
 //! without rewriting the variant's display. The abort goes through the host; nothing returns.
 
-use super::*;
+use super::{Runner, RunnerError, Span, Value, fault_code_for_display_name};
+use radix_mir::MirOperand;
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Render and abort, prefixing registered enum faults with their stable code.
