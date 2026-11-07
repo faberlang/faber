@@ -40,7 +40,8 @@
 //!
 //! Loader invariants: manifest versions and known keys are checked, every selected target has a
 //! case or inherited expectation (a single-file case defaults to an ordinary `pass`), and failure
-//! pins identify a supported phase and oracle.
+//! pins identify a supported phase and oracle. A run-phase `timeout` known-fail pin requires a
+//! positive target `timeout_secs` and carries no diagnostic or output oracle.
 //! `rejects` shares known-failure judging but retains its report label; not-applicable pins carry
 //! a reason and run no program. Case-relative paths reject absolute or parent components, and
 //! named-root inputs additionally undergo canonical containment checks. Ordinary input paths have
@@ -55,8 +56,9 @@
 //!
 //! Load/configuration failures stop before execution with classified exit statuses; `fail_*`
 //! helpers print a JSON error row. Missing features use the relevant feature gate. During runner
-//! execution, unreadable stdin fixtures, child errors, and stale pins become failing rows rather than
-//! aborting later cases. Worker panics are resumed on the main thread, not converted to verdicts.
+//! execution, unreadable stdin fixtures and child errors become failing rows rather than aborting
+//! later cases; a timeout matches only a run-phase `failure_kind = "timeout"` pin. Worker panics are
+//! resumed on the main thread, not converted to verdicts.
 //! A completed summary returns normally only when at least one case was judged and none failed;
 //! all-not-applicable or failing runs exit 1. Executor-wide setup failures may exit earlier.
 
@@ -418,8 +420,10 @@ struct TargetExpectation {
     /// pin must explicitly select `run` to build an executable and compare runtime output.
     phase: Option<String>,
     /// What oracle a `known-fail` pin has: `diagnostic` (the default), `stdout-mismatch`,
-    /// `nonzero-exit`, or `exit-mismatch`. The last three judge run output/status; `runner` and
-    /// `clif-jit` accept stdout mismatch but reject the two exit-only failure kinds.
+    /// `nonzero-exit`, `exit-mismatch`, or `timeout`. `stdout-mismatch`, `nonzero-exit`, and
+    /// `exit-mismatch` judge run output/status; `timeout` requires the run phase and a positive
+    /// `timeout_secs`. The `runner` and `clif-jit` lanes accept stdout mismatch and timeout but
+    /// reject exit-only failure kinds. Timeout pins use no diagnostic or output oracle.
     failure_kind: Option<String>,
     /// Exact process exit code sustaining a known `exit-mismatch` run pin. `None` leaves the
     /// observed divergence unpinned beyond differing from the expected code. When present,
@@ -440,8 +444,9 @@ struct TargetExpectation {
     /// Per-target `expect` overlay; absent fields inherit the case-wide base, while absent
     /// tables leave the base untouched.
     expect: Option<RawExpected>,
-    /// Bound for the run phase in seconds; the setup phases keep at least the
-    /// default case bound (`Case::setup_timeout`).
+    /// Bound for the run phase in seconds; `timeout_secs`, or the default case bound. A known
+    /// `timeout` failure pin requires this to be explicitly set and positive. Setup phases use
+    /// `setup_timeout` instead.
     timeout_secs: Option<u64>,
     /// Optional human-readable justification for a genuine `known-fail` pin; absence is accepted.
     /// If supplied it must be nonblank, and is refused on other outcomes, including `rejects`.
@@ -1817,8 +1822,15 @@ fn resolve_case(
                     && expectation.phase.as_deref() != Some("run"))
                 || !matches!(
                     expectation.failure_kind.as_deref().unwrap_or("diagnostic"),
-                    "diagnostic" | "stdout-mismatch" | "nonzero-exit" | "exit-mismatch"
+                    "diagnostic" | "stdout-mismatch" | "nonzero-exit" | "exit-mismatch" | "timeout"
                 )
+                || (expectation.failure_kind.as_deref() == Some("timeout")
+                    && (expectation.phase.as_deref() != Some("run")
+                        || expectation.timeout_secs.is_none()
+                        || expectation.diagnostic_contains.is_some()
+                        || expectation.expect.as_ref().is_some_and(|item| {
+                            item.stdout_contains.is_some() || item.stderr_contains.is_some()
+                        })))
                 || (expectation.failure_kind.as_deref() == Some("stdout-mismatch")
                     && (expectation.phase.as_deref() != Some("run")
                         || expect.as_ref().is_none_or(|item| item.stdout.is_none())))
@@ -1832,14 +1844,14 @@ fn resolve_case(
                             .is_none_or(|item| item.exit == 0 || item.exit_nonzero)))
                 || (!matches!(
                     expectation.failure_kind.as_deref(),
-                    Some("stdout-mismatch" | "nonzero-exit" | "exit-mismatch")
+                    Some("stdout-mismatch" | "nonzero-exit" | "exit-mismatch" | "timeout")
                 ) && expectation
                     .diagnostic_contains
                     .as_ref()
                     .is_none_or(String::is_empty)) =>
         {
             return Err(format!(
-                "{id}: known-fail requires a supported phase and a stable diagnostic, stdout-mismatch, nonzero-exit or exit-mismatch oracle"
+                "{id}: known-fail requires a supported phase and a stable diagnostic, stdout-mismatch, nonzero-exit, exit-mismatch oracle or timeout oracle; timeout requires a run phase, timeout_secs, and no diagnostic/output oracles"
             ));
         }
         Outcome::Pass
@@ -2090,6 +2102,14 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let running = Instant::now();
     let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
+        Err(error) if error.is_timeout() => {
+            let (status, reason) = judge_run_timeout(case, error.describe("runner"));
+            return json!({
+                "schema": 1, "type": "case", "case": case.id, "target": "runner",
+                "status": status, "phase": "run", "reason": reason,
+                "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
+            });
+        }
         Err(error) => return case_error(case, error.describe("runner"), started),
     };
     let run_ms = ms(running);
@@ -2333,6 +2353,12 @@ fn judge_known_fail(
     expected_stdout: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
+    if case.target.failure_kind.as_deref() == Some("timeout") {
+        return (
+            "fail",
+            Some("unexpected pass; update target expectation".to_owned()),
+        );
+    }
     if let Some(judged) = judge_reject_tokens(case, output) {
         return judged;
     }
@@ -2376,6 +2402,27 @@ fn judge_known_fail(
     }
 }
 
+pub(in crate::commands::corpus) fn judge_run_timeout(
+    case: &Case,
+    timeout_reason: String,
+) -> (&'static str, Option<String>) {
+    if matches!(case.target.outcome, Outcome::KnownFail)
+        && case.target.failure_kind.as_deref() == Some("timeout")
+    {
+        (
+            "expected-fail",
+            Some(
+                case.target
+                    .known_fail_why
+                    .clone()
+                    .unwrap_or_else(|| "the pinned run timeout was reproduced".to_owned()),
+            ),
+        )
+    } else {
+        ("fail", Some(timeout_reason))
+    }
+}
+
 /// Judge a known-fail pin after running its program. The run-oracle failure kinds are
 /// judged here; `None` leaves diagnostic-fragment classification to the caller. Sanitizer
 /// reports and explicit observed-exit assertions are checked before the failure kind.
@@ -2383,6 +2430,12 @@ fn judge_known_fail(
 /// case's section goldens for output-based kinds. Returned `expected-fail`
 /// statuses still need `Case::relabel_expected_fail` when the pin originated as `rejects`.
 fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
+    if case.target.failure_kind.as_deref() == Some("timeout") {
+        return Some((
+            "fail",
+            Some("unexpected pass; update target expectation".to_owned()),
+        ));
+    }
     let stderr = String::from_utf8_lossy(&output.stderr);
     if sanitizer_report(&stderr) {
         return Some(("fail", Some("sanitizer report on stderr".to_owned())));
