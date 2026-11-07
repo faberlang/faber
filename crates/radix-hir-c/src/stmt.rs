@@ -361,9 +361,15 @@ impl Emitter<'_> {
             HirExpressionKind::Si {
                 cond,
                 then_block,
-                then_catch: None,
+                then_catch,
                 else_block,
-            } => self.si(out, cond, then_block, else_block.as_ref()),
+            } => self.si(
+                out,
+                cond,
+                then_block,
+                then_catch.as_deref(),
+                else_block.as_ref(),
+            ),
             HirExpressionKind::Dum(cond, body) => self.dum(out, cond, body),
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
@@ -501,19 +507,28 @@ impl Emitter<'_> {
     /// through `faber_e` and the function's `faber_fail` path. The channel ABI stores
     /// the payload as `const void *`; this is not a general scalar error container.
     fn throw(&mut self, out: &mut String, value: &HirExpression) -> Result<(), CodegenError> {
-        let Some(err) = self
+        let channel = self.channels.last().cloned();
+        let function_error = self
             .current
             .and_then(|def_id| self.functions.get(&def_id))
-            .and_then(|function| function.err)
-        else {
+            .and_then(|function| function.err);
+        let error_class = channel
+            .as_ref()
+            .and_then(|channel| self.channel_types.get(channel).copied())
+            .unwrap_or(function_error);
+        if channel.is_none() && error_class.is_none() {
             return Err(unsupported("throw without an error channel"));
-        };
+        }
         let value = self.expr(value)?;
-        let value = self.settle(value, err)?;
-        if value.value != Value::from(err) {
+        let value = if let Some(error_class) = error_class {
+            self.settle(value, error_class)?
+        } else {
+            value
+        };
+        if error_class.is_some_and(|class| value.value != Value::from(class)) {
             return Err(unsupported("error payload stored without a store check"));
         }
-        if let Some(channel) = self.channels.last().cloned() {
+        if let Some(channel) = channel {
             self.channel_handlers.insert(channel.clone());
             self.line(
                 out,
@@ -556,8 +571,13 @@ impl Emitter<'_> {
         self.line(out, "{");
         self.depth += 1;
         self.line(out, &format!("faber_chan {channel} = {{false, NULL}};"));
+        let channel_type = catch
+            .binding_ty
+            .and_then(|ty| classify(self.types, ty).ok());
         self.channels.push(channel.clone());
+        self.channel_types.insert(channel.clone(), channel_type);
         let body_result = self.block_contents(out, body);
+        self.channel_types.remove(&channel);
         let popped = self.channels.pop();
         debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
         if let Err(error) = body_result {
@@ -1332,11 +1352,12 @@ impl Emitter<'_> {
         out: &mut String,
         cond: &HirExpression,
         then_block: &HirBlock,
+        then_catch: Option<&HirCape>,
         else_block: Option<&HirBlock>,
     ) -> Result<(), CodegenError> {
         let test = self.condition(cond)?;
         self.line(out, &format!("if {test} {{"));
-        self.block(out, then_block)?;
+        self.conditional_arm(out, then_block, then_catch)?;
         let mut otherwise = else_block;
         // Flattening is safe only for a tail-only conditional: statements in
         // the else block would have to run before testing the nested condition.
@@ -1349,18 +1370,18 @@ impl Emitter<'_> {
                             HirExpressionKind::Si {
                                 cond,
                                 then_block,
-                                then_catch: None,
+                                then_catch,
                                 else_block,
                             },
                         ..
                     }),
-                ) => Some((cond, then_block, else_block.as_ref())),
+                ) => Some((cond, then_block, then_catch.as_deref(), else_block.as_ref())),
                 _ => None,
             };
-            if let Some((cond, then_block, next)) = chained {
+            if let Some((cond, then_block, then_catch, next)) = chained {
                 let test = self.condition(cond)?;
                 self.line(out, &format!("}} else if {test} {{"));
-                self.block(out, then_block)?;
+                self.conditional_arm(out, then_block, then_catch)?;
                 otherwise = next;
             } else {
                 self.line(out, "} else {");
@@ -1370,6 +1391,22 @@ impl Emitter<'_> {
         }
         self.line(out, "}");
         Ok(())
+    }
+
+    /// Emit one conditional arm with its own handler when the source attached one.
+    ///
+    /// The handler is deliberately scoped to the selected arm: a throw in another
+    /// arm must continue through that arm's own route rather than this catch.
+    fn conditional_arm(
+        &mut self,
+        out: &mut String,
+        body: &HirBlock,
+        catch: Option<&HirCape>,
+    ) -> Result<(), CodegenError> {
+        match catch {
+            Some(catch) => self.handled(out, body, catch),
+            None => self.block(out, body),
+        }
     }
 
     /// Emit a pretest loop with its condition expression in the C `while` header.
