@@ -3363,6 +3363,52 @@ fn sum_numeric_u8_overflow_rejects() {
     );
 }
 
+#[test]
+fn fuzzy_comparison_uses_f32_width_for_temp_and_neutral_literal() {
+    use crate::host::BufferHost;
+    use radix_lexer::Interner;
+    use radix_mir::{
+        MirBlockId, MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirProgram,
+        MirRuntimeCall, MirTemp, MirTempId, MirType, MirValidationContext,
+    };
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+
+    let mut type_table = TypeTable::new();
+    let f32_ty = type_table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let bool_ty = type_table.primitive(Primitive::Bivalens);
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    let mut function = make_function();
+    function.temps.push(MirTemp {
+        id: MirTempId(0),
+        ty: MirType::semantic(f32_ty),
+        span: Span::default(),
+    });
+    program.functions.push(function);
+
+    let mut host = BufferHost::default();
+    let interner = Interner::new();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    let fn0 = program.functions.first().unwrap();
+    runner.push_frame(fn0.id, MirBlockId(0));
+    runner.frames.last_mut().unwrap().temps[0] =
+        Some(crate::Value::Float(f64::from(0.1_f32 + 0.2_f32)));
+
+    let comparison = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+        args: vec![
+            MirOperand::Temp(MirTempId(0)),
+            MirOperand::Constant(MirConstant::Float(0.3)),
+            MirOperand::Constant(MirConstant::Float(1e-9)),
+            MirOperand::Constant(MirConstant::Float(0.0)),
+            MirOperand::Constant(MirConstant::Bool(false)),
+        ],
+        return_ty: MirType::semantic(bool_ty),
+    };
+    let result = runner.eval_runtime_call(&comparison, Span::default());
+    assert_eq!(result.ok(), Some(crate::Value::Bool(true)));
+}
+
 /// `MirIntrinsic::Pow` evaluates the host libm pow: `2^1023` is the largest
 /// power of two below `f64::MAX`, and `2^1024` overflows to infinity.
 #[test]
