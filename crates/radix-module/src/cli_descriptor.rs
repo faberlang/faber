@@ -487,14 +487,13 @@ pub fn build_sexp_cli_plan(
             }
         };
         let default = match draft.default {
-            None => None,
+            None | Some(CliDefault::Nil) => None,
             Some(CliDefault::Text(value)) => Some(SexpCliDefault::Text(value.clone())),
             Some(CliDefault::Integer(value)) => Some(SexpCliDefault::Integer(*value)),
             Some(CliDefault::Float(value)) => Some(SexpCliDefault::Float(*value)),
             Some(CliDefault::Bool(value)) => Some(SexpCliDefault::Bool(*value)),
             // A nil default stays absent: the seeded field reads the same zero
             // value the MIR record placeholder carries.
-            Some(CliDefault::Nil) => None,
             Some(CliDefault::Expr(_)) => {
                 return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_default(&draft.spelling));
             }
