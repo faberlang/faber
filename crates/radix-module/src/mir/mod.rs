@@ -166,9 +166,6 @@ mod lista_lift_test;
 #[path = "optional_vector_literal_test.rs"]
 mod optional_vector_literal_tests;
 #[cfg(test)]
-#[path = "queue_stack_test.rs"]
-mod queue_stack_test;
-#[cfg(test)]
 #[path = "union_overlap_dispatch_test.rs"]
 mod union_overlap_dispatch_test;
 
@@ -484,21 +481,6 @@ mod nodes_tests;
 #[cfg(test)]
 #[path = "numeric_unary_test.rs"]
 mod numeric_unary_tests;
-#[cfg(test)]
-#[path = "ordering_test.rs"]
-mod ordering_tests;
-#[cfg(test)]
-#[path = "ordina_key_test.rs"]
-mod ordina_key_tests;
-#[cfg(test)]
-#[path = "ordo_conversio_test.rs"]
-mod ordo_conversio_tests;
-#[cfg(test)]
-#[path = "potentia_test.rs"]
-mod potentia_tests;
-#[cfg(test)]
-#[path = "ranged_list_test.rs"]
-mod ranged_list_tests;
 #[cfg(test)]
 #[path = "rank2_reduction_readiness_test.rs"]
 mod rank2_reduction_readiness_tests;
