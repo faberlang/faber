@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn read_line_preserves_blank_lines_and_distinguishes_eof() {
+    let mut input = std::io::Cursor::new(b"first\r\n\nlast\r");
+    assert_eq!(
+        read_line_from(&mut input).unwrap().as_deref(),
+        Some("first")
+    );
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some(""));
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some("last"));
+    assert_eq!(read_line_from(&mut input).unwrap(), None);
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);

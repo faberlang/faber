@@ -339,7 +339,7 @@ fn error_typed_function_is_capable() {
 }
 
 #[test]
-fn runtime_call_names_gap() {
+fn runtime_read_line_is_supported() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
@@ -365,8 +365,10 @@ fn runtime_call_names_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+    assert!(
+        verdict.is_capable(),
+        "stdin line reads are supported: {verdict:?}"
+    );
 }
 
 #[test]

@@ -39,7 +39,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
 use std::hash::{Hash, Hasher};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -1573,6 +1573,37 @@ pub unsafe extern "C" fn __faber_clif_v1_print_text(
     handle: *const u8,
 ) {
     emit(stream, &text_str(unsafe { text_bytes(handle) }));
+}
+
+/// Read one stdin line, preserving a blank line and distinguishing it from EOF.
+///
+/// The runner removes trailing CR/LF terminators, and this host runtime mirrors that behavior.
+fn read_line_from(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    while line.ends_with('\n') || line.ends_with('\r') {
+        line.pop();
+    }
+    Ok(Some(line))
+}
+
+/// Read one line from standard input as an optional text value; EOF before any bytes is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Present {
+    let line = read_line_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
+        exit_trap(
+            &format!("stdin read failed: {error}"),
+            TrapKind::ProgramLogic,
+        )
+    });
+    line.map_or(std::ptr::null(), |line| {
+        arena.put(Present {
+            tag: TAG_TEXT,
+            bits: text_new(arena, line.as_bytes()) as i64,
+        })
+    })
 }
 
 /// Concatenate two texts into a new text.
