@@ -1098,7 +1098,7 @@ impl Parser {
     /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
     ///
     /// A minus is legal on literals and infinity, never before a name. Affine name bounds
-    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// take one size name plus or minus one natural literal (for example, `A - 1`); this
     /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
     /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
     /// was consumed.
