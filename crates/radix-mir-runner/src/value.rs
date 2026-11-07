@@ -784,6 +784,26 @@ impl TensorValue {
         })
     }
 
+    /// Build a contiguous tensor descriptor over an existing dense allocation.
+    ///
+    /// This is useful for sharing an immutable decoded tensor backing between workers. The
+    /// caller must ensure there are no concurrent writes while descriptors use the allocation.
+    /// Returns `None` when the shape cannot have representable contiguous strides.
+    #[must_use]
+    pub fn try_contiguous_shared(data: Arc<DenseCell>, shape: Vec<i64>) -> Option<Self> {
+        let strides = Self::try_contiguous_strides(&shape)?;
+        Some(Self {
+            data,
+            shape,
+            strides,
+            offset: 0,
+            is_view: false,
+            edge_base: None,
+            edge_ops: Vec::new(),
+            residency: ResidencySlot::default(),
+        })
+    }
+
     /// Row-major element strides, last axis fastest; empty shape gives empty strides.
     /// `None` means negative extents, an extent outside `isize`, or product overflow,
     /// including overflow of the full shape product.

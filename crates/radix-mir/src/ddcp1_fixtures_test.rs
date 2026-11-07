@@ -455,6 +455,7 @@ fn oracle_subject() -> (DeviceProgram, DeviceSemantics) {
             version: 1,
             at_launch: LaunchId(1),
         }],
+        ordering_dependencies: Vec::new(),
         relations: vec![LosslessMirCompanionEntry {
             primal: DefId(1),
             companion: DefId(2),

@@ -2668,12 +2668,12 @@
       "mir": {
         "outcome": "rejects",
         "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_range_mixed_source"
+        "diagnostic_contains": "SEM008.itera_nested_clause_unsupported"
       },
       "roundtrip": {
         "outcome": "rejects",
         "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_range_mixed_source"
+        "diagnostic_contains": "SEM008.itera_nested_clause_unsupported"
       }
     }
   },

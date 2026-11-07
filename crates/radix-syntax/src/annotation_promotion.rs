@@ -338,13 +338,15 @@ pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Opti
     }
     let target_field = find_field(braced, "target", interner)?;
     let target = ident_symbol_from_field(target_field)?;
-    let methodus = find_field(braced, "methodus", interner).and_then(string_from_field);
-    let forma_spelling = find_field(braced, "forma", interner)
+    let methodus_field = find_field(braced, "methodus", interner);
+    let methodus = methodus_field.and_then(string_from_field);
+    let forma_field = find_field(braced, "forma", interner);
+    let forma_spelling = forma_field
         .and_then(string_from_field)
         .map(|sym| interner.resolve(sym).to_owned());
     let payload_span = methodus
-        .and_then(|_| find_field(braced, "methodus", interner).map(|field| field.span))
-        .or_else(|| find_field(braced, "forma", interner).map(|field| field.span))
+        .and_then(|_| methodus_field.map(|field| field.span))
+        .or_else(|| forma_field.map(|field| field.span))
         .unwrap_or(target_field.span);
     Some(VerteView {
         target,
