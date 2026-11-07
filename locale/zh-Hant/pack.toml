@@ -364,10 +364,6 @@ help = "請將註解放在完整陳述式或左大括號之後；不要放在尚
 message = "無法重新產生原始碼"
 help = "請先修復重新產生問題，再進行格式化或轉換"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format 和 convert 尚不能保留已接受的行尾註解"
-help = "在支援保留註解的重新產生之前，請保持原始碼不變"
-
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"
 help = "先修正詞法分析器錯誤；剖析會從乾淨的標記繼續"

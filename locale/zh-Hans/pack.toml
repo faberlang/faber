@@ -364,10 +364,6 @@ help = "请将注释放在完整语句或左花括号之后；不要放在尚未
 message = "无法重新生成源代码"
 help = "请先修复重新生成问题，再进行格式化或转换"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format 和 convert 尚不能保留已接受的行尾注释"
-help = "在支持保留注释的重新生成之前，请保持源文件不变"
-
 [diagnostics.PARSE000]
 message = "解析时发生 lexer 错误"
 help = "先修正 lexer 错误；解析会从干净的 tokens 继续"

@@ -3,7 +3,7 @@
 //! docs/operator/convert-command.md.
 
 use super::super::format_test::{
-    HOOK_SOURCE, code_only, exempla, faber_binary, run_faber_capture, run_faber_format_stdout,
+    code_only, exempla, faber_binary, run_faber_capture, run_faber_format_stdout,
     run_faber_format_stdout_with_args as run_faber_convert_stdout_with_args,
 };
 use std::fs;
@@ -926,40 +926,68 @@ fn convert_localizes() {
 }
 
 #[test]
-fn convert_en_to_la_refuses_inline_comments_without_overwriting_source() {
+fn convert_en_to_la_to_en_preserves_inline_comments() {
     let dir = tempfile::tempdir().expect("create inline-comment fixture root");
     let path = dir.path().join("inline-comment.fab");
-    let source =
-        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
     fs::write(&path, source).expect("write inline-comment fixture");
 
-    let output = run_convert(&[
+    let latin_output = run_convert(&[
         "--from",
         "en",
         "--to",
         "la",
-        "--write",
+        "--stdout",
         path.to_str().expect("utf8 path"),
     ]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(
-        output.status.code(),
-        Some(65),
-        "convert must refuse: {stderr}"
-    );
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("CODEGEN001"),
-        "named refusal code: {stderr}"
+        latin_output.status.success(),
+        "en-to-la conversion failed: {}",
+        String::from_utf8_lossy(&latin_output.stderr)
     );
+    let latin = String::from_utf8(latin_output.stdout).expect("Latin output is UTF-8");
+    for comment in [
+        "# class opener",
+        "# class field",
+        "# body opener",
+        "# let comment",
+        "# return comment",
+        "# function end",
+    ] {
+        assert!(
+            latin.contains(comment),
+            "Latin output lost {comment}:\n{latin}"
+        );
+    }
+    fs::write(&path, &latin).expect("write Latin fixture");
+
+    let english_output = run_convert(&[
+        "--from",
+        "la",
+        "--to",
+        "en",
+        "--stdout",
+        path.to_str().expect("utf8 path"),
+    ]);
     assert!(
-        stderr.contains("inline_comment_not_preserved"),
-        "convert must name the comment-preservation refusal: {stderr}"
+        english_output.status.success(),
+        "la-to-en conversion failed: {}",
+        String::from_utf8_lossy(&english_output.stderr)
     );
-    assert_eq!(
-        fs::read_to_string(path).expect("read unchanged source"),
-        source
-    );
+    let english = String::from_utf8(english_output.stdout).expect("English output is UTF-8");
+    for comment in [
+        "# class opener",
+        "# class field",
+        "# body opener",
+        "# let comment",
+        "# return comment",
+        "# function end",
+    ] {
+        assert!(
+            english.contains(comment),
+            "English output lost {comment}:\n{english}"
+        );
+    }
 }
 
 #[test]
@@ -1185,77 +1213,8 @@ fn run_round_trip_check(binary: &std::path::Path, package: &std::path::Path) -> 
         .collect()
 }
 
-/// FD-1: the refusal names the lost construct by code, issue and args.
-#[test]
-fn convert_construct_loss_diagnostic_carries_code_issue_and_construct() {
-    let path = Path::new("lossy.fab");
-    let session = super::super::format::format_session(path, None, HOOK_SOURCE)
-        .expect("hook fixture must resolve a session");
-    let emit_pack = faber_cli::package::embedded_conversion_locale_pack("la").expect("la pack");
-    let result =
-        radix::module::driver::reemit_faber(&session, &emit_pack, "lossy.fab", HOOK_SOURCE);
-    assert!(result.output.is_none(), "a lossy conversion writes nothing");
-    let refusal = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("ast_construct_dropped"))
-        .expect("the refusal must carry the ast_construct_dropped issue");
-    assert_eq!(
-        refusal.lookup_key().as_deref(),
-        Some("CODEGEN006:ast_construct_dropped")
-    );
-    let construct = refusal
-        .args
-        .iter()
-        .find(|arg| arg.name == "construct")
-        .map(|arg| arg.value.as_str());
-    assert!(
-        construct.is_some_and(|value| value.starts_with("hook:Praepara")),
-        "the construct arg must name the dropped hook: {construct:?}"
-    );
-}
-
-/// FD-1: `convert` refuses rather than deleting a construct HIR cannot carry.
-#[test]
-fn convert_refuses_construct_loss() {
-    let dir = tempfile::tempdir().expect("create scratch");
-    let path = dir.path().join("lossy.fab");
-    let path_arg = path.to_str().expect("utf8 path");
-    fs::write(&path, HOOK_SOURCE).expect("write fixture");
-
-    for args in [
-        vec!["convert", "--to", "la", path_arg],
-        vec!["convert", "--to", "la", "--write", path_arg],
-        vec!["convert", "--to", "la", "--stdout", path_arg],
-    ] {
-        let output = run_faber_capture(&args, None);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            !output.status.success(),
-            "{args:?} must exit non-zero:\n{stderr}"
-        );
-        assert!(
-            !stderr.is_empty(),
-            "{args:?} must report the refusal on stderr"
-        );
-        if args.contains(&"--stdout") {
-            assert!(stdout.is_empty(), "{args:?} must print nothing to stdout");
-        } else {
-            // The summary is the only stdout line: no file was converted.
-            assert_eq!(stdout.lines().count(), 1, "{args:?}: {stdout}");
-            assert!(
-                stdout.contains("1 refused (nothing written)"),
-                "{args:?}: {stdout}"
-            );
-        }
-    }
-    assert_eq!(
-        fs::read_to_string(&path).expect("read back"),
-        HOOK_SOURCE,
-        "the file must stay byte-identical"
-    );
-}
+/// A program refused during analysis: top-level executable code may not sit beside `main`.
+const REFUSED_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\nif aetas ∈ 0‥100 {\n    print \"in range\"\n}\n\nmain {\n    print \"main\"\n}\n";
 
 /// Source whose reader locale is `la` (frontmatter), so `--to en` drifts.
 const LATIN_DRIFT: &str = super::super::format_test::VALID_BLOCK_SOURCE;
@@ -1378,8 +1337,8 @@ fn convert_write_changes_only_files_that_drift() {
 #[test]
 fn convert_counts_refused_files_and_never_writes_them() {
     let dir = tempfile::tempdir().expect("create scratch");
-    let lossy = dir.path().join("lossy.fab");
-    fs::write(&lossy, HOOK_SOURCE).expect("write lossy fixture");
+    let refused = dir.path().join("refused.fab");
+    fs::write(&refused, REFUSED_SOURCE).expect("write refused fixture");
     let drift = dir.path().join("drift.fab");
     fs::write(&drift, LATIN_DRIFT).expect("write fixture");
     let root = dir.path().to_str().expect("utf8 path");
@@ -1404,8 +1363,8 @@ fn convert_counts_refused_files_and_never_writes_them() {
         Some("converted 1 of 2 files, 1 refused (nothing written)")
     );
     assert_eq!(
-        fs::read_to_string(&lossy).expect("read lossy"),
-        HOOK_SOURCE,
+        fs::read_to_string(&refused).expect("read refused"),
+        REFUSED_SOURCE,
         "a refused file is never written"
     );
 }

@@ -405,10 +405,6 @@ help = "Commentarium pone post sententiam perfectam vel post aperturam corporis;
 message = "codicis iterata scriptio defecit"
 help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format et convert commentaria lineae fines accepta nondum servare possunt"
-help = "fontem immutatum relinque donec iterata scriptio commentaria servet"
-
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"

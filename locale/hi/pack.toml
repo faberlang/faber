@@ -364,10 +364,6 @@ help = "comment को पूरी statement या opening brace के बा
 message = "source को फिर से emit नहीं किया जा सका"
 help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format और convert अभी स्वीकार किए गए end-of-line comments सुरक्षित नहीं रख सकते"
-help = "जब तक comments सुरक्षित रखने वाला re-emission उपलब्ध न हो, source को अपरिवर्तित रखें"
-
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
 help = "पहले lexer error ठीक करें; parsing साफ tokens से जारी रहती है"

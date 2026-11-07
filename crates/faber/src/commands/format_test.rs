@@ -485,36 +485,40 @@ fn format_cli_comment_fixture_reparses() {
 }
 
 #[test]
-fn format_cli_refuses_inline_comments_instead_of_dropping_them() {
-    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
-    let path = dir.path().join("inline-comment.fab");
-    let source =
-        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
-    fs::write(&path, source).expect("write inline-comment fixture");
-
+fn inline_comment_corpus_case_passes_format_check() {
+    let path = exempla("reference/feature/functio/inline-comment-statement.fab");
     let output = run_faber_capture(
-        &["format", "--stdout", path.to_str().expect("utf8 path")],
+        &["format", "--check", path.to_str().expect("utf8 path")],
         None,
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "format must refuse: {stderr}");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("CODEGEN001"),
-        "named refusal code: {stderr}"
+        output.status.success(),
+        "canonical end-of-line-comment corpus case failed format --check:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn format_cli_preserves_inline_comments_idempotently() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let first = run_faber_format_stdout(&path);
     assert!(
-        stderr.contains("inline_comment_not_preserved"),
-        "format must name the comment-preservation refusal: {stderr}"
+        first.contains("let int answer ← 1 # let comment"),
+        "format must keep the comment on its statement line:\n{first}"
     );
-    assert!(
-        output.stdout.is_empty(),
-        "refusal must not emit source text"
-    );
-    assert_eq!(
-        fs::read_to_string(path).expect("read unchanged source"),
-        source
-    );
+    assert!(first.contains("class Box { # class opener"));
+    assert!(first.contains("count # class field"));
+    assert!(first.contains("{ # body opener"));
+    assert!(first.contains("return answer # return comment"));
+    assert!(first.contains("} # function end"));
+    fs::write(&path, &first).expect("write first formatted document");
+    let second = run_faber_format_stdout(&path);
+    assert_eq!(first, second, "formatting twice must be idempotent");
+    assert!(second.contains("let int answer ← 1 # let comment"));
 }
 
 /// `--stdin` reads exactly one source document from stdin and prints the
@@ -1113,9 +1117,9 @@ fn formatted_source_for_write_handles_no_frontmatter_with_empty_raw() {
     assert_eq!(result, "");
 }
 
-// ── FD-1: format refuses to drop source constructs ────────────────────────
+// ── Format comment preservation and structural refusal tests ───────────────
 
-/// A suite hook (`setup`) that HIR does not carry.
+/// A suite with a setup hook that survives canonical Faber re-emission.
 pub(crate) const HOOK_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {}\n";
 
 /// A top-level statement beside an explicit `main`: analysis rejects it
@@ -1141,63 +1145,74 @@ pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::proc
     child.wait_with_output().expect("wait for faber")
 }
 
-/// Every format mode on a lossy file: non-zero exit, the loss named on stderr,
-/// the file on disk untouched. Text modes (`--stdout`, `--stdin`) print nothing
-/// to stdout; report and write modes print only their summary line (the refusal
-/// is counted, never the source).
-fn assert_format_refuses(label: &str, source: &str, construct: &str) {
-    let dir = tempfile::tempdir().expect("create scratch");
-    let path = dir.path().join("lossy.fab");
-    let path_arg = path.to_str().expect("utf8 path");
-    fs::write(&path, source).expect("write fixture");
-
-    let default_mode = run_faber_capture(&["format", path_arg], None);
-    let write_mode = run_faber_capture(&["format", "--write", path_arg], None);
-    let stdout_mode = run_faber_capture(&["format", "--stdout", path_arg], None);
-    let stdin_mode = run_faber_capture(&["format", "--stdin"], Some(source));
-    let check_mode = run_faber_capture(&["format", "--check", path_arg], None);
-    for (mode, output, prints_summary) in [
-        ("default", &default_mode, true),
-        ("--write", &write_mode, true),
-        ("--stdout", &stdout_mode, false),
-        ("--stdin", &stdin_mode, false),
-        ("--check", &check_mode, true),
+fn assert_suite_hooks_present(source: &str) {
+    for construct in [
+        "describe \"hooks\"",
+        "setup {",
+        "test \"sample\"",
+        "assert true",
     ] {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success(),
-            "{label}: format {mode} must exit non-zero:\n{stderr}"
-        );
-        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
-        assert!(
-            stderr.contains("CODEGEN006")
-                && stderr.contains("ast_construct_dropped")
-                && stderr.contains(construct),
-            "{label}: format {mode} must name the loss `{construct}`:\n{stderr}"
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if prints_summary {
-            assert!(
-                stdout.lines().count() == 1 && stdout.contains("1 refused (nothing written)"),
-                "{label}: format {mode} must print only the refusal count:\n{stdout}"
-            );
-        } else {
-            assert!(
-                output.stdout.is_empty(),
-                "{label}: format {mode} must print nothing to stdout"
-            );
-        }
+        assert!(source.contains(construct), "missing {construct}:\n{source}");
     }
-    assert_eq!(
-        fs::read_to_string(&path).expect("read back"),
-        source,
-        "{label}: the file must stay byte-identical"
-    );
 }
 
 #[test]
-fn format_refuses_hook_loss() {
-    assert_format_refuses("hook", HOOK_SOURCE, "hook:Praepara");
+fn format_preserves_suite_hooks_in_every_mode() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let path = dir.path().join("hooks.fab");
+    let path_arg = path.to_str().expect("utf8 path");
+
+    fs::write(&path, HOOK_SOURCE).expect("write fixture");
+    let report = run_faber_capture(&["format", path_arg], None);
+    assert_eq!(report.status.code(), Some(1), "report mode measures drift");
+    assert!(String::from_utf8_lossy(&report.stdout).contains("would reformat"));
+    assert!(report.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let check = run_faber_capture(&["format", "--check", path_arg], None);
+    assert_eq!(check.status.code(), Some(1), "check mode measures drift");
+    assert!(String::from_utf8_lossy(&check.stdout).contains("would be reformatted"));
+    assert!(check.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let stdout = run_faber_capture(&["format", "--stdout", path_arg], None);
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    assert_suite_hooks_present(&String::from_utf8_lossy(&stdout.stdout));
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let stdin = run_faber_capture(&["format", "--stdin"], Some(HOOK_SOURCE));
+    assert!(
+        stdin.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin.stderr)
+    );
+    assert_suite_hooks_present(&String::from_utf8_lossy(&stdin.stdout));
+
+    let write = run_faber_capture(&["format", "--write", path_arg], None);
+    assert!(
+        write.status.success(),
+        "{}",
+        String::from_utf8_lossy(&write.stderr)
+    );
+    let written = fs::read_to_string(&path).expect("read formatted file");
+    assert_suite_hooks_present(&written);
+    assert_ne!(
+        written, HOOK_SOURCE,
+        "write mode applies the canonical layout"
+    );
 }
 
 #[test]
@@ -1490,11 +1505,11 @@ fn format_without_paths_reports_the_current_directory() {
 }
 
 #[test]
-fn format_write_counts_refused_files_and_never_writes_them() {
+fn format_write_counts_program_refusals_without_writing_them() {
     let dir = tempfile::tempdir().expect("create scratch");
     let refused = dir.path().join("a-lossy.fab");
     let drift = dir.path().join("b-drift.fab");
-    fs::write(&refused, HOOK_SOURCE).expect("write lossy");
+    fs::write(&refused, BESIDE_SOURCE).expect("write refused program");
     fs::write(&drift, DRIFT_SOURCE).expect("write drift");
     let refused_arg = refused.to_str().expect("utf8 path");
     let drift_arg = drift.to_str().expect("utf8 path");
@@ -1503,12 +1518,12 @@ fn format_write_counts_refused_files_and_never_writes_them() {
     assert_eq!(
         report.status.code(),
         Some(65),
-        "a refused source is a data error"
+        "program refusal is a data error"
     );
     assert_eq!(
         stdout_lines(&report).last().map(String::as_str),
         Some(
-            "1 of 2 files would be reformatted; rerun with --write to apply, 1 refused (nothing written)"
+            "1 of 2 files would be reformatted; rerun with --write to apply, 1 header-formatted (program refused)"
         )
     );
 
@@ -1516,16 +1531,16 @@ fn format_write_counts_refused_files_and_never_writes_them() {
     assert_eq!(
         written.status.code(),
         Some(65),
-        "a refused file fails the run as a data error"
+        "a refused program fails the run as a data error"
     );
     assert_eq!(
         stdout_lines(&written),
         vec![
             format!("formatted {drift_arg}"),
-            "formatted 1 of 2 files, 1 refused (nothing written)".to_owned(),
+            "formatted 1 of 2 files, 1 header-formatted (program refused)".to_owned(),
         ]
     );
-    assert_eq!(fs::read_to_string(&refused).expect("read"), HOOK_SOURCE);
+    assert_eq!(fs::read_to_string(&refused).expect("read"), BESIDE_SOURCE);
     assert_ne!(
         fs::read_to_string(&drift).expect("read"),
         DRIFT_SOURCE,

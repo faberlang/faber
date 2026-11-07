@@ -639,10 +639,6 @@ help = "Place the comment after a complete statement or opening brace; do not pu
 message = "source re-emission failed"
 help = "repair the source re-emission issue before formatting or conversion"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format and convert cannot preserve accepted end-of-line comments yet"
-help = "leave the source unchanged until comment-preserving re-emission is available"
-
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
