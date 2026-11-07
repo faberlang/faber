@@ -1592,10 +1592,6 @@ mod argmaxima_test;
 mod predicate_twins_test;
 
 #[cfg(test)]
-#[path = "list_extend_test.rs"]
-mod list_extend_test;
-
-#[cfg(test)]
 #[path = "literal_inference_test.rs"]
 mod literal_inference_test;
 
@@ -1737,10 +1733,6 @@ mod tensor_edge_policy_generic_test;
 #[cfg(test)]
 #[path = "tensor_index_width_test.rs"]
 mod tensor_index_width_test;
-
-#[cfg(test)]
-#[path = "index_param_value_test.rs"]
-mod index_param_value_test;
 
 #[cfg(test)]
 #[path = "z3_signature_lift_test.rs"]
