@@ -22,10 +22,9 @@
 //! its caches or the network, and no process timeout is installed here. Runtime lookup
 //! and temp-root policy live in `crate::test_support`.
 //!
-//! Trace appends to `target/smoke-trace.logl` relative to this manifest are best-effort,
-//! independent of any relocated Cargo target directory. Traces record skips and completed
-//! checks, but the library helper logs completion before its caller checks the status;
-//! inspect that returned status rather than treating its trace as an acceptance proof.
+//! Trace appends to the managed Cargo temporary root are best-effort, independent of checkout paths.
+//! Traces record skips and completed checks, but the library helper logs completion before its
+//! caller checks the status; inspect that returned status rather than treating the trace as proof.
 
 use crate::codegen::Target;
 use crate::test_support::test_temp_dir;
@@ -52,7 +51,7 @@ fn smoke_temp_dir(label: &str) -> tempfile::TempDir {
 /// Locate the checkout-relative trace independently of Cargo target-root overrides.
 /// The fixed path lets captures collect all helpers' evidence in one place.
 fn smoke_trace_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/smoke-trace.logl")
+    crate::test_support::cargo_managed_temp_root().join("smoke-trace.logl")
 }
 
 /// Echo evidence to stderr and append it without making trace I/O a test failure.

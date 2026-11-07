@@ -1138,6 +1138,7 @@ fn reject_kernel_target_requirements(
                         DiagnosticArg::new("issue", "kernel_target_requirements_not_met"),
                         DiagnosticArg::new("target", target_name),
                         DiagnosticArg::new("kernel", analysis.interner.resolve(name)),
+                        DiagnosticArg::new("detail", detail),
                     ],
                     span: first_span,
                 });
