@@ -1552,14 +1552,22 @@ pub mod device {
         params: &[I32, I64, Ptr, I64],
         ret: Some(I64),
     };
-    /// Read one element by coordinate list (checked): (handle, index list) -> element bits.
-    /// The element carrier is selected by the static tensor element type at the call site:
-    /// float elements return the `f64` carrier of the stored (possibly binary32-rounded)
-    /// value as raw bits; integer and boolean elements return their widened `i64` carrier.
-    /// An out-of-range or wrong-rank index terminates the run like the interpreter's
-    /// checked read; reads first make the backing host-current through the session.
+    /// Checked read (handle, index list) -> element bits. The element carrier is selected by
+    /// the static tensor element type at the call site: float elements return the `f64` carrier
+    /// of the stored (possibly binary32-rounded) value as raw bits; integer and boolean elements
+    /// return their widened `i64` carrier. An out-of-range or wrong-rank index terminates the
+    /// run like the interpreter's checked read; reads first make the backing host-current through
+    /// the session.
     pub const TENSOR_GET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_get",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
+    /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
+    /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
+    pub const TENSOR_GET_OPT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_opt",
         params: &[I64, Ptr],
         ret: Some(I64),
     };

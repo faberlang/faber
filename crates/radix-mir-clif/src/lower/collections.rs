@@ -2198,22 +2198,26 @@ impl FunctionLower<'_, '_> {
                 let Some(destination) = destination else {
                     return Err(Decline::new("tensor get without destination"));
                 };
-                if matches!(
+                let optional = matches!(
                     self.state.input.types.get(call.return_ty.semantic_id()),
                     Type::Option(_)
-                ) {
-                    return Err(Decline::new("device tensor optional read"));
-                }
+                );
                 let (handle, handle_rep) = self.scalar(receiver)?;
                 if handle_rep != Rep::Tensor {
                     return Err(Decline::new("tensor get receiver"));
                 }
-                let element = self.tensor_element_type(receiver)?;
-                let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
                 let (index, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::List {
                     return Err(Decline::new("tensor get index operand"));
                 }
+                if optional {
+                    let value = self
+                        .call_runtime(&abi::device::TENSOR_GET_OPT, &[handle, index])?
+                        .ok_or_else(|| Decline::new("optional tensor get result"))?;
+                    return self.define_result(destination, Some(value), Rep::Opt);
+                }
+                let element = self.tensor_element_type(receiver)?;
+                let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
                 let bits = self
                     .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?
                     .expect("tensor get returns bits");

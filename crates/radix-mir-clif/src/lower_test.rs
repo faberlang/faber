@@ -101,6 +101,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, extent)));
     let index_list = MirType::semantic(types.array(integer_id));
     let element = MirType::semantic(element_id);
+    let optional_element = MirType::semantic(types.intern(Type::Option(element_id)));
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -109,6 +110,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
             local(1, index_list),
             local(2, element),
             local(3, ty(&types, Primitive::Numerus)),
+            local(4, optional_element),
         ],
         temps: Vec::new(),
         statements: vec![
@@ -141,6 +143,15 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
                 ],
                 Some(MirPlace::local(MirLocalId(2))),
                 element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(4))),
+                optional_element,
             ),
             runtime_call(
                 MirIntrinsic::Collection(MirCollectionOp::TensorSet),
@@ -181,6 +192,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
         crate::abi::device::TENSOR_CREATE.name,
         crate::abi::device::TENSOR_EMPTY.name,
         crate::abi::device::TENSOR_GET.name,
+        crate::abi::device::TENSOR_GET_OPT.name,
         crate::abi::device::TENSOR_SET.name,
         crate::abi::device::TENSOR_SUM.name,
     ] {

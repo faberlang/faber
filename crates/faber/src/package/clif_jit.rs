@@ -389,13 +389,10 @@ enum KernelEntry<'a> {
 
 /// Try the kernel-package route.
 ///
-/// The route prepares the package once and decides from that preparation, so a kernel program is
-/// never analyzed and lowered a second time just to choose the engine, nor again to interpret it
-/// when the JIT refuses its host half. `Ok` means the route did not claim the input (no kernel
-/// after preparation), so the generic kernel-free compile follows. An accepted image never
-/// returns, and the explicit target never returns an `Err`. In a build with no device runtime a
-/// kernel program has no JIT route: the default engine probes the declaration and declines it by
-/// name, and the explicit target leaves it to the generic compile.
+/// Prepare the unit once. Kernel packages open the device session and execute the host half over
+/// the bridge. Kernel-free tensor programs execute over the bridge without device admission, while
+/// other kernel-free units return to generic JIT compilation. A claimed failure prints and exits;
+/// an accepted run never returns. The explicit target never returns an `Err`.
 fn try_kernel_route(
     entry: KernelEntry<'_>,
     input: &Path,
