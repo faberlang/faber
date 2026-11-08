@@ -1198,6 +1198,7 @@ fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
     dir
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn a_suite_without_target_tables_serves_every_standard_target() {
     // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
@@ -1269,6 +1270,12 @@ fn write_package(dir: &Path) {
     fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
 }
 
+#[cfg(all(
+    feature = "hir-go",
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "device"
+))]
 #[test]
 fn known_results_pin_targets_the_case_header_leaves_open() {
     let dir = tempfile::tempdir().expect("tempdir");

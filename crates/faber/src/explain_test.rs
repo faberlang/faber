@@ -63,20 +63,11 @@ fn every_declared_term_resolves() {
 #[test]
 fn all_entries_validate() {
     let registry = disk_registry();
-    // 216 → 210 → 211 → 210 → 211: the registry follows the canonical term count
-    // (197) plus the legacy redirects (13). The `nulla` redirect retired with
-    // D23.4 (8c5cc3de4), so 197 + 13 = 210 (mg5a folds inter+intra into one
-    // term; need adds `guillemet`); 211 = 198 + 13 (need
-    // adds trapped); `generis` moved from an explained term to a legacy
-    // redirect (the retired static member word): 197 + 14 = 211; 212 = 198 + 14
-    // (the sink-into `⇜` exemplum adds one explained term); 216 = 202 + 14
-    // (the ranged store policies add `saturating<W, lo‥hi>`,
-    // `trapping<W, lo‥hi>`, `wrapping<W, lo‥hi>` and `whole-width range`);
-    // 218 = 204 + 14 (the list size range exemplum adds `list<T, size lo‥hi>`);
-    // 219 = 205 + 14 (the reference move reterms the null-literal exemplum
-    // `nulla`, which now declares itself: one more explained term).
-    // See reference_test for history.
-    assert_eq!(registry.entries().len(), 219);
+    let manifest = load_index_manifest();
+    assert_eq!(
+        registry.entries().len(),
+        manifest.canonical_terms.len() + manifest.legacy_terms.len()
+    );
 
     for entry in registry.entries() {
         assert_ne!(entry.term, "");

@@ -391,8 +391,12 @@ impl Command {
     #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Check(_)
-            | Self::Emit(_)
+            Self::Check(args) => {
+                args.air
+                    || args.input.is_empty()
+                    || args.input.first().is_some_and(|input| input == "-")
+            }
+            Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
