@@ -25,6 +25,15 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+fn run_device(source: &Path, device: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", device])
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber device route")
+}
+
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
 fn golden_section(case: &str) -> Option<Vec<u8>> {
     let source = fs::read_to_string(
@@ -103,6 +112,29 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
         let expected = stdout.map_or_else(|| golden(case), |text| text.as_bytes().to_vec());
         assert_eq!(runner.stdout, expected, "{case}: runner oracle");
         assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT parity");
+    }
+}
+
+#[test]
+fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
+    let case = "operator-group/modulus-u64/u64-host-jit-miscompile";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let expected = golden(case);
+    let reference = run(&source, "runner");
+    assert_eq!(reference.status.code(), Some(0), "reference: {reference:?}");
+    assert_eq!(reference.stdout, expected, "reference oracle");
+
+    for device in ["cpu", "metal"] {
+        let output = run_device(&source, device);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if device == "metal" && stderr.contains("E_DEVICE_UNAVAILABLE") {
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(0), "{device}: {output:?}");
+        assert_eq!(output.stdout, expected, "{device} host/device route");
     }
 }
 

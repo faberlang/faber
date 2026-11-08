@@ -6,6 +6,7 @@ use super::{
     MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
     abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
     rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -152,6 +153,24 @@ impl FunctionLower<'_, '_> {
             let exact = self.builder.ins().uextend(types::I128, pattern);
             let (variable, _) = self.place_slot(destination)?;
             self.builder.def_var(variable, exact);
+            return Ok(());
+        }
+        if conversion.store.is_none()
+            && wrapping_u64_to_u64(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            if !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("wrapping u64 to u64 without exact flow"));
+            }
+            let (value, rep) = self.scalar_wide(argument)?;
+            if rep != Rep::Int || !self.is_wide(value) {
+                return Err(Decline::new("wrapping u64 exact conversion carrier"));
+            }
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, value);
             return Ok(());
         }
         if bytes_u64_read(
