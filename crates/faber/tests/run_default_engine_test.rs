@@ -1842,3 +1842,64 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
     assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
 }
+
+/// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
+/// the reference interpreter agree to the bit under any summation order.
+const PROJECTION_FILLS: &str = r#"@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+"#;
+
+/// The host half shared by the fused-projection programs; `CALL` is the projection call.
+const PROJECTION_MAIN: &str = r#"main {
+    mut tensor<f32, [96, 64]> wq ← tf32[96, 64] {}
+    mut tensor<f32, [32, 64]> wk ← tf32[32, 64] {}
+    mut tensor<f32, [32, 64]> wv ← tf32[32, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [96]> q ← tf32[96] {}
+    mut tensor<f32, [32]> k ← tf32[32] {}
+    mut tensor<f32, [32]> v ← tf32[32] {}
+    fill2(mut wq)
+    fill2(mut wk)
+    fill2(mut wv)
+    fill1(mut x)
+    CALL
+    print q[[5]] * 32.0
+    print k[[7]] * 32.0
+    print v[[31]] * 32.0
+}
+"#;
+
+/// One kernel writing three outputs with three `⇇ ·` statements decomposes into one subchain
+/// per product, each storing its own output parameter, and runs on Metal like three kernels.
+#[test]
+fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq · x\n    k ⇇ wk · x\n    v ⇇ wv · x\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "several_glyph_outputs");
+}
+
+/// A kernel calling a glyph-GEMV kernel three times composes the calls into its own body;
+/// read-only arguments alias the caller's tensors, so every product reads the caller's buffers.
+#[test]
+fn a_kernel_calling_glyph_kernels_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw · gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");
+}

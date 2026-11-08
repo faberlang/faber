@@ -844,6 +844,7 @@ fn apply_device_form_lowering(
         Some(interner),
         &launch_entries,
         &*generic_templates,
+        Some(types),
     );
     if !composition_errors.is_empty() {
         return Err(composition_errors
