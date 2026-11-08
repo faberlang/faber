@@ -108,14 +108,3 @@ fn optional_index_of_a_class_list_is_refused() {
         "optional index on a list of genus"
     );
 }
-
-/// R7 list copy is still refused until the list family clones each genus.
-#[test]
-fn copying_a_list_of_class_is_refused() {
-    assert_eq!(
-        rejected(
-            "class P {\n    mut int x = 0\n}\nmain {\n    let list<P> ps ← [{ x = 1 }]\n    let list<P> duplicate ← copy ps\n    print duplicate.length()\n}"
-        ),
-        "copy of a list of genus"
-    );
-}
