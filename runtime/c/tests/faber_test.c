@@ -555,6 +555,50 @@ int main(int argc, char **argv) {
         check_int("stress map survivor value", value, 199 * 3);
     }
 
+    /* The typed integer sort keeps numeric order across extremes and duplicates,
+     * returns an independent sorted copy, and sorts the same storage in place. */
+    {
+        const int64_t unordered[] = {3, -1, 3, INT64_MIN, 0, INT64_MAX, -1};
+        const int64_t expected[] = {INT64_MIN, -1, -1, 0, 3, 3, INT64_MAX};
+        faber_list_i64 *list = faber_list_i64_of(&arena, 7, unordered);
+        faber_list_i64 *sorted = faber_list_i64_sorted(&arena, list);
+        int64_t *storage = list->items;
+        check_int("i64 sorted copy is independent", sorted != list, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 sorted copy value", sorted->items[index], expected[index]);
+            check_int("i64 sorted source value", list->items[index], unordered[index]);
+        }
+        faber_list_i64_sort(list);
+        check_int("i64 sort keeps storage", list->items == storage, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 in-place value", list->items[index], expected[index]);
+        }
+    }
+
+    /* Past the insertion-sort cutoff, compare partitioned input, reversed input,
+     * and already sorted input against the original qsort comparator. */
+    {
+        int64_t unordered[257];
+        faber_list_i64 *control;
+        faber_list_i64 *list;
+        for (index = 0; index < 257; index++) {
+            unordered[index] = (index * 73 % 41) - 20;
+        }
+        control = faber_list_i64_of(&arena, 257, unordered);
+        list = faber_list_i64_of(&arena, 257, unordered);
+        qsort(control->items, 257, sizeof *control->items, faber_list_i64_compare);
+        faber_list_i64_sort(list);
+        check_int("i64 partition sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_reverse(list);
+        faber_list_i64_sort(list);
+        check_int("i64 reversed sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_sort(list);
+        check_int("i64 sorted input matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+    }
+
     /* `push_all` reserves once and copies in bulk; a spread of a list into
      * itself duplicates the elements instead of walking forever. */
     {
