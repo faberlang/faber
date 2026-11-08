@@ -192,7 +192,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     let int ROWS ← cap * A
 
     print "params,§,§,§,§,§,§,§"(d, L, C, A, OFF, mode, seed_in)
-    print "memory,§,§,§"(C, C * OFF * 4 + A * 28, num_in)
+    print "memory,§,§,§"(C, C * 24 + A * 28, num_in)
     # f32 order ranks and every device count are exact only below 2^24
     # cells; refuse instead of producing a silently wrong pick.
     if C ≥ 16777216 {
@@ -201,6 +201,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     }
 
     # --- Placement -----------------------------------------------------------
+    let i32 d32 ← d ↦ i32 ⊥ 0
     mut Rng rng ← Rng { st = seed_in ∧ 2147483647 }
     let list<i32> place ← permuted_ranks(mut rng, C)
     mut list<i32> board_list ← []
@@ -230,38 +231,95 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         }
     }
 
-    # --- Neighbour table (flat indices with torus wrap) ------------------------
-    mut list<i32> nbr_list ← []
+    # --- Coordinate tensors and host-side initial counts -----------------------
+    # The device kernels test adjacency from coordinates (six f32 tensors;
+    # unused axes are zero); no C x OFF neighbour table exists anymore.
+    # consts = {L, R, vN}: R is the Chebyshev radius (1 for Moore, radius
+    # for the square control), vN = 1 exactly for the von Neumann family.
+    mut list<f32> cl0 ← []
+    mut list<f32> cl1 ← []
+    mut list<f32> cl2 ← []
+    mut list<f32> cl3 ← []
+    mut list<f32> cl4 ← []
+    mut list<f32> cl5 ← []
+    mut list<f32> cah ← []
+    mut list<f32> cbh ← []
     for range 0 ‥ C let cell {
+        mut int rem ← cell
+        mut f32 x0 ← 0.0
+        mut f32 x1 ← 0.0
+        mut f32 x2 ← 0.0
+        mut f32 x3 ← 0.0
+        mut f32 x4 ← 0.0
+        mut f32 x5 ← 0.0
+        if d ≻ 0 {
+            x0 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 1 {
+            x1 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 2 {
+            x2 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 3 {
+            x3 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 4 {
+            x4 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 5 {
+            x5 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        cl0.append(x0)
+        cl1.append(x1)
+        cl2.append(x2)
+        cl3.append(x3)
+        cl4.append(x4)
+        cl5.append(x5)
+        # initial colour counts from the placement board over the offsets
+        mut f32 na ← 0.0
+        mut f32 nb ← 0.0
         for range 0 ‥ OFF let j {
-            mut int n ← 0
-            mut int rem ← cell
-            mut int place_base ← 1
             mut int target ← 0
-            mut int target_base ← 1
-            # decode cell coordinates, apply the offset vector, re-encode
+            mut int trem ← cell
+            mut int tbase ← 1
             for range 0 ‥ d let axis {
-                let int coord ← rem % L
-                rem ← rem / L
+                let int coord ← trem % L
+                trem ← trem / L
                 let int off ← offs.flat[j * d + axis]
                 mut int nc ← coord + off
                 if nc ≺ 0 {
-                    {
-                        nc ← nc + L
-                    }
+                    nc ← nc + L
                 }
                 elif nc ≥ L {
-                    {
-                        nc ← nc - L
-                    }
+                    nc ← nc - L
                 }
-                target ← target + nc * target_base
-                target_base ← target_base * L
-                place_base ← 1
+                target ← target + nc * tbase
+                tbase ← tbase * L
             }
-            nbr_list.append(target)
+            let i32 ncol ← board_list[target]
+            if ncol ≡ 1 {
+                na ← na + 1.0
+            }
+            elif ncol ≡ 2 {
+                nb ← nb + 1.0
+            }
         }
+        cah.append(na)
+        cbh.append(nb)
     }
+    let f32 Rsq ← mode ≡ 2 ✓ (radius ↦ f32) ✗ 1.0
+    let f32 Rcon ← mode ≡ 1 ✓ 0.0 ✗ Rsq
+    let f32 Vcon ← mode ≡ 1 ✓ 1.0 ✗ 0.0
+    mut list<f32> constsl ← [L ↦ f32]
+    constsl.append(Rcon)
+    constsl.append(Vcon)
 
     # Face-neighbour offsets (von Neumann of the true dimension) for the
     # unlike-pair and block metrics.
@@ -282,20 +340,22 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     let tensor<i32, [size SC]> board ← board_list ↦ tensor<i32, [size SC]>
     let tensor<i32, [size SC]> who0 ← who_list ↦ tensor<i32, [size SC]>
     let tensor<i32, [size SA]> pos ← pos_list ↦ tensor<i32, [size SA]>
-    let tensor<i32, [size SC, size SOFF]> nbr ← nbr_list ↦ tensor<i32, [size SC, size SOFF]>
+    let tensor<f32, [size SC]> cord0 ← cl0 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord1 ← cl1 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord2 ← cl2 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord3 ← cl3 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord4 ← cl4 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord5 ← cl5 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [3]> consts ← constsl ↦ tensor<f32, [3]>
+    let tensor<f32, [size SC]> cnt_a0 ← cah ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cnt_b0 ← cbh ↦ tensor<f32, [size SC]>
     mut tensor<i32, [size SC]> boardm ← copy board
     mut tensor<i32, [size SC]> whom ← copy who0
     mut tensor<i32, [size SA]> posm ← copy pos
-    mut tensor<f32, [size SC]> cnt_a ← tensor<f32, [size SC]> {}
-    mut tensor<f32, [size SC]> cnt_b ← tensor<f32, [size SC]> {}
-    do device {
-        kernels.init_counts(boardm, nbr, mut cnt_a, mut cnt_b)
-    }
-    catch err {
-        print err
-    }
-    let list<f32> ca0 ← cnt_a.flatten()
-    let list<f32> cb0 ← cnt_b.flatten()
+    mut tensor<f32, [size SC]> cnt_a ← copy cnt_a0
+    mut tensor<f32, [size SC]> cnt_b ← copy cnt_b0
+    let list<f32> ca0 ← cah
+    let list<f32> cb0 ← cbh
 
     # --- Thresholds: fixed numerator, or calibrated to ~15% initially unhappy --
     mut list<f32> thr_list ← []
@@ -483,16 +543,16 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 let i32 k32 ← k ↦ i32 ⊥ 0
                 kernels.probe_u(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u)
                 kernels.probe_f(visit, posm, thr, ku, mut info_f)
-                kernels.mask_prio(den, boardm, cnt_a, cnt_b, order, nbr, info_u, info_f, mut prio)
+                kernels.mask_prio(den, boardm, cnt_a, cnt_b, order, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, info_u, info_f, mut prio)
                 kernels.argmin_pick(prio, mut tgt)
                 kernels.decide(prio, mut tgt)
                 kernels.apply_board(visit, posm, tgt, info_u, ku, mut boardm)
-                kernels.update_counts(nbr, tgt, info_u, boardm, mut cnt_a, mut cnt_b)
+                kernels.update_counts(tgt, info_u, boardm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cnt_a, mut cnt_b)
                 kernels.update_who(visit, posm, tgt, ku, mut whom)
                 kernels.snap_cid(cid_cm, mut cid_prev)
                 kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)
-                kernels.flip_cid(den, nbr, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, mut cid_cm, mut flip_mark, mut flip_from)
-                kernels.update_sat(den, nbr, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, mut sat_cm)
+                kernels.flip_cid(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_from)
+                kernels.update_sat(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut sat_cm)
                 kernels.write_log_to(tgt, k32, mut log_to)
                 kernels.write_log_cid(tgt, cid_cm, k32, mut log_cid)
                 kernels.update_pos(visit, tgt, ku, mut posm)

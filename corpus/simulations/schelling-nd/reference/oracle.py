@@ -100,10 +100,10 @@ def simulate(d, L, seed, mode, radius, num_in, cap):
     lines = []
     lines.append("params,%d,%d,%d,%d,%d,%d,%d" % (d, L, C, A, OFF, mode, seed))
     if C >= 16777216:
-        lines.append("memory,%d,%d,%d" % (C, C * OFF * 4 + A * 28, num_in))
+        lines.append("memory,%d,%d,%d" % (C, C * 24 + A * 28, num_in))
         lines.append("error,cells,%d,%d" % (C, 16777216))
         return lines
-    lines.append("memory,%d,%d,%d" % (C, C * OFF * 4 + A * 28, num_in))
+    lines.append("memory,%d,%d,%d" % (C, C * 24 + A * 28, num_in))
 
     rng = Rng(seed)
     place = permuted_ranks(rng, C)
