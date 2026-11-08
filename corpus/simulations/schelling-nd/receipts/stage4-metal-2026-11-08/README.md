@@ -1,4 +1,4 @@
-# Stage 4: Metal timings and route comparison (2026-11-08)
+# Metal timings and route comparison (2026-11-08)
 
 Host: Apple M5 Max, AC power, GPU idle before the runs (no other GPU
 workload during the session). Fresh processes, `--strict-engine

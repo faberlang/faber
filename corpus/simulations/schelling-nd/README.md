@@ -3,8 +3,8 @@
 Schelling's segregation model in Faber: two colours on a torus, each
 agent content when at least a threshold share of its occupied neighbours
 shares its colour, and unhappy agents relocate to cells where they would
-be content. Stage 1 (this package) is the 2D proof: Moore-8 neighbourhood
-on an L×L torus at the 30% (3-of-8) and 50% (4-of-8) rules. Stage 2
+be content. The base case (this package) is the 2D proof: Moore-8 neighbourhood
+on an L×L torus at the 30% (3-of-8) and 50% (4-of-8) rules. The dimension sweep
 generalizes the dimension; the kernel architecture here is already
 dimension-blind (a flat board plus a host-built neighbour table), so the
 same source runs unchanged when the table describes 3..6 dimensions.
@@ -41,7 +41,7 @@ same source runs unchanged when the table describes 3..6 dimensions.
   from satisfied to unsatisfied, that occupant inherits the mover's
   cascade id. The log records every move (destination, cascade id).
 
-## Stage 2: dimension sweep
+## Dimension sweep
 
 `SCIENTIFIC_MODEL.md` holds the d = 2..6 Moore sweep (calibrated to a
 15% initial unhappy share), the equal-neighbour-count controls (2D
@@ -72,7 +72,7 @@ same numbers for a seed):
 
 The classic result: the 30% rule settles near three-quarters like
 neighbours (0.73–0.79 here), and the 50% rule is markedly sharper
-(0.87, blocks several times larger). Stage 2's dimension sweep builds on
+(0.87, blocks several times larger). The dimension sweep builds on
 exactly this fixture.
 
 ## Verification
@@ -106,7 +106,7 @@ pick, apply, counts, occupancy, cascade transfer/flip, satisfaction,
 logs, position, counter — each mutating exactly one tensor, all inside
 one `do device` region per visit with a per-round readback of the move
 counter (the only scheduled sync). The initial counts pass and the
-per-move mask/argmin passes are lane-parallel board sweeps (stage 3
+per-move mask/argmin passes are lane-parallel board sweeps (thread-scaling
 material); the sequential visit order is the model's own.
 
 Perf notes live in `performance/PATTERNS.md` (P16 and A12 cite this

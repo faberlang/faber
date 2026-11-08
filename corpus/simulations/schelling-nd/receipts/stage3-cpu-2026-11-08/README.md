@@ -1,4 +1,4 @@
-# Stage 3: CPU-device thread scaling (2026-11-08)
+# CPU-device thread scaling (2026-11-08)
 
 Host: Apple M5 Max (6 P + 12 E cores), AC power throughout, `powermode 2`.
 Every run: fresh process, `--strict-engine --stats-file`, workload

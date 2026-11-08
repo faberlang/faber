@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect the stage-2 sweep numbers from the transcripts in /tmp/sch_sweep."""
+"""Collect the dimension-sweep numbers from the transcripts in /tmp/sch_sweep."""
 import glob
 import re
 import sys

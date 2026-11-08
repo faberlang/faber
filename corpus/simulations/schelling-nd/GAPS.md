@@ -63,7 +63,7 @@ indexed exclusively at a lane's own coordinate.
 
 ## 6b. Tensor extents follow size parameters; tensor RANK does not
 
-The stage-2 brief asked for the dimension as a compile-time size
+The dimension-sweep brief asked for the dimension as a compile-time size
 generic. Extents do: the whole package is `<size C, size A, size OFF>`
 kernels over runtime extents. Rank does not: a d-dimensional board
 cannot be `tensor<_, [L, L, ...]>` with d following a size parameter

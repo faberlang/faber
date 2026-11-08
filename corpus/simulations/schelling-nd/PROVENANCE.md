@@ -1,6 +1,6 @@
 # PROVENANCE.md
 
-- **Package**: `corpus/simulations/schelling-nd` (stage 1: 2D proof).
+- **Package**: `corpus/simulations/schelling-nd` (the 2D proof).
 - **Branch**: `peer/schelling-nd`, cut from `peer/main` at `65fa3810c7`
   (hub `vivi/main` fast-forward, 2026-11-08).
 - **Authorship**: written for this lane by Ian Zepp (with ZCode as the

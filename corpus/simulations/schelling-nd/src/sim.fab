@@ -1,7 +1,7 @@
 # The simulation driver: shared by the CLI entry (main.fab) and the corpus
 # smoke package. Prints the transcript that the Python oracle mirrors.
 #
-# Stage 2 generalizes the dimension: the device kernels are untouched
+# The dimension sweep generalizes the dimension: the device kernels are untouched
 # (they are dimension-blind - flat board plus a host-built neighbour
 # table); this driver builds d-dimensional geometry, calibrates the
 # threshold to a ~15% initial unhappy share when asked, and computes the
