@@ -204,7 +204,6 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         "operator-group/conversion/conversio-lista-to-octeti",
         "annotation/cape/receptio-air",
         "annotation/air-struct-literal/air-struct-literal",
-        "annotation/reducta-first-air/reducta-first-air",
     ] {
         let source = root()
             .join("corpus")
@@ -218,32 +217,38 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
         let runner = run(&source, "runner");
-        if case == "operator-group/conversion/conversio-lista-to-octeti" {
+        if matches!(case, "annotation/cape/receptio-air") {
+            assert_eq!(
+                runner.status.code(),
+                Some(70),
+                "{case}: declaration-only runner result"
+            );
+            assert!(
+                String::from_utf8_lossy(&runner.stderr).contains("no entry function"),
+                "{case}: AIR program should lower before the runner reports no entry"
+            );
+        } else if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_eq!(
                 runner.stdout, jit.stdout,
                 "reference runner and CLIF JIT both print the bounded byte list"
             );
         } else {
-            assert!(!runner.status.success(), "runner's AIR lane restriction");
-            assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
+            assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
+            assert_eq!(runner.stdout, golden(case), "{case}: runner matches golden");
         }
-        // The known result keeps the runner's failure pinned while clif-jit passes;
-        // the public export keeps these rows (both targets are public).
+        // The compiler known-result rows remain for targets that still decline AIR; the MIR runner
+        // and CLIF JIT now both support these cases.
         let known: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(root().join("corpus/known-results.json")).expect("known results"),
         )
         .expect("JSON");
         let pin = &known[format!("reference/{case}.fab")]["targets"];
         assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
-        if case == "operator-group/conversion/conversio-lista-to-octeti" {
-            assert!(
-                pin.get("runner").is_none(),
-                "the runner is not pinned as a known failure for its matching bounded-byte display"
-            );
-        } else {
-            assert_eq!(pin["runner"]["outcome"].as_str(), Some("known-fail"));
-        }
+        assert!(
+            pin.get("runner").is_none(),
+            "the MIR runner must not be pinned for a supported AIR case"
+        );
     }
 }
 

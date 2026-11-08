@@ -2391,7 +2391,12 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
 pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
-    let mut args = vec!["check".to_owned(), "--lower".to_owned()];
+    let mut args = vec![
+        "check".to_owned(),
+        "--lower".to_owned(),
+        "--target".to_owned(),
+        "runner".to_owned(),
+    ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     args
