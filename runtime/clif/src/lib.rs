@@ -2840,6 +2840,43 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     )
 }
 
+/// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
+///
+/// # Safety
+///
+/// `list` is a live runtime list.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)] // each scalar crosses as its raw bit pattern
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
+    arena: *const Arena,
+    list: *const List,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    let width = usize::try_from(width).unwrap_or(0).min(8);
+    let mut out: Vec<(i32, i64)> = Vec::new();
+    for &(_, bits) in &unsafe { list_ref(list) }.items {
+        let pattern = if flags & 4 != 0 && width == 4 {
+            u64::from((f64::from_bits(bits as u64) as f32).to_bits())
+        } else {
+            bits as u64
+        };
+        let bytes = if flags & 1 != 0 {
+            pattern.to_be_bytes()[8 - width..].to_vec()
+        } else {
+            pattern.to_le_bytes()[..width].to_vec()
+        };
+        for byte in bytes {
+            out.push((TAG_BITS, i64::from(byte)));
+        }
+    }
+    list_new_from(arena, &out)
+}
+
 /// The `(start, end, inclusive)` of an integer interval.
 ///
 /// # Safety

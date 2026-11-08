@@ -442,10 +442,12 @@ impl<'a> ClifCapability<'a> {
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // The object route has no device session for tensor handles; retain the value family
             // in this policy refusal instead of lumping it in with other device payloads.
+            // A vector element of dense scalar lanes is also carried (boxed vectors), so a
+            // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
-                crate::lower::dense_kind_code(self.types, *element)
-                    .is_none()
-                    .then(|| Gap::Policy("device value (tensor)".to_owned()))
+                (crate::lower::dense_kind_code(self.types, *element).is_none()
+                    && crate::lower::dense_vector_lanes(self.types, *element).is_none())
+                .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
             Type::Tensor(..) => Some(Gap::Policy("device value (tensor)".to_owned())),
             Type::Matrix(..) | Type::Sparsa(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
@@ -840,6 +842,26 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
+        // An open-data document decoded as a struct: the emitter walks the target's fields
+        // with the interpreter's missing-field policy, so the family is admitted here and a
+        // field of another kind still declines by name at emission.
+        let open_struct = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.resolve_alias(conversion.source_ty.semantic_id()),
+                        source @ _
+                            if matches!(
+                                self.types.get(source),
+                                Type::Primitive(Primitive::Json | Primitive::Valor)
+                            )
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
         // A json document read as `value` shares its box: `value` accepts every document, so
         // the conversion checks nothing (the reverse, `value ↦ json`, validates the document).
         let json_as_value = matches!(
@@ -956,6 +978,7 @@ impl<'a> ClifCapability<'a> {
             || open_struct
             || open_list
             || open_bytes
+            || open_struct
             || struct_as_json
     }
 

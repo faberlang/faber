@@ -500,10 +500,39 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
         // A dense tensor is a bridge registry handle; the element selects the dense cell
-        // kind both the creation call and the bridge agree on. Matrix, sparse and atomic
-        // device values have no bridge carrier and keep falling through.
-        Type::Tensor(element, _) if dense_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
+        // kind both the creation call and the bridge agree on. A vector element whose lanes
+        // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
+        // the interpreter's construction does. Matrix, sparse and atomic device values have
+        // no bridge carrier and keep falling through.
+        Type::Tensor(element, _)
+            if dense_kind_code(table, *element).is_some()
+                || dense_vector_lanes(table, *element).is_some() =>
+        {
+            Ok(Rep::Tensor)
+        }
         _ => Err(Decline::new("non-scalar value")),
+    }
+}
+
+/// Lane element kind code and lane count for a vector tensor element whose every lane is one
+/// dense scalar, or `None` for any other element. The lane count must be a literal index
+/// expression; a vector of vectors or a runtime width has no bridge carrier. The kind names the
+/// lane scalar only — the tensor's storage keeps boxed vector values, so host element reads of
+/// vector cells stay declined while creation and kernel binding work.
+pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(i64, u32)> {
+    match table.get(element) {
+        Type::Alias(_, inner) => dense_vector_lanes(table, *inner),
+        Type::Vector(lane, width) => {
+            let code = dense_kind_code(table, *lane)?;
+            match table.get_index(*width) {
+                radix_types::IndexExpr::Literal(count) => {
+                    let lanes = u32::try_from(*count).ok()?;
+                    Some((code, lanes))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

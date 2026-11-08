@@ -2065,11 +2065,22 @@ impl FunctionLower<'_, '_> {
         tensor: &MirOperand,
         element: TypeId,
     ) -> Lowered<()> {
-        self.flat_kind(element, "tensor flatten")?;
         let (handle, handle_rep) = self.scalar(tensor)?;
         if handle_rep != Rep::Tensor {
             return Err(Decline::new("tensor flatten receiver"));
         }
+        // A vector element of dense scalar lanes flattens into a list of lane lists: the
+        // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
+        if dense_kind_code(self.state.input.types, element).is_none() {
+            dense_vector_lanes(self.state.input.types, element)
+                .ok_or_else(|| Decline::new("tensor flatten element"))?;
+            let list_tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let list = self
+                .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, list_tag])?
+                .ok_or_else(|| Decline::new("tensor flatten result"))?;
+            return self.define_result(destination, Some(list), Rep::List);
+        }
+        self.flat_kind(element, "tensor flatten")?;
         let element_ty = MirType::semantic(element);
         let rep = rep_of(self.state.input.types, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
@@ -2234,16 +2245,37 @@ impl FunctionLower<'_, '_> {
                 else {
                     return Err(Decline::new("tensor create result type"));
                 };
+                let (shape, shape_rep) = self.scalar(shape)?;
+                if shape_rep != Rep::List {
+                    return Err(Decline::new("tensor create shape operand"));
+                }
+                // A vector element of dense scalar lanes repeats its fill vector per cell
+                // through the lanes-aware bridge symbol; the storage keeps boxed vectors,
+                // as the interpreter's own construction does.
+                if dense_kind_code(self.state.input.types, *element).is_none() {
+                    let (lane_kind, lanes) =
+                        dense_vector_lanes(self.state.input.types, *element)
+                            .ok_or_else(|| Decline::new("tensor create element"))?;
+                    let (fill_list, fill_rep) = self.scalar(fill)?;
+                    if fill_rep != Rep::List {
+                        return Err(Decline::new("tensor create vector fill"));
+                    }
+                    let lane_kind = self.builder.ins().iconst(types::I64, lane_kind);
+                    let lanes = self.builder.ins().iconst(types::I32, i64::from(lanes));
+                    let handle = self
+                        .call_runtime(
+                            &abi::device::TENSOR_CREATE_LANES,
+                            &[fill_list, shape, lane_kind, lanes],
+                        )?
+                        .expect("tensor create returns a handle");
+                    return self.define_result(destination, Some(handle), Rep::Tensor);
+                }
                 let kind = dense_kind_code(self.state.input.types, *element)
                     .ok_or_else(|| Decline::new("tensor create element"))?;
                 let element_ty = MirType::semantic(*element);
                 let (fill, rep) = self.element_operand(fill, element_ty)?;
                 let (tag, bits) =
                     self.tensor_cell(fill, rep, element_ty, *element, "tensor fill")?;
-                let (shape, shape_rep) = self.scalar(shape)?;
-                if shape_rep != Rep::List {
-                    return Err(Decline::new("tensor create shape operand"));
-                }
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let handle = self
                     .call_runtime(&abi::device::TENSOR_CREATE, &[tag, bits, shape, kind])?
@@ -2335,13 +2367,46 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("tensor from flat result type"));
                 };
                 let element_ty = MirType::semantic(*element);
-                let kind = self.flat_kind(*element, "tensor from flat")?;
                 let (list, list_rep) = self.scalar(flat)?;
                 if list_rep != Rep::List {
                     return Err(Decline::new("tensor from flat source"));
                 }
                 let extents =
                     self.tensor_extents(call.return_ty, Some(shape), "tensor from flat")?;
+                // A vector element of dense scalar lanes crosses as a list of lane lists; the
+                // exact-count contract matches the scalar symbol, including the recoverable
+                // count mismatch. A padded fill cannot carry a vector cell, so that form
+                // declines by name.
+                if dense_kind_code(self.state.input.types, *element).is_none() {
+                    let (lane_kind, lanes) =
+                        dense_vector_lanes(self.state.input.types, *element)
+                            .ok_or_else(|| Decline::new("tensor from flat element"))?;
+                    if fill.is_some() {
+                        return Err(Decline::new("tensor from flat padded vector"));
+                    }
+                    let lane_kind = self.builder.ins().iconst(types::I64, lane_kind);
+                    let lanes = self.builder.ins().iconst(types::I32, i64::from(lanes));
+                    let handle = self
+                        .call_runtime(
+                            &abi::device::TENSOR_FROM_FLAT_LANES,
+                            &[list, extents, lane_kind, lanes],
+                        )?
+                        .ok_or_else(|| Decline::new("tensor from flat result"))?;
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+                    let handle = self.finish_conversion(
+                        handle,
+                        Some((
+                            failed,
+                            convert::Failure::Call(&abi::device::TENSOR_FLAT_FAILURE),
+                        )),
+                        None,
+                        Rep::Tensor,
+                        None,
+                    )?;
+                    return self.define_result(destination, Some(handle), Rep::Tensor);
+                }
+                let kind = self.flat_kind(*element, "tensor from flat")?;
                 let (fill_tag, fill_bits, flags) = match fill {
                     Some(fill) => {
                         let (value, rep) = self.element_operand(fill, element_ty)?;

@@ -202,6 +202,21 @@ impl FunctionLower<'_, '_> {
         {
             return self.struct_json_convert(conversion, value, variable);
         }
+        // An open-data document decoded as a struct: one field walk with the interpreter's
+        // missing-field policy.
+        if rep == Rep::Opt
+            && slot_rep == Rep::Record
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Struct(_)
+            )
+        {
+            return self.struct_json_decode(conversion, value, variable);
+        }
         // The operand carrier, not its declared open-data type, selects the payload tag.
         if rep != Rep::Opt
             && slot_rep == Rep::Opt
