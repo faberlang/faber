@@ -1696,8 +1696,25 @@ impl super::FaberCodegen<'_> {
                     if entries.is_empty() {
                         writer.write(" {}");
                     } else {
+                        let mut ordered: Vec<_> = entries.iter().collect();
+                        if !self.authored_type_forms.contains_key(&site) {
+                            ordered.sort_by(|left, right| {
+                                let key = |field: &&HirObjectField| match field.key {
+                                    HirObjectKey::Ident(symbol) | HirObjectKey::String(symbol) => {
+                                        Some(self.interner.resolve(symbol))
+                                    }
+                                    HirObjectKey::Computed(_) | HirObjectKey::Spread(_) => None,
+                                };
+                                match (key(left), key(right)) {
+                                    (Some(left), Some(right)) => left.cmp(right),
+                                    (Some(_), None) => std::cmp::Ordering::Less,
+                                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                                    (None, None) => std::cmp::Ordering::Equal,
+                                }
+                            });
+                        }
                         writer.write(" { ");
-                        for (idx, field) in entries.iter().enumerate() {
+                        for (idx, field) in ordered.into_iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }

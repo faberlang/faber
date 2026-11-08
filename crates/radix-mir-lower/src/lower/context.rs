@@ -542,6 +542,7 @@ impl<'a> LoweringContextMaps<'a> {
             self.validation.functions.insert(
                 def_id,
                 function_signature(
+                    self.validation.types.as_table(),
                     function
                         .params
                         .iter()
@@ -896,9 +897,10 @@ impl<'a> LoweringContextMaps<'a> {
                                     .iter()
                                     .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
                             );
-                        self.validation
-                            .functions
-                            .insert(target_def, function_signature(params, return_ty, error_ty));
+                        self.validation.functions.insert(
+                            target_def,
+                            function_signature(self.validation.types.as_table(), params, return_ty, error_ty),
+                        );
                     }
                 }
             }
@@ -1030,9 +1032,10 @@ impl<'a> LoweringContextMaps<'a> {
                 .iter()
                 .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
         );
-        self.validation
-            .functions
-            .insert(method.def_id, function_signature(params, method.sig.ret, method.sig.err));
+        self.validation.functions.insert(
+            method.def_id,
+            function_signature(self.validation.types.as_table(), params, method.sig.ret, method.sig.err),
+        );
     }
 
     /// Index imported type members for qualified type tests represented as value fields.
@@ -1145,9 +1148,10 @@ impl<'a> LoweringContextMaps<'a> {
                     .iter()
                     .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
             );
-            self.validation
-                .functions
-                .insert(method.def_id, function_signature(params, return_ty, method.func.err_ty));
+            self.validation.functions.insert(
+                method.def_id,
+                function_signature(self.validation.types.as_table(), params, return_ty, method.func.err_ty),
+            );
         }
     }
 
@@ -1333,6 +1337,7 @@ impl<'a> LoweringContextMaps<'a> {
                     self.validation.functions.insert(
                         def_id,
                         function_signature(
+                            self.validation.types.as_table(),
                             sig.params
                                 .iter()
                                 .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
@@ -1468,13 +1473,20 @@ fn imported_method_call_signature(types: &TypeTable, signature: &radix_types::Fu
 /// Empty parameters are valid; `error_ty == None` means no alternate exit. This
 /// helper does not check type IDs or preserve default expressions/access modes.
 fn function_signature(
+    types: &TypeTable,
     params: impl Iterator<Item = HirParamSignatureProxy>,
     return_ty: TypeId,
     error_ty: Option<TypeId>,
 ) -> MirFunctionSignature {
     MirFunctionSignature {
         params: params
-            .map(|param| MirParamSignature { ty: MirType::semantic(param.ty), optional: param.optional })
+            .map(|param| {
+                let ty = match types.get(param.ty) {
+                    Type::Ref(_, inner) => *inner,
+                    _ => param.ty,
+                };
+                MirParamSignature { ty: MirType::semantic(ty), optional: param.optional }
+            })
             .collect(),
         return_ty: MirType::semantic(return_ty),
         error_ty: error_ty.map(MirType::semantic),
