@@ -63,6 +63,21 @@ fn copies_and_ordering_allocate_in_the_arena() {
 }
 
 #[test]
+fn float_lists_sum_as_float() {
+    let code = emitted(
+        "main {\n    let list<float> empty ← empty\n    print empty.sum()\n    let list<float> xs ← [1.5, 2.5]\n    let float total ← xs.sum()\n    print total\n}",
+    );
+    assert!(code.contains("faber_list_f64_sum(l_empty)"), "{code}");
+    assert!(code.contains("faber_list_f64_sum(l_xs)"), "{code}");
+}
+
+#[test]
+fn binary32_lists_sum_through_the_exact_float_accumulator() {
+    let code = emitted("main {\n    let list<f32> xs ← [1.5, 2.5]\n    print xs.sum()\n}");
+    assert!(code.contains("faber_list_f32_sum(l_xs)"), "{code}");
+}
+
+#[test]
 fn integer_lists_sum_exactly() {
     let code = emitted("main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.sum()\n}");
     assert!(code.contains("faber_list_i64_sum(l_xs)"), "{code}");

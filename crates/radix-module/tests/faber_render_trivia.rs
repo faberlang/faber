@@ -208,7 +208,7 @@ fn faber_render_comments_render_at_structural_positions() {
     );
     // Annotation-preceding trivia renders before the annotation sequence.
     assert!(
-        code.contains("# before annotation\n@ futura { }\nfunctio f"),
+        code.contains("# before annotation\n@ futura\nfunctio f"),
         "annotation-preceding comment must render before the annotation:\n{code}"
     );
 }

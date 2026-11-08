@@ -109,10 +109,12 @@ impl HirVisitor for DecisionPointCounter {
     }
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        // Guard clauses: +1 per `custodi` clause.
+        // Guard clauses: +1 per `custodi` clause. The score saturates rather than
+        // panics: it is a lint metric, and any count past u32 is already far over
+        // every threshold.
         if let HirStatementKind::Custodi(custodi) = &stmt.kind {
-            self.0 += u32::try_from(custodi.clauses.len())
-                .expect("guard clause count exceeds u32 complexity score");
+            let clauses = u32::try_from(custodi.clauses.len()).unwrap_or(u32::MAX);
+            self.0 = self.0.saturating_add(clauses);
         }
         walk_stmt(self, stmt);
     }

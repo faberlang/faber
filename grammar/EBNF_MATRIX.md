@@ -42,7 +42,7 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 529 | 577 | 92% |
+| llvm-text | 531 | 577 | 92% |
 | wasm-text | 450 | 577 | 78% |
 | wasm | 448 | 577 | 78% |
 | metal-text | 5 | 577 | 1% |

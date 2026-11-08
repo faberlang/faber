@@ -19,7 +19,6 @@
 //! remains in `faber_cli::library`.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use faber_cli::library::{
@@ -174,26 +173,24 @@ fn interface_root_for_faber_checkout(provider_repo: &Path) -> Option<PathBuf> {
 /// path rechecks.
 pub(crate) fn render_doctor_report(report: &DoctorReport) -> String {
     let mut out = String::new();
-    writeln!(out, "cwd={}", report.cwd.display()).unwrap();
+    out.push_str(&format!("cwd={}\n", report.cwd.display()));
     match report.library_home.as_ref() {
-        Some(path) => writeln!(out, "library_home={}", path.display()).unwrap(),
+        Some(path) => out.push_str(&format!("library_home={}\n", path.display())),
         None => out.push_str("library_home=\n"),
     }
     let source = report
         .library_home_source
         .map(LibraryHomeSource::as_key)
         .unwrap_or("unset");
-    writeln!(out, "library_home_source={source}").unwrap();
+    out.push_str(&format!("library_home_source={source}\n"));
     for row in &report.libraries {
-        writeln!(
-            out,
-            "library.{}.availability={}",
+        out.push_str(&format!(
+            "library.{}.availability={}\n",
             row.name, row.availability
-        )
-        .unwrap();
-        writeln!(out, "library.{}.identity={}", row.name, row.identity).unwrap();
+        ));
+        out.push_str(&format!("library.{}.identity={}\n", row.name, row.identity));
         if let Some(root) = row.root.as_ref() {
-            writeln!(out, "library.{}.root={}", row.name, root.display()).unwrap();
+            out.push_str(&format!("library.{}.root={}\n", row.name, root.display()));
         }
     }
     out

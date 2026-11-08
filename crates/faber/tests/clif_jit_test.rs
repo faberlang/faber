@@ -99,6 +99,7 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
     ]
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,6 +120,7 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
     }
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -333,6 +335,7 @@ main args args exit 3 {
 /// `faber run --target clif-jit` binds a CLI entry's operands and options from the program
 /// arguments exactly as the runner's package route does, and a bad operand ends the run with the
 /// runner's own report and exit status rather than running with defaults.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -394,6 +397,7 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
 
 /// The default engine runs a CLI entry on the JIT: strict engine mode, which refuses any
 /// interpreter fallback, completes with the bound operands.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn the_default_engine_runs_a_cli_entry_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");

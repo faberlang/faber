@@ -603,6 +603,26 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     path: &Path,
     cli_locale: Option<&str>,
 ) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        !radix::module::kernel::is_kernel_import_path(import_path)
+            && !import_path.starts_with("norma:")
+    })
+}
+
+/// Whether an existing `.fab` file declares any import, including kernel and `norma:` modules.
+///
+/// This is a routing probe rather than semantic validation. Read, locale, or lexical failures
+/// return false without diagnostics; source frontmatter selects the reader pack unless a CLI
+/// locale is supplied.
+pub(crate) fn manifestless_file_declares_import(path: &Path) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, None, |_| true)
+}
+
+fn manifestless_file_declares_import_matching_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+    include: impl Fn(&str) -> bool,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -648,10 +668,8 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     for (position, &index) in significant.iter().enumerate() {
         if brace_depth == 0
             && keyword_identity(&lex, index) == Some("importa")
-            && import_source_after(&lex, &significant, position).is_some_and(|source| {
-                !radix::module::kernel::is_kernel_import_path(source)
-                    && !source.starts_with("norma:")
-            })
+            && import_source_after(&lex, &significant, position)
+                .is_some_and(|source| include(source))
         {
             return true;
         }

@@ -57,10 +57,11 @@ pub enum TextDelimiter {
 ///
 /// # Panics
 ///
-/// This does not panic: permissive escape decoding cannot reject a Unicode escape.
+/// This does not panic: permissive escape decoding cannot reject a Unicode escape;
+/// if an internal mismatch violates that invariant, the original text is returned.
 #[must_use]
 pub fn decode_textus_literal(raw: &str) -> String {
-    decode_escapes(raw, false).expect("permissive decoding cannot reject Unicode escapes")
+    decode_escapes(raw, false).unwrap_or_else(|_| raw.to_owned())
 }
 
 /// Decode delimiter-free literal contents, rejecting malformed Unicode escapes.

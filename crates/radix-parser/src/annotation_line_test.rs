@@ -7,12 +7,14 @@
 //! `NON_NEWLINE_TOKEN*`), and braced annotations end at `}` ([040]) — both
 //! are exempt from the line law.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok, symbol_name};
+use crate::test_support::{
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, symbol_name,
+};
 use radix_syntax::{AnnotationKind, StmtKind};
 
 #[test]
 fn rejects_same_line_bare_annotation_before_functio() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ futura functio f() → vacuum { }",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -23,7 +25,7 @@ fn rejects_same_line_bare_annotation_before_functio() {
 
 #[test]
 fn rejects_same_line_marker_annotation_before_functio() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ publica functio f() → vacuum { }",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -34,7 +36,7 @@ fn rejects_same_line_marker_annotation_before_functio() {
 
 #[test]
 fn rejects_same_line_conversion_marker_before_functio() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ conversio functio f(Source err) → Dest { redde finge From(err) }",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -45,7 +47,7 @@ fn rejects_same_line_conversion_marker_before_functio() {
 
 #[test]
 fn accepts_two_line_annotation_before_declaration() {
-    let result = parse_ok("@ futura\nfunctio f() → vacuum { }");
+    let result = parse_ok_la("@ futura\nfunctio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert!(matches!(&program.statements[0].kind, StmtKind::Func(_)));
     assert!(matches!(
@@ -59,7 +61,7 @@ fn accepts_two_line_annotation_before_declaration() {
 
 #[test]
 fn statement_payload_sugar_keeps_same_line_block() {
-    let result = parse_ok("@ memento Source err { redde 1 }");
+    let result = parse_ok_la("@ memento Source err { redde 1 }");
     let program = result.program.as_ref().expect("program");
     assert!(matches!(&program.statements[0].kind, StmtKind::Block(_)));
     match program.statements[0].annotations.as_slice() {
@@ -81,7 +83,7 @@ fn statement_payload_sugar_keeps_same_line_block() {
 #[test]
 fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
     fn annotation_meaning(source: &str) -> (String, bool) {
-        let result = parse_ok(source);
+        let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
         match &program.statements[0].annotations[0].kind {
             AnnotationKind::Statement(stmt) => {
@@ -106,5 +108,5 @@ fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
 
 #[test]
 fn braced_annotation_is_exempt_from_the_line_law() {
-    let _ = parse_ok("@ futura { } functio f() → vacuum { }");
+    let _ = parse_ok_la("@ futura { } functio f() → vacuum { }");
 }

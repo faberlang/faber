@@ -5,10 +5,10 @@
 //! `sum_type_implements`) instead of a generic separator or expression error.
 
 use crate::ParseErrorKind;
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 
 fn assert_single_issue(source: &str, issue: &str) {
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert_eq!(
         result.errors.len(),
         1,
@@ -78,7 +78,7 @@ fn implet_on_sum_type_header_is_sum_type_implements() {
 
 #[test]
 fn recovery_resumes_after_the_rejected_member() {
-    let result = parse_program(
+    let result = parse_program_la(
         "ordo Color {\n    rubrum,\n    functio f() → numerus { redde 1 }\n}\nfunctio g() → numerus { redde 2 }\n",
     );
     assert_eq!(result.errors.len(), 1, "got {:?}", result.errors);
@@ -88,8 +88,8 @@ fn recovery_resumes_after_the_rejected_member() {
 
 #[test]
 fn plain_sum_types_still_parse() {
-    let _ = parse_ok("ordo Color { rubrum, viridis }\n");
-    let _ = parse_ok(
+    let _ = parse_ok_la("ordo Color { rubrum, viridis }\n");
+    let _ = parse_ok_la(
         "discretio Figura {\n    Circulus { fractus r },\n    Quadratum { fractus latus }\n}\n",
     );
 }

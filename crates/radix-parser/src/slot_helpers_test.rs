@@ -7,7 +7,7 @@
 //! so the token→spelling migration cannot silently break slot recognition.
 
 use super::{ParseOptions, Parser, parse};
-use radix_lexer::{KeywordPack, LexResult, TokenKind, lex, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, LexResult, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BindingPattern, ExprKind, StmtKind};
 
 fn parse_ok_with_slot_pack(source: &str) -> super::ParseResult {
@@ -107,9 +107,9 @@ impl KeywordPack for QueueFallbackPack {
     }
 }
 
-/// Build a parser over `source` on the plain Latin surface (no reader pack).
+/// Build a direct-registry parser over tokens lexed with the explicit Latin pack.
 fn parser_over(source: &str) -> Parser {
-    let lexed = lex(source);
+    let lexed = crate::test_support::lex_source_la(source);
     Parser::new(lexed.tokens, lexed.interner, ParseOptions::default())
 }
 
