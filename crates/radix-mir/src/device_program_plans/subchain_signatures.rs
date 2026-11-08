@@ -1716,7 +1716,10 @@ fn finish_subchain_emission_signature(
     // data-flow peers were appended. Move the tensor-axis channels after the final storage
     // bindings so an affine peer cannot collide with an input extent or moved output.
     for resource in &mut signature.extra_inputs {
-        if matches!(resource.kind, MirKernelResourceKind::TensorAxisExtent { .. }) {
+        if matches!(
+            resource.kind,
+            MirKernelResourceKind::TensorAxisExtent { .. }
+        ) {
             resource.binding = next_binding;
             next_binding = next_binding.saturating_add(1);
         }

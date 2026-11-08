@@ -4183,7 +4183,11 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
     // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the
     // session launch count above but intentionally leave those timing rows empty.
     if artifact["device"]["timed_launches"].as_u64().unwrap_or(0) == 0 {
-        assert_eq!(artifact["device"]["entries"], serde_json::json!([]), "{artifact}");
+        assert_eq!(
+            artifact["device"]["entries"],
+            serde_json::json!([]),
+            "{artifact}"
+        );
     } else {
         let launches: Vec<_> = artifact["device"]["entries"]
             .as_array()

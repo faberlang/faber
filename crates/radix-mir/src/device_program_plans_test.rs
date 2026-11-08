@@ -2555,26 +2555,21 @@ fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
     let mut function = layer_norm_affine_function(&mut types);
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let rows = types.intern_index(IndexExpr::Runtime(
-        RuntimeExtentId::FunctionParameterAxis {
-            parameter: 0,
-            axis: 0,
-        },
-    ));
-    let columns = types.intern_index(IndexExpr::Runtime(
-        RuntimeExtentId::FunctionParameterAxis {
-            parameter: 0,
-            axis: 1,
-        },
-    ));
+    let rows = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 0,
+    }));
+    let columns = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 1,
+    }));
     let input_shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
     let input = MirType::semantic(types.intern(Type::Tensor(f32_ty, input_shape)));
-    let affine_shape = types.intern_index(IndexExpr::Runtime(
-        RuntimeExtentId::FunctionParameterAxis {
+    let affine_shape =
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
             parameter: 0,
             axis: 1,
-        },
-    ));
+        }));
     let affine = MirType::semantic(types.intern(Type::Tensor(f32_ty, affine_shape)));
 
     for param in &mut function.params {
@@ -2592,8 +2587,7 @@ fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
         };
     }
     function.return_ty = input;
-    let MirStatementKind::RuntimeCall { call, .. } =
-        &mut function.blocks[0].statements[0].kind
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
     else {
         panic!("layer-norm fixture begins with its runtime call");
     };
@@ -2608,16 +2602,35 @@ fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
     )
     .expect("runtime affine layer-norm signature resolves");
     let mut bindings = vec![signature.input.binding, signature.output.binding];
-    bindings.extend(signature.extra_inputs.iter().map(|resource| resource.binding));
-    bindings.extend(signature.extra_outputs.iter().map(|resource| resource.binding));
+    bindings.extend(
+        signature
+            .extra_inputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
+    bindings.extend(
+        signature
+            .extra_outputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
     let binding_count = bindings.len();
     bindings.sort_unstable();
     bindings.dedup();
-    assert_eq!(bindings.len(), binding_count, "resource bindings must be unique");
+    assert_eq!(
+        bindings.len(),
+        binding_count,
+        "resource bindings must be unique"
+    );
     let extent_bindings: Vec<_> = signature
         .extra_inputs
         .iter()
-        .filter(|resource| matches!(resource.kind, MirKernelResourceKind::TensorAxisExtent { .. }))
+        .filter(|resource| {
+            matches!(
+                resource.kind,
+                MirKernelResourceKind::TensorAxisExtent { .. }
+            )
+        })
         .map(|resource| resource.binding)
         .collect();
     assert_eq!(extent_bindings, [4, 5]);
