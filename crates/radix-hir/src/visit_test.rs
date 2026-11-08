@@ -677,7 +677,7 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size: HirLocal::size_flags(false, false),
+                    size: crate::HirLocalSize::default(),
                 }),
                 span: Span::default(),
             },
