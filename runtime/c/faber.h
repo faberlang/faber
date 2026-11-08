@@ -1060,12 +1060,11 @@ static inline const char *faber_f32_text(float value, char *buffer) {
 /* The 64-bit fast path                                                     */
 /* ------------------------------------------------------------------------ */
 
-/* Each operation computes the wrapped `int64_t` result, which the builtins
- * define, and records an overflow in the caller's flag. When the flag stays
- * clear every exact intermediate equals its `int64_t` value, so the fast
- * result is the exact result; when it is set, the caller re-evaluates the
- * same pure expression through the exact helpers, which give the exact value,
- * trap and trap text. */
+/* Checked operations record overflow or another exact-retry case in the
+ * caller's flag. When the flag stays clear every exact intermediate equals its
+ * `int64_t` value, so the fast result is the exact result; when it is set, the
+ * caller re-evaluates the same pure expression through the exact helpers, which
+ * give the exact value, trap and trap text. */
 static inline int64_t faber_add_o(int64_t a, int64_t b, int *overflow) {
     int64_t sum;
     *overflow |= __builtin_add_overflow(a, b, &sum);
@@ -1103,6 +1102,17 @@ static inline int64_t faber_fmod_i64(int64_t a, int64_t b) {
         remainder += b;
     }
     return remainder;
+}
+
+/* A dynamic divisor can be zero, and INT64_MIN % -1 is undefined in C even
+ * though its mathematical remainder is zero. Ask the caller for the exact
+ * fallback in either case rather than trapping before earlier exact arithmetic. */
+static inline int64_t faber_fmod_o(int64_t a, int64_t b, int *overflow) {
+    if (b == 0 || (a == INT64_MIN && b == -1)) {
+        *overflow = 1;
+        return 0;
+    }
+    return faber_fmod_i64(a, b);
 }
 
 /* ------------------------------------------------------------------------ */

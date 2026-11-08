@@ -83,8 +83,10 @@ pub(crate) enum Helper {
     MulO,
     /// Signed 64-bit division fast path.
     FdivI64,
-    /// Signed 64-bit remainder fast path.
+    /// Signed 64-bit remainder fast path with a provably safe divisor.
     FmodI64,
+    /// Signed 64-bit remainder fast path with exact-retry cases.
+    FmodO,
     /// Float arithmetic, rounding, and direct printing, classified as non-allocating.
     /// Formatting a float as arena-owned text instead needs `FloatText`.
     Float,
@@ -182,6 +184,7 @@ impl Helper {
             | Helper::MulO
             | Helper::FdivI64
             | Helper::FmodI64
+            | Helper::FmodO
             | Helper::TextRead
             | Helper::Conv
             | Helper::IntCmp

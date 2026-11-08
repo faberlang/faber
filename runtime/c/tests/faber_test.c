@@ -81,6 +81,18 @@ int main(int argc, char **argv) {
     check_int("fmod -7%-3", faber_fmod_i64(-7, -3), -1);
     check_int("fmod max%-2", faber_fmod_i64(INT64_MAX, -2), -1);
     check_int("fdiv min/2", faber_fdiv_i64(INT64_MIN, 2), INT64_MIN / 2);
+    {
+        int retry = 0;
+        check_int("fmod_o -7%2", faber_fmod_o(-7, 2, &retry), 1);
+        check_int("fmod_o 7%-2", faber_fmod_o(7, -2, &retry), -1);
+        check_int("fmod_o -7%-2", faber_fmod_o(-7, -2, &retry), -1);
+        check_int("fmod_o ordinary does not retry", retry, 0);
+        (void)faber_fmod_o(INT64_MIN, -1, &retry);
+        check_int("fmod_o signed edge retries", retry, 1);
+        retry = 0;
+        (void)faber_fmod_o(7, 0, &retry);
+        check_int("fmod_o zero divisor retries", retry, 1);
+    }
 
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
