@@ -7,7 +7,7 @@ edition = "2026"
 source = "src"
 entry = "main.fab"
 
-# The flux probe reaches the simulation package's own modules through the
+# This package reaches the simulation package's own modules through the
 # manifest-declared template base, so it exercises the checked solver
 # sources, not a copy of them.
 [paths.templates]

@@ -45,6 +45,15 @@ python3 corpus/simulations/global-flood/reference/global_reference.py
 The default device is the multi-threaded CPU (`[device]` in `faber.toml`;
 half the cores unless `--threads N`). Metal and WGSL have no f64.
 
+The 20-step cell-by-cell check against the independent Python solver (the
+unit-5 oracle; `--device reference` gives the same dump bit for bit):
+
+```sh
+target/debug/faber run corpus/simulations/global-flood/refcheck > /tmp/refcheck.txt
+python3 corpus/simulations/global-flood/reference/flood_reference.py --steps 20 --dump 20 /tmp/refcheck-py.txt > /dev/null
+python3 corpus/simulations/global-flood/reference/refcheck_compare.py /tmp/refcheck.txt /tmp/refcheck-py.txt
+```
+
 Today's run is the corpus-size C8 aquaplanet flip: 100 steps (6000 s) of
 the full launch graph, with the rung-0 validation lines (area, water
 volume, ghosts, seams, the first CFL decision) followed by the solve
@@ -65,6 +74,7 @@ summary. The two devices print identical lines.
 | `fluxprobe/` | the well-balanced flux oracle (compared by `reference/flux_probe.py`) |
 | `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
 | `refcheck/` | the 20-step cell dump compared against the Python solver |
+| `reference/refcheck_compare.py` | the 20-step Faber-vs-Python cell comparison (1e-9 m) |
 | `reference/flood_reference.py` | independent binary64 solver; generates the smoke stdout |
 | `reference/global_reference.py` | independent binary64 reference for the golden |
 | `prep/convert.sh` | GDAL mosaic of the 288 ETOPO 2022 15" tiles into one raw f32 grid |

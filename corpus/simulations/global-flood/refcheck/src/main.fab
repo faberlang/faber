@@ -1,19 +1,20 @@
-# Rest and conservation probe for the global-flood simulation: the oracle of
-# work unit 3 (PLAN.md). The synthetic ridged bed (gaps and walls, ridges
-# crossing seams) is initialized at rest and the full step loop --
-# advance, kinematics, flux_x, flux_y, update x2 -- runs for 1000 steps:
+# The 20-step cell-by-cell comparison against the independent Python
+# solver: the oracle of work unit 5 (PLAN.md). The standard corpus flip
+# drives the C8 aquaplanet from rest for 20 steps of the full launch
+# graph (advance, kinematics, flux_x, flux_y, rhs_x, rhs_y, combine --
+# two SSP-RK2 stages per step), then every interior cell's depth and
+# momentum is printed:
 #
-#   phase rest:   the flip disabled (k = 0: no Euler force, no potential
-#                 change) over the synthetic ridged bed (gaps and walls,
-#                 ridges crossing seams), so a well-balanced scheme must hold
-#                 the lake at rest: max |q| / h below 1e-12 m/s, h unchanged.
-#   phase moving: the standard corpus flip drives the aquaplanet from rest
-#                 (no wetting or drying: the A2 dry clip removes water, a
-#                 property of the mandated clip_dry, not of the flux
-#                 machinery); total water volume sum(h * area) must be
-#                 conserved to 1e-13 relative over the 1000 steps.
+#   h,r,c,depth
+#   q,r,c,qx,qy,qz
 #
-#   faber run corpus/simulations/global-flood/restprobe [--device cpu|reference]
+# The depths are compared cell by cell against
+# reference/flood_reference.py --dump 20 (the independent binary64
+# solver) by reference/refcheck_compare.py: agreement to 1e-9 m after 20
+# steps of the flip, measured at 1.8e-12 m. The q lines carry the
+# momentum for eyeball diffs; the Python solver dumps depths only.
+#
+#   faber run corpus/simulations/global-flood/refcheck [--device cpu|reference]
 
 import from "norma:process" process
 
@@ -24,48 +25,6 @@ import from "§gf/kernels" kernels
 
 const int STEPS = 20
 
-# The wavy bed height at a unit-centre point (the ridge shape).
-kernel ridge_w(f64 x, f64 y, f64 z) → f64 {
-    return -3200.0 + 1800.0 * x * z + 1500.0 * y * y - 900.0 * x * x * x + 600.0 * y * z
-}
-
-# The synthetic ridged bed (cells only; ghosts are filled from the sources).
-@ public
-kernel ridge_bed<size R, size C>(tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed) → void {
-    for from bed at [i, j] thread lane let old {
-        bed[[i, j]] ← ridge_w(nx[[i, j]], ny[[i, j]], nz[[i, j]])
-    }
-}
-
-# Face terrain from the FILLED bed plane, so both copies of a seam face read
-# the same two cell values (a ghost's bed is its source's bed, bit-copied):
-# sills the max of the adjacent cell beds (the classic face bed), open
-# fractions a smooth function of them, and a full wall where the sill is at
-# or above sea level. Both copies write bit-equal values.
-@ public
-kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> sill_y, mut tensor<f64, [R, C]> open_y) → void {
-    for from sill_x at [i, j] thread lane let old {
-        let tensor<f64, [R, C]> bw ← bed.shift([0, -1]).edge<clamp>()
-        let tensor<f64, [R, C]> bn ← bed.shift([-1, 0]).edge<clamp>()
-        let f64 sxl ← bw[[i, j]].maximum(bed[[i, j]])
-        let f64 syl ← bn[[i, j]].maximum(bed[[i, j]])
-        sill_x[[i, j]] ← sxl
-        sill_y[[i, j]] ← syl
-        let f64 mx ← 0.25 + 0.5 * ((bw[[i, j]] + bed[[i, j]]) / 8000.0) * ((bw[[i, j]] + bed[[i, j]]) / 8000.0)
-        let f64 my ← 0.25 + 0.5 * ((bn[[i, j]] + bed[[i, j]]) / 8000.0) * ((bn[[i, j]] + bed[[i, j]]) / 8000.0)
-        mut f64 ox ← mx
-        mut f64 oy ← my
-        if sxl ≥ 0.0 {
-            ox ← 0.0
-        }
-        if syl ≥ 0.0 {
-            oy ← 0.0
-        }
-        open_x[[i, j]] ← ox
-        open_y[[i, j]] ← oy
-    }
-}
-
 # Copy one plane (device-side; the host copy-into is declined by the JIT host).
 @ public
 kernel copy_plane<size R, size C>(tensor<f64, [R, C]> src, mut tensor<f64, [R, C]> dst) → void {
@@ -74,43 +33,14 @@ kernel copy_plane<size R, size C>(tensor<f64, [R, C]> src, mut tensor<f64, [R, C
     }
 }
 
-# |q| / h on wet cells, 0 on dry (the rest oracle's measure).
-@ public
-kernel vel_mag<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, mut tensor<f64, [R, C]> out) → void {
-    let f64 h_dry ← prm[params.PRM_H_DRY]
-    for from out at [i, j] thread lane let old {
-        let f64 hv ← h[[i, j]]
-        if hv ≥ h_dry {
-            out[[i, j]] ← (qx[[i, j]] * qx[[i, j]] + qy[[i, j]] * qy[[i, j]] + qz[[i, j]] * qz[[i, j]]).sqrt() / hv
-        }
-    }
-}
-
-# |h - h_ref| per cell (the rest oracle's depth drift).
-@ public
-kernel depth_drift<size R, size C>(tensor<f64, [R, C]> h, tensor<f64, [R, C]> h_ref, mut tensor<f64, [R, C]> out) → void {
-    for from out at [i, j] thread lane let old {
-        out[[i, j]] ← (h[[i, j]] - h_ref[[i, j]]).abs()
-    }
-}
-
-# The parameter block with the flip gain zeroed (k = 0 disables the flip
-# forces while keeping every other slot); flip_on = 1 keeps the profile.
-fn prm_block(int flip_on) → tensor<f64, [32]> {
-    mut list<f64> block ← params.parameter_block(params.CORPUS_N, params.flip_profile())
-    if flip_on ≡ 0 {
-        block[params.PRM_FLIP_K ↦ int] ← 0.0
-    }
-    return block ↦ tensor<f64, [32]> ⊥ tensor<f64, [32]> {}
-}
-
 main {
     let int n ← params.CORPUS_N
     let int p ← n + 2 * params.GHOST
     let size R ← 6 * p
     let size C ← p
+    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile()) ↦ tensor<f64, [32]>
 
-    # --- Geometry and tables (shared by both phases) -------------------------
+    # --- Geometry and tables -------------------------------------------------
     mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
@@ -185,12 +115,7 @@ main {
     mut tensor<f64, [R, C]> y_rz ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> scratch ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> h_ref ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> h_ref2 ← tensor<f64, [R, C]> {}
-    let tensor<f64, [32]> setup_prm ← prm_block(1)
     mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
-    mut tensor<f64, [32]> readout ← tensor<f64, [32]> {}
-    mut tensor<f64, [32]> readout2 ← tensor<f64, [32]> {}
-    mut tensor<f64, [32]> stats ← tensor<f64, [32]> {}
     mut list<f64> w1_list ← []
     w1_list.append(0.0)
     w1_list.append(1.0)
@@ -211,118 +136,94 @@ main {
     }
     let tensor<f64, [8]> aqr ← aq ↦ tensor<f64, [8]> ⊥ tensor<f64, [8]> {}
     do device {
-        sphere.cell_geometry(setup_prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
-        sphere.face_geometry(setup_prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
-        sphere.ghost_sources(setup_prm, mut src_row, mut src_col, mut kind)
-        sphere.seam_mirrors(setup_prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
-        sphere.neighbour_tables(setup_prm, src_row, src_col, mut fe_col, mut fn_row, mut nW_col, mut nE_col, mut nS_row, mut nN_row)
+        sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
+        sphere.face_geometry(prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
+        sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+        sphere.seam_mirrors(prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
+        sphere.neighbour_tables(prm, src_row, src_col, mut fe_col, mut fn_row, mut nW_col, mut nE_col, mut nS_row, mut nN_row)
+        terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
+        terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+        kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
+        terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
+        kernels.cell_rate(prm, h_ref, hax, hay, haz, inv_ds, mut scratch)
+        kernels.wave_speed(scratch, mut clock)
     }
     catch err {
-        print "restprobe,fail,setup"
+        print "refcheck,fail,setup"
+        process.exit_process(1)
+    }
+    do device {
+        copy_plane(h_ref, mut ha)
+    }
+    catch err {
+        print "refcheck,fail,copy"
         process.exit_process(1)
     }
 
-    # Phase flag: 0 rest (flip off), 1 moving (standard flip). Both phases run
-    # the same 1000-step loop over the same initial state.
-    for range 0 ‥ 1 let phase {
-        let tensor<f64, [32]> prm ← prm_block(1)
-        mut list<f64> clock_list ← []
-        for range 0 ‥ params.CLOCK_SIZE let k {
-            clock_list.append(0.0)
-        }
-        clock ← clock_list ↦ tensor<f64, [32]>
+    # The 20-step corpus flip from rest: two SSP-RK2 stages per step, the
+    # buffers rotating ha -> hb -> hc with the finished step in hc.
+    for range 0 ‥ STEPS let step {
         do device {
-            terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
-            terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
-            kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
-            terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
-            kernels.cell_rate(prm, h_ref, hax, hay, haz, inv_ds, mut scratch)
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+            kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            copy_plane(ha, mut hat)
+            copy_plane(hax, mut hat_qx)
+            copy_plane(hay, mut hat_qy)
+            copy_plane(haz, mut hat_qz)
+            kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
+            kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
+            kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
             kernels.wave_speed(scratch, mut clock)
         }
         catch err {
-            print "restprobe,fail,init"
+            print "refcheck,fail,step,§"(step)
             process.exit_process(1)
         }
-        do device {
-            copy_plane(h_ref, mut ha)
-        }
-        catch err {
-            print "restprobe,fail,copy"
-            process.exit_process(1)
-        }
-        mut f64 mass_before ← 0.0
-        if phase ≡ 1 {
-            do device {
-                kernels.product(h_ref, area, mut scratch)
-                kernels.plane_sum(scratch, params.ST_MASS, mut stats)
-            }
-            catch err {
-                print "restprobe,fail,mass0"
-                process.exit_process(1)
-            }
-            mass_before ← stats.flatten()[params.ST_MASS ↦ int]
-        }
-        for range 0 ‥ STEPS let step {
-            do device {
-                kernels.advance(prm, mut clock)
-                kernels.kinematics(prm, mut clock)
-                kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-                kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
-                copy_plane(ha, mut hat)
-                copy_plane(hax, mut hat_qx)
-                copy_plane(hay, mut hat_qy)
-                copy_plane(haz, mut hat_qz)
-                kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
-                kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-                kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
-                kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
-                kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
-                kernels.wave_speed(scratch, mut clock)
-            }
-            catch err {
-                print "restprobe,fail,step,§"(step)
-                process.exit_process(1)
-            }
-            # Rotate the three buffers: hc holds the finished step.
-            let tensor<f64, [R, C]> th ← ha
-            let tensor<f64, [R, C]> tx ← hax
-            let tensor<f64, [R, C]> ty ← hay
-            let tensor<f64, [R, C]> tz ← haz
-            ha ← hc
-            hax ← hcx
-            hay ← hcy
-            haz ← hcz
-            hc ← hb
-            hcx ← hbx
-            hcy ← hby
-            hcz ← hbz
-            hb ← th
-            hbx ← tx
-            hby ← ty
-            hbz ← tz
-        }
-        let list<f64> ckl ← clock.flatten()
-        print "clock,t,§,dt,§,dt-prev,§,theta,§,rate,§"(ckl[params.CLK_T ↦ int], ckl[params.CLK_DT ↦ int], ckl[params.CLK_DT_PREV ↦ int], ckl[params.CLK_THETA ↦ int], ckl[params.CLK_THETA_RATE ↦ int])
-        print "clock,al-s,§,§,§"(ckl[params.CLK_AL_START ↦ int], ckl[(params.CLK_AL_START ↦ int) + 1], ckl[(params.CLK_AL_START ↦ int) + 2])
-        print "clock,al-e,§,§,§"(ckl[params.CLK_AL_END ↦ int], ckl[(params.CLK_AL_END ↦ int) + 1], ckl[(params.CLK_AL_END ↦ int) + 2])
-        print "clock,om-e,§,§,§"(ckl[params.CLK_OM_END ↦ int], ckl[(params.CLK_OM_END ↦ int) + 1], ckl[(params.CLK_OM_END ↦ int) + 2])
-        let list<f64> hf ← ha.flatten()
-        for range 0 ‥ 6 * p let r {
-            for range 0 ‥ p let c {
-                let int f ← r / p
-                let int lr ← r - f * p - params.GHOST
-                let int lc ← c - params.GHOST
-                if lr ≥ 0 and lr ≺ params.CORPUS_N and lc ≥ 0 and lc ≺ params.CORPUS_N {
-                    let list<f64> qxf ← hax.flatten()
-                    let list<f64> qyf ← hay.flatten()
-                    let list<f64> qzf ← haz.flatten()
-                    print "h,§,§,§"(r, c, hf[r * p + c])
-                    print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
-                }
+        # Rotate the three buffers: hc holds the finished step.
+        let tensor<f64, [R, C]> th ← ha
+        let tensor<f64, [R, C]> tx ← hax
+        let tensor<f64, [R, C]> ty ← hay
+        let tensor<f64, [R, C]> tz ← haz
+        ha ← hc
+        hax ← hcx
+        hay ← hcy
+        haz ← hcz
+        hc ← hb
+        hcx ← hbx
+        hcy ← hby
+        hcz ← hbz
+        hb ← th
+        hbx ← tx
+        hby ← ty
+        hbz ← tz
+    }
+    let list<f64> ckl ← clock.flatten()
+    print "clock,t,§,dt,§,dt-prev,§,theta,§,rate,§"(ckl[params.CLK_T ↦ int], ckl[params.CLK_DT ↦ int], ckl[params.CLK_DT_PREV ↦ int], ckl[params.CLK_THETA ↦ int], ckl[params.CLK_THETA_RATE ↦ int])
+    print "clock,al-s,§,§,§"(ckl[params.CLK_AL_START ↦ int], ckl[(params.CLK_AL_START ↦ int) + 1], ckl[(params.CLK_AL_START ↦ int) + 2])
+    print "clock,al-e,§,§,§"(ckl[params.CLK_AL_END ↦ int], ckl[(params.CLK_AL_END ↦ int) + 1], ckl[(params.CLK_AL_END ↦ int) + 2])
+    print "clock,om-e,§,§,§"(ckl[params.CLK_OM_END ↦ int], ckl[(params.CLK_OM_END ↦ int) + 1], ckl[(params.CLK_OM_END ↦ int) + 2])
+
+    # The dump: every interior cell's depth and momentum, host-side.
+    let list<f64> hf ← ha.flatten()
+    let list<f64> qxf ← hax.flatten()
+    let list<f64> qyf ← hay.flatten()
+    let list<f64> qzf ← haz.flatten()
+    for range 0 ‥ 6 * p let r {
+        for range 0 ‥ p let c {
+            let int f ← r / p
+            let int lr ← r - f * p - params.GHOST
+            let int lc ← c - params.GHOST
+            if lr ≥ 0 and lr ≺ params.CORPUS_N and lc ≥ 0 and lc ≺ params.CORPUS_N {
+                print "h,§,§,§"(r, c, hf[r * p + c])
+                print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
             }
         }
     }
