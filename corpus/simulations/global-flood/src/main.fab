@@ -1,0 +1,117 @@
+# Global flood: the corpus-size run.
+#
+#   faber run corpus/simulations/global-flood                  (cpu, threaded)
+#   faber run --device cpu --threads 4 corpus/simulations/global-flood
+#   faber run --device reference corpus/simulations/global-flood
+#
+# Today this is validation rung 0 (see PLAN.md): it builds the C8 cubed
+# sphere on the device, checks the seam tables, lays a 4000 m aquaplanet,
+# starts it at rest and takes the first CFL decision (uncapped CFL time and
+# the dt after the DT_MAX cap). The solve loop joins
+# when `flux_x`, `flux_y`, `update` and `kinematics` are written; its launch
+# graph is in PLAN.md. Every printed number is quantized against the
+# independent binary64 reference in `reference/`.
+
+import from "norma:process" process
+
+import from "./params" params
+import from "./sphere" sphere
+import from "./terrain" terrain
+import from "./kernels" kernels
+
+main {
+    let int n ← params.CORPUS_N
+    let int p ← n + 2 * params.GHOST
+    let size R ← 6 * p
+    let size C ← p
+    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile()) ↦ tensor<f64, [32]>
+
+    # --- Geometry and tables -------------------------------------------------
+    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_len ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_len ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_code ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_code ← tensor<i32, [R, C]> {}
+
+    # --- Terrain: the corpus-size aquaplanet -----------------------------------
+    mut list<f64> recipe_list ← []
+    recipe_list.append(params.AQUA_DEPTH ↦ f64)
+    for range 1 ‥ 8 let k {
+        recipe_list.append(0.0)
+    }
+    let tensor<f64, [8]> recipe ← recipe_list ↦ tensor<f64, [8]>
+    mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
+
+    # --- State, clock, diagnostics ---------------------------------------------
+    mut tensor<f64, [R, C]> h ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> qx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> qy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> qz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
+    mut tensor<f64, [32]> stats ← tensor<f64, [32]> {}
+    mut tensor<f64, [R, C]> ghost_ok ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> mirror_ok ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> scratch ← tensor<f64, [R, C]> {}
+
+    do device {
+        sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
+        sphere.face_geometry(prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
+        sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+        sphere.seam_mirrors(prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
+        terrain.aquaplanet(prm, recipe, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
+        terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+        kernels.check_tables(prm, src_row, src_col, kind, mx_row, mx_col, mx_code, my_row, my_col, my_code, nx, ny, nz, area, x_len, y_len, mut ghost_ok, mut mirror_ok)
+        kernels.init_state(prm, bed, mut h, mut qx, mut qy, mut qz)
+        kernels.cell_rate(prm, h, qx, qy, qz, inv_ds, mut scratch)
+        kernels.wave_speed(scratch, mut clock)
+        kernels.advance(prm, mut clock)
+        kernels.plane_sum(area, params.ST_AREA, mut stats)
+        kernels.product(h, area, mut scratch)
+        kernels.plane_sum(scratch, params.ST_MASS, mut stats)
+        kernels.plane_sum(ghost_ok, params.ST_GHOSTS_OK, mut stats)
+        kernels.plane_sum(mirror_ok, params.ST_MIRRORS_OK, mut stats)
+    }
+    catch err {
+        print "global-flood: kernel failure"
+        process.exit_process(1)
+    }
+
+    # --- Report (host): quantized against the reference ------------------------
+    let list<f64> st ← stats.flatten()
+    let list<f64> ck ← clock.flatten()
+    let f64 radius ← params.EARTH_RADIUS ↦ f64
+    let f64 sphere_area ← 4.0 * 3.141592653589793 * radius * radius
+    let f64 depth ← params.AQUA_DEPTH ↦ f64
+    let f64 area_ppb ← (st[params.ST_AREA ↦ int] ÷ sphere_area - 1.0) * 1000000000.0
+    let f64 mass_ppb ← (st[params.ST_MASS ↦ int] ÷ (sphere_area * depth) - 1.0) * 1000000000.0
+    let f64 cfl_dt ← (params.CFL ↦ f64) ÷ ck[params.CLK_RATE ↦ int]
+    print "global-flood,grid,C§,ghost,§,rows,§,cols,§"(n, params.GHOST, 6 * p, p)
+    print "global-flood,area-error-ppb,§"((area_ppb + 0.5) ↦ int via Floor)
+    print "global-flood,mass-error-ppb,§"((mass_ppb + 0.5) ↦ int via Floor)
+    print "global-flood,edge-ghosts-ok,§"((st[params.ST_GHOSTS_OK ↦ int] + 0.5) ↦ int via Floor)
+    print "global-flood,seam-faces-ok,§"((st[params.ST_MIRRORS_OK ↦ int] + 0.5) ↦ int via Floor)
+    print "global-flood,cfl-dt-seconds,§"(cfl_dt ↦ int via Floor)
+    print "global-flood,first-dt-seconds,§"(ck[params.CLK_DT ↦ int] ↦ int via Floor)
+}

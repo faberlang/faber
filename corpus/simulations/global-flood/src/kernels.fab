@@ -1,0 +1,214 @@
+# Global flood: device kernels.
+#
+# The A2 crust-flip flood solver (corpus/simulations/a2-flood) moved onto a
+# whole-sphere cubed-sphere grid (sphere.fab) with terrain on cell faces
+# (terrain.fab). The numerics are A2's: finite volumes, hydrostatic
+# reconstruction (Audusse et al. 2004) with the face bed taken from the face
+# sill, HLL fluxes, minmod MUSCL with first order beside dry cells, two-stage
+# SSP Runge-Kutta, Manning friction, Coriolis and the Euler force of the
+# turning frame, and a centrifugal-potential bed update every
+# POTENTIAL_EVERY steps. A2 has no open edges here: the sphere is closed.
+#
+# CONTRACT (decided; the implementation follows it, it does not reopen it)
+#
+#  * Binary64 only. Every plane, parameter, clock slot and local is f64 (i32
+#    only for tables). Default math tier: no `relaxed`, no `unsafe` (the
+#    point of f64 is the exact result; A2's f64 diagnostic twin is
+#    bit-exact against A2's independent f64 reference).
+#  * Routes: `--device cpu` (multi-threaded, the correctness route),
+#    `--device reference` (the interpreter, small grids), `--device cuda`
+#    (scale; f64 needs a datacenter GPU). Metal and WGSL have no f64.
+#  * Native CPU lanes need scalar kernel bodies (GAPS.md has each gap and
+#    its probe): no `vector` or class value constructed in a kernel (GF2), no
+#    f64 scalar kernel parameter (GF6: parameters live in `prm`), `prm` and
+#    `clock` slots read into locals before the lane loop (GF5), lane
+#    coordinates used as `i ↦ f64` (GF8), integers stored with
+#    `↦ i32 via Floor ⊥ 0` and never negative (GF1), reductions over one
+#    plane's own binder (GF4).
+#  * State: four planes h (m), qx, qy, qz (m^2/s): h times the velocity as a
+#    3-D Cartesian vector, kept tangent to the sphere (remove the radial part
+#    with the cell's unit centre n after every update). Cartesian momentum
+#    makes a ghost copy across a cube edge a plain copy: no rotation, no
+#    metric terms.
+#  * Every lane writes only its own coordinate and never reads another
+#    coordinate of a tensor it writes. So: ping-pong buffers (three state
+#    buffers, the launch graph unrolls two steps per iteration), and the
+#    update kernel fills ghosts itself: a lane whose `kind` is 1 computes the
+#    update of its source cell (src_row, src_col) and writes it at its own
+#    coordinate (8/N of the work duplicated); kind 2 (corner) copies its
+#    input unchanged.
+#  * Fluxes: computed once per face into face planes (sphere.fab, FACES OF
+#    CELLS), not twice per cell as in A2. x-faces from row stencils, y-faces
+#    from column stencils, both through `shift(...).edge<clamp>()` views read
+#    at the lane coordinate. Face planes per axis (stored already multiplied
+#    by face length and open fraction):
+#      fm             mass flux along the face normal (m^3/s)
+#      fqx, fqy, fqz  momentum flux, the HLL flux of the 3-D momentum
+#                     (m^4/s^2)
+#      pl, pr         the hydrostatic-reconstruction pressure terms of the
+#                     left and right cell, 1/2 g (h_side^2 - h*^2) times the
+#                     open length, plus 1/2 g h_side^2 times the closed
+#                     length (the wall part); applied along the face normal
+#    with face bed z* = sill (not max(z_L, z_R)), h*_side = max(0, h_side +
+#    z_side - z*), normal velocity u.n_face, tangential velocity the rest.
+#  * Seams: the update reads each boundary face through the mirror tables
+#    and uses the mean F = 1/2 (F_own + s F_mirror), s = -1 for an opposite
+#    pair (sphere.fab, SEAMS), identical bits on
+#    both sides, so mass is conserved to rounding (a checked invariant).
+#  * Well-balanced: an ocean at rest over any bed stays at rest to rounding,
+#    on real terrain, across seams. The pressure terms and the bed-slope
+#    source must cancel exactly for constant eta (A2's axis_rhs is the 1-D
+#    form; the cell source is the curved-cell sum of its own face terms).
+#  * CFL: dt = min(DT_MAX, CFL / max over cells of speed * inv_ds), the max
+#    a `reduce via max` written into the clock; no host read between steps.
+#
+# IMPLEMENTED HERE: init_state, cell_rate + wave_speed, advance (time and dt), the
+# diagnostics (product, plane_sum, check_tables). DECLARED, NOT WRITTEN:
+# flux_x, flux_y, update, kinematics, potential, in solver.fab (`@ unstable`,
+# bodiless; their signatures are the contract). They live in their own module
+# because a bodiless kernel in a module the run imports fails the package's
+# device analysis (PKG001 nucleum_fragment_effect, no span); move each into
+# this module as it is written.
+
+import from "./params" params
+
+# --- Initial state ------------------------------------------------------------------
+
+# Today's sea at rest over the bed: h = max(0, sea level - bed), q = 0.
+@ public
+kernel init_state<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> h, mut tensor<f64, [R, C]> qx, mut tensor<f64, [R, C]> qy, mut tensor<f64, [R, C]> qz) → void {
+    for from bed at [i, j] thread lane let z {
+        h[[i, j]] ← (prm[params.PRM_SEA_LEVEL] - z).maximum(0.0)
+        qx[[i, j]] ← 0.0
+        qy[[i, j]] ← 0.0
+        qz[[i, j]] ← 0.0
+    }
+}
+
+# --- Time step -------------------------------------------------------------------------
+
+# Wave speed of one cell: |q| / h + sqrt(g h) on wet cells, 0 on dry ones.
+kernel speed_of(f64 g, f64 h_dry, f64 h, f64 qx, f64 qy, f64 qz) → f64 {
+    if h ≺ h_dry then return 0.0
+    return (qx * qx + qy * qy + qz * qz).sqrt() / h + (g * h).sqrt()
+}
+
+# The CFL signal, in two passes: each cell's speed / width into a scratch
+# plane, then its max into the clock. One pass would read h, q and inv_ds
+# inside the reduction, but a rank-2 reduction body may only use its own
+# binder: reading another tensor at [[i, j]] is SEM010 reducta_body_effect
+# (host_allocation), a compiler gap (rank-1 bodies may read b[i]). Ghosts
+# and corners have inv_ds 0, so only interior cells count.
+@ public
+kernel cell_rate<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> inv_ds, mut tensor<f64, [R, C]> rate) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    for from h at [i, j] thread lane let hv {
+        rate[[i, j]] ← speed_of(g, h_dry, hv, qx[[i, j]], qy[[i, j]], qz[[i, j]]) * inv_ds[[i, j]]
+    }
+}
+
+@ public
+kernel wave_speed<size R, size C>(tensor<f64, [R, C]> rate, mut tensor<f64, [32]> clock) → void {
+    clock[params.CLK_RATE] ← reduce via max from rate at [i, j] thread lane let v {
+        return v
+    } coalesce 0.0
+}
+
+# Advance the clock one step: time by the previous dt, then the new dt from
+# the rate the previous step wrote. One lane. The frame kinematics for the
+# step are `kinematics`, called right after this.
+@ public
+kernel advance(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
+    clock[params.CLK_T] ← clock[params.CLK_T] + clock[params.CLK_DT]
+    let f64 rate ← clock[params.CLK_RATE].maximum(0.000000000001)
+    clock[params.CLK_DT] ← prm[params.PRM_DT_MAX].minimum(prm[params.PRM_CFL] / rate)
+}
+
+# --- Diagnostics ------------------------------------------------------------------------
+
+# scratch = a * b per cell (for a weighted sum through plane_sum; see the
+# reduction note at cell_rate).
+@ public
+kernel product<size R, size C>(tensor<f64, [R, C]> a, tensor<f64, [R, C]> b, mut tensor<f64, [R, C]> scratch) → void {
+    for from a at [i, j] thread lane let v {
+        scratch[[i, j]] ← v * b[[i, j]]
+    }
+}
+
+# stats[slot] = sum over cells of a.
+@ public
+kernel plane_sum<size R, size C>(tensor<f64, [R, C]> a, i32 slot, mut tensor<f64, [32]> stats) → void {
+    stats[slot] ← reduce via sum from a at [i, j] thread lane let v {
+        return v
+    }
+}
+
+# Unit-sphere angle between two cell centres, from their chord.
+kernel centre_angle(f64 ax, f64 ay, f64 az, f64 bx, f64 by, f64 bz) → f64 {
+    let f64 dx ← ax - bx
+    let f64 dy ← ay - by
+    let f64 dz ← az - bz
+    return (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+# 1.0 when the seam face (own_axis 0: x-face, 1: y-face) at panel (r, c)
+# with mirror entry (code, mr, mc) has a mirror whose own entry points back
+# at (r, c) with the same orientation and whose length matches own_len to
+# 1e-9 relative; 0.0 otherwise or off seams.
+kernel seam_pair_ok<size R, size C>(f64 own_axis, f64 r, f64 c, i32 code, i32 mr, i32 mc, f64 own_len, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> y_len) → f64 {
+    if code ≡ 0 then return 0.0
+    let f64 k ← code ↦ f64
+    let f64 axis ← (k - 1.0) % 2.0
+    let f64 opposite ← k ≥ 3.0 ✓ 1.0 ✗ 0.0
+    mut f64 back_r ← -1.0
+    mut f64 back_c ← -1.0
+    mut f64 back_k ← 0.0
+    mut f64 other_len ← 0.0
+    if axis ≡ 0.0 {
+        back_r ← mx_row[[mr, mc]] ↦ f64
+        back_c ← mx_col[[mr, mc]] ↦ f64
+        back_k ← mx_code[[mr, mc]] ↦ f64
+        other_len ← x_len[[mr, mc]]
+    }
+    else {
+        back_r ← my_row[[mr, mc]] ↦ f64
+        back_c ← my_col[[mr, mc]] ↦ f64
+        back_k ← my_code[[mr, mc]] ↦ f64
+        other_len ← y_len[[mr, mc]]
+    }
+    let f64 want_k ← own_axis + 1.0 + 2.0 * opposite
+    if back_r ≡ r and back_c ≡ c and back_k ≡ want_k and (own_len - other_len).abs() ≤ 0.000000001 * own_len then return 1.0
+    return 0.0
+}
+
+# Table checks, one lane per cell (1.0 where the check passes, else 0.0):
+#   ghost_ok   an edge ghost copies an interior cell of another face whose
+#              centre is within 1.5 cell widths of the ghost's extended centre
+#   mirror_ok  each seam face (x and y) has a mirror whose own mirror is this
+#              face with the same orientation, and the same length (1e-9
+#              relative); a cell with two seam faces (a cube corner cell)
+#              scores 2
+@ public
+kernel check_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> kind, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, tensor<f64, [R, C]> area, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> y_len, mut tensor<f64, [R, C]> ghost_ok, mut tensor<f64, [R, C]> mirror_ok) → void {
+    for from ghost_ok at [i, j] thread lane let old {
+        let f64 p ← prm[params.PRM_P]
+        let f64 r ← i ↦ f64
+        mut f64 g_ok ← 0.0
+        if kind[[i, j]] ≡ 1 {
+            let i32 sr ← src_row[[i, j]]
+            let i32 sc ← src_col[[i, j]]
+            let f64 own_face ← r / p - r / p % 1.0
+            let f64 srf ← sr ↦ f64
+            let f64 src_face ← srf / p - srf / p % 1.0
+            let f64 d ← centre_angle(nx[[i, j]], ny[[i, j]], nz[[i, j]], nx[[sr, sc]], ny[[sr, sc]], nz[[sr, sc]])
+            if kind[[sr, sc]] ≡ 0 and area[[sr, sc]] ≻ 0.0 and src_face ≢ own_face and d ≺ 1.5 * prm[params.PRM_DELTA] {
+                g_ok ← 1.0
+            }
+        }
+        ghost_ok[[i, j]] ← g_ok
+        let f64 cf ← j ↦ f64
+        let f64 m_ok ← seam_pair_ok(0.0, r, cf, mx_code[[i, j]], mx_row[[i, j]], mx_col[[i, j]], x_len[[i, j]], mx_row, mx_col, mx_code, my_row, my_col, my_code, x_len, y_len) + seam_pair_ok(1.0, r, cf, my_code[[i, j]], my_row[[i, j]], my_col[[i, j]], y_len[[i, j]], mx_row, mx_col, mx_code, my_row, my_col, my_code, x_len, y_len)
+        mirror_ok[[i, j]] ← m_ok
+    }
+}

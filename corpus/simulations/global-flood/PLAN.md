@@ -1,0 +1,147 @@
+# Global flood: build plan
+
+This is the handoff for building the solver on the skeleton. The decisions
+below are settled; implement them, do not reopen them. If one turns out to be
+wrong in a way the code proves (a probe, a failing invariant), stop and
+report the evidence instead of working around it silently.
+
+Lane: branch `peer/sim-global-flood`. Commit on it, path-limited
+(`git add -- <paths>` then `git commit -- <same paths>`), with plain commit
+messages (no tracking handles or local names: commits are public). Never
+commit to `main`.
+
+## Settled decisions
+
+| Decision | Why |
+| --- | --- |
+| Whole sphere, no edges | A2's open-edge ghosts caused most of its kernel gaps, and a crust flip is global. |
+| Equiangular gnomonic cubed sphere, C`N` | Regular N x N faces fit rank-2 kernels and shift views; no pole singularity; cell sizes within about 1.4x. |
+| Panel layout: one rank-2 tensor of 6(N+2G) x (N+2G), faces stacked by rows, G = 2 ghost ring | Every per-cell quantity is one rank-2 plane; stencils are plain `shift(...).edge<clamp>()` reads. |
+| Binary64 only, default math tier | f32 gave metre-scale errors in A2 (rounding flips discrete decisions); A2's f64 twin is bit-exact against its f64 reference. No `relaxed`. |
+| Routes: `--device cpu` (threaded, correctness), `reference` (small grids), `cuda` (scale, datacenter f64) | Metal and WGSL have no f64. |
+| Structure of arrays: state is h, qx, qy, qz planes | Scalar planes are the only layout the native CPU engine runs today (GAPS GF2), and the coalesced GPU layout. |
+| Momentum as a 3-D Cartesian vector, tangent to the sphere | Ghost copies across cube edges are plain copies: no rotation, no metric terms. Remove the radial part after every update. |
+| Terrain on faces: per-face sill and open fraction, per-cell bed | Coarse cells open and close straits wrongly; the sill replaces the hydrostatic reconstruction's face bed max(z_L, z_R). |
+| Fluxes computed once per face into face planes | Half A2's flux work, and one value per face is what makes conservation exact. |
+| Seam faces: symmetric mean of the two sides' fluxes via the mirror tables | Bit-identical on both sides: mass conserved to rounding. |
+| Ghost fill by the update's ghost lanes (each computes its source cell) | A lane may not read other coordinates of a tensor it writes; this costs 8/N extra work and no extra pass. |
+| Three state buffers, two steps per loop iteration | Same reason: no in-place stage. |
+| Parameters and clock as f64 tensors of named slots | No 8-byte scalar kernel parameters on cpu (GF6). |
+| Geometry and tables built by device kernels | A high-resolution grid is a parallel build, not a host loop. Tables are computed geometrically, not hand-written. |
+| Terrain prep in Faber; GDAL only mosaics and converts | The prep is a second large parallel workload; no domain format in the compiler. |
+| Golden output from an independent binary64 Python reference | As A2: the reference shares no code with the Faber package. |
+
+## Native-engine rules (until the GAPS rows are fixed)
+
+Kernel bodies: scalar f64 only (no vector or class values built in a body);
+read `prm`/`clock` slots into locals before the lane loop; lane coordinates
+as `i ↦ f64`; integers stored with `↦ i32 via Floor ⊥ 0`; integer tables
+never negative; a reduction body reads only its own binder (write a scratch
+plane first); no lane reads another coordinate of a tensor it writes. Run
+`faber run --device cpu` and check stderr for `ENGINE002`: every hot kernel
+(`flux_x`, `flux_y`, `update`, `cell_rate`) must run native.
+
+## Launch graph (the target; main.fab grows into it)
+
+```text
+setup:   cell_geometry, face_geometry, ghost_sources, seam_mirrors
+         terrain (aquaplanet or prepared files) -> fill_ghosts(bed)
+         init_state(A); cell_rate(A) -> wave_speed; advance; kinematics
+loop k in 0 .. STEPS / 2:          # two steps, buffers A -> C -> A
+    step(A -> C):
+        advance; kinematics
+        if step % POTENTIAL_EVERY == 0: potential(bed_static -> bed)
+        flux_x(A), flux_y(A); update(weights 0, 1;     base A, cur A) -> B
+        flux_x(B), flux_y(B); update(weights 1/2, 1/2; base A, cur B) -> C
+        cell_rate(C) -> wave_speed
+    step(C -> A): the same with C as the start
+    readback h on the schedule (clock time), not every step
+```
+
+`potential` must give a ghost cell its source cell's value (compute at the
+source's unit centre through `src_row`/`src_col`).
+
+## Work units, in order
+
+Each unit ends with its check green on `--device cpu` and `--device
+reference`, `faber check` clean (warnings allowed), and a commit.
+
+1. **kinematics.** Port A2's frame kinematics (its `advance`, frame half:
+   `flip_rate`, `flip_accel`, `spin_axis`, `frame_omega`, `frame_accel`) to
+   f64 scalar code in `kernels.fab`. Done when the clock's theta, rate and
+   the CLK_OM_*/CLK_AL_* slots match an independent Python evaluation of the
+   donor formulas at 5 times across the flip to 1e-12 relative.
+2. **flux_x, flux_y.** HLL, minmod MUSCL in index space (first order beside
+   dry cells), hydrostatic reconstruction with z* = sill, open fraction and
+   wall part as in CONTRACT. Done when, on the aquaplanet at rest and on a
+   synthetic bed with ridges and gaps at rest, every momentum flux equals the
+   pressure term it must cancel (residual below 1e-9 of the pressure) and
+   every mass flux is 0.
+3. **update.** Stage update with ghost lanes, seam means, Euler force, and on
+   stage 2 friction and Coriolis; radial removal; dry clip. Done when an
+   ocean at rest over a non-flat bed (ridges and gaps crossing seams) stays
+   at rest for 1000 steps with max |q| / h below 1e-12 m/s, and total water
+   volume is conserved to 1e-13 relative over 1000 steps of a moving case.
+4. **Launch graph.** Wire the loop above into `main.fab` and the smoke.
+5. **Python reference solver.** An independent binary64 port of the scheme
+   (as A2's `ref.js` / `flood_reference.py`) for C8 and C16. Done when the
+   Faber run and the reference agree to 1e-9 m on every cell after 20 steps
+   of the corpus-size flip, and the smoke's stdout is regenerated from it.
+6. **Williamson case 2** (steady geostrophic flow, Williamson et al. 1992,
+   with the flow axis tilted 45 degrees so it crosses seams and corners).
+   Done when the normalized l2 height error at day 5 decreases about 4x per
+   halving of the cell (C16, C32, C64) and the seam rows are no worse than
+   twice the interior. This measures the ghost-copy approximation; if it
+   fails, report it with the numbers before changing the ghost scheme.
+7. **potential and the flip.** Port A2's centrifugal potential (cells and
+   sills). Done when the C16 flip run agrees with the Python reference.
+8. **Prep in Faber** (`prep/`, its own package). Input: `prep/convert.sh`
+   output (`etopo15s.f32`, 86400 x 43200, row 0 at 90 N, column 0 at 180 W,
+   1/240 degree). Output: the prepared format in `terrain.fab`. bed = mean of
+   the fine samples whose centres fall in the cell; sill = the minimax
+   (bottleneck) path elevation between the two cells through fine samples
+   inside the two cells' union; open = the fraction of the face's length
+   whose fine samples along the face lie at or below the higher of the two
+   cells' beds. Then a loader in the solver (one `↦ tensor<f64, [...]> via Le`
+   per file, scattered into the panel by a kernel). Done when, at today's sea
+   level on C512 or finer, Gibraltar, the Bosphorus, Bab-el-Mandeb and the
+   Bering Strait are open and Panama and Suez are closed (a corpus case).
+   The open-fraction definition is v1; a level-dependent opening table is a
+   later decision for the operator.
+9. **Real terrain at scale.** Lake at rest on real terrain (unit 3's test),
+   then the flip at C192 and up on `--device cpu`, with a wall-clock ledger
+   (`ledger/`, A2's shape) recording power state, threads and N.
+10. **CUDA.** The same graph with `--device cuda` on an f64-capable GPU
+    (A100, H100, MI300X class; not consumer or L40S cards). Perf receipts.
+
+Out of scope for the build: compiler fixes. Record each new gap in
+`GAPS.md` with a probe and work around it inside the contract; the operator
+routes compiler work.
+
+## Scale
+
+Cell size at C`N` is about 10,000 km / N. Memory today is about 400 bytes
+per panel cell (about 45 f64 planes and 9 i32 tables), over 6(N + 4)^2 cells:
+
+| Grid | Cell | Panel cells | Memory |
+| --- | --- | --- | --- |
+| C256 | 39 km | 0.41 M | 0.16 GB |
+| C1000 | 10 km | 6.0 M | 2.4 GB |
+| C2500 | 4 km | 37.6 M | 15 GB |
+| C5000 | 2 km | 150 M | 60 GB |
+
+Storing geometry versus recomputing it per step is a measured trade-off for
+the perf work, not a decision for the build.
+
+## Measured baselines (laptop, AC power, debug build, 2026-11-08)
+
+| Command | Time |
+| --- | --- |
+| `cargo build -p faber` (cold, fresh worktree) | 52 s |
+| C8 rung 0, `--device cpu` | 3.4 s |
+| C8 rung 0, `--device reference` | 1.2 s |
+| C64 rung 0, `--device cpu` | 3.6 s |
+| C256 rung 0, `--device cpu` | 4.9 s |
+| `faber corpus corpus/simulations --target runner --case global-flood/smoke` | 1.2 s |
+
+The cpu route's fixed cost (about 3 s) is JIT compilation in a debug build.

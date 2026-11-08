@@ -1,0 +1,47 @@
+# Global flood: the solver kernels still to be written, as the contract.
+#
+# Bodiless `@ unstable` declarations: any call is SEM017 until a body is
+# written. Nothing imports this module yet: a bodiless kernel in an imported
+# module fails the package's device analysis (PKG001 nucleum_fragment_effect).
+# Write a kernel, move it into kernels.fab, and call it from the launch graph
+# (PLAN.md). The CONTRACT block at the top of kernels.fab governs every one.
+
+# Face fluxes for every x-face (west faces), from row stencils of the state
+# (two cells each side, ghosts included), the face geometry and the face
+# terrain. See CONTRACT, "Fluxes". `clock` carries dt and the frame state.
+@ unstable { ratio = "x-face fluxes: the build writes this" }
+@ public
+kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_x, tensor<f64, [R, C]> open_x, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void
+
+# The same for every y-face (south faces), from column stencils.
+@ unstable { ratio = "y-face fluxes: the build writes this" }
+@ public
+kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_y, tensor<f64, [R, C]> open_y, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void
+
+# One SSP-RK2 stage for every panel cell, ghosts included (CONTRACT, ghost
+# lanes): out = a0 * base + a1 * (cur + dt L(cur)), with (a0, a1) = (0, 1)
+# for stage 1 and (1/2, 1/2) for stage 2, read from `weights`. L sums the
+# four face fluxes (seam faces through the mirror tables), the pressure
+# terms, the bed-slope source, the Euler force of the turning frame and,
+# on stage 2, Manning friction and Coriolis (A2's `finish`), then removes
+# the radial part of q and clips dry cells (A2's `clip_dry`).
+@ unstable { ratio = "SSP-RK2 stage update: the build writes this" }
+@ public
+kernel update<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [4]> weights, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> kind, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> area, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> base_h, tensor<f64, [R, C]> base_qx, tensor<f64, [R, C]> base_qy, tensor<f64, [R, C]> base_qz, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> cur_qx, tensor<f64, [R, C]> cur_qy, tensor<f64, [R, C]> cur_qz, mut tensor<f64, [R, C]> out_h, mut tensor<f64, [R, C]> out_qx, mut tensor<f64, [R, C]> out_qy, mut tensor<f64, [R, C]> out_qz) → void
+
+# The frame kinematics of the step into the clock: flip angle and rate, the
+# frame rotation at step start and end (CLK_OM_*) and its rate of change
+# (CLK_AL_*). One lane. A2's `advance` (its frame half) in f64, with the
+# flip axis from prm[PRM_AXIS ..].
+@ unstable { ratio = "frame kinematics: port from A2 advance" }
+@ public
+kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void
+
+# Centrifugal potential: the effective bed of each cell, its static bed plus
+# the flip part of the centrifugal potential over g at its unit centre (A2's
+# `potential`). Writes a new effective-bed plane; sills move by the same
+# potential at the face midpoints (the build decides whether to keep a sill
+# offset plane or recompute it here).
+@ unstable { ratio = "centrifugal potential: port from A2 potential" }
+@ public
+kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> bed_static, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed) → void

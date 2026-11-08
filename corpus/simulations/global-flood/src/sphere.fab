@@ -1,0 +1,465 @@
+# Global flood: the cubed-sphere grid, its geometry planes and its seam tables.
+#
+# GRID. Equiangular gnomonic cubed sphere, C`N`: six faces of N x N cells.
+# Face f has an outward centre axis c_f and tangent axes a_f (the column
+# direction, angle alpha) and b_f (the row direction, angle beta), with
+# c_f x a_f = b_f. A point at (alpha, beta), alpha, beta in [-pi/4, pi/4], is
+# normalize(c_f + tan(alpha) a_f + tan(beta) b_f). Coordinate lines are great
+# circles. Cell (lr, lc) spans alpha in [-pi/4 + lc D, -pi/4 + (lc + 1) D] and
+# beta likewise with lr, D = pi / (2N).
+#
+#   face  c     a     b
+#   0     +x    +y    +z
+#   1     +y    -x    +z
+#   2     -x    -y    +z
+#   3     -y    +x    +z
+#   4     +z    +y    -x
+#   5     -z    +y    +x
+#
+# PANEL LAYOUT (every per-cell tensor). One rank-2 tensor of 6P rows x P
+# columns, P = N + 2G, G = GHOST: face f is the block of rows
+# [fP, (f + 1)P); inside it local row lr = r - fP - G and local column
+# lc = c - G, interior when both are in [0, N). The G-wide ring around each
+# block holds ghost cells. A ghost with exactly one local coordinate outside
+# [0, N) is an EDGE ghost: a copy of the neighbouring face's cell under it
+# (table `src_row`/`src_col`). A ghost with both outside is a CORNER ghost:
+# inert, never read, because every stencil runs along one grid line at a time
+# (x stencils along rows, y stencils along columns).
+#
+# FACES OF CELLS (fluxes, edge geometry, sills). Two planes per quantity in
+# the same panel layout: the x-face plane at (r, c) is the WEST face of cell
+# (r, c), between columns c - 1 and c, normal pointing along +a (east);
+# valid for interior rows and lc in [0, N]. The y-face plane at (r, c) is the
+# SOUTH face of cell (r, c), between rows r - 1 and r, normal along +b
+# (north); valid for interior columns and lr in [0, N]. Everything else is 0.
+#
+# SEAMS. A face on a cube edge (x-face with lc = 0 or N, y-face with lr = 0
+# or N) is seen by both faces. Each side computes its own flux there from its
+# own ghosts, and the two copies differ (the ghost cells only approximate the
+# neighbour's cells: grid lines kink across a cube edge). Conservation needs
+# one value, so the update uses the symmetric mean of the two copies through
+# the mirror tables (`mx_*`, `my_*`): code 0 off seams, else
+# (axis + 1) + 2 * opposite, axis 0 for an x-face plane and 1 for a y-face
+# plane, opposite 1 when the two normals point opposite ways: 1 x same,
+# 2 y same, 3 x opposite, 4 y opposite. The mean is
+# F = 1/2 (F_own + s F_mirror) with s = -1 when opposite. Both sides then hold
+# bit-identical values. Codes are never negative: the native CPU lane engine
+# converts a negative i32 to f64 as unsigned (-1 becomes 4294967295), a
+# compiler defect; keep every integer table non-negative until it is fixed.
+#
+# Geometry is computed on the device, one lane per panel cell, so building a
+# high-resolution grid is a parallel kernel, not a host loop. Everything here
+# is scalar f64: a `vector` or class value constructed inside a kernel body
+# sends the kernel to the interpreted lane engine (ENGINE002 "kernel body
+# construct statement"), so 3-vectors are passed and returned per component.
+
+import from "./params" params
+
+const f64 PI = 3.141592653589793
+
+const f64 QUARTER_PI = 0.7853981633974483
+
+const f64 HALF_PI = 1.5707963267948966
+
+# --- Scalar helpers -------------------------------------------------------------
+
+kernel pick(f64 k, f64 x, f64 y, f64 z) → f64 {
+    if k ≡ 0.0 then return x
+    if k ≡ 1.0 then return y
+    return z
+}
+
+kernel floor_of(f64 x) → f64 {
+    return x - x % 1.0
+}
+
+kernel tan_of(f64 x) → f64 {
+    return x.sin() / x.cos()
+}
+
+# arctan, to binary64 accuracy. norma:math has no atan/atan2/acos (a library
+# gap). Two half-angle reductions bring |x| <= tan(pi/16) < 0.2, where the
+# odd series to y^27 is below 1e-19.
+kernel atan(f64 x_in) → f64 {
+    mut f64 x ← x_in.abs()
+    mut f64 invert ← 0.0
+    if x ≻ 1.0 {
+        x ← 1.0 / x
+        invert ← 1.0
+    }
+    let f64 y1 ← x / (1.0 + (1.0 + x * x).sqrt())
+    let f64 y ← y1 / (1.0 + (1.0 + y1 * y1).sqrt())
+    let f64 t ← y * y
+    let f64 s13 ← 1.0 / 27.0
+    let f64 s12 ← 1.0 / 25.0 - t * s13
+    let f64 s11 ← 1.0 / 23.0 - t * s12
+    let f64 s10 ← 1.0 / 21.0 - t * s11
+    let f64 s9 ← 1.0 / 19.0 - t * s10
+    let f64 s8 ← 1.0 / 17.0 - t * s9
+    let f64 s7 ← 1.0 / 15.0 - t * s8
+    let f64 s6 ← 1.0 / 13.0 - t * s7
+    let f64 s5 ← 1.0 / 11.0 - t * s6
+    let f64 s4 ← 1.0 / 9.0 - t * s5
+    let f64 s3 ← 1.0 / 7.0 - t * s4
+    let f64 s2 ← 1.0 / 5.0 - t * s3
+    let f64 s1 ← 1.0 / 3.0 - t * s2
+    let f64 s0 ← 1.0 - t * s1
+    mut f64 r ← 4.0 * y * s0
+    if invert ≡ 1.0 {
+        r ← HALF_PI - r
+    }
+    if x_in ≺ 0.0 then return -r
+    return r
+}
+
+# Great-circle angle between two unit vectors, from their chord.
+kernel arc(f64 ax, f64 ay, f64 az, f64 bx, f64 by, f64 bz) → f64 {
+    let f64 dx ← ax - bx
+    let f64 dy ← ay - by
+    let f64 dz ← az - bz
+    let f64 half ← 0.5 * (dx * dx + dy * dy + dz * dz).sqrt()
+    return 2.0 * atan(half / (1.0 - half * half).sqrt())
+}
+
+# --- Face frames ------------------------------------------------------------------
+
+# Component k (0, 1, 2) of the centre axis c_f.
+kernel axis_c(f64 f, f64 k) → f64 {
+    if f ≡ 0.0 then return pick(k, 1.0, 0.0, 0.0)
+    if f ≡ 1.0 then return pick(k, 0.0, 1.0, 0.0)
+    if f ≡ 2.0 then return pick(k, -1.0, 0.0, 0.0)
+    if f ≡ 3.0 then return pick(k, 0.0, -1.0, 0.0)
+    if f ≡ 4.0 then return pick(k, 0.0, 0.0, 1.0)
+    return pick(k, 0.0, 0.0, -1.0)
+}
+
+# Component k of the column axis a_f.
+kernel axis_a(f64 f, f64 k) → f64 {
+    if f ≡ 0.0 then return pick(k, 0.0, 1.0, 0.0)
+    if f ≡ 1.0 then return pick(k, -1.0, 0.0, 0.0)
+    if f ≡ 2.0 then return pick(k, 0.0, -1.0, 0.0)
+    if f ≡ 3.0 then return pick(k, 1.0, 0.0, 0.0)
+    return pick(k, 0.0, 1.0, 0.0)
+}
+
+# Component k of the row axis b_f.
+kernel axis_b(f64 f, f64 k) → f64 {
+    if f ≡ 4.0 then return pick(k, -1.0, 0.0, 0.0)
+    if f ≡ 5.0 then return pick(k, 1.0, 0.0, 0.0)
+    return pick(k, 0.0, 0.0, 1.0)
+}
+
+# Component k of the unit point at gnomonic coordinates (X, Y) = (tan alpha,
+# tan beta) on face f.
+kernel point(f64 f, f64 gx, f64 gy, f64 k) → f64 {
+    return (axis_c(f, k) + gx * axis_a(f, k) + gy * axis_b(f, k)) / (1.0 + gx * gx + gy * gy).sqrt()
+}
+
+# The face that owns a unit point: the axis of its largest component.
+kernel owner(f64 x, f64 y, f64 z) → f64 {
+    let f64 ax ← x.abs()
+    let f64 ay ← y.abs()
+    let f64 az ← z.abs()
+    if ax ≥ ay and ax ≥ az {
+        if x ≻ 0.0 then return 0.0
+        return 2.0
+    }
+    if ay ≥ az {
+        if y ≻ 0.0 then return 1.0
+        return 3.0
+    }
+    if z ≻ 0.0 then return 4.0
+    return 5.0
+}
+
+# Gnomonic X (or Y with `axis_b`) of a unit point on face f.
+kernel gnomonic_a(f64 f, f64 x, f64 y, f64 z) → f64 {
+    let f64 c ← x * axis_c(f, 0.0) + y * axis_c(f, 1.0) + z * axis_c(f, 2.0)
+    return (x * axis_a(f, 0.0) + y * axis_a(f, 1.0) + z * axis_a(f, 2.0)) / c
+}
+
+kernel gnomonic_b(f64 f, f64 x, f64 y, f64 z) → f64 {
+    let f64 c ← x * axis_c(f, 0.0) + y * axis_c(f, 1.0) + z * axis_c(f, 2.0)
+    return (x * axis_b(f, 0.0) + y * axis_b(f, 1.0) + z * axis_b(f, 2.0)) / c
+}
+
+# Cell index (0 .. N-1) holding gnomonic coordinate g on a face.
+kernel cell_index(f64 g, f64 delta, f64 n) → f64 {
+    let f64 k ← floor_of((atan(g) + QUARTER_PI) / delta)
+    return k.maximum(0.0).minimum(n - 1.0)
+}
+
+# Spherical-excess primitive: the area of [0, alpha] x [0, beta] on the unit
+# sphere is sigma(tan alpha, tan beta).
+kernel sigma(f64 gx, f64 gy) → f64 {
+    return atan(gx * gy / (1.0 + gx * gx + gy * gy).sqrt())
+}
+
+# --- Panel coordinates -----------------------------------------------------------
+
+# Face of panel row r.
+kernel face_of(tensor<f64, [32]> prm, f64 r) → f64 {
+    return floor_of(r / prm[params.PRM_P])
+}
+
+# Local row / column inside a face block (interior is [0, N)).
+kernel local_row(tensor<f64, [32]> prm, f64 r) → f64 {
+    return r - face_of(prm, r) * prm[params.PRM_P] - prm[params.PRM_G]
+}
+
+kernel local_col(tensor<f64, [32]> prm, f64 c) → f64 {
+    return c - prm[params.PRM_G]
+}
+
+# Angle of grid line k (k = 0 .. N): -pi/4 + k D.
+kernel line_angle(tensor<f64, [32]> prm, f64 k) → f64 {
+    return -QUARTER_PI + k * prm[params.PRM_DELTA]
+}
+
+# --- Entry kernels: geometry planes ------------------------------------------------
+
+# Per cell: unit centre (nx, ny, nz), area (m^2), and inverse width
+# inv_ds = (longest edge) / area (1/m), the CFL length scale. Ghost and corner
+# cells get area 0 and inv_ds 0, so area-weighted sums and the CFL reduction
+# see interior cells only.
+@ public
+kernel cell_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, C]> nx, mut tensor<f64, [R, C]> ny, mut tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> area, mut tensor<f64, [R, C]> inv_ds) → void {
+    for from area at [i, j] thread lane let old {
+        let f64 n ← prm[params.PRM_N]
+        let f64 r ← i ↦ f64
+        let f64 f ← face_of(prm, r)
+        let f64 lr ← local_row(prm, r)
+        let f64 lc ← local_col(prm, j ↦ f64)
+        let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
+        let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
+        nx[[i, j]] ← point(f, gx, gy, 0.0)
+        ny[[i, j]] ← point(f, gx, gy, 1.0)
+        nz[[i, j]] ← point(f, gx, gy, 2.0)
+        if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≺ n {
+            let f64 rad ← prm[params.PRM_RADIUS]
+            let f64 x1 ← tan_of(line_angle(prm, lc))
+            let f64 x2 ← tan_of(line_angle(prm, lc + 1.0))
+            let f64 y1 ← tan_of(line_angle(prm, lr))
+            let f64 y2 ← tan_of(line_angle(prm, lr + 1.0))
+            let f64 a ← rad * rad * (sigma(x2, y2) - sigma(x1, y2) - sigma(x2, y1) + sigma(x1, y1))
+            let f64 west ← arc(point(f, x1, y1, 0.0), point(f, x1, y1, 1.0), point(f, x1, y1, 2.0), point(f, x1, y2, 0.0), point(f, x1, y2, 1.0), point(f, x1, y2, 2.0))
+            let f64 east ← arc(point(f, x2, y1, 0.0), point(f, x2, y1, 1.0), point(f, x2, y1, 2.0), point(f, x2, y2, 0.0), point(f, x2, y2, 1.0), point(f, x2, y2, 2.0))
+            let f64 south ← arc(point(f, x1, y1, 0.0), point(f, x1, y1, 1.0), point(f, x1, y1, 2.0), point(f, x2, y1, 0.0), point(f, x2, y1, 1.0), point(f, x2, y1, 2.0))
+            let f64 north ← arc(point(f, x1, y2, 0.0), point(f, x1, y2, 1.0), point(f, x1, y2, 2.0), point(f, x2, y2, 0.0), point(f, x2, y2, 1.0), point(f, x2, y2, 2.0))
+            area[[i, j]] ← a
+            inv_ds[[i, j]] ← rad * west.maximum(east).maximum(south).maximum(north) / a
+        }
+        else {
+            area[[i, j]] ← 0.0
+            inv_ds[[i, j]] ← 0.0
+        }
+    }
+}
+
+# Per face of a cell (see FACES OF CELLS): unit normal (3 planes) and length
+# (m), for the x-face plane (west faces) and the y-face plane (south faces).
+@ public
+kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, C]> xn_x, mut tensor<f64, [R, C]> xn_y, mut tensor<f64, [R, C]> xn_z, mut tensor<f64, [R, C]> x_len, mut tensor<f64, [R, C]> yn_x, mut tensor<f64, [R, C]> yn_y, mut tensor<f64, [R, C]> yn_z, mut tensor<f64, [R, C]> y_len) → void {
+    for from x_len at [i, j] thread lane let old {
+        let f64 n ← prm[params.PRM_N]
+        let f64 rad ← prm[params.PRM_RADIUS]
+        let f64 r ← i ↦ f64
+        let f64 f ← face_of(prm, r)
+        let f64 lr ← local_row(prm, r)
+        let f64 lc ← local_col(prm, j ↦ f64)
+        # x-face: alpha = line lc, beta from line lr to lr + 1.
+        if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≤ n {
+            let f64 gx ← tan_of(line_angle(prm, lc))
+            let f64 y1 ← tan_of(line_angle(prm, lr))
+            let f64 y2 ← tan_of(line_angle(prm, lr + 1.0))
+            let f64 px ← point(f, gx, y1, 0.0)
+            let f64 py ← point(f, gx, y1, 1.0)
+            let f64 pz ← point(f, gx, y1, 2.0)
+            let f64 qx ← point(f, gx, y2, 0.0)
+            let f64 qy ← point(f, gx, y2, 1.0)
+            let f64 qz ← point(f, gx, y2, 2.0)
+            # p x q is normal to the edge's great circle; orient it along +a.
+            let f64 cx ← py * qz - pz * qy
+            let f64 cy ← pz * qx - px * qz
+            let f64 cz ← px * qy - py * qx
+            let f64 cl ← (cx * cx + cy * cy + cz * cz).sqrt()
+            mut f64 s ← 1.0 / cl
+            if cx * axis_a(f, 0.0) + cy * axis_a(f, 1.0) + cz * axis_a(f, 2.0) ≺ 0.0 {
+                s ← -s
+            }
+            xn_x[[i, j]] ← cx * s
+            xn_y[[i, j]] ← cy * s
+            xn_z[[i, j]] ← cz * s
+            x_len[[i, j]] ← rad * arc(px, py, pz, qx, qy, qz)
+        }
+        else {
+            xn_x[[i, j]] ← 0.0
+            xn_y[[i, j]] ← 0.0
+            xn_z[[i, j]] ← 0.0
+            x_len[[i, j]] ← 0.0
+        }
+        # y-face: beta = line lr, alpha from line lc to lc + 1.
+        if lc ≥ 0.0 and lc ≺ n and lr ≥ 0.0 and lr ≤ n {
+            let f64 gy ← tan_of(line_angle(prm, lr))
+            let f64 x1 ← tan_of(line_angle(prm, lc))
+            let f64 x2 ← tan_of(line_angle(prm, lc + 1.0))
+            let f64 px ← point(f, x1, gy, 0.0)
+            let f64 py ← point(f, x1, gy, 1.0)
+            let f64 pz ← point(f, x1, gy, 2.0)
+            let f64 qx ← point(f, x2, gy, 0.0)
+            let f64 qy ← point(f, x2, gy, 1.0)
+            let f64 qz ← point(f, x2, gy, 2.0)
+            let f64 cx ← py * qz - pz * qy
+            let f64 cy ← pz * qx - px * qz
+            let f64 cz ← px * qy - py * qx
+            let f64 cl ← (cx * cx + cy * cy + cz * cz).sqrt()
+            mut f64 s ← 1.0 / cl
+            if cx * axis_b(f, 0.0) + cy * axis_b(f, 1.0) + cz * axis_b(f, 2.0) ≺ 0.0 {
+                s ← -s
+            }
+            yn_x[[i, j]] ← cx * s
+            yn_y[[i, j]] ← cy * s
+            yn_z[[i, j]] ← cz * s
+            y_len[[i, j]] ← rad * arc(px, py, pz, qx, qy, qz)
+        }
+        else {
+            yn_x[[i, j]] ← 0.0
+            yn_y[[i, j]] ← 0.0
+            yn_z[[i, j]] ← 0.0
+            y_len[[i, j]] ← 0.0
+        }
+    }
+}
+
+# --- Entry kernels: seam tables ------------------------------------------------------
+
+# Per cell: the panel cell an update lane computes. Interior cells point at
+# themselves; an edge ghost points at the neighbouring face's cell containing
+# the ghost's centre (extended past the cube edge, re-projected); a corner
+# ghost points at itself and has kind 2. kind: 0 interior, 1 edge ghost,
+# 2 corner. Computed geometrically, not from a hand-written edge table.
+@ public
+kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C]> src_row, mut tensor<i32, [R, C]> src_col, mut tensor<i32, [R, C]> kind) → void {
+    for from kind at [i, j] thread lane let old {
+        let f64 n ← prm[params.PRM_N]
+        let f64 r ← i ↦ f64
+        let f64 c ← j ↦ f64
+        let f64 f ← face_of(prm, r)
+        let f64 lr ← local_row(prm, r)
+        let f64 lc ← local_col(prm, c)
+        let f64 row_out ← (lr ≺ 0.0 or lr ≥ n) ✓ 1.0 ✗ 0.0
+        let f64 col_out ← (lc ≺ 0.0 or lc ≥ n) ✓ 1.0 ✗ 0.0
+        mut f64 sr ← r
+        mut f64 sc ← c
+        mut f64 k ← 0.0
+        if row_out + col_out ≡ 2.0 {
+            k ← 2.0
+        }
+        if row_out + col_out ≡ 1.0 {
+            k ← 1.0
+            let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
+            let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
+            let f64 px ← point(f, gx, gy, 0.0)
+            let f64 py ← point(f, gx, gy, 1.0)
+            let f64 pz ← point(f, gx, gy, 2.0)
+            let f64 g ← owner(px, py, pz)
+            let f64 delta ← prm[params.PRM_DELTA]
+            let f64 ka ← cell_index(gnomonic_a(g, px, py, pz), delta, n)
+            let f64 kb ← cell_index(gnomonic_b(g, px, py, pz), delta, n)
+            sr ← g * prm[params.PRM_P] + prm[params.PRM_G] + kb
+            sc ← prm[params.PRM_G] + ka
+        }
+        src_row[[i, j]] ← sr ↦ i32 via Floor ⊥ 0
+        src_col[[i, j]] ← sc ↦ i32 via Floor ⊥ 0
+        kind[[i, j]] ← k ↦ i32 via Floor ⊥ 0
+    }
+}
+
+# One part of the mirror of a seam face whose midpoint is the unit point
+# (px, py, pz), on a face whose own side is high (east/north) when high = 1;
+# (ox, oy, oz) is a point just outside that face. part 0: the mirror's panel
+# row, 1: its column, 2: its code. Kernels cannot return a class without
+# leaving the native engine, so the three results are three calls.
+kernel mirror_part(tensor<f64, [32]> prm, f64 high, f64 ox, f64 oy, f64 oz, f64 px, f64 py, f64 pz, f64 part) → f64 {
+    let f64 n ← prm[params.PRM_N]
+    let f64 delta ← prm[params.PRM_DELTA]
+    # The neighbour is the face owning a point just outside `from` (o), since
+    # the edge midpoint itself is equidistant from both faces.
+    let f64 g ← owner(ox, oy, oz)
+    let f64 xa ← gnomonic_a(g, px, py, pz)
+    let f64 yb ← gnomonic_b(g, px, py, pz)
+    mut f64 axis ← 0.0
+    mut f64 row ← 0.0
+    mut f64 col ← 0.0
+    mut f64 other_high ← 0.0
+    if xa.abs() ≥ yb.abs() {
+        axis ← 0.0
+        other_high ← xa ≻ 0.0 ✓ 1.0 ✗ 0.0
+        row ← g * prm[params.PRM_P] + prm[params.PRM_G] + cell_index(yb, delta, n)
+        col ← prm[params.PRM_G] + other_high * n
+    }
+    else {
+        axis ← 1.0
+        other_high ← yb ≻ 0.0 ✓ 1.0 ✗ 0.0
+        row ← g * prm[params.PRM_P] + prm[params.PRM_G] + other_high * n
+        col ← prm[params.PRM_G] + cell_index(xa, delta, n)
+    }
+    let f64 opposite ← high ≢ other_high ✓ 0.0 ✗ 1.0
+    if part ≡ 0.0 then return row
+    if part ≡ 1.0 then return col
+    return axis + 1.0 + 2.0 * opposite
+}
+
+# Seam mirror tables for the x-face plane (mx_*) and the y-face plane (my_*).
+@ public
+kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C]> mx_row, mut tensor<i32, [R, C]> mx_col, mut tensor<i32, [R, C]> mx_code, mut tensor<i32, [R, C]> my_row, mut tensor<i32, [R, C]> my_col, mut tensor<i32, [R, C]> my_code) → void {
+    for from mx_code at [i, j] thread lane let old {
+        let f64 n ← prm[params.PRM_N]
+        let f64 r ← i ↦ f64
+        let f64 f ← face_of(prm, r)
+        let f64 lr ← local_row(prm, r)
+        let f64 lc ← local_col(prm, j ↦ f64)
+        mut f64 xr ← 0.0
+        mut f64 xc ← 0.0
+        mut f64 xk ← 0.0
+        if lr ≥ 0.0 and lr ≺ n and (lc ≡ 0.0 or lc ≡ n) {
+            let f64 high ← lc ≡ n ✓ 1.0 ✗ 0.0
+            let f64 gx ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
+            let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
+            let f64 ox ← tan_of(line_angle(prm, high ≡ 1.0 ✓ n + 0.5 ✗ -0.5))
+            let f64 px ← point(f, gx, gy, 0.0)
+            let f64 py ← point(f, gx, gy, 1.0)
+            let f64 pz ← point(f, gx, gy, 2.0)
+            let f64 qx ← point(f, ox, gy, 0.0)
+            let f64 qy ← point(f, ox, gy, 1.0)
+            let f64 qz ← point(f, ox, gy, 2.0)
+            xr ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 0.0)
+            xc ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 1.0)
+            xk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
+        }
+        mx_row[[i, j]] ← xr ↦ i32 via Floor ⊥ 0
+        mx_col[[i, j]] ← xc ↦ i32 via Floor ⊥ 0
+        mx_code[[i, j]] ← xk ↦ i32 via Floor ⊥ 0
+        mut f64 yr ← 0.0
+        mut f64 yc ← 0.0
+        mut f64 yk ← 0.0
+        if lc ≥ 0.0 and lc ≺ n and (lr ≡ 0.0 or lr ≡ n) {
+            let f64 high ← lr ≡ n ✓ 1.0 ✗ 0.0
+            let f64 gy ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
+            let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
+            let f64 oy ← tan_of(line_angle(prm, high ≡ 1.0 ✓ n + 0.5 ✗ -0.5))
+            let f64 px ← point(f, gx, gy, 0.0)
+            let f64 py ← point(f, gx, gy, 1.0)
+            let f64 pz ← point(f, gx, gy, 2.0)
+            let f64 qx ← point(f, gx, oy, 0.0)
+            let f64 qy ← point(f, gx, oy, 1.0)
+            let f64 qz ← point(f, gx, oy, 2.0)
+            yr ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 0.0)
+            yc ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 1.0)
+            yk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
+        }
+        my_row[[i, j]] ← yr ↦ i32 via Floor ⊥ 0
+        my_col[[i, j]] ← yc ↦ i32 via Floor ⊥ 0
+        my_code[[i, j]] ← yk ↦ i32 via Floor ⊥ 0
+    }
+}
