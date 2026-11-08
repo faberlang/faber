@@ -9,11 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["lege", "conversio", "scriptum"]
 locale = "en"
 
-+++ text stdout
-\d+
-(?i)\w+
-/home/acme/.*
-
 +++ faber
 # =============================================================================
 # regex — Compile textus patterns to regex via ↦ regex.
@@ -54,3 +49,8 @@ main {
     let regex homePath ← "/home/§/.*"(tenant) ↦ regex
     print homePath
 }
+
++++ text stdout
+\d+
+(?i)\w+
+/home/acme/.*

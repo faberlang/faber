@@ -47,7 +47,7 @@ pub(crate) enum Helper {
     Quoted,
     /// Regex carrier construction and its dialect scanner; construction allocates in the arena.
     Regex,
-    /// Tagged `valor` tree construction and display, backed by the current arena.
+    /// Tagged dynamic-value tree construction and display, backed by the current arena.
     Valor,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
@@ -240,6 +240,24 @@ impl Support {
     /// package ABI is not recorded here and does not change this discovery result.
     pub(crate) fn uses_arena(&self) -> bool {
         self.helpers.iter().any(|helper| helper.allocates())
+    }
+
+    /// The distinct nested-list element families any recorded list facility
+    /// names, in the set's deterministic order. A nested family instantiates
+    /// its own template over the inner family's pointer, so the declarations
+    /// writer collects them here rather than from the genus tables.
+    pub(crate) fn nested_list_families(&self) -> Vec<Elem> {
+        let mut families: Vec<Elem> = self
+            .helpers
+            .iter()
+            .filter_map(|helper| match helper {
+                Helper::List(elem @ Elem::Nested(_), _) => Some(*elem),
+                _ => None,
+            })
+            .collect();
+        families.sort();
+        families.dedup();
+        families
     }
 
     /// Build runtime include directives and an include-path note without reading any files.

@@ -1,6 +1,6 @@
 LLM Guidance:
-  1. Use `faber` for packages and day-to-day workflows; use `radix` for single-file
-     compiler phase inspection when you do not need `faber.toml` or Cargo integration.
+  1. Use `faber` for packages and day-to-day workflows; use `faber debug` for
+     single-file compiler phase inspection and low-level compiler tooling.
      `faber run` interprets and runs source (single file, package, or archive)
      through the runner; it never compiles. Compiled artifacts are built with
      `faber build` and are not executed by faber.
@@ -20,13 +20,20 @@ LLM Guidance:
      faber explain fn
      faber explain --json fn
      faber explain --list --json
-  6. Compatibility aliases (`lex`, `parse`, `hir`, `cli-ir`, `emit`) match `radix`
-     for single-file inspection; package paths still prefer explicit `faber` commands.
-  7. Update this faber installation from the public release channel:
+  6. Update this faber installation from the public release channel:
      faber update --check
      faber update
      faber update --version <VERSION>   # switch installed versions / roll back
      faber versions
+
+Developer tools (hidden from the main command list):
+  faber debug lex [FILE]
+  faber debug parse [FILE]
+  faber debug hir [FILE]
+  faber debug mir [FILE]
+  faber debug cli-ir [FILE]
+  faber debug abi [--format json|rust] [-o PATH]
+  The former top-level phase-dump spellings remain accepted, hidden, for one release.
 
 Common flows:
   Install or update:

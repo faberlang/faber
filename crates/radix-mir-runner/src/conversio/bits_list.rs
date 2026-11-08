@@ -1,6 +1,6 @@
 //! Bit-list width regrouping and UTF code-unit codecs for runtime conversion.
 //!
-//! The parent dispatcher supplies array or primitive-octeti carriers with source/target types
+//! The parent dispatcher supplies array or primitive-bytes carriers with source/target types
 //! from the runner's matching type table. Alias chains must be acyclic and cells must be available
 //! for immutable borrowing; a conflicting mutable borrow panics through `RefCell`. Width regrouping
 //! requires different widths, at least one bits list or primitive byte buffer, and an interned

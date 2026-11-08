@@ -426,7 +426,7 @@ impl Emitter<'_> {
             return self.valor_typed_literal(literal);
         }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
-        // map, not a `valor`.
+        // map, not a dynamic value.
         if let HirLiteral::JsonValor(value) = literal
             && let Some(Ty::Map(k, v)) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
         {
@@ -596,10 +596,14 @@ impl Emitter<'_> {
             } => self.payload_type_test(*positive, subject, *ty),
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {
-                if !type_args.is_empty() || arm.is_some() {
+                if arm.is_some() {
                     return Err(unsupported("generic or propagating call"));
                 }
-                self.call(callee, args)
+                if type_args.is_empty() {
+                    self.call(callee, args)
+                } else {
+                    self.generic_call(callee, type_args, args)
+                }
             }
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
@@ -846,6 +850,98 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value.value).with_effect(true))
     }
 
+    /// Specialize the C backend's direct identity-generic subset at a concrete type argument.
+    /// Other generic function shapes fail closed by name; ordinary generic declarations remain
+    /// dormant until a call reaches them, like other source functions.
+    fn generic_call(
+        &mut self,
+        callee: &HirExpression,
+        type_args: &[radix_types::TypeId],
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Path(def_id) = &callee.kind else {
+            return Err(unsupported("generic call through a value"));
+        };
+        let def_id = *def_id;
+        let Some(function) = self.generic_functions.get(&def_id).cloned() else {
+            if self.generics.contains(&def_id) {
+                return Err(unsupported("generic function"));
+            }
+            return Err(unsupported("call to a function outside the program"));
+        };
+        if !Self::is_identity_generic(&function, self.types) {
+            return Err(unsupported("generic or propagating call"));
+        }
+        if type_args.len() != 1 {
+            return Err(unsupported("generic or propagating call"));
+        }
+        let class = classify(self.types, type_args[0])?;
+        if returns(self.types, type_args[0])? != Some(class) {
+            return Err(unsupported("generic identity with a void-like type"));
+        }
+        let key = (def_id, type_args[0]);
+        let name = if let Some(name) = self.generic_instance_names.get(&key) {
+            name.clone()
+        } else {
+            let raw = self.names.resolve_symbol(function.name);
+            let name = self
+                .items_scope
+                .claim(&format!("f_{raw}_generic_{}_{}", def_id.0, type_args[0].0));
+            let c_type = self.c_type(class)?;
+            let parameter = &function.params[0];
+            let Some(kind) = self.names.binding_kind(parameter.def_id) else {
+                return Err(unsupported(
+                    "generic parameter the name catalog does not classify",
+                ));
+            };
+            let parameter_name = radix_codegen_shared::names::prefixed_binding_name(
+                kind,
+                self.names.resolve_symbol(parameter.name),
+            );
+            let return_space = if c_type.ends_with('*') { "" } else { " " };
+            let mut prototype_params = Vec::new();
+            let mut definition_params = Vec::new();
+            if self.arena {
+                prototype_params.push("faber_arena *".to_owned());
+                definition_params.push("faber_arena *faber_a".to_owned());
+            }
+            prototype_params.push(c_type.clone());
+            definition_params.push(format!("{c_type} {parameter_name}"));
+            let params = if prototype_params.is_empty() {
+                "void".to_owned()
+            } else {
+                prototype_params.join(", ")
+            };
+            let named_params = definition_params.join(", ");
+            let prototype = format!("static {c_type}{return_space}{name}({params});\n");
+            let arena_mark = if self.arena {
+                "    (void)faber_a;\n"
+            } else {
+                ""
+            };
+            let definition = format!(
+                "static {c_type}{return_space}{name}({named_params}) {{\n{arena_mark}    return {parameter_name};\n}}\n"
+            );
+            self.need_class(class);
+            self.generic_instance_names.insert(key, name.clone());
+            self.generic_instances.push(crate::GenericInstance {
+                prototype,
+                definition,
+            });
+            name
+        };
+        self.emit_call(
+            &name,
+            &[class],
+            &[false],
+            &[Omission::Required],
+            Some(class),
+            None,
+            None,
+            args,
+        )
+    }
+
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
     /// Computed callees are refused; argument stores are handled by the selected route.
     fn call(
@@ -942,6 +1038,56 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(true))
+    }
+
+    /// Recognize the single type-parameter identity shape that can be specialized without
+    /// rewriting HIR types; every other generic body remains an explicit C-target refusal.
+    fn is_identity_generic(
+        function: &radix_hir::HirFunction,
+        types: &radix_types::TypeTable,
+    ) -> bool {
+        if function.type_params.len() != 1
+            || function.type_params[0].kind != radix_syntax::GenericParamKind::Typus
+            || function.params.len() != 1
+            || function.err_ty.is_some()
+            || function.cli_args.is_some()
+            || function.is_async
+            || function.is_generator
+            || function.is_kernel
+            || function.nucleum_fragment
+            || function.is_vertex
+            || function.is_fragment
+            || function.test.is_some()
+        {
+            return false;
+        }
+        let generic = &function.type_params[0];
+        let parameter = &function.params[0];
+        if generic.default.is_some()
+        || parameter.mode != radix_hir::HirParamMode::Owned
+        || parameter.optional
+        || parameter.default.is_some()
+        || !matches!(types.get(parameter.ty), radix_types::Type::Param(name) if *name == generic.name)
+        || !function.ret_ty.is_some_and(|ty| {
+            matches!(types.get(ty), radix_types::Type::Param(name) if *name == generic.name)
+        })
+    {
+        return false;
+    }
+        let Some(body) = &function.body else {
+            return false;
+        };
+        if body.expr.is_some() || body.statements.len() != 1 {
+            return false;
+        }
+        matches!(
+            &body.statements[0].kind,
+            radix_hir::HirStatementKind::Redde(Some(value))
+                if matches!(
+                    &value.kind,
+                    HirExpressionKind::Path(returned_def_id) if *returned_def_id == parameter.def_id
+                )
+        )
     }
 
     /// An `ad '<route>' [opener]` stream value: the leaf wrapper for its
@@ -1243,7 +1389,7 @@ impl Emitter<'_> {
                 let channel_name = channel.as_deref().unwrap_or_default();
                 self.support.need(Helper::Trap);
                 Some(format!(
-                    "faber_abort((const char *)({channel_name}).value);"
+                    "faber_abort_dynamic((const char *)({channel_name}).value);"
                 ))
             }
             _ => None,
@@ -1389,7 +1535,7 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        format!("faber_trap({payload});")
+        format!("faber_abort_dynamic({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
@@ -1421,7 +1567,13 @@ impl Emitter<'_> {
                 format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
-                format!("if ({channel}.set) faber_trap(\"unhandled error\");")
+                format!(
+                    "if ({channel}.set) {{ {} }}",
+                    crate::trap::c_trap_lit(
+                        "unhandled error",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    )
+                )
             };
             let channel_init = format!("faber_chan {channel} = {{false, NULL}}; ");
             if value == Value::Void {
@@ -1707,6 +1859,9 @@ impl Emitter<'_> {
         }
         if matches!(list_elem, Elem::Genus(_)) {
             return Err(unsupported("membership on a list of genus"));
+        }
+        if matches!(list_elem, Elem::Nested(_)) {
+            return Err(unsupported("membership on a nested list"));
         }
         if list_elem == Elem::OptionalInt {
             return Err(unsupported("membership on a list of optionals"));
@@ -2087,6 +2242,19 @@ impl Emitter<'_> {
         if op == HirBinOp::Coalesce {
             return self.coalesce(left, right);
         }
+        let left_instans = left
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let right_instans = right
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        if left_instans.is_some() || right_instans.is_some() {
+            let (Some(left_precision), Some(right_precision)) = (left_instans, right_instans)
+            else {
+                return Err(unsupported("comparison of an instant with a non-instant"));
+            };
+            return self.instans_binary(op, left, right, left_precision, right_precision);
+        }
         // `x ∈ a‥b` / `x ∈ a…b`: range membership, before the range value is
         // evaluated as an expression.
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
@@ -2147,7 +2315,7 @@ impl Emitter<'_> {
         // A word operand runs in the modular ring, whose reduction is the
         // identity inside the exact window, so the helpers agree with the
         // ether there — and the zero divisor traps as the modular failure the
-        // runner reports, not the checked numerus one.
+        // runner reports, not the checked integer one.
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
@@ -2176,6 +2344,43 @@ impl Emitter<'_> {
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
         }
+    }
+
+    /// Compare instant epoch-nanosecond carriers at the coarser declared precision.
+    ///
+    /// The runtime comparison uses floor buckets, so pre-epoch instants follow the same
+    /// Euclidean truncation rule as the shared instant contract. Both operands are sequenced
+    /// before the helper call, preserving ordinary expression effects.
+    fn instans_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        left_precision: u8,
+        right_precision: u8,
+    ) -> Result<Operand, CodegenError> {
+        let glyph = match op {
+            HirBinOp::Lt => "<",
+            HirBinOp::Gt => ">",
+            HirBinOp::LtEq => "<=",
+            HirBinOp::GtEq => ">=",
+            HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
+            HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
+            other => return Err(unsupported(binary_name(other))),
+        };
+        let mut operands = [self.expr(left)?, self.expr(right)?];
+        if operands.iter().any(|operand| operand.value != Value::Int) {
+            return Err(unsupported("comparison of non-instant carriers"));
+        }
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        self.support.need_ints();
+        let text = format!(
+            "(faber_instans_compare({}, {left_precision}, {}, {right_precision}) {glyph} 0)",
+            l.text, r.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
     }
 
     /// Emit width-preserving raw-bits logic, shifts, and unsigned comparisons.

@@ -47,11 +47,11 @@ const_init ::= insere_expr | expression
 # [018] insere_expr
 insere_expr ::= '嵌入' STRING
 # [019] fixum_decl
-fixum_decl ::= ('定值' type_annotation IDENTIFIER '=' const_init) | ('變值' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl ::= ('定值' '尺寸' IDENTIFIER '=' NATURAL) | ('定值' type_annotation IDENTIFIER '=' const_init) | ('變值' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [020] figendum_decl
 figendum_decl ::= ('等定' | '等變') type_annotation IDENTIFIER '←' expression
 # [021] sit_decl
-sit_decl ::= '設為' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl ::= ('設為' '尺寸' IDENTIFIER '←' expression) | ('設為' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [022] ref_decl
 ref_decl ::= '從' concrete_type IDENTIFIER '←' expression
 # [023] array_destruct
@@ -259,7 +259,7 @@ sized_range_argument ::= '尺寸' range_argument
 # [124] range_glyph
 range_glyph ::= '‥' | '…'
 # [125] range_bound
-range_bound ::= '-'? NATURAL | '-'? '∞' | '尺寸'? IDENTIFIER
+range_bound ::= '-'? NATURAL | '-'? '∞' | '尺寸'? IDENTIFIER (('+' | '-') NATURAL)?
 # [126] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [127] shape_suffix
@@ -569,7 +569,7 @@ praepara_block ::= ('準備' | '準備非同步' | '後置準備' | '後置準�
 # [279] fac_stmt
 fac_stmt ::= '執行' fac_modifier? block_stmt cape_clause? ('當' expression)?
 # [280] fac_modifier
-fac_modifier ::= '全部' | '裝置' | '合格'
+fac_modifier ::= '全部' | 'gregatim' | '裝置' | '合格'
 # [281] IDENTIFIER
 IDENTIFIER ::=
 # [282] NUMBER
@@ -1033,6 +1033,7 @@ productions. It is not a second keyword authority.
 | Declarations | `函式` | function |
 | Testing | `預期` | future |
 | Declarations | `類型` | class |
+| Control | `gregatim` | `執行` deferred-fault modifier (en `batch`); contextual |
 | Error | `拋出` | throw |
 | Error | `可拋` | throws marker |
 | Control | `合格` | device-eligibility modifier after `執行` (en `eligible`); contextual |
@@ -1069,7 +1070,7 @@ productions. It is not a second keyword authority.
 | Literals | `缺失` | null |
 | Expression | `計數` | count reduction operator (en `count`) |
 | Testing | `略過` | skip |
-| Params | `全部` | all reduction operator / glob |
+| Control | `全部` | legacy `執行` deferred-fault modifier (en `all`); contextual |
 | Params | `可選項` | options modifier |
 | Expression | `排序` | sort expression head (en `sort`; contextual) |
 | Declarations | `列舉` | enum |
@@ -1209,11 +1210,20 @@ trailing spaces or a missing final newline, which the text rule ignores.
 
 Every marker opens a section. There are no closers: a section runs to the next
 marker line or the end of the file. Each section, and each stream whatever its
-format, appears at most once, and the
-order is free, except that the header is always on line 1. Any other line that
+format, appears at most once, in any order; the parser accepts any order, except
+that the header is always on line 1. One empty line immediately before each
+marker after the first line is a separator, not section content. Any additional
+empty lines before a marker belong to the section above it. The reader removes
+exactly the one separator line and preserves the others. Any other line that
 starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
+
+`faber format` writes the header first, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+its position, and repeated sections of the same kind keep their order. The
+formatter preserves section payload bytes while sorting and normalizing
+separators; an unknown kind stays among the same neighbours and is reported.
 
 Where the program is:
 
@@ -1233,8 +1243,8 @@ error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
 
 `check`, `run`, `build` and `emit` compile only the program section and ignore
 the others; programs cannot read any section. Diagnostics point at lines of the
-original file. `format` rewrites only the program section and keeps every
-other section's bytes, and the order of the sections, unchanged. Structural
+original file. `format` rewrites the program section and writes recognized
+sections in the canonical order above, keeping their payload bytes unchanged. Structural
 errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 `unknown_section_format`, `unknown_section_name`, `duplicate_section`,
 `toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
@@ -1340,10 +1350,13 @@ use a top-level function.
   `_` is the explicit request to infer, and the type-omitted `設為 name ← e`
   (likewise `變值 name`, `從 name`, `定值 name`) is `PARSE010`
   `binding_type_slot_required`. It may be declared without an initializer and
-  assigned exactly once later, then frozen. `變值` (en `mut`) = writable name
+  assigned exactly once later, then frozen, except a size witness, which needs
+  its initializer immediately. `變值` (en `mut`) = writable name
   (reassignable). `定值` (en `const`) = compile-time constant only, and it goes
   with `=`: a run-time `定值 T name ← e` is `PARSE010` `runtime_const_retired`
-  (write `設為`), and the old English spelling `var` is `PARSE010` `var_retired`
+  (write `設為`); the same holds for `定值 尺寸 N ← e` (write
+  `設為 尺寸 N ← e`). `定值 尺寸 N = 64` remains a static size
+  constant. The old English spelling `var` is `PARSE010` `var_retired`
   (write `mut`).
 - `從 T name ← place` (en `ref T name ← place`) is a re-pointable name that
   reads through to a place: the name may be bound to another place, a write
@@ -1352,11 +1365,12 @@ use a top-level function.
   (`PARSE010` `ref_local_value_marker`).
 - `等定` / `等變` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
-- `↢` is the await-directed initializer for an ordinary declaration:
-  `定值 T name ↢ future`, `變值 T name ↢ future`, or `設為 _ name ↢ future`.
-  It has the same await and alternate-propagation semantics as
+- `↢` is the await-directed initializer for an ordinary run-time declaration:
+  `變值 T name ↢ future` or `設為 T name ↢ future`. It has the same await and
+  alternate-propagation semantics as `等變 T name ← future` or
   `等定 T name ← future`, but it is not a general expression operator and
-  cannot target an existing place.
+  cannot target an existing place. `定值`/`const` has no await initializer:
+  compile-time constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `變值 _ name ← value`
 - `設為 _ name ← value` is the inferred write-once local; `設為 T name ← value` is the typed one
 - `設為 _ name` (no initializer) is the inferred deferred
@@ -1371,7 +1385,12 @@ use a top-level function.
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `定值 u8 d = 300` is a compile
   error even for `saturating<u8>`. `定值 _ x = 10` infers `int`. The result is
-  an ordinary immutable local of type `T`. `變值` never takes `=`
+  an ordinary immutable local of type `T`. For a size, `定值 尺寸 N = 64`
+  is its compile-time form; `設為 尺寸 N ← e` (en `let size N ← e`) is a
+  write-once run-time size witness that may appear in type dimensions. It must
+  have an initializer; deferred `設為 尺寸 N`, `變值 尺寸 N` and
+  `從 尺寸 N` are not witnesses. The retired `定值 尺寸 N ← e`
+  spelling is `PARSE010 runtime_const_retired`. `變值` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, SEM060).
 - Deferred init: `設為 numerus x` or `設為 x` declares an uninitialized immutable
@@ -1383,18 +1402,18 @@ use a top-level function.
 A plain `←` bind into a writable name shares the source value; `拷貝` and
 `擁有` are the two legal ways to detach it. Binding a shareable payload — a
 collection or a genus value, including an `Option` or alias of one — from a
-read-only source (a `定值` local or a module constant) into a writable
+read-only source (a `設為` or `定值` local, or a module constant) into a writable
 `變值` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
-| Binding (target `變值 b`) | `定值` / module-constant source | `變值` source |
-| -------------------------- | -------------------------------- | -------------- |
+| Binding (target `變值 b`) | `設為` / `定值` / module-constant source | `變值` source |
+| -------------------------- | --------------------------------------- | -------------- |
 | `變值 T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `變值 T b ← 拷貝 a` (en `拷貝`) | accepted — `b` is an independent value | accepted — independent value |
 | `變值 T b ← 擁有 a` (en `擁有`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `取自 a 變值 x, 其餘 r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `其餘` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `其餘` shares the whole source; the source evaluates once |
 
-- An immutable target never triggers SEM065: `定值 T b ← a` is accepted for
+- An immutable target never triggers SEM065: `設為 T b ← a` is accepted for
   every source.
 - An unmarked or `從`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
@@ -2082,8 +2101,9 @@ parser continues to accept the earlier tight spelling.
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
-  and a float, decimal or `inf` width are named `SEM008` refusals.
+  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
+  arbitrary expressions are not admitted as bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -2388,7 +2408,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `陷阱` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `比對` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `捕捉` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `設為 尺寸 N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `定值 尺寸 N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -3274,16 +3294,27 @@ call, never the intrinsic.
 
 ### Comments
 
-Faber accepts **line comments only**: `#` through end of line. The `#` must be the
-first non-whitespace token on the logical line (optional leading ASCII spaces or
-tabs only — other Unicode space separators are not skipped by the lexer).
-A `#` that follows any other token on the same line is a **lex error** with the
-message `# comments must start a line; move this comment above the code`.
+Faber accepts line comments from `#` through the end of the line. A line-start
+comment (after optional ASCII spaces or tabs) attaches forward as
+`leading_trivia` to the next statement or declaration. An end-of-line comment
+is also accepted after code only when the code on that same line completes a
+statement or declaration, or ends at `{` opening a block. It attaches as
+trailing trivia to the completed statement/declaration or to the block opener;
+a comment after `}` belongs to the statement or declaration that closes the
+block. A comment inside a multi-line unfinished expression, or after an
+operator that leaves the expression unfinished, is refused with
+`LEX007:inline_hash_after_code`: “# comments may end a line that ends a
+statement or opens a block.”
 
-Valid line-start comments attach forward as `leading_trivia` on the following
-statement or declaration (see comment-preservation). `#` inside string literals,
-`ascii` literals, `forma` templates, and other delimited literals is **not** a
-comment.
+Placement shorthand (comments are trivia, not grammar tokens):
+
+```ebnf
+line-comment = '#' *(non-newline)
+inline-placement = line-start | complete-statement line-comment | block-opener line-comment
+```
+
+`#` inside string literals, `ascii` literals, `forma` templates, and other
+delimited literals is **not** a comment.
 
 ---
 
@@ -3491,11 +3522,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `執行 { ... }` is the explicit `do` block and executes its body once.
 - `執行 { ... } 當 condition` is the post-test loop form; postfix `當` attaches only to `執行`, not arbitrary preceding blocks.
 - `捕捉` is an attachment shared by several structured forms, not a semantic mode owned by `執行`. A plain `執行` is often used when an otherwise unattached block needs a local handler: `執行 { ... } 捕捉 err { ... }`.
-- The modifier slot directly after `執行` holds at most one of `全部` (en `do all`), `裝置` (en `do device`), or `合格` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- The modifier slot directly after `執行` holds at most one of `gregatim` (en `do batch`), legacy `全部` (en `do all`), `裝置` (en `do device`), or `合格` (en `do eligible`). `gregatim` and `全部` both defer recoverable kernel errors; the spelling is preserved, and legacy `全部` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
 - `執行 合格` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `執行` fault timing and restores surrounding permission on exit. In a trailing-`當` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `執行 合格` activates permission when executed.
-- In runner/device execution, `執行 全部 { ... } 捕捉 err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
-- With a `當` tail, delivery occurs per iteration. Because the `捕捉` on `執行 全部 { ... } 捕捉 ... 當 condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `當` loop can instead let the outer loop continue.
-- `執行 裝置 { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `執行 全部` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `當` / `遍歷 範圍` loops are unchanged. A `當` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `傳入` scalar or genus is device state). The block's own `捕捉` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `當` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `執行 裝置` (`fac_machina_nested`), a `傳回` / `中斷` / `繼續` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `執行緒` loop or `歸約` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `當` condition (`nucleum_region_device_read_not_built`), or a device-dependent `當` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `執行 全部`, so every device route is unchanged.
+- In runner/device execution, `執行 gregatim { ... } 捕捉 err { ... }` and legacy `執行 全部 { ... } 捕捉 err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
+- With a `當` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `捕捉` on `執行 gregatim` or `執行 全部` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `當` loop can instead let the outer loop continue.
+- `執行 裝置 { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `執行 gregatim` or `執行 全部` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `當` / `遍歷 範圍` loops are unchanged. A `當` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `傳入` scalar or genus is device state). The block's own `捕捉` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `當` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `執行 裝置` (`fac_machina_nested`), a `傳回` / `中斷` / `繼續` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `執行緒` loop or `歸約` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `當` condition (`nucleum_region_device_read_not_built`), or a device-dependent `當` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `執行 全部`, so every device route is unchanged.
 
 ---
 

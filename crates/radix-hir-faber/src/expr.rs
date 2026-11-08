@@ -39,7 +39,7 @@ use radix_hir::{
     HirExpressionKind, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
     HirOptionalChainKind, HirOwnerRef, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
-use radix_lexer::{Interner, Symbol, TokenKind};
+use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type, TypeId};
 
 use crate::ops::binop_left_associative;
@@ -165,7 +165,7 @@ impl super::FaberCodegen<'_> {
     /// nothing; only the first hint is used, relying on the parser's single-hint
     /// contract rather than diagnosing extra entries here. Hint symbols belong
     /// to the generator's interner and keep their spelling; only `via` localizes.
-    pub(super) fn write_conversio_assign_via(
+    pub(super) fn write_conversion_assign_via(
         &self,
         params: &[Symbol],
         surface: &impl KeywordSurface,
@@ -333,7 +333,7 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Scan { .. }
                 if let Some((source, sugar)) = self.axis_sugar_call(expr) =>
             {
-                // Authored axis reduction (`t.summa(axis n)` /
+                // Authored axis reduction (`t.sum(axis n)` /
                 // `t.media(axis n)`): typecheck kept the authored call's id on
                 // the expansion node; print the call, not the reduction.
                 self.write_axis_sugar_call(source, &sugar, names, surface, writer);
@@ -726,7 +726,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Itera {
                 mode,
                 coordinates,
-                filum,
+                filum: thread_clause,
                 binding_name,
                 iter,
                 body: block,
@@ -756,7 +756,7 @@ impl super::FaberCodegen<'_> {
                     self.write_expr(iter, names, surface, writer);
                 }
                 self.write_apud_coordinates(coordinates, surface, writer);
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 writer.write(" ");
                 // A destructuring binder lowers to a synthetic element local
                 // plus a leading run of pattern locals; re-sugar that run.
@@ -917,7 +917,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(target, 1, names, surface, writer);
                 writer.write(" ↤ ");
                 self.write_expr_prec(source, 1, names, surface, writer);
-                self.write_conversio_assign_via(params, surface, writer);
+                self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -1064,14 +1064,14 @@ impl super::FaberCodegen<'_> {
                     // template-application shape must survive so the semantic
                     // program re-renders with only its spellings changed.
                     // The template keeps `«…»` when its text holds `"` or a
-                    // newline, exactly like a plain `textus` literal.
-                    self.write_textus_literal(template, writer);
+                    // newline, exactly like a plain `text` literal.
+                    self.write_text_literal(template, writer);
                     let refs: Vec<&HirExpression> = args.iter().collect();
                     self.write_template_actuals(&refs, authored, names, surface, writer);
                 } else {
                     writer.write(surface.contextual_keyword("scriptum"));
                     writer.write("(");
-                    self.write_textus_literal(template, writer);
+                    self.write_text_literal(template, writer);
                     for arg in args {
                         writer.write(", ");
                         self.write_expr(arg, names, surface, writer);
@@ -1367,7 +1367,7 @@ impl super::FaberCodegen<'_> {
                 source,
                 coordinates,
                 group,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 identity,
@@ -1389,7 +1389,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_expr_prec(group, 12, names, surface, writer);
                 }
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
                     body.as_ref(),
@@ -1412,7 +1412,7 @@ impl super::FaberCodegen<'_> {
                 coordinates,
                 group,
                 order,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 ..
@@ -1443,7 +1443,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword("scan_order"));
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(order.keyword_key()));
-                self.write_filum_clause(Some(*filum), surface, writer);
+                self.write_thread_clause(Some(*thread_clause), surface, writer);
                 self.write_binder_body_clause(
                     Some(*binding),
                     Some(body),
@@ -1497,7 +1497,7 @@ impl super::FaberCodegen<'_> {
                 // value binds tighter than the format tier.
                 self.write_expr_prec(value, 5, names, surface, writer);
                 writer.write(" ¶ ");
-                self.write_textus_literal(*spec, writer);
+                self.write_text_literal(*spec, writer);
             }
             HirExpressionKind::SinkInto { sink, item } => {
                 // `sink ⇜ item` — like `⇇`, the glyph is an operator token and
@@ -1558,13 +1558,13 @@ impl super::FaberCodegen<'_> {
     ///
     /// The symbol is the authored binding name, not a lane number. Keeping it
     /// preserves the declared source head and references in the body.
-    fn write_filum_clause(
+    fn write_thread_clause(
         &self,
-        filum: Option<(DefId, Symbol)>,
+        thread_clause: Option<(DefId, Symbol)>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some((_, lane)) = filum {
+        if let Some((_, lane)) = thread_clause {
             writer.write(" ");
             writer.write(surface.contextual_keyword("filum"));
             writer.write(" ");
@@ -1693,12 +1693,11 @@ impl super::FaberCodegen<'_> {
                     } else {
                         writer.write(&rendered_target);
                     }
-                    let ordered = sorted_record_entries(entries, self.interner);
-                    if ordered.is_empty() {
+                    if entries.is_empty() {
                         writer.write(" {}");
                     } else {
                         writer.write(" { ");
-                        for (idx, field) in ordered.into_iter().enumerate() {
+                        for (idx, field) in entries.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
@@ -2360,7 +2359,7 @@ impl super::FaberCodegen<'_> {
                 else {
                     return None;
                 };
-                strip_conversio_wrappers(numerator)
+                strip_conversion_wrappers(numerator)
             }
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
@@ -2736,28 +2735,6 @@ impl super::FaberCodegen<'_> {
     }
 }
 
-/// Borrow record entries in canonical label-spelling order without changing HIR.
-///
-/// Analysis must supply named record keys; non-name comparisons are equal rather
-/// than rejected here. Stable sorting retains equal-label order and uses the
-/// matching interner rather than numeric symbol order.
-fn sorted_record_entries<'a>(
-    entries: &'a [HirObjectField],
-    interner: &Interner,
-) -> Vec<&'a HirObjectField> {
-    let mut ordered: Vec<&'a HirObjectField> = entries.iter().collect();
-    ordered.sort_by(|left, right| match (&left.key, &right.key) {
-        (
-            HirObjectKey::Ident(left_name) | HirObjectKey::String(left_name),
-            HirObjectKey::Ident(right_name) | HirObjectKey::String(right_name),
-        ) => interner
-            .resolve(*left_name)
-            .cmp(interner.resolve(*right_name)),
-        _ => std::cmp::Ordering::Equal,
-    });
-    ordered
-}
-
 /// The stored value with the checker's implicit conversion and widening
 /// nodes stripped: those wrap the desugared twin, not the authored call.
 fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
@@ -2779,7 +2756,7 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
 /// Integer-element mean expansion converts the exact sum before dividing. This
 /// probe strips explicit as well as implicit `Conversio` nodes, but not `Widen`;
 /// the enclosing witness authorizes recovering the call instead of those nodes.
-fn strip_conversio_wrappers(mut expr: &HirExpression) -> &HirExpression {
+fn strip_conversion_wrappers(mut expr: &HirExpression) -> &HirExpression {
     while let HirExpressionKind::Conversio { source, .. } = &expr.kind {
         expr = source;
     }

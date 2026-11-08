@@ -63,6 +63,21 @@ fn copies_and_ordering_allocate_in_the_arena() {
 }
 
 #[test]
+fn float_lists_sum_as_float() {
+    let code = emitted(
+        "main {\n    let list<float> empty ← empty\n    print empty.sum()\n    let list<float> xs ← [1.5, 2.5]\n    let float total ← xs.sum()\n    print total\n}",
+    );
+    assert!(code.contains("faber_list_f64_sum(l_empty)"), "{code}");
+    assert!(code.contains("faber_list_f64_sum(l_xs)"), "{code}");
+}
+
+#[test]
+fn binary32_lists_sum_through_the_exact_float_accumulator() {
+    let code = emitted("main {\n    let list<f32> xs ← [1.5, 2.5]\n    print xs.sum()\n}");
+    assert!(code.contains("faber_list_f32_sum(l_xs)"), "{code}");
+}
+
+#[test]
 fn integer_lists_sum_exactly() {
     let code = emitted("main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.sum()\n}");
     assert!(code.contains("faber_list_i64_sum(l_xs)"), "{code}");
@@ -126,6 +141,22 @@ fn membership_is_the_list_family_contains() {
     assert!(code.contains("faber_list_text_contains("), "{code}");
     assert!(code.contains("faber_list_i64_contains("), "{code}");
     assert!(code.contains("(!(faber_list_i64_contains("), "{code}");
+}
+
+#[test]
+fn find_returns_the_first_matching_element_as_an_optional() {
+    let code = emitted(
+        "main {\n    let list<int> xs ← [3, 12, 7, 15]\n    print xs.find(int x ∴ x ≻ 10)\n    print xs.find(int x ∴ x ≻ 100)\n}",
+    );
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
+        "{code}"
+    );
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
+        "{code}"
+    );
 }
 
 #[test]

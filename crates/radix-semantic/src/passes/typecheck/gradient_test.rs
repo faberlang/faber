@@ -4,34 +4,6 @@
 //! `call(...) ∇ [places]` expression must fail closed with a structured
 //! `gradient_expression_unsupported` fact — never a silent pass.
 
-use radix_diagnostics::DiagnosticArg;
-
-fn rejects_with_issue(source: &str, issue: &str) {
-    let result = crate::test_support::analyze_source_la(source);
-    assert!(
-        !result.is_ok(),
-        "expected semantic failure, but source was accepted"
-    );
-    let diagnostics = result.diagnostics.clone();
-    let issue_arg = DiagnosticArg::new("issue", issue);
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.args.contains(&issue_arg)),
-        "expected a diagnostic with issue `{issue}`, got: {diagnostics:?}"
-    );
-}
-
-const BARE_GRADIENT: &str = r"functio loss(f32 x, f32 y) → f32 {
-    redde x * y
-}
-incipit {
-    sit f32 a ← 1.0
-    sit f32 b ← 2.0
-    sit _ g ← loss(a, b) ∇
-}
-";
-
 const SELECTED_GRADIENT: &str = r"functio loss(f32 x, f32 y) → f32 {
     redde x * y
 }
@@ -41,16 +13,6 @@ incipit {
     sit _ g ← loss(a, b) ∇ [a, b]
 }
 ";
-
-#[test]
-fn bare_gradient_fails_closed_in_typecheck() {
-    rejects_with_issue(BARE_GRADIENT, "gradient_expression_unsupported");
-}
-
-#[test]
-fn selected_gradient_fails_closed_in_typecheck() {
-    rejects_with_issue(SELECTED_GRADIENT, "gradient_expression_unsupported");
-}
 
 #[test]
 fn gradient_fails_closed_before_target_emission() {

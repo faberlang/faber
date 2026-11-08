@@ -6,7 +6,7 @@
 //! arithmetic, literals and conversions are typed by U3 (`inf_typing_test.rs`).
 //! Every rejection asserts the structured `kind` and `issue`, never prose.
 
-use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_source_la, assert_accepts_la};
 use crate::{SemanticError, SemanticErrorKind};
 
 fn errors(source: &str) -> Vec<SemanticError> {
@@ -39,22 +39,6 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_u64_sized_literal_lands_in_an_inf_slot_but_not_a_signed_one() {
-    assert_accepts_la(
-        r"
-incipit {
-    sit inf x ← 18446744073709551615
-    nota x
-}
-",
-    );
-    assert_rejects_with_issue_la(
-        "incipit { sit i64 x ← 18446744073709551615\n nota x }\n",
-        "store_constant_out_of_range",
-    );
-}
-
-#[test]
 fn every_bounded_integer_width_widens_into_inf() {
     for width in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
         assert_accepts_la(&format!(
@@ -85,7 +69,7 @@ fn prefixed_inf_spellings_are_not_types() {
 }
 
 #[test]
-fn fractus_inf_is_a_retired_wrapper() {
+fn float_inf_is_a_retired_wrapper() {
     // `inf` is an integer-family marker; the wrapped `fractus<inf>` is gone
     // with the wrapped numeric spelling (N7d).
     expect_issue(

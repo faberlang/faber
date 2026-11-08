@@ -7,6 +7,7 @@ summary = "Native valor navigation over parsed TOML (get, find, require_string).
 syntax = "toml.parse | valor.get | valor.find | valor.require_string"
 related = ["valor", "toml", "stdlib-nativum"]
 locale = "en"
+
 +++ faber
 # stdlib-nativum/toml-navigatio — native valor tree walk over parsed TOML
 #

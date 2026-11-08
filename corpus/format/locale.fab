@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 functio monstra(textus nomen) → textus {
     nota "salve, §!"(nomen)
     redde nomen

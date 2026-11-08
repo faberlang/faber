@@ -9,17 +9,6 @@ syntax = "<float literal> <operator> <float literal>"
 related = ["fractus", "+", "*", "/", "float"]
 locale = "en"
 
-+++ text stdout
-0.3
-0.8
-0.2
-0.3
-0.3333333333333333
-0.30000000000000004
-0.3
-0.3
-1.0000001
-
 +++ faber
 # =============================================================================
 # float-fold — literal-only float expressions are exact, rounded once
@@ -74,3 +63,14 @@ main {
     let f32 above ← 1.00000005960464477539062501 + 0.0
     print above
 }
+
++++ text stdout
+0.3
+0.8
+0.2
+0.3
+0.3333333333333333
+0.30000000000000004
+0.3
+0.3
+1.0000001

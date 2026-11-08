@@ -7,7 +7,7 @@
 //! too.
 
 use crate::ParseResult;
-use crate::test_support::{parse_ok, parse_program};
+use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_syntax::{AstMutability, ExprKind, StmtKind, VarDecl};
 
 fn first_decl(result: &ParseResult) -> &VarDecl {
@@ -20,7 +20,7 @@ fn first_decl(result: &ParseResult) -> &VarDecl {
 
 #[test]
 fn top_level_fixum_equals_is_a_compile_time_constant() {
-    let result = parse_ok("fixum numerus LIMES = 4 * 1024");
+    let result = parse_ok_la("fixum numerus LIMES = 4 * 1024");
     let decl = first_decl(&result);
     assert!(decl.compile_time);
     assert_eq!(decl.mutability, AstMutability::Immutable);
@@ -30,16 +30,16 @@ fn top_level_fixum_equals_is_a_compile_time_constant() {
 
 #[test]
 fn top_level_fixum_hole_type_parses() {
-    let result = parse_ok("fixum _ N = 10");
+    let result = parse_ok_la("fixum _ N = 10");
     assert!(first_decl(&result).compile_time);
 }
 
 #[test]
 fn top_level_fixum_claims_the_embed_and_praefixum_initializers() {
-    let result = parse_ok("fixum textus S = insere \"nuntius.txt\"");
+    let result = parse_ok_la("fixum textus S = insere \"nuntius.txt\"");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(matches!(init.kind, ExprKind::Insere(_)), "{:?}", init.kind);
-    let result = parse_ok("fixum numerus Z = praefixum {\n    redde 7\n}");
+    let result = parse_ok_la("fixum numerus Z = praefixum {\n    redde 7\n}");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(
         matches!(init.kind, ExprKind::Praefixum(_)),
@@ -51,7 +51,7 @@ fn top_level_fixum_claims_the_embed_and_praefixum_initializers() {
 #[test]
 fn embed_spelling_stays_an_identifier_when_no_string_follows() {
     // Module level without a string path: still an ordinary call.
-    let result = parse_ok("fixum numerus N = insere(3)");
+    let result = parse_ok_la("fixum numerus N = insere(3)");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(!matches!(init.kind, ExprKind::Insere(_)), "{:?}", init.kind);
 }
@@ -60,7 +60,7 @@ fn embed_spelling_stays_an_identifier_when_no_string_follows() {
 fn block_level_constant_claims_the_embed() {
     // st1 U4: the embed is an expression-position claim, so a block-level
     // `=` constant takes it exactly like a module constant.
-    let result = parse_program(
+    let result = parse_program_la(
         "functio f() → textus {\n    fixum textus x = insere \"a.txt\"\n    redde x\n}",
     );
     assert!(format!("{:?}", result.program).contains("Insere("));

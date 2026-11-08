@@ -1,5 +1,5 @@
-//! JSON valor literal semantic validation and tabula-ascription tests.
-//! See docs/factory/inline-json-valor/contract.md.
+//! JSON value literal semantic validation and tabula-ascription tests.
+//! See docs/factory/inline-json-value/contract.md.
 
 use super::compile;
 use crate::codegen::Target;
@@ -7,11 +7,11 @@ use crate::diagnostics::DiagnosticArg;
 use crate::driver::ModuleCompileRequest;
 use crate::test_support::{assert_compile_fails_with_args, assert_compile_fails_with_issue, test_session_la};
 
-// ── JSON valor literal typecheck ──
+// ── JSON value literal typecheck ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn json_valor_literal_typechecks_as_valor_without_errors() {
+fn json_value_literal_typechecks_as_value_without_errors() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
     sit _ spec ← {
@@ -31,7 +31,7 @@ fn json_valor_literal_typechecks_as_valor_without_errors() {
 }
 
 #[test]
-fn json_valor_literal_empty_object_without_cell_is_named_error() {
+fn json_value_literal_empty_object_without_cell_is_named_error() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,
@@ -42,7 +42,7 @@ fn json_valor_literal_empty_object_without_cell_is_named_error() {
 }
 
 #[test]
-fn json_valor_literal_rejects_duplicate_keys_at_top_level() {
+fn json_value_literal_rejects_duplicate_keys_at_top_level() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_args(
         &session,
@@ -56,7 +56,7 @@ fn json_valor_literal_rejects_duplicate_keys_at_top_level() {
 }
 
 #[test]
-fn json_valor_literal_rejects_duplicate_keys_in_nested_object() {
+fn json_value_literal_rejects_duplicate_keys_in_nested_object() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_args(
         &session,
@@ -71,7 +71,7 @@ fn json_valor_literal_rejects_duplicate_keys_in_nested_object() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn json_valor_literal_distinct_keys_in_different_objects_are_not_duplicates() {
+fn json_value_literal_distinct_keys_in_different_objects_are_not_duplicates() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n    sit _ d ← { \"a\": { \"x\": 1 }, \"b\": { \"x\": 2 } }\n    nota d\n}";
     let result = compile(&session, "siblings.fab", source, ModuleCompileRequest::default());
@@ -84,7 +84,7 @@ fn json_valor_literal_distinct_keys_in_different_objects_are_not_duplicates() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn json_valor_literal_round_trips_through_faber_codegen() {
+fn json_value_literal_round_trips_through_faber_codegen() {
     let source = "incipit {\n    sit _ d ← { \"a\": 1, \"b\": true }\n    nota d\n}";
     let first = super::faber_emit("rt1.fab", source);
     assert!(first.success(), "first compile failed: {:?}", first.diagnostics);
@@ -95,11 +95,11 @@ fn json_valor_literal_round_trips_through_faber_codegen() {
     assert!(out.code.contains("true"), "expected JSON true wire token, got:\n{}", out.code);
 }
 
-// ── JSON valor → tabula<K,V> ascribe ──
+// ── JSON value → tabula<K,V> ascribe ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn json_valor_ascribed_to_tabula_emits_real_hashmap_constant() {
+fn json_value_ascribed_to_map_emits_real_hashmap_constant() {
     let session = test_session_la(Target::HirRust);
     let source =
         "incipit {\n    sit tabula<textus, numerus> puncta ← { \"aelia\": 95, \"balbus\": 87 }\n    nota puncta\n}";
@@ -121,7 +121,7 @@ fn json_valor_ascribed_to_tabula_emits_real_hashmap_constant() {
 }
 
 #[test]
-fn json_valor_ascribed_to_tabula_rejects_value_type_mismatch() {
+fn json_value_ascribed_to_map_rejects_value_type_mismatch() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,
@@ -132,7 +132,7 @@ fn json_valor_ascribed_to_tabula_rejects_value_type_mismatch() {
 }
 
 #[test]
-fn json_valor_ascribed_to_tabula_rejects_null_for_non_valor_value_type() {
+fn json_value_ascribed_to_map_rejects_null_for_non_value_value_type() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,
@@ -143,7 +143,7 @@ fn json_valor_ascribed_to_tabula_rejects_null_for_non_valor_value_type() {
 }
 
 #[test]
-fn json_valor_ascribed_to_tabula_rejects_non_textus_key_type() {
+fn json_value_ascribed_to_map_rejects_non_text_key_type() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,
@@ -154,7 +154,7 @@ fn json_valor_ascribed_to_tabula_rejects_non_textus_key_type() {
 }
 
 #[test]
-fn json_valor_ascribed_to_tabula_rejects_nested_value_when_v_is_not_valor() {
+fn json_value_ascribed_to_map_rejects_nested_value_when_v_is_not_value() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,
@@ -166,7 +166,7 @@ fn json_valor_ascribed_to_tabula_rejects_nested_value_when_v_is_not_valor() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn json_valor_ascribed_to_tabula_valor_values_lower_to_fabervalue() {
+fn json_value_ascribed_to_map_value_values_lower_to_fabervalue() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n    sit tabula<textus, valor> nested ← { \"a\": { \"x\": 1 } }\n    nota nested\n}";
     let result = compile(&session, "nested_valor.fab", source, ModuleCompileRequest::default());

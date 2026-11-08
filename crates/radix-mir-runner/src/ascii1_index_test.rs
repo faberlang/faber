@@ -9,7 +9,7 @@ fn span() -> Span {
 }
 
 #[test]
-fn scalar_textus_index_returns_ascii1_not_heap_string() {
+fn scalar_text_index_returns_ascii1_not_heap_string() {
     let value = scalar_text_index("ab", 0, span()).expect("in-range ASCII index");
     assert_eq!(value, Value::Ascii(b'a'));
     assert!(

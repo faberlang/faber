@@ -34,7 +34,8 @@ fn float_scan_rounds_exact_prefixes_for_f64_and_f32() {
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64),
-        ),
+        )
+        .as_ref(),
         Some(NumericWidth::F64),
     )
     .expect("f64 blocked scan");
@@ -48,31 +49,33 @@ fn float_scan_rounds_exact_prefixes_for_f64_and_f32() {
     let f32_values = std::iter::once(100_000_000.0_f32)
         .chain(std::iter::repeat_n(1.0_f32, 2046))
         .chain(std::iter::once(-100_000_000.0_f32))
-        .map(|value| Value::Float(f64::from(value)))
         .collect::<Vec<_>>();
-    let f32_left = f32_values.iter().fold(0.0_f32, |sum, value| {
-        let Value::Float(value) = value else {
-            unreachable!();
-        };
-        sum + (*value as f32)
-    });
+    let f32_left = f32_values
+        .iter()
+        .copied()
+        .fold(0.0_f32, |sum, value| sum + value);
     let f32_scan = blocked_scan(
         MirReduceOp::Sum,
         MirScanTotal::Inclusive,
-        terms(f32_values),
+        terms(
+            f32_values
+                .into_iter()
+                .map(|value| Value::Float(f64::from(value))),
+        ),
         2048,
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
-        ),
+        )
+        .as_ref(),
         Some(NumericWidth::F32),
     )
     .expect("f32 blocked scan");
     let Value::Float(f32_last) = f32_scan[2047] else {
         panic!("f32 scan returned a non-float");
     };
-    assert_eq!((f32_last as f32).to_bits(), 2046.0_f32.to_bits());
-    assert_ne!((f32_last as f32).to_bits(), f32_left.to_bits());
+    assert_eq!(f32_last.to_bits(), f64::from(2046.0_f32).to_bits());
+    assert_ne!(f32_last.to_bits(), f64::from(f32_left).to_bits());
     assert_eq!(f32_left.to_bits(), 0.0_f32.to_bits());
 }
 
@@ -91,7 +94,8 @@ fn grouped_float_scan_uses_independent_exact_prefix_accumulators() {
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
-        ),
+        )
+        .as_ref(),
         Some(NumericWidth::F32),
     )
     .expect("grouped f32 scan");
@@ -121,7 +125,8 @@ fn integer_scan_matches_the_sequential_left_fold_at_every_position() {
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64),
-        ),
+        )
+        .as_ref(),
         None,
     )
     .expect("integer blocked scan");
@@ -158,7 +163,8 @@ fn d64_scan_keeps_the_exact_integer_carrier_left_fold_across_blocks() {
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64),
-        ),
+        )
+        .as_ref(),
         None,
     )
     .expect("d64 blocked scan");
@@ -186,7 +192,7 @@ fn unsigned_word_scan_uses_unsigned_identity_across_block_boundaries() {
         MirScanTotal::Inclusive,
         terms(values.iter().copied().map(Value::UInt)),
         values.len(),
-        scan_identity(MirReduceOp::Sum, &Type::ModularWord(NumericWidth::U64)),
+        scan_identity(MirReduceOp::Sum, &Type::ModularWord(NumericWidth::U64)).as_ref(),
         None,
     )
     .expect("unsigned word scan");
@@ -218,7 +224,8 @@ fn blocked_offsets_are_independent_for_group_keys() {
         scan_identity(
             MirReduceOp::Sum,
             &Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64),
-        ),
+        )
+        .as_ref(),
         None,
     )
     .expect("grouped blocked scan");

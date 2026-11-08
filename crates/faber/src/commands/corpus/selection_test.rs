@@ -12,6 +12,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -20,6 +21,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -29,6 +31,8 @@ fn case(id: &str, category: Option<&str>) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 

@@ -42,6 +42,7 @@ fn program_with(expr: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),
@@ -58,7 +59,7 @@ fn registered_resolver() -> (Resolver, Interner) {
 }
 
 #[test]
-fn shallow_program_without_forma_use_injects_nothing() {
+fn shallow_program_without_shape_use_injects_nothing() {
     let (resolver, _) = registered_resolver();
     let program = program_with(Expr {
         id: 0,
@@ -79,7 +80,7 @@ fn scan_fails_closed_when_the_walker_stops() {
 }
 
 #[test]
-fn member_named_forma_is_not_a_genus_reference() {
+fn member_named_shape_is_not_a_record_reference() {
     let (resolver, mut interner) = registered_resolver();
     let expr = Expr {
         id: 0,
@@ -103,7 +104,7 @@ fn member_named_forma_is_not_a_genus_reference() {
 }
 
 #[test]
-fn bare_forma_identifier_is_a_genus_reference() {
+fn bare_shape_identifier_is_a_record_reference() {
     let (resolver, mut interner) = registered_resolver();
     let expr = Expr {
         id: 0,
@@ -116,7 +117,7 @@ fn bare_forma_identifier_is_a_genus_reference() {
     assert!(program_uses_forma(&program_with(expr), &resolver));
 }
 
-fn incipit_with_exitus(exitus: Expr) -> Program {
+fn entrypoint_with_exit(exitus: Expr) -> Program {
     let body = Stmt {
         id: 0,
         kind: StmtKind::Expr(ExprStmt {
@@ -129,6 +130,7 @@ fn incipit_with_exitus(exitus: Expr) -> Program {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     };
     Program {
         statements: vec![Stmt {
@@ -142,6 +144,7 @@ fn incipit_with_exitus(exitus: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),
@@ -150,7 +153,7 @@ fn incipit_with_exitus(exitus: Expr) -> Program {
 }
 
 #[test]
-fn forma_literal_only_in_incipit_exitus_is_a_use() {
+fn shape_literal_only_in_entrypoint_exit_is_a_use() {
     let (resolver, mut interner) = registered_resolver();
     let exitus = Expr {
         id: 0,
@@ -158,7 +161,7 @@ fn forma_literal_only_in_incipit_exitus_is_a_use() {
         span: Span::default(),
     };
     assert!(
-        program_uses_forma(&incipit_with_exitus(exitus), &resolver),
+        program_uses_forma(&entrypoint_with_exit(exitus), &resolver),
         "a forma literal reachable only through the entry exitus must inject the builtin"
     );
 }

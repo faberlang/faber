@@ -43,8 +43,8 @@ impl KeywordSurface for LaSurface {
     }
 }
 
-/// English reader surface: built-in vocabulary projects (`lista` → `list`,
-/// `numerus` → `int`); width markers keep their language-wide spelling.
+/// English reader surface: built-in vocabulary projects (`list` → `list`,
+/// `number` → `int`); width markers keep their language-wide spelling.
 struct EnSurface;
 
 impl KeywordSurface for EnSurface {
@@ -69,19 +69,19 @@ struct Fixture {
     interner: Interner,
     u32_ty: TypeId,
     f32_ty: TypeId,
-    lista_u32: TypeId,
+    list_u32: TypeId,
 }
 
 fn fixture() -> Fixture {
     let mut types = TypeTable::new();
     let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let lista_u32 = types.array(u32_ty);
+    let list_u32 = types.array(u32_ty);
     Fixture {
         interner: Interner::new(),
         u32_ty,
         f32_ty,
-        lista_u32,
+        list_u32,
         types,
     }
 }
@@ -180,7 +180,7 @@ fn bits_markers_render_bare_at_short_and_long_in_both_locales() {
     }
 }
 
-/// An authored empty-argument list form is the retired `octeti`/`bytes`
+/// An authored empty-argument list form is the retired `bytes`/`bytes`
 /// word; it re-emits as the raw-bit list (ruling d477c76d).
 #[test]
 fn empty_arg_b8_list_form_renders_as_list_form() {
@@ -260,12 +260,12 @@ fn missing_presentation_falls_back_to_canonical() {
     // No form at the site: exact canonical/default spelling, including the
     // presentation-absent defaults (sized numerics are the bare width).
     assert_eq!(
-        render_at(&codegen, &site, fx.lista_u32, &LaSurface),
+        render_at(&codegen, &site, fx.list_u32, &LaSurface),
         "lista<u32>"
     );
     assert_eq!(
-        codegen.type_to_faber(fx.lista_u32, &FxHashMap::default(), &LaSurface),
-        render_at(&codegen, &site, fx.lista_u32, &LaSurface)
+        codegen.type_to_faber(fx.list_u32, &FxHashMap::default(), &LaSurface),
+        render_at(&codegen, &site, fx.list_u32, &LaSurface)
     );
     assert_eq!(render_at(&codegen, &site, fx.f32_ty, &LaSurface), "f32");
 }
@@ -282,7 +282,7 @@ fn scalar_long_and_short_share_the_bare_width_over_one_type_id() {
     );
     let short = codegen_with_forms(&fx, vec![(declared_site(2), short_width(fx.u32_ty))]);
 
-    // The long `numerus<u32>` spelling is retired (N7c): LONG re-emits as
+    // The long `number<u32>` spelling is retired (N7c): LONG re-emits as
     // the bare width, the same as SHORT.
     assert_eq!(
         render_at(&long, &declared_site(1), fx.u32_ty, &LaSurface),
@@ -313,7 +313,7 @@ fn trapping_policy_word_keeps_its_own_spelling_over_one_type_id() {
             ),
             (
                 declared_site(4),
-                semantic_form(TypeFormLevel::LONG, fx.lista_u32, vec![type_arg(policy)]),
+                semantic_form(TypeFormLevel::LONG, fx.list_u32, vec![type_arg(policy)]),
             ),
         ],
     );
@@ -335,7 +335,7 @@ fn trapping_policy_word_keeps_its_own_spelling_over_one_type_id() {
         "u32"
     );
     assert_eq!(
-        render_at(&codegen, &declared_site(4), fx.lista_u32, &EnSurface),
+        render_at(&codegen, &declared_site(4), fx.list_u32, &EnSurface),
         "list<trapping<u32>>"
     );
 }
@@ -460,7 +460,7 @@ fn list_three_way_keeps_root_and_child_levels_exact() {
                 declared_site(1),
                 semantic_form(
                     TypeFormLevel::LONG,
-                    fx.lista_u32,
+                    fx.list_u32,
                     vec![type_arg(semantic_form(
                         TypeFormLevel::LONG,
                         fx.u32_ty,
@@ -472,7 +472,7 @@ fn list_three_way_keeps_root_and_child_levels_exact() {
                 declared_site(2),
                 semantic_form(
                     TypeFormLevel::LONG,
-                    fx.lista_u32,
+                    fx.list_u32,
                     vec![type_arg(short_width(fx.u32_ty))],
                 ),
             ),
@@ -480,31 +480,31 @@ fn list_three_way_keeps_root_and_child_levels_exact() {
                 declared_site(3),
                 semantic_form(
                     TypeFormLevel::SHORT,
-                    fx.lista_u32,
+                    fx.list_u32,
                     vec![type_arg(short_width(fx.u32_ty))],
                 ),
             ),
         ],
     );
 
-    // Three authored spellings over one interned `lista<u32>`; the retired
+    // Three authored spellings over one interned `list<u32>`; the retired
     // long child spelling re-emits as the bare marker.
     assert_eq!(
-        render_at(&codegen, &declared_site(1), fx.lista_u32, &LaSurface),
+        render_at(&codegen, &declared_site(1), fx.list_u32, &LaSurface),
         "lista<u32>"
     );
     assert_eq!(
-        render_at(&codegen, &declared_site(2), fx.lista_u32, &LaSurface),
+        render_at(&codegen, &declared_site(2), fx.list_u32, &LaSurface),
         "lista<u32>"
     );
     assert_eq!(
-        render_at(&codegen, &declared_site(3), fx.lista_u32, &LaSurface),
+        render_at(&codegen, &declared_site(3), fx.list_u32, &LaSurface),
         "lu32"
     );
 }
 
 #[test]
-fn lista_bits_sugar_renders_short_roots_in_both_locales() {
+fn list_bits_sugar_renders_short_roots_in_both_locales() {
     use radix_types::BitsWidth;
     for width in [
         BitsWidth::B8,
@@ -580,16 +580,16 @@ fn tensor_two_way_keeps_long_and_short_roots() {
 #[test]
 fn intervallum_form_keeps_step_argument() {
     let mut fx = fixture();
-    let numerus = fx.types.primitive(Primitive::Numerus);
+    let number = fx.types.primitive(Primitive::Numerus);
     let lit2 = fx.types.intern_index(IndexExpr::Literal(2));
-    let stepped = fx.types.intervallum_with_step(numerus, lit2);
-    let bare = fx.types.intervallum(numerus);
+    let stepped = fx.types.intervallum_with_step(number, lit2);
+    let bare = fx.types.intervallum(number);
 
     let long = semantic_form(
         TypeFormLevel::LONG,
         stepped,
         vec![
-            type_arg(semantic_form(TypeFormLevel::LONG, numerus, Vec::new())),
+            type_arg(semantic_form(TypeFormLevel::LONG, number, Vec::new())),
             HirTypeFormArg::Size(lit2),
         ],
     );
@@ -598,7 +598,7 @@ fn intervallum_form_keeps_step_argument() {
         bare,
         vec![type_arg(semantic_form(
             TypeFormLevel::LONG,
-            numerus,
+            number,
             Vec::new(),
         ))],
     );
@@ -739,13 +739,13 @@ fn deep_nesting_changes_only_the_inner_node() {
     let tensor = fx.types.tensor_with_shape(fx.f32_ty, square);
 
     // list<list<lu32>>
-    let fused_lista = semantic_form(
+    let fused_list = semantic_form(
         TypeFormLevel::SHORT,
-        fx.lista_u32,
+        fx.list_u32,
         vec![type_arg(short_width(fx.u32_ty))],
     );
-    let list_of_lista = fx.types.array(fx.lista_u32);
-    let list_of_list = fx.types.array(list_of_lista);
+    let list_of_inner_list = fx.types.array(fx.list_u32);
+    let list_of_list = fx.types.array(list_of_inner_list);
     let list_fused = codegen_with_forms(
         &fx,
         vec![(
@@ -755,8 +755,8 @@ fn deep_nesting_changes_only_the_inner_node() {
                 list_of_list,
                 vec![type_arg(semantic_form(
                     TypeFormLevel::LONG,
-                    list_of_lista,
-                    vec![type_arg(fused_lista)],
+                    list_of_inner_list,
+                    vec![type_arg(fused_list)],
                 ))],
             ),
         )],
@@ -819,10 +819,10 @@ fn deep_nesting_changes_only_the_inner_node() {
 
 #[test]
 fn shared_type_id_branches_keep_independent_forms() {
-    // tabula<lista<u32>, lu32>: both branches intern the same element type,
+    // tabula<list<u32>, lu32>: both branches intern the same element type,
     // yet keep their own authored form at their own site.
     let mut fx = fixture();
-    let map = fx.types.map(fx.lista_u32, fx.lista_u32);
+    let map = fx.types.map(fx.list_u32, fx.list_u32);
     let codegen = codegen_with_forms(
         &fx,
         vec![(
@@ -833,12 +833,12 @@ fn shared_type_id_branches_keep_independent_forms() {
                 vec![
                     type_arg(semantic_form(
                         TypeFormLevel::LONG,
-                        fx.lista_u32,
+                        fx.list_u32,
                         vec![type_arg(short_width(fx.u32_ty))],
                     )),
                     type_arg(semantic_form(
                         TypeFormLevel::SHORT,
-                        fx.lista_u32,
+                        fx.list_u32,
                         vec![type_arg(short_width(fx.u32_ty))],
                     )),
                 ],
@@ -912,7 +912,7 @@ fn locale_projection_changes_vocabulary_and_preserves_levels() {
                 declared_site(1),
                 semantic_form(
                     TypeFormLevel::LONG,
-                    fx.lista_u32,
+                    fx.list_u32,
                     vec![type_arg(semantic_form(
                         TypeFormLevel::LONG,
                         fx.u32_ty,
@@ -924,7 +924,7 @@ fn locale_projection_changes_vocabulary_and_preserves_levels() {
                 declared_site(2),
                 semantic_form(
                     TypeFormLevel::SHORT,
-                    fx.lista_u32,
+                    fx.list_u32,
                     vec![type_arg(short_width(fx.u32_ty))],
                 ),
             ),
@@ -938,11 +938,11 @@ fn locale_projection_changes_vocabulary_and_preserves_levels() {
 
     // en: built-in vocabulary projects; compression levels survive.
     assert_eq!(
-        render_at(&codegen, &declared_site(1), fx.lista_u32, &EnSurface),
+        render_at(&codegen, &declared_site(1), fx.list_u32, &EnSurface),
         "list<u32>"
     );
     assert_eq!(
-        render_at(&codegen, &declared_site(2), fx.lista_u32, &EnSurface),
+        render_at(&codegen, &declared_site(2), fx.list_u32, &EnSurface),
         "lu32"
     );
     assert_eq!(
@@ -956,11 +956,11 @@ fn locale_projection_changes_vocabulary_and_preserves_levels() {
 
     // la: same forms, canonical vocabulary.
     assert_eq!(
-        render_at(&codegen, &declared_site(1), fx.lista_u32, &LaSurface),
+        render_at(&codegen, &declared_site(1), fx.list_u32, &LaSurface),
         "lista<u32>"
     );
     assert_eq!(
-        render_at(&codegen, &declared_site(2), fx.lista_u32, &LaSurface),
+        render_at(&codegen, &declared_site(2), fx.list_u32, &LaSurface),
         "lu32"
     );
     assert_eq!(
@@ -977,18 +977,18 @@ fn locale_projection_changes_vocabulary_and_preserves_levels() {
 fn registry_renders_special_and_sized_heads() {
     let mut fx = fixture();
 
-    // A raw-bit buffer is a `lista<b8>`; the `octeti` word is retired
+    // A raw-bit buffer is a `list<b8>`; the `bytes` word is retired
     // (ruling d477c76d). L0-only (delivery Settled Decision 1).
-    let octeti = fx.types.primitive(Primitive::Octeti);
-    let octeti_codegen = codegen_with_forms(
+    let bytes = fx.types.primitive(Primitive::Octeti);
+    let bytes_codegen = codegen_with_forms(
         &fx,
         vec![(
             declared_site(1),
-            semantic_form(TypeFormLevel::LONG, octeti, Vec::new()),
+            semantic_form(TypeFormLevel::LONG, bytes, Vec::new()),
         )],
     );
     assert_eq!(
-        render_at(&octeti_codegen, &declared_site(1), octeti, &LaSurface),
+        render_at(&bytes_codegen, &declared_site(1), bytes, &LaSurface),
         "lista<b8>"
     );
 
@@ -1006,9 +1006,9 @@ fn registry_renders_special_and_sized_heads() {
         "modulus<u32>"
     );
 
-    // LONG fractus re-emits as the bare marker (the wrapped spelling is
+    // LONG float re-emits as the bare marker (the wrapped spelling is
     // retired, N7c), like the presentation-absent default.
-    let fractus_long = codegen_with_forms(
+    let float_long = codegen_with_forms(
         &fx,
         vec![(
             declared_site(3),
@@ -1016,7 +1016,7 @@ fn registry_renders_special_and_sized_heads() {
         )],
     );
     assert_eq!(
-        render_at(&fractus_long, &declared_site(3), fx.f32_ty, &LaSurface),
+        render_at(&float_long, &declared_site(3), fx.f32_ty, &LaSurface),
         "f32"
     );
 }
@@ -1069,7 +1069,7 @@ fn witness_mismatch_fails_closed() {
             declared_site(1),
             semantic_form(
                 TypeFormLevel::LONG,
-                fx.lista_u32,
+                fx.list_u32,
                 vec![type_arg(short_width(fx.u32_ty))],
             ),
         )],
@@ -1088,7 +1088,7 @@ fn witness_mismatch_fails_closed() {
 #[test]
 fn illegal_levels_and_arity_fail_closed() {
     let mut fx = fixture();
-    let numerus = fx.types.primitive(Primitive::Numerus);
+    let number = fx.types.primitive(Primitive::Numerus);
     let lit2 = fx.types.intern_index(IndexExpr::Literal(2));
     let square = fx.types.intern_index(IndexExpr::Tuple(vec![lit2, lit2]));
     let tensor = fx.types.tensor_with_shape(fx.f32_ty, square);
@@ -1099,8 +1099,8 @@ fn illegal_levels_and_arity_fail_closed() {
         // SHORT on a constructor with no compression form.
         (
             declared_site(1),
-            numerus,
-            semantic_form(TypeFormLevel::SHORT, numerus, Vec::new()),
+            number,
+            semantic_form(TypeFormLevel::SHORT, number, Vec::new()),
         ),
         // Unknown level.
         (
@@ -1117,14 +1117,14 @@ fn illegal_levels_and_arity_fail_closed() {
         // POLICY on a constructor with no policy word.
         (
             declared_site(10),
-            numerus,
-            semantic_form(TypeFormLevel::POLICY, numerus, Vec::new()),
+            number,
+            semantic_form(TypeFormLevel::POLICY, number, Vec::new()),
         ),
-        // LONG lista with no children.
+        // LONG list with no children.
         (
             declared_site(3),
-            fx.lista_u32,
-            semantic_form(TypeFormLevel::LONG, fx.lista_u32, Vec::new()),
+            fx.list_u32,
+            semantic_form(TypeFormLevel::LONG, fx.list_u32, Vec::new()),
         ),
         // LONG sized numeric carrying a width child (widths ride the witness).
         (
@@ -1139,10 +1139,10 @@ fn illegal_levels_and_arity_fail_closed() {
         // Fused root whose child is not a SHORT width.
         (
             declared_site(5),
-            fx.lista_u32,
+            fx.list_u32,
             semantic_form(
                 TypeFormLevel::SHORT,
-                fx.lista_u32,
+                fx.list_u32,
                 vec![type_arg(semantic_form(
                     TypeFormLevel::LONG,
                     fx.u32_ty,
@@ -1153,11 +1153,11 @@ fn illegal_levels_and_arity_fail_closed() {
         // Fused root over a non-numeric child witness.
         (
             declared_site(6),
-            fx.lista_u32,
+            fx.list_u32,
             semantic_form(
                 TypeFormLevel::SHORT,
-                fx.lista_u32,
-                vec![type_arg(short_width(numerus))],
+                fx.list_u32,
+                vec![type_arg(short_width(number))],
             ),
         ),
         // Tensor missing its size argument.
@@ -1228,8 +1228,7 @@ fn generate_local_hole_uses_authored_form_without_legacy_flags() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: HirLocal::size_flags(false, false),
     };
     let hir = HirModule {
         items: Vec::new(),

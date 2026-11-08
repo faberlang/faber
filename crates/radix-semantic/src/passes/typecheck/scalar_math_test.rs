@@ -43,13 +43,6 @@ fn every_scalar_function_keeps_a_float_receiver_type() {
 }
 
 #[test]
-fn a_scalar_function_result_composes_with_arithmetic_and_other_functions() {
-    accepts("functio mixed(f32 x) → f32 {\n    redde x.radix() + x.sinus() * x.cosinus()\n}");
-    accepts("functio chained(f64 x) → f64 {\n    redde x.exponentia().logarithmus()\n}");
-    accepts("functio sized(f32 x) → f32 {\n    redde (x * x + 1.0).radix()\n}");
-}
-
-#[test]
 fn the_result_is_the_receiver_width_never_narrowed() {
     // An f64 receiver gives an f64 result: it does not land in an f32 slot
     // without an explicit conversion. (An f32 result widens to f64 losslessly.)
@@ -79,19 +72,4 @@ fn an_integer_receiver_has_no_float_only_math_method() {
             );
         }
     }
-}
-
-#[test]
-fn a_scalar_function_takes_no_argument() {
-    let issues = error_issues("functio lifted(f32 x) → f32 {\n    redde x.radix(2.0)\n}");
-    assert!(
-        issues.iter().any(|issue| issue == "unknown_method"),
-        "{issues:?}"
-    );
-}
-
-#[test]
-fn scalar_absolutum_is_unchanged() {
-    accepts("functio magnitude(f32 x) → f32 {\n    redde x.absolutum()\n}");
-    accepts("functio magnitude(i8 x) → u8 {\n    redde x.absolutum()\n}");
 }

@@ -2,6 +2,20 @@ use super::standard_targets::{default_recipe_in, has_default};
 use std::fs;
 use std::path::PathBuf;
 
+#[test]
+fn python_recipe_declares_its_interpreter_requirement_as_data() {
+    let recipe = default_recipe_in("python", None, None)
+        .expect("python default")
+        .expect("python recipe");
+    let requirement = recipe
+        .interpreter_requirement
+        .expect("python interpreter requirement");
+    assert_eq!(requirement.program, "python3");
+    assert_eq!(requirement.minimum_version, "3.9");
+    assert_eq!(requirement.target_label, "faber python target");
+    assert_eq!(recipe.run, ["python3", "{source}"]);
+}
+
 /// An embedded-cache stand-in carrying one runtime subtree (`runtime/<name>`).
 fn embedded_with(runtime: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -82,6 +82,17 @@ impl ModuleState<'_> {
         if self.patterns.returns(function) {
             return Err(Decline::new("function value of a u64 pattern"));
         }
+        // The optional-parameter boxes are inferred from direct calls only; a call through a
+        // function value could pass none to a parameter that inference left plain.
+        if self
+            .input
+            .structs
+            .optional_params
+            .keys()
+            .any(|(callee, _)| *callee == function)
+        {
+            return Err(Decline::new("function value with an optional parameter"));
+        }
         let target = self
             .input
             .program

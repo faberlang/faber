@@ -120,7 +120,7 @@ fn two_bool_scrutinees_with_wildcard_rows_definitely_return() {
 // ── probe 3: a statement-level bool match missing falsum ────────────────────
 
 #[test]
-fn statement_bool_match_missing_falsum_is_rejected() {
+fn statement_bool_match_missing_false_is_rejected() {
     assert_missing(
         "incipit {
             sit bivalens b ← verum
@@ -242,7 +242,7 @@ fn literal_match_over_open_domain_without_catchall_is_rejected() {
 }
 
 #[test]
-fn multi_scrutinee_literal_rows_with_ceterum_definitely_return() {
+fn multi_scrutinee_literal_rows_with_else_definitely_return() {
     assert_clean(
         "functio k(bivalens a, bivalens b) → numerus {
             discerne a et b {
@@ -273,7 +273,7 @@ fn multi_scrutinee_missing_row_is_no_longer_silent() {
 // ── elige: implicit no-op default over open spaces only ─────────────────────
 
 #[test]
-fn elige_over_open_space_without_ceterum_keeps_switch_default() {
+fn match_over_open_space_without_else_keeps_switch_default() {
     assert_clean(
         "incipit {
             sit numerus n ← 1
@@ -286,7 +286,7 @@ fn elige_over_open_space_without_ceterum_keeps_switch_default() {
 }
 
 #[test]
-fn elige_over_bivalens_missing_falsum_is_rejected() {
+fn match_over_boolean_missing_false_is_rejected() {
     assert_missing(
         "incipit {
             sit bivalens b ← verum

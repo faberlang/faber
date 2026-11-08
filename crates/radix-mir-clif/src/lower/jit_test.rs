@@ -8,6 +8,12 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use radix_lexer::Interner;
+use radix_mir::{
+    MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
+    MirTerminator, MirTerminatorKind, MirType,
+};
+use radix_types::{Primitive, TypeTable};
 
 /// Ten integer returns overflow every host's integer return-register budget
 /// (x86-64 SystemV returns in two, arm64 in eight), so the callee hands them
@@ -84,6 +90,56 @@ fn compile_position_independent_object(values: &[i64]) {
         .expect("define entry");
     let bytes = module.finish().emit().expect("emit PIC object");
     assert!(!bytes.is_empty());
+}
+
+/// A failable scalar MIR body lowers to status, result, and error-payload returns. Unlike the
+/// direct Cranelift fixtures, this exercises `lower_program` and its production `lower_module`
+/// path, so the failable ABI stays covered by the actual MIR lowerer.
+#[test]
+fn failable_mir_multi_return_lowers_through_the_production_path() {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        42,
+                    )))),
+                    span: Default::default(),
+                },
+                span: Default::default(),
+            }],
+            return_ty: integer,
+            error_ty: Some(integer),
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Default::default(),
+        }],
+    };
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+
+    let object = lower_program(&input).expect("failable MIR compiles with its three-value ABI");
+    assert!(!object.is_empty());
 }
 
 #[test]

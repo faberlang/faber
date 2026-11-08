@@ -29,7 +29,7 @@ fn issues(source: &str) -> Vec<String> {
 #[test]
 fn construct_named_form_checks_and_synthesizes_create() {
     let result = analyze_source_with_config(
-        "fn main() {\n    const size N ← 2\n    let tf32[2, N] a ← tf32[2, N] {}\n}\n",
+        "fn main() {\n    let size N ← 2\n    let tf32[2, N] a ← tf32[2, N] {}\n}\n",
         config(),
     );
     assert!(

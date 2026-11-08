@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn read_line_preserves_blank_lines_and_distinguishes_eof() {
+    let mut input = std::io::Cursor::new(b"first\r\n\nlast\r");
+    assert_eq!(
+        read_line_from(&mut input).unwrap().as_deref(),
+        Some("first")
+    );
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some(""));
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some("last"));
+    assert_eq!(read_line_from(&mut input).unwrap(), None);
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);
@@ -30,6 +42,45 @@ fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let projected = unsafe { __faber_clif_v1_map_values(arena, nested_map) };
     let projected = unsafe { list_ref(projected) };
     assert_eq!(projected.items.as_slice(), &[(TAG_INT, 42)]);
+}
+
+#[test]
+fn dynamic_byte_lists_box_as_numbers_and_round_trip_as_bytes() {
+    let arena = crate::test_arena_ptr();
+    let bytes = list_new_from(arena, &[(TAG_BITS, 0xde), (TAG_BITS, 0xad)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, bytes as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("valor list") };
+    assert_eq!(boxed.tag, TAG_LIST);
+    let numbers = unsafe { list_ref(boxed.bits as *const List) };
+    assert_eq!(list_text(numbers), "[222, 173]");
+    assert!(numbers.items.iter().all(|&(tag, _)| tag == TAG_OPT));
+
+    let round_trip = unsafe { __faber_clif_v1_dyn_bytes(arena, boxed) };
+    assert!(!round_trip.is_null());
+    assert_eq!(
+        unsafe { list_ref(round_trip) }.items.as_slice(),
+        &[(TAG_BITS, 0xde), (TAG_BITS, 0xad)]
+    );
+
+    // Boxing a list changes its elements, not how a scalar b8 is displayed.
+    assert_eq!(element_text(TAG_BITS, 0xde), "0xde");
+}
+
+#[test]
+fn empty_byte_lists_box_as_empty_number_lists_and_round_trip() {
+    let arena = crate::test_arena_ptr();
+    let bytes = list_new_from(arena, &[]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, bytes as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("valor list") };
+    assert_eq!(boxed.tag, TAG_LIST);
+    assert_eq!(
+        list_text(unsafe { list_ref(boxed.bits as *const List) }),
+        "[]"
+    );
+
+    let round_trip = unsafe { __faber_clif_v1_dyn_bytes(arena, boxed) };
+    assert!(!round_trip.is_null());
+    assert!(unsafe { list_ref(round_trip) }.items.is_empty());
 }
 
 #[test]
@@ -367,6 +418,26 @@ fn text_parse_bool_returns_one_zero_and_minus_one() {
         unsafe { __faber_clif_v1_text_parse_bool(crate::test_arena_ptr(), unknown) },
         -1
     );
+}
+
+#[test]
+fn entry_arguments_are_fresh_lists_of_text_cells() {
+    let arena = crate::test_arena_ptr();
+    let expected = vec!["a".to_owned(), "b".to_owned()];
+    let first = entry_argument_list(arena, &expected);
+    let second = entry_argument_list(arena, &expected);
+    assert_ne!(first, second);
+
+    let values = unsafe { list_ref(first) };
+    let rendered = values
+        .items
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, TAG_TEXT);
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rendered, expected);
 }
 
 #[test]

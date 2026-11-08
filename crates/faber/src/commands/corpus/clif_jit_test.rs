@@ -20,6 +20,7 @@ fn base_case() -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -28,6 +29,7 @@ fn base_case() -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -37,6 +39,8 @@ fn base_case() -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(30),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -53,13 +57,30 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
 fn clif_jit_target_pins_the_engine_and_passes_case_args() {
     assert_eq!(
         clif_jit_run_args(&base_case()),
-        ["run", "--target", "clif-jit", "/d/main.fab"]
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "/d/main.fab"
+        ]
     );
     let mut with_args = base_case();
     with_args.args = ["a", "b"].iter().map(|arg| (*arg).to_owned()).collect();
     assert_eq!(
         clif_jit_run_args(&with_args),
-        ["run", "--target", "clif-jit", "/d/main.fab", "--", "a", "b"]
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "/d/main.fab",
+            "--",
+            "a",
+            "b"
+        ]
     );
 }
 
@@ -272,6 +293,7 @@ reason = "lane excluded"
         failure_kind: None,
         observed_exit: None,
         args: None,
+        device_mode: None,
         diagnostic_contains: None,
         reason: None,
         expect: None,

@@ -34,7 +34,7 @@ fn temp_root(label: &str) -> PathBuf {
     path
 }
 
-fn write_nucleum_package(dir: &Path) {
+fn write_kernel_package(dir: &Path) {
     fs::write(
         dir.join("main.fab"),
         r"
@@ -57,7 +57,7 @@ fn k(f32 x) → f32 {
 #[test]
 fn analyzed_package_omits_fragments_from_target_symbols() {
     let dir = temp_root("symbols");
-    write_nucleum_package(&dir);
+    write_kernel_package(&dir);
     let program = analyze_package(&Config::default(), &dir.join("main.fab"), &test_seams())
         .expect("analyze nucleum package");
     let metadata = metadata_for_program(&program).expect("nucleum metadata");

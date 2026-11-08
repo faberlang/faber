@@ -9,16 +9,6 @@ syntax = "for from <a> and <b> at [i] let <x> and <y> { }"
 related = ["apud", "itera", "ex"]
 locale = "en"
 
-+++ text stdout
-0
-a
-1
-b
-2
-c
-111
-223
-
 +++ faber
 # =============================================================================
 # lockstep at [i] — the shared coordinate does not grow with the series.
@@ -52,3 +42,13 @@ main {
         print total
     }
 }
+
++++ text stdout
+0
+a
+1
+b
+2
+c
+111
+223

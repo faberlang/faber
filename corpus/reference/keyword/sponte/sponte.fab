@@ -14,7 +14,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # sponte — Marks a named declaration slot (parameter or genus field) as voluntary — the caller or provider may omit the value.
@@ -54,3 +53,5 @@ class User {
     mut string name
     mut string email optional
 }
+
++++ text stdout

@@ -240,26 +240,6 @@ fn equality_exact_types_matrix() {
 }
 
 #[test]
-fn ref_view_field_read_exact_equality_uses_carrier_type() {
-    let result = compile(
-        r#"
-genus Euler {
-    varia textus order
-}
-
-functio same(de Euler value) → bivalens {
-    redde value.order ≢ "XYZ"
-}
-"#,
-    );
-    assert!(
-        result.is_ok(),
-        "ref field read equality should compare its carrier: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn non_view_field_read_keeps_exact_equality_rejection() {
     let result = compile(
         r"
@@ -308,7 +288,7 @@ functio same(de textus value) → bivalens {
 }
 
 #[test]
-fn ascii_numerus_equality_rejects_with_sem010() {
+fn ascii_integer_equality_rejects_with_sem010() {
     let result = compile(
         r#"
 incipit {

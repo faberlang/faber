@@ -127,6 +127,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
     for (kind, marker) in [
         (HirBreakableKind::Fac, "∴ fac {"),
         (HirBreakableKind::FacOmnia, "∴ fac omnia {"),
+        (HirBreakableKind::FacBatch, "∴ fac gregatim {"),
         (HirBreakableKind::FacMachina, "∴ fac machina {"),
         (HirBreakableKind::FacIdonea, "∴ fac idonea {"),
     ] {
@@ -137,6 +138,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         };
         let expected = match kind {
             HirBreakableKind::FacOmnia => radix_syntax::FacModifier::Omnia,
+            HirBreakableKind::FacBatch => radix_syntax::FacModifier::Batch,
             HirBreakableKind::FacMachina => radix_syntax::FacModifier::Machina,
             HirBreakableKind::FacIdonea => radix_syntax::FacModifier::Idonea,
             _ => radix_syntax::FacModifier::None,
@@ -161,11 +163,11 @@ fn expression_closures_keep_compact_parameter_shape() {
 #[test]
 fn union_typed_closure_parameter_is_parenthesized_inside_call_arguments() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let optional_numerus = types.option(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let optional_number = types.option(number);
     let code = render_with_parameter_types(
         &types,
-        vec![optional_numerus],
+        vec![optional_number],
         expr(HirExpressionKind::Literal(HirLiteral::Bool(true))),
     );
 

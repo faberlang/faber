@@ -122,7 +122,7 @@ pub enum MirLayoutKind {
 /// handle families by name rather than by structural guesswork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirAggregateFamily {
-    /// A growable list (`lista`).
+    /// A growable list (`list`).
     Array,
     /// A key/value map; a `ledger` shares this family.
     Map,
@@ -142,11 +142,11 @@ pub enum MirAggregateFamily {
     Union,
     /// An anonymous ordered product.
     Tuple,
-    /// A fixed-capacity `lista<T, magnitudo N>` row.
+    /// A fixed-capacity `list<T, magnitudo N>` row.
     BoundedArray,
     /// A bounded `ascii<N>` byte string.
     BoundedAscii,
-    /// A bounded `textus<N>` text string.
+    /// A bounded `text<N>` text string.
     BoundedTextus,
 }
 
@@ -170,7 +170,7 @@ pub struct MirAggregateLayout {
     /// How the aggregate's storage is carried.
     pub carrier: MirAggregateCarrier,
     /// Scalar element fact for the bounded families: `Some(U8)` for the
-    /// `ascii<N>`/`textus<N>` byte storage; `Some(s)` when the `T` of
+    /// `ascii<N>`/`text<N>` byte storage; `Some(s)` when the `T` of
     /// `BoundedArray<T, N>` is itself scalar. `None` for every other family.
     pub element: Option<MirScalarLayout>,
     /// Compile-time capacity for the bounded families — `element × capacity`
@@ -217,7 +217,7 @@ impl From<MirScalarLayout> for MirDeviceViewElement {
 
 /// The physical facts of one tensor-shaped view: what an element is, the
 /// rank, and how the cells sit in storage. Built by the layout resolver for
-/// `tensor`, `sparsa` and `octeti<N>` types, and by consumers through the
+/// `tensor`, `sparsa` and `bytes<N>` types, and by consumers through the
 /// constructors below (device plans bind their own device-side views).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirDeviceViewLayout {
@@ -242,7 +242,7 @@ pub struct MirDeviceViewLayout {
     /// The stride fact; dense row-major rows need no per-axis stride.
     pub stride: MirTensorStrideLayout,
     /// Static element count when the view's extent is a compile-time bound.
-    /// `None` for tensor views (runtime extent) — `octeti<N>` sets it to `N`.
+    /// `None` for tensor views (runtime extent) — `bytes<N>` sets it to `N`.
     pub length: Option<u64>,
 }
 
@@ -915,7 +915,7 @@ fn layout_kind_for_type(
         Type::Vector(element, width) => vector_layout_kind(types, *element, *width, memo, visiting),
         Type::Matrix(element, shape) => matrix_layout_kind(types, *element, *shape, memo, visiting),
         Type::Atomic(element) => atomic_layout_kind(types, *element, memo, visiting),
-        Type::BoundedOcteti { capacity } => bounded_octeti_layout_kind(types, *capacity),
+        Type::BoundedOcteti { capacity } => bounded_bytes_layout_kind(types, *capacity),
         Type::BoundedArray { element, capacity } => {
             bounded_array_layout_kind(types, *element, *capacity, memo, visiting)
         }
@@ -1017,7 +1017,7 @@ fn physical_aggregate(family: MirAggregateFamily) -> MirLayoutKind {
 /// aggregate. The element fact records `T` when it is itself scalar
 /// (`Some(s)`); a non-scalar member keeps the physical row with no scalar
 /// element fact. A capacity that is not a compile-time literal has no
-/// provable bounds and stays opaque (same law as `octeti<N>`).
+/// provable bounds and stays opaque (same law as `bytes<N>`).
 fn bounded_array_layout_kind(
     types: &TypeTable,
     element_ty: TypeId,
@@ -1042,7 +1042,7 @@ fn bounded_array_layout_kind(
     })
 }
 
-/// `ascii<N>` / `textus<N>` — a physical byte aggregate: `u8 × N` storage
+/// `ascii<N>` / `text<N>` — a physical byte aggregate: `u8 × N` storage
 /// plus a runtime length member. Non-literal capacities stay opaque.
 fn bounded_text_layout_kind(
     family: MirAggregateFamily,
@@ -1231,7 +1231,7 @@ fn tensor_layout_kind(
 /// `octeti<N>` — a statically-bounded byte buffer is a rank-1 `u8` device
 /// view with its static length. A capacity that is not a compile-time
 /// literal has no provable bounds and stays opaque.
-fn bounded_octeti_layout_kind(
+fn bounded_bytes_layout_kind(
     types: &TypeTable,
     capacity: radix_types::IndexId,
 ) -> LayoutResolution {

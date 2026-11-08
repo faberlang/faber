@@ -1,0 +1,73 @@
+//! Typecheck pins for same-width `bN ↔ uN` conversions (need, unit
+//! 1.4a, C2 and C3): accepted without a `via` clause, scalars and lists, at
+//! the same width as `uN`, `iN` and the IEEE floats; every other pairing is a
+//! named refusal.
+
+use crate::test_support;
+
+#[test]
+fn width_change_is_a_named_refusal() {
+    for source in [
+        "functio f(b8 a) → u16 { redde a ↦ u16 }",
+        "functio f(b16 a) → u8 { redde a ↦ u8 }",
+        "functio f(u32 a) → b64 { redde a ↦ b64 }",
+        "functio f(b8 a) → numerus { redde a ↦ numerus }",
+        "functio f(b8 a) → b16 { redde a ↦ b16 }",
+        "functio f(lista<b8> a) → lista<numerus> { redde a ↦ lista<numerus> }",
+    ] {
+        test_support::assert_rejects_with_issue(source, "bits_conversion_width_mismatch");
+    }
+}
+
+#[test]
+fn signed_and_float_width_mismatch_is_a_named_refusal() {
+    for source in [
+        "functio f(b8 a) → i16 { redde a ↦ i16 }",
+        "functio f(i32 a) → b64 { redde a ↦ b64 }",
+        "functio f(b16 a) → f32 { redde a ↦ f32 }",
+        "functio f(b32 a) → f64 { redde a ↦ f64 }",
+        "functio f(b8 a) → f16 { redde a ↦ f16 }",
+        "functio f(f64 a) → b32 { redde a ↦ b32 }",
+        "functio f(f16 a) → b8 { redde a ↦ b8 }",
+    ] {
+        test_support::assert_rejects_with_issue(source, "bits_conversion_width_mismatch");
+    }
+}
+
+#[test]
+fn list_width_change_without_a_clause_is_a_named_refusal() {
+    for source in [
+        "functio f(lista<b8> a) → lista<b16> { redde a ↦ lista<b16> }",
+        "functio f(lista<b8> a) → lista<u16> { redde a ↦ lista<u16> }",
+        "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> }",
+        "functio f(lista<u32> a) → lista<b8> { redde a ↦ lista<b8> }",
+    ] {
+        test_support::assert_rejects_with_issue(source, "bits_via_clause_required");
+    }
+}
+
+#[test]
+fn list_width_change_with_a_byte_order_clause_is_accepted() {
+    for source in [
+        "functio f(lista<b8> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
+        "functio f(lista<b8> a) → lista<i32> { redde a ↦ lista<i32> via Be }",
+        "functio f(lista<b8> a) → lista<f32> { redde a ↦ lista<f32> via Le }",
+        "functio f(lista<b8> a) → lista<b16> { redde a ↦ lista<b16> via Be }",
+        "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
+        "functio f(lista<u16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
+    ] {
+        test_support::assert_accepts(source);
+    }
+}
+
+#[test]
+fn list_clause_on_an_eight_bit_element_is_refused() {
+    for source in [
+        "functio f(lista<b8> a) → lista<u8> { redde a ↦ lista<u8> via Le }",
+        "functio f(lista<b8> a) → lista<i8> { redde a ↦ lista<i8> via Be }",
+        "functio f(lista<u8> a) → lista<b8> { redde a ↦ lista<b8> via Be }",
+        "functio f(lista<b16> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
+    ] {
+        test_support::assert_rejects_with_issue(source, "bits_via_clause_not_allowed");
+    }
+}

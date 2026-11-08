@@ -3,16 +3,14 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
-grammar = ["fab_file"]
-diagnostics = ["PKG001:test_only_source"]
-
-[case.expect]
-check_only = true
+grammar = ["fab_file", "faber_test_section"]
+no_expected = "declaration-only"
 
 +++ faber test
 # A test-only file: its only Faber section is the tests, so there is no
-# program to build, run, or import. `faber test` runs it; `faber run`,
-# `faber build`, and `faber check` name the refusal.
+# program to build, run, or import. `faber test` runs it, and `faber corpus`
+# judges it by its tests on the runner; `faber run`, `faber build`, and
+# `faber check` refuse it with PKG001:test_only_source.
 test "arithmetic holds without a program section" {
     assert 2 + 2 ≡ 4
 }

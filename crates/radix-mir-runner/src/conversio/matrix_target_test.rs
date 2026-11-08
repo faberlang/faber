@@ -72,7 +72,7 @@ fn flat_values() -> Value {
 }
 
 #[test]
-fn flat_lista_converts_to_matrix_in_row_major_order() {
+fn flat_list_converts_to_matrix_in_row_major_order() {
     let mut types = TypeTable::new();
     let element = f32_element(&mut types);
     let source_ty = types.intern(Type::Array(element));
@@ -87,7 +87,7 @@ fn flat_lista_converts_to_matrix_in_row_major_order() {
 }
 
 #[test]
-fn nested_lista_converts_to_matrix_in_row_major_order() {
+fn nested_list_converts_to_matrix_in_row_major_order() {
     let mut types = TypeTable::new();
     let element = f32_element(&mut types);
     let row_ty = types.intern(Type::Array(element));
@@ -113,7 +113,7 @@ fn nested_lista_converts_to_matrix_in_row_major_order() {
 }
 
 #[test]
-fn flat_lista_with_wrong_length_fails_matrix_conversion_without_recovery() {
+fn flat_list_with_wrong_length_fails_matrix_conversion_without_recovery() {
     let mut types = TypeTable::new();
     let element = f32_element(&mut types);
     let source_ty = types.intern(Type::Array(element));

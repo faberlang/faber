@@ -13,6 +13,9 @@ FABER_TEXT_LITERAL(faber_LXE, "x=", 2, 2);
 FABER_TEXT_LITERAL(faber_LBANG, "!", 1, 1);
 FABER_TEXT_LITERAL(faber_LQE, "q\"\\\n\t\r\x1b" "e", 8, 8);
 
+FABER_TEXT_LITERAL(faber_LUNICODE, " Héllo ", 8, 7);
+FABER_TEXT_LITERAL(faber_LUNICODE_UPPER, " HÉLLO ", 8, 7);
+
 typedef int *faber_test_genus_pointer;
 FABER_LIST_FAMILY(test_genus_pointer, faber_test_genus_pointer, NULL)
 
@@ -49,9 +52,24 @@ int main(int argc, char **argv) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--trap-class") == 0) {
+        char *end = NULL;
+        long exit_class = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || exit_class < 64 || exit_class > 77) {
+            fprintf(stderr, "invalid trap class\n");
+            return 2;
+        }
+        faber_trap_class("runtime class test", (int)exit_class);
+    }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity]\n");
+        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    (void)faber_alloc(&arena, 1);
+    if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
+        fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
+        failures++;
     }
 
     /* Floor division and remainder take the divisor's sign. */
@@ -67,6 +85,17 @@ int main(int argc, char **argv) {
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
     check_text("i128 text", faber_i128_text(-((faber_i128)1 << 63), buffer), "-9223372036854775808");
+    check_int("absolute signed minimum follows runner", faber_abs(INT64_MIN), INT64_MIN);
+    {
+        bool done = false;
+        faber_i128 current = faber_range_advance((faber_i128)INT64_MIN + 1, INT64_MIN, 1,
+                                                 false, true, &done);
+        check_int("range reaches signed minimum", current, INT64_MIN);
+        check_int("range endpoint remains active", done, false);
+        current = faber_range_advance(current, INT64_MIN, 1, false, true, &done);
+        check_int("range terminal update is held", current, INT64_MIN);
+        check_int("range terminal update completes", done, true);
+    }
 
     /* The fast path flags overflow and keeps going without UB. */
     (void)faber_mul_o(INT64_MAX, 2, &overflow);
@@ -76,6 +105,8 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+    check_text("text uppercase latin-1", faber_text_case(&arena, faber_LUNICODE.s, true), " HÉLLO ");
+    check_text("text lowercase latin-1", faber_text_case(&arena, faber_LUNICODE_UPPER.s, false), " héllo ");
 
     /* Tagged valor nodes and strict conversions use the same arena as the program. */
     {
@@ -348,6 +379,36 @@ int main(int argc, char **argv) {
             want[325] = '5';
             want[326] = '\0';
             check_text("f64 tiny", faber_f64_text(5e-324, text), want);
+        }
+        {
+            faber_list_f64 *empty = faber_list_f64_new(&arena, 0);
+            faber_list_f64 *ordinary =
+                faber_list_f64_of(&arena, 2, (double[]){1.5, 2.5});
+            faber_list_f64 *cancellation =
+                faber_list_f64_of(&arena, 3, (double[]){1.0e16, 1.0, -1.0e16});
+            faber_list_f64 *tie =
+                faber_list_f64_of(&arena, 2, (double[]){1.0, 0x1p-53});
+            faber_list_f64 *above_tie =
+                faber_list_f64_of(&arena, 3, (double[]){1.0, 0x1p-53, 0x1p-107});
+            faber_list_f64 *subnormal =
+                faber_list_f64_of(&arena, 1, (double[]){0x0.0000000000001p-1022});
+            faber_list_f32 *singles =
+                faber_list_f32_of(&arena, 2, (float[]){1.5F, 2.5F});
+            check_text("empty f64 list sum", faber_f64_text(faber_list_f64_sum(empty), text),
+                       "0.0");
+            check_text("f64 list sum", faber_f64_text(faber_list_f64_sum(ordinary), text),
+                       "4.0");
+            check_text("exact f64 list cancellation",
+                       faber_f64_text(faber_list_f64_sum(cancellation), text), "1.0");
+            check_text("f64 list halfway rounds even",
+                       faber_f64_text(faber_list_f64_sum(tie), text), "1.0");
+            check_text("f64 list above halfway rounds up",
+                       faber_f64_text(faber_list_f64_sum(above_tie), text),
+                       "1.0000000000000002");
+            check_int("f64 list least subnormal",
+                      faber_list_f64_sum(subnormal) == 5e-324, 1);
+            check_text("f32 list sum", faber_f64_text(faber_list_f32_sum(singles), text),
+                       "4.0");
         }
     }
     check_int("fmod -7.5%2", (faber_i128)(faber_fmod_f64(-7.5, 2.0) * 10), 5);

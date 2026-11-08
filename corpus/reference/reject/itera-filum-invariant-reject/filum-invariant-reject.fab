@@ -2,6 +2,7 @@
 locale = "en"
 term = "itera-filum-invariant-reject"
 kind = "reject"
+diagnostics = ["SEM010:filum_independence_unproven"]
 category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "place", "expression"]
 canonical = false
@@ -11,6 +12,7 @@ diagnostic = "SEM010:filum_independence_unproven"
 
 [case.expect]
 check_only = true
+stderr_contains = "{reason}"
 
 +++ faber
 

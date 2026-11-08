@@ -141,8 +141,8 @@ locale = "en"
 import from "./q1d_device_fields" device_fields
 
 main {
-    const size N ← 4
-    const size F ← 5
+    let size N ← 4
+    let size F ← 5
     mut tensor<f32, [N]> density ← tf32[N] {}
     mut tensor<f32, [N]> momentum_x ← tf32[N] {}
     mut tensor<f32, [N]> total_energy ← tf32[N] {}

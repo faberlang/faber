@@ -17,7 +17,7 @@ use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_types::{
     AppliedArg, FuncSig, IndexExpr, NumericWidth, ParamType, Primitive, RuntimeExtentId,
-    SemanticParamMode, Type, TypeId, TypeTable,
+    SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable,
 };
 
 // -----------------------------------------------------------------------
@@ -303,7 +303,7 @@ fn layernorm_valid_rank2_axis0() {
 #[test]
 fn layernorm_invalid_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -311,7 +311,7 @@ fn layernorm_invalid_not_tensor() {
         1e-5,
         false,
         false,
-        Some(numerus), // input is numerus, not tensor
+        Some(number), // input is number, not tensor
         None,
         None,
         None,
@@ -559,7 +559,7 @@ fn layernorm_invalid_epsilon_non_positive() {
 #[test]
 fn layernorm_invalid_gamma_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -568,7 +568,7 @@ fn layernorm_invalid_gamma_not_tensor() {
         true, // has gamma
         false,
         None,
-        Some(numerus), // gamma is numerus, not tensor
+        Some(number), // gamma is number, not tensor
         None,
         None,
     );
@@ -582,7 +582,7 @@ fn layernorm_invalid_gamma_not_tensor() {
 #[test]
 fn layernorm_invalid_beta_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -591,8 +591,8 @@ fn layernorm_invalid_beta_not_tensor() {
         true, // has gamma
         true, // has beta
         None,
-        None,          // gamma is fine
-        Some(numerus), // beta is numerus
+        None,         // gamma is fine
+        Some(number), // beta is number
         None,
     );
     let errors = validate(&program, &types);
@@ -605,7 +605,7 @@ fn layernorm_invalid_beta_not_tensor() {
 #[test]
 fn layernorm_invalid_result_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -616,7 +616,7 @@ fn layernorm_invalid_result_not_tensor() {
         None,
         None,
         None,
-        Some(numerus), // return type is numerus
+        Some(number), // return type is number
     );
     let errors = validate(&program, &types);
     assert!(
@@ -913,7 +913,7 @@ fn tuple_aggregate_element_type_mismatch() {
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Bool(
                                     true,
                                 ))),
-                                // Second element should be bivalens but is numerus
+                                // Second element should be bivalens but is integer
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
                                     42,
                                 ))),
@@ -1106,10 +1106,10 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
 #[test]
 fn array_aggregate_accepts_spread_of_bounded_array() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let array_tid = types.array(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
-    let bounded_tid = types.bounded_array(numerus, cap);
+    let bounded_tid = types.bounded_array(number, cap);
 
     let program = array_spread_program(array_tid, bounded_tid);
     let errors = validate(&program, &types);
@@ -1119,8 +1119,8 @@ fn array_aggregate_accepts_spread_of_bounded_array() {
 #[test]
 fn set_aggregate_spread_is_rejected_by_validation() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let set_ty = types.set(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let set_ty = types.set(number);
 
     let program = collection_spread_program(MirAggregateKind::Set, set_ty, set_ty);
     let errors = validate(&program, &types);
@@ -1135,9 +1135,9 @@ fn set_aggregate_spread_is_rejected_by_validation() {
 #[test]
 fn array_aggregate_rejects_spread_of_mismatched_element() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bivalens = types.primitive(Primitive::Bivalens);
-    let array_tid = types.array(numerus);
+    let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
     let bounded_tid = types.bounded_array(bivalens, cap);
 
@@ -1366,10 +1366,10 @@ fn tuple_index_projection_out_of_bounds() {
 fn tuple_index_projection_non_constant() {
     let mut types = TypeTable::new();
     let bivalens = types.primitive(Primitive::Bivalens);
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
-    let numerus_mty = MirType::semantic(numerus);
+    let number_mty = MirType::semantic(number);
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -1387,7 +1387,7 @@ fn tuple_index_projection_non_constant() {
                 },
                 MirLocal {
                     id: MirLocalId(1),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
@@ -1414,7 +1414,7 @@ fn tuple_index_projection_non_constant() {
                                     }),
                                 )],
                             })),
-                            ty: numerus_mty,
+                            ty: number_mty,
                             span: Span::default(),
                         },
                     },
@@ -1716,12 +1716,12 @@ fn accepts_detached_conversion_recovery_region() {
     );
 }
 
-/// Build a runtime `convert` lowering a flat `lista<f64>` to
+/// Build a runtime `convert` lowering a flat `list<f64>` to
 /// `tensor<f64, [2, 8]>`, with an optional `⊥` recovery operand.
-fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, MirProgram) {
+fn list_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, MirProgram) {
     let mut types = TypeTable::new();
     let f64_id = types.primitive(Primitive::Fractus);
-    let lista_ty = MirType::semantic(types.array(f64_id));
+    let list_ty = MirType::semantic(types.array(f64_id));
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let tensor_ty = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[2, 8]));
 
@@ -1733,7 +1733,7 @@ fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, 
         },
         crate::MirTemp {
             id: crate::MirTempId(1),
-            ty: lista_ty,
+            ty: list_ty,
             span: Span::default(),
         },
     ];
@@ -1762,7 +1762,7 @@ fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, 
                             intrinsic: MirIntrinsic::Convert(crate::MirConversion {
                                 store: None,
                                 flavor: crate::MirConversionFlavor::Runtime,
-                                source_ty: lista_ty,
+                                source_ty: list_ty,
                                 target_ty: tensor_ty,
                                 params: vec![],
                                 recovery,
@@ -1792,9 +1792,9 @@ fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, 
 }
 
 #[test]
-fn recovered_lista_to_tensor_conversio_validates() {
+fn recovered_list_to_tensor_conversion_validates() {
     let (types, program) =
-        lista_to_tensor_convert_program(Some(MirOperand::Temp(crate::MirTempId(2))));
+        list_to_tensor_convert_program(Some(MirOperand::Temp(crate::MirTempId(2))));
     let errors = validate(&program, &types);
     assert!(
         errors.is_empty(),
@@ -1804,8 +1804,8 @@ fn recovered_lista_to_tensor_conversio_validates() {
 }
 
 #[test]
-fn unrecovered_lista_to_tensor_conversio_rejected() {
-    let (types, program) = lista_to_tensor_convert_program(None);
+fn unrecovered_list_to_tensor_conversion_rejected() {
+    let (types, program) = list_to_tensor_convert_program(None);
     let errors = validate(&program, &types);
     assert!(
         errors
@@ -1944,12 +1944,12 @@ fn unary_neg_on_bivalens_rejected() {
     );
 }
 
-/// Sqrt on a numerus operand should be rejected — float unary ops require fractus.
+/// Sqrt on an integer operand should be rejected — float unary ops require floats.
 #[test]
-fn unary_sqrt_on_numerus_rejected() {
+fn unary_sqrt_on_number_rejected() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let numerus_mty = MirType::semantic(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let number_mty = MirType::semantic(number);
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -1961,14 +1961,14 @@ fn unary_sqrt_on_numerus_rejected() {
             locals: vec![
                 MirLocal {
                     id: MirLocalId(0),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
                 },
                 MirLocal {
                     id: MirLocalId(1),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
@@ -1992,7 +1992,7 @@ fn unary_sqrt_on_numerus_rejected() {
                                     projections: vec![],
                                 }),
                             },
-                            ty: numerus_mty,
+                            ty: number_mty,
                             span: Span::default(),
                         },
                     },
@@ -2094,7 +2094,7 @@ fn unary_op_program(
 /// R-W1 regression: float-unary ops on `tensor<f32,…>` must validate.
 /// AIR lowers `AirTensorOp::Gelu/Tanh/Exp/Log/Relu/Sqrt` to `MirUnOp` on the
 /// tensor operand (MLP fmir path); the F-035/F-036 scalar-only float check
-/// rejected them as "not fractus".
+/// rejected them as "not float".
 #[test]
 fn unary_float_ops_on_tensor_f32_accepted() {
     for op in [
@@ -2121,11 +2121,11 @@ fn unary_float_ops_on_tensor_f32_accepted() {
 /// R-W1 hardening-preservation: a tensor whose ELEMENT type is non-float is
 /// still rejected — the F-035/F-036 intent extends to tensor element types.
 #[test]
-fn unary_sqrt_on_tensor_numerus_rejected() {
+fn unary_sqrt_on_tensor_number_rejected() {
     let mut types = TypeTable::new();
-    let tensor_numerus = MirType::semantic(tensor_type(&mut types, Primitive::Numerus, &[4, 4]));
+    let tensor_number = MirType::semantic(tensor_type(&mut types, Primitive::Numerus, &[4, 4]));
     let errors = validate(
-        &unary_op_program(&types, MirUnOp::Sqrt, tensor_numerus, tensor_numerus),
+        &unary_op_program(&types, MirUnOp::Sqrt, tensor_number, tensor_number),
         &types,
     );
     assert!(
@@ -2140,7 +2140,7 @@ fn binary_add_non_numeric_operand_rejected() {
     let types = TypeTable::new();
     let bivalens = types.primitive(Primitive::Bivalens);
     let bivalens_mty = MirType::semantic(bivalens);
-    let numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -2159,7 +2159,7 @@ fn binary_add_non_numeric_operand_rejected() {
                 },
                 MirLocal {
                     id: MirLocalId(1),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
@@ -2184,7 +2184,7 @@ fn binary_add_non_numeric_operand_rejected() {
                                 }),
                                 rhs: MirOperand::Constant(MirConstant::Int(1)),
                             },
-                            ty: numerus_mty,
+                            ty: number_mty,
                             span: Span::default(),
                         },
                     },
@@ -2211,12 +2211,12 @@ fn binary_add_non_numeric_operand_rejected() {
     );
 }
 
-/// Binary Eq should produce bivalens result, not numerus.
+/// Binary Eq should produce bivalens result, not integer.
 #[test]
 fn binary_eq_result_not_bivalens_rejected() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let numerus_mty = MirType::semantic(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let number_mty = MirType::semantic(number);
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -2228,14 +2228,14 @@ fn binary_eq_result_not_bivalens_rejected() {
             locals: vec![
                 MirLocal {
                     id: MirLocalId(0),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
                 },
                 MirLocal {
                     id: MirLocalId(1),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
@@ -2260,7 +2260,7 @@ fn binary_eq_result_not_bivalens_rejected() {
                                 }),
                                 rhs: MirOperand::Constant(MirConstant::Int(1)),
                             },
-                            ty: numerus_mty,
+                            ty: number_mty,
                             span: Span::default(),
                         },
                     },
@@ -2291,7 +2291,7 @@ fn binary_eq_result_not_bivalens_rejected() {
 #[test]
 fn binary_and_non_bivalens_rejected() {
     let types = TypeTable::new();
-    let _numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let _number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bivalens));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
@@ -2438,8 +2438,8 @@ fn tuple_field_projection_rejected() {
 #[test]
 fn value_callee_not_callable_rejected() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let numerus_mty = MirType::semantic(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let number_mty = MirType::semantic(number);
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -2450,7 +2450,7 @@ fn value_callee_not_callable_rejected() {
             params: vec![],
             locals: vec![MirLocal {
                 id: MirLocalId(0),
-                ty: numerus_mty,
+                ty: number_mty,
                 name: None,
                 mutable: false,
                 span: Span::default(),
@@ -2498,7 +2498,7 @@ fn array_value_callee_fixture(types: &mut TypeTable, try_call: bool) -> MirProgr
     let element = types.primitive(Primitive::Numerus);
     let array = MirType::semantic(types.array(element));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let textus = MirType::semantic(types.primitive(Primitive::Textus));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
     let cursor = || MirCallee::Value(MirOperand::Temp(crate::MirTempId(0)));
     let mut blocks = vec![MirBlock {
         id: MirBlockId(0),
@@ -2574,7 +2574,7 @@ fn array_value_callee_fixture(types: &mut TypeTable, try_call: bool) -> MirProgr
             ],
             blocks,
             return_ty: vacuum,
-            error_ty: Some(textus),
+            error_ty: Some(text),
             is_async: false,
             is_generator: false,
             shader_stage: None,
@@ -2617,10 +2617,10 @@ fn plain_call_on_array_value_callee_is_still_rejected() {
 #[test]
 fn gradient_read_handle_not_opaque_rejected() {
     let types = TypeTable::new();
-    let numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
-    // Gradient Read with a numerus handle (should be an opaque pointer).
+    // Gradient Read with an integer handle (should be an opaque pointer).
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -2629,7 +2629,7 @@ fn gradient_read_handle_not_opaque_rejected() {
             params: vec![],
             locals: vec![MirLocal {
                 id: MirLocalId(0),
-                ty: numerus_mty,
+                ty: number_mty,
                 name: None,
                 mutable: false,
                 span: Span::default(),
@@ -2649,7 +2649,7 @@ fn gradient_read_handle_not_opaque_rejected() {
                                 base: MirPlaceBase::Local(MirLocalId(0)),
                                 projections: vec![],
                             })],
-                            return_ty: numerus_mty,
+                            return_ty: number_mty,
                         },
                     },
                     span: Span::default(),
@@ -2675,9 +2675,9 @@ fn gradient_read_handle_not_opaque_rejected() {
     );
 }
 
-/// Gradient Create with non-numerus rank should be rejected.
+/// Gradient Create with non-integer rank should be rejected.
 #[test]
-fn gradient_create_rank_not_numerus_rejected() {
+fn gradient_create_rank_not_number_rejected() {
     let types = TypeTable::new();
     let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bivalens));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -2859,7 +2859,7 @@ fn switch_empty_cases_rejected() {
 #[test]
 fn switch_duplicate_cases_rejected() {
     let types = TypeTable::new();
-    let numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -2870,7 +2870,7 @@ fn switch_duplicate_cases_rejected() {
             params: vec![],
             locals: vec![MirLocal {
                 id: MirLocalId(0),
-                ty: numerus_mty,
+                ty: number_mty,
                 name: None,
                 mutable: false,
                 span: Span::default(),
@@ -2955,7 +2955,7 @@ fn switch_duplicate_cases_rejected() {
 #[test]
 fn cede_non_promissum_rejected() {
     let types = TypeTable::new();
-    let numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
     let program = MirProgram {
@@ -2967,14 +2967,14 @@ fn cede_non_promissum_rejected() {
             locals: vec![
                 MirLocal {
                     id: MirLocalId(0),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: false,
                     span: Span::default(),
                 },
                 MirLocal {
                     id: MirLocalId(1),
-                    ty: numerus_mty,
+                    ty: number_mty,
                     name: None,
                     mutable: true,
                     span: Span::default(),
@@ -2995,7 +2995,7 @@ fn cede_non_promissum_rejected() {
                                 base: MirPlaceBase::Local(MirLocalId(0)),
                                 projections: vec![],
                             })],
-                            return_ty: numerus_mty,
+                            return_ty: number_mty,
                         },
                     },
                     span: Span::default(),
@@ -3136,7 +3136,7 @@ fn array_mty(types: &mut TypeTable) -> MirType {
 
 /// A single unary scalar collection-op program: one scalar receiver local at
 /// local 0 and a destination local typed with the call's result type (the
-/// rounding ops map fractus-family receivers to plain `numerus`; the
+/// rounding ops map float-family receivers to plain `numerus`; the
 /// absolute/signum ops return the receiver type unchanged).
 fn unary_scalar_collection_program(
     types: &mut TypeTable,
@@ -3555,7 +3555,7 @@ fn rope_rejects_odd_uint_dim() {
 #[test]
 fn rms_norm_rejects_non_tensor_receiver() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = cci_collection_program(
         &mut types,
         MirCollectionOp::TensorRmsNorm,
@@ -3564,7 +3564,7 @@ fn rms_norm_rejects_non_tensor_receiver() {
             MirOperand::Constant(MirConstant::Float(1e-5)),
             MirOperand::Constant(MirConstant::Int(1)),
         ],
-        numerus,
+        number,
     );
     let errors = validate(&program, &types);
     assert!(
@@ -3578,7 +3578,7 @@ fn rms_norm_rejects_non_tensor_receiver() {
 #[test]
 fn rope_rejects_non_tensor_receiver() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = cci_collection_program(
         &mut types,
         MirCollectionOp::TensorRope,
@@ -3587,7 +3587,7 @@ fn rope_rejects_non_tensor_receiver() {
             MirOperand::Constant(MirConstant::Int(2)),
             MirOperand::Place(MirPlace::local(MirLocalId(1))),
         ],
-        numerus,
+        number,
     );
     let errors = validate(&program, &types);
     assert!(
@@ -3644,7 +3644,7 @@ fn gather_valid_ids_tensor_operand() {
 }
 
 #[test]
-fn gather_rejects_a_lista_ids_operand() {
+fn gather_rejects_a_list_ids_operand() {
     let mut types = TypeTable::new();
     let ids = array_mty(&mut types);
     let program = gather_program_with_ids(&mut types, ids);
@@ -3682,8 +3682,8 @@ fn gather_rejects_non_u32_or_non_rank_one_ids() {
     );
 }
 
-// ── Rounding intrinsics: fractus-family receivers ──────────────────────
-// The registry deliberately maps sized-fractus receivers (f32/f64) to the
+// ── Rounding intrinsics: float-family receivers ──────────────────────
+// The registry deliberately maps sized-float receivers (f32/f64) to the
 // `Fractus` receiver slot for the rounding helpers; MIR validation must
 // accept a `SizedNumeric(Fractus, _)` receiver (sibling to the
 // Minimum/Maximum arm) while keeping the plain `numerus` result.
@@ -3699,7 +3699,7 @@ fn f32_receiver_mty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32))
 }
 
-fn numerus_mty(types: &mut TypeTable) -> MirType {
+fn number_mty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.primitive(Primitive::Numerus))
 }
 
@@ -3708,7 +3708,7 @@ fn rounding_f32_receiver_valid_for_all_rounding_ops() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
         let receiver_ty = f32_receiver_mty(&mut types);
-        let return_ty = numerus_mty(&mut types);
+        let return_ty = number_mty(&mut types);
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
         assert!(
@@ -3719,11 +3719,11 @@ fn rounding_f32_receiver_valid_for_all_rounding_ops() {
 }
 
 #[test]
-fn rounding_plain_fractus_receiver_valid_for_all_rounding_ops() {
+fn rounding_plain_float_receiver_valid_for_all_rounding_ops() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
         let receiver_ty = MirType::semantic(types.primitive(Primitive::Fractus));
-        let return_ty = numerus_mty(&mut types);
+        let return_ty = number_mty(&mut types);
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
         assert!(
@@ -3734,11 +3734,11 @@ fn rounding_plain_fractus_receiver_valid_for_all_rounding_ops() {
 }
 
 #[test]
-fn rounding_rejects_numerus_receiver() {
+fn rounding_rejects_number_receiver() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
-        let receiver_ty = numerus_mty(&mut types);
-        let return_ty = numerus_mty(&mut types);
+        let receiver_ty = number_mty(&mut types);
+        let return_ty = number_mty(&mut types);
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
         assert!(
@@ -3777,7 +3777,7 @@ fn rounding_sized_signed_result_valid_for_all_rounding_ops() {
 }
 
 #[test]
-fn rounding_fractus_result_is_still_rejected() {
+fn rounding_float_result_is_still_rejected() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
         let receiver_ty = f32_receiver_mty(&mut types);
@@ -3793,7 +3793,7 @@ fn rounding_fractus_result_is_still_rejected() {
     }
 }
 
-// ── Approximate comparison: fractus-family receivers ───────────────────
+// ── Approximate comparison: float-family receivers ───────────────────
 
 #[test]
 fn approximate_f32_receiver_valid() {
@@ -3808,9 +3808,9 @@ fn approximate_f32_receiver_valid() {
 }
 
 #[test]
-fn approximate_plain_fractus_receiver_valid() {
+fn approximate_plain_float_receiver_valid() {
     let mut types = TypeTable::new();
-    let receiver_ty = fractus_mty(&mut types);
+    let receiver_ty = float_mty(&mut types);
     let program = approximate_collection_program(&mut types, receiver_ty, receiver_ty);
     let errors = validate(&program, &types);
     assert!(
@@ -3841,9 +3841,9 @@ fn approximate_policy_float_receiver_valid() {
 }
 
 #[test]
-fn approximate_rejects_numerus_receiver() {
+fn approximate_rejects_number_receiver() {
     let mut types = TypeTable::new();
-    let receiver_ty = numerus_mty(&mut types);
+    let receiver_ty = number_mty(&mut types);
     let program = approximate_collection_program(&mut types, receiver_ty, receiver_ty);
     let errors = validate(&program, &types);
     assert!(
@@ -3854,18 +3854,18 @@ fn approximate_rejects_numerus_receiver() {
     );
 }
 
-// ── Absolute/Signum intrinsics: fractus-family receivers ───────────────
+// ── Absolute/Signum intrinsics: float-family receivers ───────────────
 // `absolutum`/`signum` live on the registry's shared Numeric slot (plain
 // `numerus` + `fractus` surface) with a `SameAsReceiver` return kind. The
-// registry deliberately maps sized-fractus receivers (f32/f64) to the
+// registry deliberately maps sized-float receivers (f32/f64) to the
 // `Fractus` family; MIR validation must accept a `SizedNumeric(Fractus, _)`
 // receiver (sibling to the Minimum/Maximum arm) while keeping the plain
-// result checks. Sized-numerus receivers are accepted too.
+// result checks. Sized-integer receivers are accepted too.
 
 const ABSOLUTE_SIGNUM_OPS: [MirCollectionOp; 2] =
     [MirCollectionOp::Absolute, MirCollectionOp::Signum];
 
-fn fractus_mty(types: &mut TypeTable) -> MirType {
+fn float_mty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.primitive(Primitive::Fractus))
 }
 
@@ -3890,10 +3890,10 @@ fn absolute_signum_f32_receiver_valid_for_all_ops() {
 }
 
 #[test]
-fn absolute_signum_plain_fractus_receiver_valid_for_all_ops() {
+fn absolute_signum_plain_float_receiver_valid_for_all_ops() {
     for op in ABSOLUTE_SIGNUM_OPS {
         let mut types = TypeTable::new();
-        let receiver_ty = fractus_mty(&mut types);
+        let receiver_ty = float_mty(&mut types);
         let return_ty = receiver_ty;
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
@@ -3905,12 +3905,12 @@ fn absolute_signum_plain_fractus_receiver_valid_for_all_ops() {
 }
 
 #[test]
-fn absolute_signum_plain_numerus_receiver_valid_for_all_ops() {
+fn absolute_signum_plain_number_receiver_valid_for_all_ops() {
     // The corpus (`intrinseca/numerus-methodi.fab`) exercises int
     // `absolutum`/`signum`; the plain `numerus` surface must keep validating.
     for op in ABSOLUTE_SIGNUM_OPS {
         let mut types = TypeTable::new();
-        let receiver_ty = numerus_mty(&mut types);
+        let receiver_ty = number_mty(&mut types);
         let return_ty = receiver_ty;
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
@@ -3922,7 +3922,7 @@ fn absolute_signum_plain_numerus_receiver_valid_for_all_ops() {
 }
 
 #[test]
-fn absolute_signum_sized_numerus_receiver_valid_for_all_ops() {
+fn absolute_signum_sized_number_receiver_valid_for_all_ops() {
     // A sized integer receiver is admitted (the runner used to crash on it).
     for op in ABSOLUTE_SIGNUM_OPS {
         let mut types = TypeTable::new();
@@ -3938,7 +3938,7 @@ fn absolute_signum_sized_numerus_receiver_valid_for_all_ops() {
 }
 
 #[test]
-fn absolute_of_sized_numerus_takes_a_range_typed_integer_result() {
+fn absolute_of_sized_number_takes_a_range_typed_integer_result() {
     // `|int<i32>|` is typed by the range rule, so the result width may differ
     // from the receiver's; a non-integer result is still rejected.
     let mut types = TypeTable::new();
@@ -3947,14 +3947,14 @@ fn absolute_of_sized_numerus_takes_a_range_typed_integer_result() {
         MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U32));
     let program =
         unary_scalar_collection_program(&mut types, MirCollectionOp::Absolute, receiver_ty, u32_ty);
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
-    let fractus_ty = fractus_mty(&mut types);
+    let float_ty = float_mty(&mut types);
     let program = unary_scalar_collection_program(
         &mut types,
         MirCollectionOp::Absolute,
         receiver_ty,
-        fractus_ty,
+        float_ty,
     );
     assert!(
         validate(&program, &types)
@@ -3970,7 +3970,7 @@ fn scalar_math_float_receivers_are_valid_for_every_function() {
     for function in radix_types::MirMathFunction::SCALAR {
         let op = MirCollectionOp::ScalarMath(function);
         let mut types = TypeTable::new();
-        for receiver_ty in [f32_receiver_mty(&mut types), fractus_mty(&mut types)] {
+        for receiver_ty in [f32_receiver_mty(&mut types), float_mty(&mut types)] {
             let program = unary_scalar_collection_program(&mut types, op, receiver_ty, receiver_ty);
             let errors = validate(&program, &types);
             assert!(errors.is_empty(), "{op:?}: {errors:?}");
@@ -3983,7 +3983,7 @@ fn scalar_math_rejects_an_integer_receiver() {
     for function in radix_types::MirMathFunction::SCALAR {
         let op = MirCollectionOp::ScalarMath(function);
         let mut types = TypeTable::new();
-        for receiver_ty in [numerus_mty(&mut types), i32_receiver_mty(&mut types)] {
+        for receiver_ty in [number_mty(&mut types), i32_receiver_mty(&mut types)] {
             let program = unary_scalar_collection_program(&mut types, op, receiver_ty, receiver_ty);
             assert!(
                 validate(&program, &types)
@@ -3999,7 +3999,7 @@ fn scalar_math_rejects_an_integer_receiver() {
 fn scalar_math_result_must_be_the_receiver_type() {
     let mut types = TypeTable::new();
     let receiver_ty = f32_receiver_mty(&mut types);
-    let wider = fractus_mty(&mut types);
+    let wider = float_mty(&mut types);
     let program = unary_scalar_collection_program(
         &mut types,
         MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Sqrt),
@@ -4224,13 +4224,13 @@ fn named_aggregate_rejects_non_integer_field_mismatch() {
 }
 
 // -----------------------------------------------------------------------
-// MLC-1: octeti<N> carrier validation row
+// MLC-1: bytes<N> carrier validation row
 // -----------------------------------------------------------------------
 
 /// Minimal valid program with one local of `octeti<N>` — the bounded byte
 /// carrier is a validation leaf and must validate cleanly.
 #[test]
-fn bounded_octeti_local_validates_as_leaf_carrier() {
+fn bounded_bytes_local_validates_as_leaf_carrier() {
     let mut types = TypeTable::new();
     let capacity = types.intern_index(IndexExpr::Literal(8));
     let octeti8 = MirType::semantic(types.intern(Type::BoundedOcteti { capacity }));
@@ -4698,7 +4698,7 @@ fn runtime_shape_call_program(
 fn runtime_shape_check_authorizes_only_adjacent_matching_call_axes() {
     let mut types = TypeTable::new();
     let program = runtime_shape_call_program(&mut types, true, 0, None, false);
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut types = TypeTable::new();
     let program = runtime_shape_call_program(&mut types, true, 0, None, true);
@@ -4823,7 +4823,7 @@ fn runtime_affine_call_and_return_require_the_matching_derived_witness() {
             offset: -1,
         },
     });
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut unguarded = program.clone();
     unguarded.functions[0].blocks[0].statements.remove(0);
@@ -4957,7 +4957,7 @@ fn runtime_shape_facts_preserve_two_axes_across_calls_and_returns() {
         },
     ];
 
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut missing_axis_fact = program.clone();
     let MirStatementKind::RuntimeCall { call, .. } =
@@ -5308,10 +5308,10 @@ fn copy_into_rejects_an_element_type_mismatch() {
 fn copy_into_rejects_a_non_tensor_destination_or_source() {
     let mut types = TypeTable::new();
     let tensor = tensor_mty(&mut types, &[2, 3]);
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let errors = validate(
-        &copy_into_program(numerus, tensor, dest_place(), vacuum, vacuum),
+        &copy_into_program(number, tensor, dest_place(), vacuum, vacuum),
         &types,
     );
     assert!(
@@ -5321,7 +5321,7 @@ fn copy_into_rejects_a_non_tensor_destination_or_source() {
         "expected a destination error, got: {errors:?}"
     );
     let errors = validate(
-        &copy_into_program(tensor, numerus, dest_place(), vacuum, vacuum),
+        &copy_into_program(tensor, number, dest_place(), vacuum, vacuum),
         &types,
     );
     assert!(
@@ -5374,7 +5374,7 @@ fn copy_into_rejects_a_non_vacuum_result() {
 // Device tensor view: one integer index into row-major storage of any rank
 // -----------------------------------------------------------------------
 
-/// One function reading `tensor[index]` where `index` is a numerus local.
+/// One function reading `tensor[index]` where `index` is an integer local.
 fn device_view_linear_read_program(types: &mut TypeTable, dims: &[u64]) -> MirProgram {
     let tensor_ty = MirType::semantic(tensor_type(types, Primitive::Fractus, dims));
     let element_ty = MirType::semantic(types.primitive(Primitive::Fractus));
@@ -5471,6 +5471,31 @@ fn tensor_of_element(types: &mut TypeTable, element: TypeId) -> MirType {
 }
 
 #[test]
+fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
+    let mut types = TypeTable::new();
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
+    let scalar = MirType::semantic(types.primitive(Primitive::Fractus));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = i32_ty;
+    let errors = validate(&program, &types);
+    assert!(
+        errors.is_empty(),
+        "i32 tensor-view index must validate: {errors:?}"
+    );
+
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("device view index is not integer")),
+        "non-integer tensor-view index must remain rejected: {errors:?}"
+    );
+}
+
+#[test]
 fn device_view_index_on_vector_element_view_yields_the_vector_layout() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
@@ -5535,12 +5560,9 @@ fn tensor_extent_program(
 fn tensor_extent_valid_axis_passes() {
     let mut types = TypeTable::new();
     let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 6]));
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     for axis in 0..2 {
-        let errors = validate(
-            &tensor_extent_program(&types, tensor, axis, numerus),
-            &types,
-        );
+        let errors = validate(&tensor_extent_program(&types, tensor, axis, number), &types);
         assert!(errors.is_empty(), "axis {axis}: {errors:?}");
     }
 }
@@ -5553,8 +5575,8 @@ fn tensor_extent_runtime_shaped_tensor_passes() {
         expression: 3,
     }));
     let tensor = MirType::semantic(types.tensor_with_shape(element, runtime));
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let errors = validate(&tensor_extent_program(&types, tensor, 0, numerus), &types);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let errors = validate(&tensor_extent_program(&types, tensor, 0, number), &types);
     assert!(errors.is_empty(), "{errors:?}");
 }
 
@@ -5562,8 +5584,8 @@ fn tensor_extent_runtime_shaped_tensor_passes() {
 fn tensor_extent_axis_at_or_past_rank_is_rejected() {
     let mut types = TypeTable::new();
     let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 6]));
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let errors = validate(&tensor_extent_program(&types, tensor, 2, numerus), &types);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let errors = validate(&tensor_extent_program(&types, tensor, 2, number), &types);
     assert!(
         errors.iter().any(|e| e.contains("out of range for rank 2")),
         "expected an axis range error, got: {errors:?}"
@@ -5573,8 +5595,8 @@ fn tensor_extent_axis_at_or_past_rank_is_rejected() {
 #[test]
 fn tensor_extent_non_tensor_operand_is_rejected() {
     let types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let errors = validate(&tensor_extent_program(&types, numerus, 0, numerus), &types);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let errors = validate(&tensor_extent_program(&types, number, 0, number), &types);
     assert!(
         errors.iter().any(|e| e.contains("operand is not a tensor")),
         "expected a non-tensor operand error, got: {errors:?}"
@@ -5582,11 +5604,11 @@ fn tensor_extent_non_tensor_operand_is_rejected() {
 }
 
 #[test]
-fn tensor_extent_non_numerus_result_is_rejected() {
+fn tensor_extent_non_number_result_is_rejected() {
     let mut types = TypeTable::new();
     let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
-    let fractus = MirType::semantic(types.primitive(Primitive::Fractus));
-    let errors = validate(&tensor_extent_program(&types, tensor, 0, fractus), &types);
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let errors = validate(&tensor_extent_program(&types, tensor, 0, float), &types);
     assert!(
         errors.iter().any(|e| e.contains("result is not numerus")),
         "expected a result type error, got: {errors:?}"
@@ -5675,7 +5697,7 @@ fn applied_receiver_call_program(types: &mut TypeTable, base_def: DefId) -> MirP
 fn applied_receiver_of_the_same_class_satisfies_a_struct_self_parameter() {
     let mut types = TypeTable::new();
     let program = applied_receiver_call_program(&mut types, DefId(1));
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut types = TypeTable::new();
     let program = applied_receiver_call_program(&mut types, DefId(2));
@@ -5746,8 +5768,8 @@ fn interval_program_with_ty(
 
 /// One function constructing `intervallum<numerus>` from `items`.
 fn interval_program(types: &mut TypeTable, items: Vec<MirAggregateItem>) -> MirProgram {
-    let numerus = types.primitive(Primitive::Numerus);
-    let interval_ty = MirType::semantic(types.intervallum(numerus));
+    let number = types.primitive(Primitive::Numerus);
+    let interval_ty = MirType::semantic(types.intervallum(number));
     interval_program_with_ty(types, interval_ty, items)
 }
 
@@ -5798,9 +5820,9 @@ fn interval_aggregate_rejects_non_numeric_step() {
 #[test]
 fn interval_aggregate_accepts_stepped_type_and_third_field() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let step_index = types.intern_index(IndexExpr::Literal(2));
-    let interval_ty = MirType::semantic(types.intervallum_with_step(numerus, step_index));
+    let interval_ty = MirType::semantic(types.intervallum_with_step(number, step_index));
     let step = MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2)));
     let program = interval_program_with_ty(&mut types, interval_ty, interval_items(Some(step)));
     let errors = validate(&program, &types);
@@ -5903,7 +5925,7 @@ fn ordered_variant_context(
     context
 }
 
-fn numerus_and_bivalens(types: &mut TypeTable) -> (MirType, MirType) {
+fn number_and_bivalens(types: &mut TypeTable) -> (MirType, MirType) {
     (
         MirType::semantic(types.primitive(Primitive::Numerus)),
         MirType::semantic(types.primitive(Primitive::Bivalens)),
@@ -5913,7 +5935,7 @@ fn numerus_and_bivalens(types: &mut TypeTable) -> (MirType, MirType) {
 #[test]
 fn ordered_variant_aggregate_accepts_declared_payload() {
     let mut types = TypeTable::new();
-    let (numerus, bivalens) = numerus_and_bivalens(&mut types);
+    let (number, bivalens) = number_and_bivalens(&mut types);
     let enum_def = DefId(1);
     let variant = DefId(2);
     let program = ordered_variant_program(
@@ -5929,7 +5951,7 @@ fn ordered_variant_aggregate_accepts_declared_payload() {
         &types,
         enum_def,
         variant,
-        vec![(Symbol(0), numerus), (Symbol(1), bivalens)],
+        vec![(Symbol(0), number), (Symbol(1), bivalens)],
     );
     let errors = validate_with(&program, &context);
     assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
@@ -5938,7 +5960,7 @@ fn ordered_variant_aggregate_accepts_declared_payload() {
 #[test]
 fn ordered_variant_aggregate_rejects_missing_payload_operand() {
     let mut types = TypeTable::new();
-    let (numerus, bivalens) = numerus_and_bivalens(&mut types);
+    let (number, bivalens) = number_and_bivalens(&mut types);
     let enum_def = DefId(1);
     let variant = DefId(2);
     let program = ordered_variant_program(
@@ -5953,7 +5975,7 @@ fn ordered_variant_aggregate_rejects_missing_payload_operand() {
         &types,
         enum_def,
         variant,
-        vec![(Symbol(0), numerus), (Symbol(1), bivalens)],
+        vec![(Symbol(0), number), (Symbol(1), bivalens)],
     );
     let errors = validate_with(&program, &context);
     assert!(
@@ -5967,7 +5989,7 @@ fn ordered_variant_aggregate_rejects_missing_payload_operand() {
 #[test]
 fn ordered_variant_aggregate_rejects_extra_payload_operand() {
     let mut types = TypeTable::new();
-    let (numerus, bivalens) = numerus_and_bivalens(&mut types);
+    let (number, bivalens) = number_and_bivalens(&mut types);
     let enum_def = DefId(1);
     let variant = DefId(2);
     let program = ordered_variant_program(
@@ -5984,7 +6006,7 @@ fn ordered_variant_aggregate_rejects_extra_payload_operand() {
         &types,
         enum_def,
         variant,
-        vec![(Symbol(0), numerus), (Symbol(1), bivalens)],
+        vec![(Symbol(0), number), (Symbol(1), bivalens)],
     );
     let errors = validate_with(&program, &context);
     assert!(
@@ -5998,7 +6020,7 @@ fn ordered_variant_aggregate_rejects_extra_payload_operand() {
 #[test]
 fn ordered_variant_aggregate_rejects_payload_type_mismatch() {
     let mut types = TypeTable::new();
-    let (numerus, _) = numerus_and_bivalens(&mut types);
+    let (number, _) = number_and_bivalens(&mut types);
     let enum_def = DefId(1);
     let variant = DefId(2);
     let program = ordered_variant_program(
@@ -6009,7 +6031,7 @@ fn ordered_variant_aggregate_rejects_payload_type_mismatch() {
             MirConstant::Bool(true),
         ))],
     );
-    let context = ordered_variant_context(&types, enum_def, variant, vec![(Symbol(0), numerus)]);
+    let context = ordered_variant_context(&types, enum_def, variant, vec![(Symbol(0), number)]);
     let errors = validate_with(&program, &context);
     assert!(
         errors
@@ -6022,7 +6044,7 @@ fn ordered_variant_aggregate_rejects_payload_type_mismatch() {
 #[test]
 fn ordered_variant_aggregate_rejects_payload_spread() {
     let mut types = TypeTable::new();
-    let (numerus, _) = numerus_and_bivalens(&mut types);
+    let (number, _) = number_and_bivalens(&mut types);
     let enum_def = DefId(1);
     let variant = DefId(2);
     let program = ordered_variant_program(
@@ -6033,7 +6055,7 @@ fn ordered_variant_aggregate_rejects_payload_spread() {
             MirConstant::Int(7),
         ))],
     );
-    let context = ordered_variant_context(&types, enum_def, variant, vec![(Symbol(0), numerus)]);
+    let context = ordered_variant_context(&types, enum_def, variant, vec![(Symbol(0), number)]);
     let errors = validate_with(&program, &context);
     assert!(
         errors
@@ -6065,17 +6087,18 @@ fn with_types_carries_struct_contracts() {
 // Ruling 2026-10-15 – matrix receivers on the tensor coordinate ops
 // -----------------------------------------------------------------------
 
-/// A `matrix<f32, [2, 2]>` receiver on `TensorGet` (return `Option<f32>`) and
-/// on `TensorSet` (return `vacuum`) validates: the coordinate read/write is
-/// admitted on the matrix path, not only on tensors.
+/// A `matrix<f32, [2, 2]>` receiver behind a mutable access marker on `TensorGet` (return
+/// `Option<f32>`) and `TensorSet` (return `vacuum`) validates. Coordinate access must classify the
+/// underlying matrix rather than rejecting its transparent reference wrapper.
 #[test]
-fn matrix_receiver_coordinate_get_and_set_validate() {
+fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
     let mut types = TypeTable::new();
     let f32_element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
-    let matrix = MirType::semantic(types.matrix_with_shape(f32_element, shape));
+    let matrix = types.matrix_with_shape(f32_element, shape);
+    let matrix_ref = MirType::semantic(types.reference(SemanticMutability::Mutable, matrix));
     let index = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
     let optional = MirType::semantic(types.option(f32_element));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -6092,7 +6115,7 @@ fn matrix_receiver_coordinate_get_and_set_validate() {
                 MirLocal {
                     id: MirLocalId(0),
                     name: None,
-                    ty: matrix,
+                    ty: matrix_ref,
                     mutable: true,
                     span: Span::default(),
                 },
@@ -6383,9 +6406,9 @@ fn tensor_slice_nd_program(
     arity: usize,
 ) -> MirProgram {
     let receiver_ty = MirType::semantic(tensor_type(types, Primitive::Fractus, &[2, 3]));
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let starts_capacity = types.intern_index(IndexExpr::Literal(int_list_len));
-    let int_list_ty = MirType::semantic(types.bounded_array(numerus, starts_capacity));
+    let int_list_ty = MirType::semantic(types.bounded_array(number, starts_capacity));
     let bivalens = types.primitive(Primitive::Bivalens);
     let keeps_capacity = types.intern_index(IndexExpr::Literal(keeps_list_len));
     let keeps_ty = MirType::semantic(types.bounded_array(bivalens, keeps_capacity));

@@ -13,8 +13,5 @@ entry = "main.fab"
 [paths.templates]
 h264 = "../../src"
 
-[build]
-kind = "bin"
-
 [locale]
 locale = "en"

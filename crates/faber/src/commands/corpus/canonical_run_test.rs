@@ -52,6 +52,7 @@ fn case(dir: &Path) -> Case {
         dir: dir.to_owned(),
         input: dir.join("main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: Some(Expected {
             exit: 0,
@@ -64,6 +65,8 @@ fn case(dir: &Path) -> Case {
         }),
         target: toml::from_str("outcome = 'pass'\nphase = 'run'\n").expect("passing run pin"),
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 

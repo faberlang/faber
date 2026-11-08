@@ -9,9 +9,6 @@ syntax = "@ nondum [target] [reason] <signature>"
 related = ["nondum", "functio", "implendum", "@"]
 locale = "en"
 
-+++ text stdout
-declared, never called
-
 +++ faber
 # =============================================================================
 # nondum — a declared function that is not implemented yet
@@ -58,3 +55,6 @@ fn now(string text) → string {
 main {
     print now("declared, never called")
 }
+
++++ text stdout
+declared, never called

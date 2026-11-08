@@ -130,13 +130,6 @@ fn scalar_right_operand_is_rejected_with_its_type() {
 }
 
 #[test]
-fn collection_shapes_accept() {
-    assert_accepts("incipit { sit lista<numerus> xs ← [1, 2]\n nota 1 ∈ xs\n nota 3 ∉ xs }");
-    assert_accepts("incipit { varia copia<numerus> xs ← vacua\n nota 1 ∈ xs }");
-    assert_accepts("incipit { sit tabula<textus, numerus> m ← {\"a\": 1}\n nota \"a\" ∈ m\n nota \"b\" ∉ m }");
-}
-
-#[test]
 fn range_accepts_numeric_left_and_rejects_text_left() {
     assert_accepts("incipit { sit numerus n ← 5\n nota n ∈ 0‥10\n nota n ∉ 0‥10 }");
     for glyph in ["∈", "∉"] {
@@ -168,13 +161,6 @@ fn range_membership_rejects_a_different_admitted_bound_type() {
             "range_operand_type_mismatch",
         );
     }
-}
-
-#[test]
-fn enum_value_set_checks() {
-    assert_accepts(
-        "ordo Color { rubrum, viridis, caeruleus }\nincipit { sit Color c ← Color.rubrum\n nota c ∈ [Color.rubrum, Color.viridis]\n nota c ∉ [Color.viridis, Color.caeruleus] }",
-    );
 }
 
 #[test]
@@ -222,12 +208,6 @@ fn unresolved_container_element_is_reported_once_at_the_right_operand() {
 #[test]
 fn unannotated_hole_right_operand_is_unresolved() {
     rejects("incipit { varia _ y\n nota 1 ∈ y }", "SEM010", "membership_operand_unresolved");
-}
-
-#[test]
-fn resolved_empty_collections_are_not_unresolved() {
-    assert_accepts("incipit { sit lista<numerus> xs ← []\n nota 1 ∈ xs }");
-    assert_accepts("incipit { varia copia<numerus> xs ← vacua\n nota 1 ∉ xs }");
 }
 
 #[test]

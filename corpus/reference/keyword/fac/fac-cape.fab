@@ -11,10 +11,6 @@ aliases = ["do"]
 related = ["dum", "cape", "clausura", "perge"]
 locale = "en"
 
-+++ text stdout
-Block executed successfully
-Attempt 1
-
 +++ faber
 # =============================================================================
 # fac — Starts a scoped do-while style loop
@@ -65,3 +61,7 @@ main {
         print "Failed on attempt §: §"(attempts, err.nuntius)
     }
 }
+
++++ text stdout
+Block executed successfully
+Attempt 1

@@ -455,6 +455,7 @@ fn oracle_subject() -> (DeviceProgram, DeviceSemantics) {
             version: 1,
             at_launch: LaunchId(1),
         }],
+        ordering_dependencies: Vec::new(),
         relations: vec![LosslessMirCompanionEntry {
             primal: DefId(1),
             companion: DefId(2),
@@ -1133,8 +1134,8 @@ fn fixture_6_forward_backward_coexist_without_runtime_tape() {
     // No runtime tape anywhere in the model: the frozen four-field program
     // shape and the carried semantics have no tape, no history buffer, no
     // autograd runtime — the graph + relations are the only accounting.
-    assert!(semantics.observations.is_empty());
-    assert!(program.results.is_empty());
+    assert_eq!(semantics.observations.len(), 0);
+    assert_eq!(program.results.len(), 0);
 }
 
 /// Fixture 7 (frozen contract row 7) — **ad/Sermo-rejection**. Named test

@@ -9,10 +9,6 @@ syntax = "(<param-types>) → <type>"
 related = ["functio", "clausura", "mut"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 9]
-5
-
 +++ faber
 # =============================================================================
 # functio — named mut function as a value
@@ -50,3 +46,7 @@ main {
     g(mut a)
     print a.length()
 }
+
++++ text stdout
+[1, 2, 3, 9]
+5

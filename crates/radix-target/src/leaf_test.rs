@@ -92,15 +92,36 @@ fn supported_leaves_wasm_is_stdio_only() {
 }
 
 #[test]
-fn supported_leaves_clif_is_fs_stdio_process_and_clock() {
-    assert_eq!(
-        Target::MirClif.supported_leaves(),
-        &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock]
-    );
-    for leaf in [Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock] {
+fn supported_leaves_clif_is_fs_stdio_process_clock_and_network() {
+    let served = [
+        Leaf::Fs,
+        Leaf::Stdio,
+        Leaf::Process,
+        Leaf::Clock,
+        Leaf::Tcp,
+        Leaf::Http,
+        Leaf::Websocket,
+    ];
+    assert_eq!(Target::MirClif.supported_leaves(), &served);
+    for leaf in served {
         assert!(Target::MirClif.supports_leaf(leaf), "clif serves {leaf:?}");
     }
+    for leaf in [Leaf::Entropy, Leaf::Machine] {
+        assert!(
+            !Target::MirClif.supports_leaf(leaf),
+            "clif must refuse {leaf:?}: no native port in the runtime archive"
+        );
+    }
+}
+
+#[test]
+fn supported_leaves_typescript_is_stdio_only() {
+    assert_eq!(Target::HirTypeScript.supported_leaves(), &[Leaf::Stdio]);
+    assert!(Target::HirTypeScript.supports_leaf(Leaf::Stdio));
     for leaf in [
+        Leaf::Fs,
+        Leaf::Process,
+        Leaf::Clock,
         Leaf::Entropy,
         Leaf::Tcp,
         Leaf::Http,
@@ -108,8 +129,8 @@ fn supported_leaves_clif_is_fs_stdio_process_and_clock() {
         Leaf::Machine,
     ] {
         assert!(
-            !Target::MirClif.supports_leaf(leaf),
-            "clif must refuse {leaf:?}: no native port in the runtime archive"
+            !Target::HirTypeScript.supports_leaf(leaf),
+            "typescript must refuse {leaf:?}: its runtime only implements stdio"
         );
     }
 }
@@ -126,6 +147,7 @@ fn supported_leaves_other_emit_targets_refuse_every_leaf() {
                 | Target::HirFaber
                 | Target::HirFhir
                 | Target::HirGo
+                | Target::HirTypeScript
                 | Target::MirWasm
                 | Target::MirClif
         ) {

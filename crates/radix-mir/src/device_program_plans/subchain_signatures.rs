@@ -1,22 +1,22 @@
-//! Recipe-only and emission signatures for decomposed MIR kernels.
+//! Recipe-only and emission signatures for decomposed `MIR` kernels.
 //!
 //! `contract_shape_signature` and `transformer_shape_signature` reconstruct the resources and
 //! launch facts used by recipe constructors in `crate::kernel_plan`. A synthetic slice need not
-//! have the parameter/return relationship required by whole-function ABI synthesis. The emission
+//! have the parameter/return relationship required by whole-function `ABI` synthesis. The emission
 //! builders add cross-slice data-flow inputs and consumed outputs; the explicit-output builder
-//! instead delegates to the whole-function ABI so a final indexed store targets its parameter.
+//! instead delegates to the whole-function `ABI` so a final indexed store targets its parameter.
 //! Recipe selection belongs to `subchain_resolution.rs`, not to these signature builders.
 //!
 //! Inputs are a typed synthetic `MirFunction`, its resolved contract or selected recipe op, and
 //! matching `MirValidationContext` type/layout arenas. Emission also needs an ordered output-local
 //! list; source-aware forms accept the original function for reduced-buffer producer facts. A
 //! slice and its source must retain the same local IDs. Interner-dependent ABI synthesis also
-//! requires the matching symbol interner. These helpers do not validate arbitrary MIR.
+//! requires the matching symbol interner. These helpers do not validate arbitrary `MIR`.
 //!
 //! Results are owned `MirKernelSignature` values whose type handles still refer to those arenas.
 //! Buffer counts are elements, not bytes. `RUNTIME_SHAPED_ELEMENT_COUNT` is a launch-time marker,
 //! never an allocation size. Source-local identity, reduced projections, and counts must agree
-//! between producer and consumer resources; source-aware builders preserve direct SumAxis facts.
+//! between producer and consumer resources; source-aware builders preserve direct `SumAxis` facts.
 //! Recipe builders retain their derived primary output even when the supplied output list is
 //! empty; the elementwise builder requires a primary output. Optional source locals mean no
 //! recoverable local identity, not an unresolved name to guess downstream.
@@ -84,7 +84,7 @@ pub(super) fn first_collection_call(
 /// Extract a tensor's semantic element type using the matching validation type arena.
 ///
 /// Rejects a non-tensor with `PlanMappingError`; does not check rank, dimensions, or element
-/// layout. The result is a semantic type handle without a separately assigned MIR layout ID.
+/// layout. The result is a semantic type handle without a separately assigned `MIR` layout `ID`.
 fn tensor_element_ty(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -97,10 +97,10 @@ fn tensor_element_ty(
     Ok(MirType::semantic(*element))
 }
 
-/// Admit shared kernel-cell scalar layouts except F64 for cross-subchain transport.
+/// Admit shared kernel-cell scalar layouts except `F64` for cross-subchain transport.
 ///
-/// End-to-end F64 transport on this path is not verified. The shared ABI's wider scalar
-/// surface therefore does not authorize F64 data-flow resources here.
+/// End-to-end `F64` transport on this path is not verified. The shared `ABI`'s wider scalar
+/// surface therefore does not authorize `F64` data-flow resources here.
 fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
     scalar != MirScalarLayout::F64 && crate::tensor_type::is_kernel_element_layout(scalar)
 }
@@ -113,7 +113,7 @@ fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
 ///
 /// # Errors
 /// Returns `PlanMappingError` for missing layouts, non-tensor device views, runtime dimensions,
-/// zero/overflowing/reserved-marker literal products, unsupported scalars (including F64), or
+/// zero/overflowing/reserved-marker literal products, unsupported scalars (including `F64`), or
 /// layouts other than a device view or admitted scalar.
 pub(crate) fn data_flow_element_ty_and_count(
     ty: MirType,
@@ -257,7 +257,7 @@ fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelRes
     }
 }
 
-/// Build the recipe-only resources and launch geometry for a resolved ABI contract.
+/// Build the recipe-only resources and launch geometry for a resolved `ABI` contract.
 ///
 /// `contract` must have been resolved from `function` with the same validation arenas; this is
 /// not an independent verifier of caller-supplied contract fields. Recipe operands lead the
@@ -595,11 +595,21 @@ pub fn contract_shape_signature(
                     function.id.0
                 ))
             })?;
-            let (element_ty, _) =
-                data_flow_element_ty_and_count(function_local_ty(function, *first)?, validation)?;
+            // Attention's resolved contract is literal-only. Preserve that refusal before
+            // attempting to materialize launch-axis channels, whose u32 carrier may be absent.
+            for &local in &operands {
+                let ty = function_local_ty(function, local)?;
+                crate::tensor_type::tensor_literal_dims(ty, validation)
+                    .map_err(PlanMappingError::mapping)?;
+            }
+            let (element_ty, _) = data_flow_element_ty_and_count_or_runtime(
+                function_local_ty(function, *first)?,
+                validation,
+            )?;
             for (binding, local) in operands.iter().copied().enumerate() {
                 let ty = function_local_ty(function, local)?;
-                let (operand_ty, extent) = data_flow_element_ty_and_count(ty, validation)?;
+                let (operand_ty, extent) =
+                    data_flow_element_ty_and_count_or_runtime(ty, validation)?;
                 if binding == 0 {
                     signature.input = storage_input_with_local(0, operand_ty, extent, local);
                 } else {
@@ -635,6 +645,39 @@ pub fn contract_shape_signature(
                 y: 1,
                 z: 1,
             };
+            for &local in &operands {
+                let ty = function_local_ty(function, local)?;
+                let dims = crate::tensor_type::tensor_dims(ty, validation)
+                    .map_err(PlanMappingError::mapping)?;
+                let binding = signature
+                    .resources()
+                    .find(|resource| {
+                        resource.kind == MirKernelResourceKind::StorageBuffer
+                            && resource.source_local == Some(local)
+                    })
+                    .map(|resource| resource.binding)
+                    .ok_or_else(|| {
+                        PlanMappingError::mapping(
+                            "batched attention operand has no storage binding",
+                        )
+                    })?;
+                crate::abi::append_tensor_axis_extent_resources(
+                    &mut signature,
+                    &dims,
+                    binding,
+                    validation,
+                )
+                .map_err(|error| PlanMappingError::mapping(error.message))?;
+            }
+            if signature
+                .resources()
+                .any(MirKernelResource::is_runtime_shaped)
+            {
+                crate::device_program_plans::append_runtime_extent_count_channel(
+                    &mut signature,
+                    validation,
+                );
+            }
         }
         CollectionOpContract::SsmConv1d {
             length, channels, ..
@@ -686,17 +729,17 @@ pub fn contract_shape_signature(
 ///
 /// `op` must name the slice's unique recipe and use `validation`'s arenas. This path derives
 /// shape/axis facts directly rather than requiring a `CollectionOpContract`; some admitted row
-/// recipes also have a specialized ABI row-reduction contract, but it is not used here.
+/// recipes also have a specialized `ABI` row-reduction contract, but it is not used here.
 ///
-/// The primary input is binding zero. Extra recipe inputs precede the output: RMSNorm's optional
-/// local epsilon and mandatory gamma, RoPE's explicit angle table, or gather's ID vector. Literal
-/// epsilon/axis values remain plan facts. Most outputs retain the input element count; SumAxis
+/// The primary input is binding zero. Extra recipe inputs precede the output: `RMSNorm`'s optional
+/// local epsilon and mandatory gamma, `RoPE`'s explicit angle table, or gather's ID vector. Literal
+/// epsilon/axis values remain plan facts. Most outputs retain the input element count; `SumAxis`
 /// removes the reduced axis and attaches its producer-defined projection. Gather uses the call's
 /// declared return dimensions and its first dimension for the ID count.
 ///
 /// Gather and the supported softmax/normalization row ops preserve runtime axes with the reserved
 /// count marker; runtime row ops also append per-axis extent resources. Workgroup size is initially
-/// `(1, 1, 1)` and X dispatch is the output count, possibly the runtime marker: launch consumers
+/// `(1, 1, 1)` and `X` dispatch is the output count, possibly the runtime marker: launch consumers
 /// must interpret it rather than treating it as a literal grid. Other transformer shapes must
 /// resolve literally. Missing source identity is left as `None`, never guessed from buffer size.
 ///
@@ -880,7 +923,7 @@ pub fn transformer_shape_signature(
     Ok(signature)
 }
 
-/// Append RMSNorm's local epsilon, if any, then its mandatory gamma resource.
+/// Append `RMSNorm`'s local epsilon, if any, then its mandatory gamma resource.
 ///
 /// A literal epsilon has no resource; a local epsilon occupies binding one and shifts gamma to
 /// two. Otherwise gamma uses binding one. The output is moved after gamma. Gamma may have runtime
@@ -1033,7 +1076,7 @@ fn transformer_operand_local(function: &MirFunction, op: MirCollectionOp) -> Opt
         .find_map(crate::read_analysis::operand_local)
 }
 
-/// Read the base local of RMSNorm's fourth argument, its affine gamma peer.
+/// Read the base local of `RMSNorm`'s fourth argument, its affine gamma peer.
 ///
 /// `None` covers an absent call, missing argument, or non-local operand. The helper does not
 /// verify gamma's rank/type; binding resolves its type and recipe admission owns compatibility.
@@ -1044,7 +1087,7 @@ fn rms_norm_gamma_local(function: &MirFunction) -> Option<MirLocalId> {
         .and_then(crate::read_analysis::operand_local)
 }
 
-/// Recognize RMSNorm's third argument only when it is an unprojected local place.
+/// Recognize `RMSNorm`'s third argument only when it is an unprojected local place.
 ///
 /// A literal, temporary, value, projected place, missing argument, or absent call yields `None`.
 /// This does not itself prove the local is a declared parameter or has an admitted scalar type.
@@ -1059,9 +1102,9 @@ fn rms_norm_epsilon_local(function: &MirFunction) -> Option<MirLocalId> {
     }
 }
 
-/// Read the base local of the requested RoPE call's fourth argument, after `[x, pos, dim]`.
+/// Read the base local of the requested `RoPE` call's fourth argument, after `[x, pos, dim]`.
 ///
-/// The caller must select the intended RoPE op. `None` means no matching call, missing table
+/// The caller must select the intended `RoPE` op. `None` means no matching call, missing table
 /// argument, or non-local operand; this helper checks neither projections nor table type/shape.
 pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> Option<MirLocalId> {
     let (call, _) = first_collection_call(function, |found| found == op)?;
@@ -1075,8 +1118,8 @@ pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> O
 /// Starts with [`contract_shape_signature`], attaches recipe operand locals, and appends other
 /// synthetic parameters in declaration order as read resources. A parameter already identified
 /// as the primary output is not rebound as an input. Tensors use checked element counts or the
-/// runtime-shaped marker; admitted scalars use one cell of their own type. F64 scalars remain
-/// unsupported on this data-flow path, even though the shared ABI can describe them.
+/// runtime-shaped marker; admitted scalars use one cell of their own type. `F64` scalars remain
+/// unsupported on this data-flow path, even though the shared `ABI` can describe them.
 ///
 /// `outputs` is ordered: its first entry conventionally names the recipe result, whose resource
 /// is already derived from the call, and is not used to select or resize that primary output.
@@ -1109,7 +1152,7 @@ pub fn subchain_signature_for_emission(
 ///
 /// Has the input/output ordering and primary-output conventions of
 /// [`subchain_signature_for_emission`]. `Some(source)` must be the original function with the
-/// same local IDs and type arena as the slice. A directly recognized SumAxis destination used
+/// same local IDs and type arena as the slice. A directly recognized `SumAxis` destination used
 /// as a data-flow parameter receives the producer's reduced count and addressing projection,
 /// not the full keep-dims local type's product. No general alias or forwarding analysis is done
 /// by this producer scan. `None`, or an unrecognized producer, keeps type-derived sizing.
@@ -1308,6 +1351,58 @@ pub fn elementwise_subchain_signature_for_emission(
             next_binding,
             MirType::semantic(extent_ty),
         ));
+        next_binding = next_binding.saturating_add(1);
+    }
+    // Carry call-time axes for every dynamic tensor resource so a rank-one
+    // bias can be indexed by its actual trailing width at launch.
+    let mut dynamic_axes = Vec::new();
+    for resource in signature.resources().filter(|resource| {
+        resource.kind == MirKernelResourceKind::StorageBuffer && resource.source_local.is_some()
+    }) {
+        let Some(local) = resource.source_local else {
+            continue;
+        };
+        let Ok(ty) = function_local_ty(function, local) else {
+            continue;
+        };
+        let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+            continue;
+        };
+        for (axis, dim) in dims.iter().enumerate() {
+            if matches!(dim, crate::tensor_type::Dim::Runtime)
+                && let Ok(axis) = u32::try_from(axis)
+            {
+                dynamic_axes.push((resource.binding, axis));
+            }
+        }
+    }
+    if !dynamic_axes.is_empty() {
+        let extent_ty = validation
+            .types
+            .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+            .ok_or_else(|| {
+                PlanMappingError::mapping(
+                    "runtime elementwise tensor axes require an existing u32 extent carrier",
+                )
+            })?;
+        for (tensor_binding, axis) in dynamic_axes {
+            signature.extra_inputs.push(MirKernelResource {
+                group: 0,
+                binding: next_binding,
+                kind: MirKernelResourceKind::TensorAxisExtent {
+                    tensor_binding,
+                    axis,
+                },
+                role: MirKernelResourceRole::Input,
+                access: MirKernelResourceAccess::Read,
+                element_ty: MirType::semantic(extent_ty),
+                element_count: 1,
+                source_local: None,
+                source_name: None,
+                reduced_projection: None,
+            });
+            next_binding = next_binding.saturating_add(1);
+        }
     }
     Ok(signature)
 }
@@ -1378,9 +1473,9 @@ fn runtime_extent_count_resource(binding: u32, element_ty: MirType) -> MirKernel
 /// entry is not consulted to choose the already-derived primary output; an empty list keeps
 /// that output. Other entries are sized from their local types, including runtime markers.
 ///
-/// Dispatch X becomes the maximum output element count so a full-sized folded tail is not
+/// Dispatch `X` becomes the maximum output element count so a full-sized folded tail is not
 /// limited to a reduced recipe output. Individual writes still need their own bounds guards.
-/// For admitted literal rank-two RMSNorm/causal-softmax with no extra outputs, row-reduction
+/// For admitted literal rank-two `RMSNorm`/causal-softmax with no extra outputs, row-reduction
 /// geometry replaces this union dispatch. This wrapper supplies no original-function reduction
 /// facts; use the source-aware form for cross-slice keep-dims reads.
 ///
@@ -1403,7 +1498,7 @@ pub fn transformer_subchain_signature_for_emission(
 ///
 /// Shares the output ordering and dispatch rules of
 /// [`transformer_subchain_signature_for_emission`]. `Some(source)` must retain the slice's
-/// local IDs and type arena. Directly recognized SumAxis producers supply reduced counts and
+/// local IDs and type arena. Directly recognized `SumAxis` producers supply reduced counts and
 /// projections to data-flow inputs; `None` or unrecognized producers keep type-derived sizing.
 /// These facts distinguish reductions of equal-sized axes that element counts alone cannot.
 ///
@@ -1530,7 +1625,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     Ok(signature)
 }
 
-/// Use the maximum output element count for X dispatch without changing other geometry.
+/// Use the maximum output element count for `X` dispatch without changing other geometry.
 ///
 /// A folded full-shape tail must not inherit a smaller reduction-only extent. The emitter
 /// must guard each output separately. Runtime markers remain markers under `max`, not literal
@@ -1549,7 +1644,7 @@ fn apply_transformer_union_dispatch(signature: &mut MirKernelSignature) {
 /// but are not renumbered here. `outputs[0]` is ignored because the recipe owns the primary;
 /// an empty list still keeps it. No binding-uniqueness validation occurs in this helper.
 ///
-/// A matching original `source` supplies direct SumAxis producer counts/projections for
+/// A matching original `source` supplies direct `SumAxis` producer counts/projections for
 /// parameter inputs. Without a recognized producer, type-derived sizing is retained. Any
 /// `PlanMappingError` can follow partial mutation of `signature`; callers propagate the error
 /// and discard this construction-local value rather than using the partial resource list.
@@ -1620,7 +1715,7 @@ fn finish_subchain_emission_signature(
     Ok(())
 }
 
-/// Count a recognized direct SumAxis destination after removing its reduced axis.
+/// Count a recognized direct `SumAxis` destination after removing its reduced axis.
 ///
 /// `Ok(None)` means no destination with resolvable literal shape and constant axis was found;
 /// the caller keeps its type-derived count. A found shape uses the checked literal product,
@@ -1643,7 +1738,7 @@ fn sum_axis_destination_count(
     Ok(Some(literal_dim_product(&reduced_dims)?))
 }
 
-/// Recover a direct SumAxis producer's axis extent and inner stride for reduced reads.
+/// Recover a direct `SumAxis` producer's axis extent and inner stride for reduced reads.
 ///
 /// Counts alone cannot distinguish axis-zero and axis-one reductions of a square tensor.
 /// `None` means no resolvable producer shape or no valid checked projection; callers must not
@@ -1657,7 +1752,7 @@ fn sum_axis_destination_projection(
     crate::kernel_plan::axis_reduction_projection(&dims, axis)
 }
 
-/// Find literal operand dimensions and a constant axis for a direct SumAxis local destination.
+/// Find literal operand dimensions and a constant axis for a direct `SumAxis` local destination.
 ///
 /// Selection is in block/statement vector order. Destination matching compares the base local
 /// only, without checking projections; temporary results and forwarding assignments are not
@@ -1807,7 +1902,7 @@ pub(crate) fn recipe_result_is_param(function: &MirFunction, param: MirLocalId) 
 /// Ordinary recipes treat every argument as a data operand. Batched attention instead strips
 /// its trailing kind/axis metadata and, for the recognized forms, the preceding layout or scale
 /// constant. Numeric kind decoding follows the existing MIR call convention; it is not tensor
-/// shape validation. Constants, temporaries, and value IDs inside the retained operand prefix
+/// shape validation. Constants, temporaries, and value `IDs` inside the retained operand prefix
 /// return `PlanMappingError`, as does an absent recipe. Place projections are not rejected.
 /// An empty retained prefix returns an empty vector; callers needing an operand must check it.
 fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, PlanMappingError> {

@@ -1,4 +1,4 @@
-//! Runtime conversio must round at the requested float width (need,
+//! Runtime conversion must round at the requested float width (need,
 //! GAPS #1, ruling 26(d)).
 
 use super::*;

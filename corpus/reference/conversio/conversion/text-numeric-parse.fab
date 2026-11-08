@@ -9,23 +9,6 @@ syntax = "<text> ↦ <integer|float|d64> [via Hex|Bin|Oct] [⊥ <default>]"
 related = ["↦", "⊥", "numerus", "fractus"]
 locale = "en"
 
-+++ text stdout
-42
-7
-0
--1
--1
--1
--1
--1
--1
-1.5
--1
-0.1
-1000.0
--1
-255
-
 +++ faber
 # =============================================================================
 # text to number — checked parsing and defaults
@@ -55,3 +38,20 @@ main {
     print "1e3" ↦ int ⊥ (-1)
     print "ff" ↦ i32 via Hex ⊥ (-1)
 }
+
++++ text stdout
+42
+7
+0
+-1
+-1
+-1
+-1
+-1
+-1
+1.5
+-1
+0.1
+1000.0
+-1
+255

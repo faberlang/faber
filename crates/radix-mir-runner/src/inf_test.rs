@@ -925,12 +925,12 @@ fn text_parses_any_length_in_every_radix_and_formats_back() {
         );
     }
     assert_eq!(
-        from_inf(textus_type(), big("-18446744073709551616")).expect("text"),
+        from_inf(text_type(), big("-18446744073709551616")).expect("text"),
         Value::Str("-18446744073709551616".into())
     );
 }
 
-fn textus_type() -> Type {
+fn text_type() -> Type {
     Type::Primitive(Primitive::Textus)
 }
 
@@ -957,7 +957,7 @@ fn d64_conversions_follow_the_decimal_rules() {
 }
 
 #[test]
-fn octeti_via_endian_encodes_minimal_two_complement_and_decodes_exactly() {
+fn bytes_via_endian_encodes_minimal_two_complement_and_decodes_exactly() {
     let octeti = Type::Primitive(Primitive::Octeti);
     let encode = |value: Value, endian: &str| {
         convert(inf_type(), octeti.clone(), value, &[endian], None).expect("encode")
@@ -1159,12 +1159,12 @@ fn constants_read_back_through_the_canonical_carrier() {
 
 /// The recoverable `valor ↦ numerus` failure, by structured identity (code and
 /// issue), never by its prose message.
-fn assert_valor_to_numerus_failure(err: &RunnerError) {
+fn assert_value_to_integer_failure(err: &RunnerError) {
     assert_eq!(err.code, RUNNER_CODE_CONVERSION);
     assert_eq!(err.issue, "runner_valor_to_numerus_conversion_failed");
 }
 
-fn valor_type() -> Type {
+fn value_type() -> Type {
     Type::Primitive(Primitive::Valor)
 }
 
@@ -1211,7 +1211,7 @@ fn est_integer_tags_follow_the_carrier_law() {
 }
 
 #[test]
-fn valor_to_inf_extracts_every_integer_carrier_and_nothing_else() {
+fn value_to_inf_extracts_every_integer_carrier_and_nothing_else() {
     let beyond = big("18446744073709551616");
     for value in [
         Value::Int(0),
@@ -1221,19 +1221,19 @@ fn valor_to_inf_extracts_every_integer_carrier_and_nothing_else() {
         big("-18446744073709551617"),
     ] {
         assert_eq!(
-            convert(valor_type(), inf_type(), value.clone(), &[], None).expect("integer valor"),
+            convert(value_type(), inf_type(), value.clone(), &[], None).expect("integer valor"),
             value
         );
     }
     // The Rust `Magnus::from_valor` accepts only the integer variants.
     for value in [Value::Float(1.0), Value::Str("7".into()), Value::Bool(true)] {
-        let err = convert(valor_type(), inf_type(), value, &[], None).expect_err("not integer");
-        assert_valor_to_numerus_failure(&err);
+        let err = convert(value_type(), inf_type(), value, &[], None).expect_err("not integer");
+        assert_value_to_integer_failure(&err);
     }
     // A `⊥` recovery supplies the value instead.
     assert_eq!(
         convert(
-            valor_type(),
+            value_type(),
             inf_type(),
             Value::Float(1.0),
             &[],
@@ -1251,7 +1251,7 @@ fn inf_ty(types: &mut TypeTable) -> radix_types::TypeId {
 /// The two nullable carriers the table uses for `valor ∪ none`: a union with
 /// `nihil`, and an `Option<valor>` (`types.rs` collapses between them at
 /// lowering). Both must read a payload by the `valor` law.
-fn nullable_valor(types: &mut TypeTable, option: bool) -> radix_types::TypeId {
+fn nullable_value(types: &mut TypeTable, option: bool) -> radix_types::TypeId {
     let valor = types.intern(Type::Primitive(Primitive::Valor));
     if option {
         types.option(valor)
@@ -1267,10 +1267,10 @@ fn nullable_valor(types: &mut TypeTable, option: bool) -> radix_types::TypeId {
 /// the fix a float payload truncated on its own shape (1.5 → 1) instead of
 /// failing like the non-nullable path.
 #[test]
-fn nullable_valor_to_inf_reads_its_payload_by_the_valor_law() {
+fn nullable_value_to_inf_reads_its_payload_by_the_value_law() {
     let beyond = big("18446744073709551616");
     for option in [false, true] {
-        let build = move |types: &mut TypeTable| (nullable_valor(types, option), inf_ty(types));
+        let build = move |types: &mut TypeTable| (nullable_value(types, option), inf_ty(types));
         // Integer payloads cross exactly, as the non-nullable path does.
         assert_eq!(
             convert_ty(build, Value::Int(7), &[], None).expect("integer payload"),
@@ -1280,14 +1280,14 @@ fn nullable_valor_to_inf_reads_its_payload_by_the_valor_law() {
             convert_ty(build, beyond.clone(), &[], None).expect("beyond-64-bit payload"),
             beyond
         );
-        // Both fractional and integral floats fail by the same valor law;
+        // Both fractional and integral floats fail by the same value law;
         // neither nullable carrier may truncate or change the fault's facts.
         for value in [Value::Float(1.5), Value::Float(3.0)] {
             let nullable = convert_ty(build, value.clone(), &[], None).expect_err("float payload");
-            let non_nullable = convert(valor_type(), inf_type(), value, &[], None)
+            let non_nullable = convert(value_type(), inf_type(), value, &[], None)
                 .expect_err("non-nullable float");
-            assert_valor_to_numerus_failure(&nullable);
-            assert_valor_to_numerus_failure(&non_nullable);
+            assert_value_to_integer_failure(&nullable);
+            assert_value_to_integer_failure(&non_nullable);
             // Re-express message equality as full structured fault equality:
             // matching code/issue alone would miss changed diagnostic facts.
             assert_eq!(nullable.args, non_nullable.args);
@@ -1312,14 +1312,14 @@ fn nullable_valor_to_inf_reads_its_payload_by_the_valor_law() {
 }
 
 #[test]
-fn inf_to_valor_keeps_the_canonical_carrier_and_narrowing_back_is_checked() {
+fn inf_to_value_keeps_the_canonical_carrier_and_narrowing_back_is_checked() {
     let beyond = big("18446744073709551616");
     assert_eq!(
-        convert(inf_type(), valor_type(), beyond.clone(), &[], None).expect("box"),
+        convert(inf_type(), value_type(), beyond.clone(), &[], None).expect("box"),
         beyond
     );
     // `valor ↦ int<W>` from a beyond-64-bit integer fails (Rust `i64::from_valor` is `None`).
     let err =
-        convert(valor_type(), sized(NumericWidth::I64), beyond, &[], None).expect_err("beyond i64");
-    assert_valor_to_numerus_failure(&err);
+        convert(value_type(), sized(NumericWidth::I64), beyond, &[], None).expect_err("beyond i64");
+    assert_value_to_integer_failure(&err);
 }

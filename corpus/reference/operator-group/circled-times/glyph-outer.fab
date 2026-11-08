@@ -10,9 +10,6 @@ syntax = "<expression> ⊗ <expression>"
 related = ["vector", "matrix"]
 locale = "en"
 
-+++ text stdout
-[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]
-
 +++ faber
 # =============================================================================
 # ⊗ — glyph outer product (vector ⊗ vector → matrix).
@@ -48,3 +45,6 @@ main {
     let matrix<f32, [3, 2]> o ← a ⊗ b
     print o
 }
+
++++ text stdout
+[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]

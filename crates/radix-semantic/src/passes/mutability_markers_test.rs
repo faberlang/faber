@@ -90,7 +90,7 @@ fn scalar_access_marker_rejects_at_the_marker() {
 }
 
 #[test]
-fn mixed_spelling_fixum_ref_numerus_must_reject() {
+fn mixed_spelling_constant_ref_integer_must_reject() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(english_pack());
     let result = analyze_source_with_config("fixum ref numerus a", config);

@@ -69,7 +69,12 @@ fn run_probe(label: &str, source: &str) -> (String, String, bool) {
     let dir = temp_dir(label);
     let probe = dir.join("probe.fab");
     fs::write(&probe, source).expect("write probe");
-    run_faber(&["run", probe.to_str().expect("utf8 probe path")])
+    run_faber(&[
+        "run",
+        "--device",
+        "reference",
+        probe.to_str().expect("utf8 probe path"),
+    ])
 }
 
 #[test]

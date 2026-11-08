@@ -23,11 +23,11 @@ fn variant_pattern(def_id: u32) -> HirPattern {
     HirPattern::Variant(DefId(def_id), Vec::new())
 }
 
-fn discerne_omnia_expr(id: u32, span: Span, scrutinee_ty: Option<TypeId>, patterns: Vec<HirPattern>) -> HirExpression {
-    discerne_expr(id, span, true, vec![scrutinee_ty], patterns)
+fn match_all_expr(id: u32, span: Span, scrutinee_ty: Option<TypeId>, patterns: Vec<HirPattern>) -> HirExpression {
+    match_expr(id, span, true, vec![scrutinee_ty], patterns)
 }
 
-fn discerne_expr(
+fn match_expr(
     id: u32,
     span: Span,
     exhaustive: bool,
@@ -128,9 +128,9 @@ fn hir_aspect_report_empty_program_is_deterministic() {
 }
 
 #[test]
-fn hir_aspect_report_skips_non_exhaustive_discerne() {
+fn hir_aspect_report_skips_non_exhaustive_match() {
     let types = TypeTable::new();
-    let program = expr_program(vec![discerne_expr(
+    let program = expr_program(vec![match_expr(
         1,
         test_span_between(8, 20),
         false,
@@ -146,9 +146,9 @@ fn hir_aspect_report_skips_non_exhaustive_discerne() {
 }
 
 #[test]
-fn hir_aspect_report_records_discerne_omnia_as_skipped_candidate() {
+fn hir_aspect_report_records_match_all_as_skipped_candidate() {
     let types = TypeTable::new();
-    let program = expr_program(vec![discerne_omnia_expr(
+    let program = expr_program(vec![match_all_expr(
         1,
         test_span_between(8, 20),
         None,
@@ -170,13 +170,13 @@ fn hir_aspect_report_orders_records_by_source_span() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(DefId(1)));
     let program = enum_program(vec![
-        discerne_omnia_expr(
+        match_all_expr(
             10,
             test_span_between(30, 40),
             Some(enum_ty),
             vec![variant_pattern(2), variant_pattern(3)],
         ),
-        discerne_omnia_expr(
+        match_all_expr(
             20,
             test_span_between(5, 12),
             Some(enum_ty),
@@ -199,10 +199,10 @@ fn hir_aspect_report_orders_records_by_source_span() {
 }
 
 #[test]
-fn hir_aspect_discerne_omnia_recognizes_complete_enum_coverage() {
+fn hir_aspect_match_all_recognizes_complete_enum_coverage() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(DefId(1)));
-    let program = enum_program(vec![discerne_omnia_expr(
+    let program = enum_program(vec![match_all_expr(
         1,
         test_span_between(8, 20),
         Some(enum_ty),
@@ -217,10 +217,10 @@ fn hir_aspect_discerne_omnia_recognizes_complete_enum_coverage() {
 }
 
 #[test]
-fn hir_aspect_discerne_omnia_reports_missing_variant_as_not_proven() {
+fn hir_aspect_match_all_reports_missing_variant_as_not_proven() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(DefId(1)));
-    let program = enum_program(vec![discerne_omnia_expr(
+    let program = enum_program(vec![match_all_expr(
         1,
         test_span_between(8, 20),
         Some(enum_ty),
@@ -235,10 +235,10 @@ fn hir_aspect_discerne_omnia_reports_missing_variant_as_not_proven() {
 }
 
 #[test]
-fn hir_aspect_discerne_omnia_reports_catchall_as_not_proven() {
+fn hir_aspect_match_all_reports_catchall_as_not_proven() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(DefId(1)));
-    let program = enum_program(vec![discerne_omnia_expr(
+    let program = enum_program(vec![match_all_expr(
         1,
         test_span_between(8, 20),
         Some(enum_ty),
@@ -253,10 +253,10 @@ fn hir_aspect_discerne_omnia_reports_catchall_as_not_proven() {
 }
 
 #[test]
-fn hir_aspect_discerne_omnia_skips_non_enum_scrutinee() {
+fn hir_aspect_match_all_skips_non_enum_scrutinee() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
-    let program = expr_program(vec![discerne_omnia_expr(
+    let program = expr_program(vec![match_all_expr(
         1,
         test_span_between(8, 20),
         Some(numerus),
@@ -271,10 +271,10 @@ fn hir_aspect_discerne_omnia_skips_non_enum_scrutinee() {
 }
 
 #[test]
-fn hir_aspect_discerne_omnia_skips_multi_scrutinee() {
+fn hir_aspect_match_all_skips_multi_scrutinee() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(DefId(1)));
-    let program = enum_program(vec![discerne_expr(
+    let program = enum_program(vec![match_expr(
         1,
         test_span_between(8, 20),
         true,
@@ -518,7 +518,7 @@ fn reduction_call(
 }
 
 #[test]
-fn hir_aspect_report_recognizes_additive_reducta_and_cumulata() {
+fn hir_aspect_report_recognizes_additive_reduce_and_cumulate() {
     let span = test_span_between(40, 60);
     let mut interner = Interner::new();
     let reducta = interner.intern("reducta");
@@ -648,7 +648,7 @@ fn interval_expr(id: u32, start: i64, end: i64, inclusive: bool) -> HirExpressio
     }
 }
 
-fn itera_expr(
+fn for_expr(
     id: u32,
     mode: HirIteraMode,
     coordinates: Vec<(DefId, crate::lexer::Symbol)>,
@@ -673,14 +673,9 @@ fn itera_expr(
 }
 
 #[test]
-fn hir_aspect_report_recognizes_admitted_ab_route_with_lane_sequence() {
+fn hir_aspect_report_recognizes_admitted_range_route_with_lane_sequence() {
     let types = TypeTable::new();
-    let program = expr_program(vec![itera_expr(
-        1,
-        HirIteraMode::Ab,
-        Vec::new(),
-        interval_expr(2, 0, 3, false),
-    )]);
+    let program = expr_program(vec![for_expr(1, HirIteraMode::Ab, Vec::new(), interval_expr(2, 0, 3, false))]);
 
     let report = report_hir_aspects(&program, &types);
 
@@ -696,7 +691,7 @@ fn hir_aspect_report_recognizes_admitted_ab_route_with_lane_sequence() {
 }
 
 #[test]
-fn hir_aspect_report_recognizes_ex_route_over_static_shapes() {
+fn hir_aspect_report_recognizes_from_route_over_static_shapes() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let shape = types.intern_index(crate::semantic::IndexExpr::Literal(2));
@@ -704,7 +699,7 @@ fn hir_aspect_report_recognizes_ex_route_over_static_shapes() {
     let mut source = int_expr(2, 0);
     source.ty = Some(tensor);
 
-    let program = expr_program(vec![itera_expr(1, HirIteraMode::Ex, Vec::new(), source)]);
+    let program = expr_program(vec![for_expr(1, HirIteraMode::Ex, Vec::new(), source)]);
 
     let report = report_hir_aspects(&program, &types);
 
@@ -721,16 +716,16 @@ fn hir_aspect_report_declined_routes_emit_no_line_one_obligation() {
     let types = TypeTable::new();
     let program = expr_program(vec![
         // `itera de`: not a range route.
-        itera_expr(1, HirIteraMode::De, Vec::new(), interval_expr(2, 0, 3, false)),
+        for_expr(1, HirIteraMode::De, Vec::new(), interval_expr(2, 0, 3, false)),
         // Non-concrete bounds: the AEU pass declines with causa not_concrete.
-        itera_expr(
+        for_expr(
             10,
             HirIteraMode::Ab,
             Vec::new(),
             expr(HirExpressionKind::Path(DefId(60)), 11, test_span_between(8, 20)),
         ),
         // Over-budget charge: the pass declines with causa budget.
-        itera_expr(20, HirIteraMode::Ab, Vec::new(), interval_expr(21, 0, 100, false)),
+        for_expr(20, HirIteraMode::Ab, Vec::new(), interval_expr(21, 0, 100, false)),
     ]);
 
     let report = report_hir_aspects(&program, &types);
@@ -785,14 +780,13 @@ fn gate_local(id: u32, init: HirExpression, mutate: impl FnOnce(&mut HirLocal)) 
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: HirLocal::size_flags(false, false),
     };
     mutate(&mut local);
     HirStatement { id: HirId(id), kind: HirStatementKind::Local(local), span: test_span_between(10, 20) }
 }
 
-fn gate_redde(id: u32, value: HirExpression) -> HirStatement {
+fn gate_return(id: u32, value: HirExpression) -> HirStatement {
     HirStatement { id: HirId(id), kind: HirStatementKind::Redde(Some(value)), span: test_span_between(10, 20) }
 }
 
@@ -833,7 +827,7 @@ fn hir_aspect_report_recognizes_v1_scalar_let_call_gate_purity() {
         1,
         vec![
             gate_local(2, gate_int(3, 3), |_| {}),
-            gate_redde(4, gate_call(5, gate_path(6, 700), vec![gate_path(7, 102), gate_int(8, 2)])),
+            gate_return(4, gate_call(5, gate_path(6, 700), vec![gate_path(7, 102), gate_int(8, 2)])),
         ],
     )]);
 
@@ -870,7 +864,7 @@ fn hir_aspect_report_surfaces_awaiting_local_as_named_gate_hole() {
         1,
         vec![
             gate_local(2, gate_int(3, 3), |local| local.is_await = true),
-            gate_redde(4, gate_int(5, 1)),
+            gate_return(4, gate_int(5, 1)),
         ],
     )]);
 
@@ -893,7 +887,7 @@ fn hir_aspect_report_surfaces_silently_accepted_error_node_as_gate_hole() {
     // containing one is a named gate hole.
     let program = gate_function_program(vec![gate_function_item(
         1,
-        vec![gate_redde(2, gate_expr(3, HirExpressionKind::Error))],
+        vec![gate_return(2, gate_expr(3, HirExpressionKind::Error))],
     )]);
 
     let report = report_hir_aspects(&program, &TypeTable::new());
@@ -923,7 +917,7 @@ fn hir_aspect_report_gate_purity_declines_gate_rejected_and_outside_subset() {
     // subset (and float leaves never enter the subset).
     let binary = gate_function_program(vec![gate_function_item(
         1,
-        vec![gate_redde(
+        vec![gate_return(
             2,
             gate_expr(
                 3,
@@ -943,7 +937,7 @@ fn hir_aspect_report_gate_purity_declines_gate_rejected_and_outside_subset() {
         vec![
             gate_local(2, gate_int(3, 3), |local| local.mutable = true),
             gate_local(4, gate_int(5, 4), |local| local.is_await = true),
-            gate_redde(6, gate_int(7, 1)),
+            gate_return(6, gate_int(7, 1)),
         ],
     )]);
     assert!(report_hir_aspects(&both, &types).records().is_empty());

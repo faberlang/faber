@@ -9,10 +9,6 @@ syntax = "<numerus> + <numerus>"
 related = ["+", "numerus"]
 locale = "en"
 
-+++ text stdout
-9223372036854775808
-9223372036854775807
-
 +++ faber
 # =============================================================================
 # numerus — Numerus arithmetic is exact; a value that does not fit traps at the store.
@@ -51,3 +47,7 @@ main {
     mut int stored ← max + 1
     print stored
 }
+
++++ text stdout
+9223372036854775808
+9223372036854775807

@@ -45,8 +45,8 @@ use crate::device_program_plans::{
 };
 use crate::device_semantics::{
     DependencyEdge, DeviceSemantics, InitializationFact, InitializationPolicy,
-    LosslessMirCompanionEntry, ObservationFact, SemanticValue, SemanticValueId,
-    SemanticValueOrigin, ValueBinding, ValueGeneration,
+    LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
+    SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
 use crate::kernel_decomposition::decompose_kernel_function;
 use crate::kernel_plan::CollectionKernelPlan;
@@ -1896,13 +1896,16 @@ fn value_origin(
 /// cannot produce that read's value and adds no value-flow edge; a corresponding host-order
 /// constraint still preserves the read before the overwrite. Missing host evidence leaves the
 /// candidate value flow in place. Opposing order within one caller prevents that caller's
-/// unopposed-order witness, while a separate caller can supply its own witness.
+/// unopposed-order witness, while a separate caller can supply its own witness. Host-order edges
+/// that would close a cycle after unioning distinct callers remain semantic order facts but are
+/// omitted from this single serialized launch ordering.
 ///
 /// # Errors
-/// Fail closed when the combined ordering graph contains a cycle: no linear sequence can satisfy
-/// all retained precedences. Return a raw cycle for the caller to turn into a
-/// [`DependencyCycleWitness`]. This does not mean that the source host loop cannot terminate.
-fn dependency_ordered_launches(
+/// A cycle in retained value-flow edges fails closed; host-order-only union cycles are resolved by
+/// omitting the edge that would close the serialized launch-order cycle. Return a raw cycle for the
+/// caller to turn into a [`DependencyCycleWitness`]. This does not mean that the source host loop
+/// cannot terminate.
+pub(super) fn dependency_ordered_launches(
     program: &DeviceProgram,
     excluded_buffers: &[BufferId],
     wiring: &HostWiring,
@@ -1927,29 +1930,14 @@ fn dependency_ordered_launches(
         ordering_edges.insert((edge.producer, edge.consumer));
     }
     // A later host call may overwrite a value an earlier call read even when
-    // no produced value connects the two launches. Preserve that call order in
-    // the serialized launch list, but only for pairs sharing a buffer where
-    // at least one side writes it; only retained value flows enter semantic dependencies.
-    let host_order_candidates = host_order_candidate_pairs(program);
-    let launch_functions: BTreeMap<LaunchId, MirFunctionId> = program
-        .launches
-        .iter()
-        .filter_map(|launch| {
-            program
-                .kernels
-                .get(launch.kernel_index)
-                .map(|kernel| (launch.id, kernel.function))
-        })
-        .collect();
-    for &(first_id, second_id) in &host_order_candidates {
-        let (Some(&first_function), Some(&second_function)) = (
-            launch_functions.get(&first_id),
-            launch_functions.get(&second_id),
-        ) else {
-            continue;
-        };
-        if wiring.is_before_unopposed(first_function, second_function) {
-            ordering_edges.insert((first_id, second_id));
+    // no produced value connects the two launches. Preserve every retained
+    // caller-scoped order as a semantic order dependency. The serialized launch
+    // list is linear, so add only constraints that do not close a cycle with
+    // retained value flows or earlier host-order constraints.
+    let host_order_dependencies = retained_host_order_dependencies(program, wiring);
+    for dependency in &host_order_dependencies {
+        if !ordering_path_exists(&ordering_edges, dependency.after, dependency.before) {
+            ordering_edges.insert((dependency.before, dependency.after));
         }
     }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
@@ -2003,6 +1991,61 @@ fn dependency_ordered_launches(
     Ok(sorted)
 }
 
+/// Retain caller-scoped order only for launch pairs sharing a buffer with at least one writer.
+/// The host-order candidate helper performs the storage filter; this function adds call-order
+/// evidence and translates selected functions to launch IDs without creating value-flow facts.
+pub(super) fn retained_host_order_dependencies(
+    program: &DeviceProgram,
+    wiring: &HostWiring,
+) -> Vec<LaunchOrderDependency> {
+    let launch_functions: BTreeMap<LaunchId, MirFunctionId> = program
+        .launches
+        .iter()
+        .filter_map(|launch| {
+            program
+                .kernels
+                .get(launch.kernel_index)
+                .map(|kernel| (launch.id, kernel.function))
+        })
+        .collect();
+    host_order_candidate_pairs(program)
+        .into_iter()
+        .filter_map(|(before, after)| {
+            let (Some(&before_function), Some(&after_function)) =
+                (launch_functions.get(&before), launch_functions.get(&after))
+            else {
+                return None;
+            };
+            wiring
+                .is_before_unopposed(before_function, after_function)
+                .then_some(LaunchOrderDependency { before, after })
+        })
+        .collect()
+}
+
+/// Whether `from` can already reach `to` in the linear launch-order constraints.
+fn ordering_path_exists(
+    edges: &BTreeSet<(LaunchId, LaunchId)>,
+    from: LaunchId,
+    to: LaunchId,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![from];
+    while let Some(current) = pending.pop() {
+        if current == to {
+            return true;
+        }
+        if seen.insert(current) {
+            pending.extend(
+                edges
+                    .iter()
+                    .filter_map(|&(producer, consumer)| (producer == current).then_some(consumer)),
+            );
+        }
+    }
+    false
+}
+
 /// Return directed candidate pairs for host ordering, indexed by buffer identity.
 ///
 /// Read/read sharing is not a hazard. A shared buffer contributes both directed pairs only when
@@ -2054,7 +2097,7 @@ pub(super) fn host_order_candidate_pairs(
 /// of the loop, and the first edge on it backed by an inter-kernel data-flow
 /// pair (the buffer that names the loop), when one exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct OrderCycle {
+pub(super) struct OrderCycle {
     /// The cycle's launches in edge order (`launches[0] → launches[1] → … →
     /// launches[0]`).
     launches: Vec<LaunchId>,
@@ -2540,6 +2583,7 @@ fn semantic_facts(
         generations,
         roots,
         dependencies,
+        ordering_dependencies: retained_host_order_dependencies(program, wiring),
         relations,
         initializations,
         observations: Vec::new(),

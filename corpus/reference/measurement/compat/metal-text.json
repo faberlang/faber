@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 5,
-    "analyzable": 574
+    "analyzable": 577
   },
   "terms": [
     {
@@ -355,7 +355,7 @@
       "term": "functio",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 16
+      "analyzable": 17
     },
     {
       "term": "futura",
@@ -374,6 +374,12 @@
       "rule": "keyword",
       "capable": 0,
       "analyzable": 25
+    },
+    {
+      "term": "gregatim",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
     },
     {
       "term": "guillemet",
@@ -433,7 +439,7 @@
       "term": "importa",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 14
+      "analyzable": 15
     },
     {
       "term": "in",

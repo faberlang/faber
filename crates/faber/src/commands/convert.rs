@@ -75,9 +75,10 @@ pub struct ConvertCommand {
 /// file, or multiple stdout inputs exits with `USAGE`; unreadable inputs or no discovered files
 /// use `NO_INPUT`. Conversion may refuse with `UNAVAILABLE`, `DATA_ERROR`, or a status classified
 /// from a session/pack diagnostic. Per-file refusals accumulate while later files continue, and
-/// the first non-`FAILURE` refusal status wins over drift and write failures. Without refusals,
-/// report drift exits with `FAILURE`, and a failed direct write exits with `CANT_CREATE`. A refused
-/// document is never passed to the write step; a failed write need not leave its file unchanged.
+/// the first refusal status wins over drift and write failures, including an unclassified
+/// `FAILURE` status. Without refusals, report drift exits with `FAILURE`, and a failed direct write
+/// exits with `CANT_CREATE`. A refused document is never passed to the write step; a failed write
+/// need not leave its file unchanged.
 pub fn cmd_convert(command: &ConvertCommand) {
     validate_target_locale(&command.to);
 
@@ -87,8 +88,9 @@ pub fn cmd_convert(command: &ConvertCommand) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
         }
+        super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
-        match convert_single_doc(
+        match super::format::convert_single_doc(
             path,
             &command.to,
             command.from.as_deref(),
@@ -140,8 +142,11 @@ pub fn cmd_convert(command: &ConvertCommand) {
                 continue;
             }
         };
+        // Re-select per-file manifest policy only after the file has passed discovery and read
+        // admission; otherwise the embedded table would be extracted for an unreadable input.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
 
-        let converted = match convert_single_doc(
+        let converted = match super::format::convert_single_doc(
             path,
             &command.to,
             command.from.as_deref(),
@@ -182,7 +187,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
 
     if command.stdout {
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         return;
     }
@@ -191,7 +196,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
     if report_only {
         println!("{}", tally.report_summary(total));
         if tally.refused > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         if tally.changed > 0 {
             // Drift is a report, not a classed failure.
@@ -201,7 +206,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
     }
     println!("{}", tally.write_summary(total));
     if tally.refused > 0 {
-        std::process::exit(tally.refusal_status);
+        std::process::exit(tally.refusal_status());
     }
     if tally.write_failed > 0 {
         exit_status::exit_cant_create();
@@ -221,60 +226,6 @@ fn validate_target_locale(locale: &str) {
         available.join(" ")
     );
     exit_status::exit_usage();
-}
-
-/// Convert one complete document without writing it, or refuse without the `hir-faber` feature.
-///
-/// `path` is the diagnostic name and supplies filesystem context when it names an existing file;
-/// stdin uses `<stdin>`. `source` is authoritative text. `to` has already passed embedded-pack
-/// validation; `from == None` delegates source-locale selection to `format::format_session`.
-/// Success includes reconstructed locale frontmatter, not merely the emitted body. The shared
-/// helper retains imported parameter access markers during analysis so mutable call arguments are
-/// checked against the imported declaration, as in formatting and check.
-///
-/// # Errors
-///
-/// `Err(status)` means a diagnostic has already been printed to stderr. A feature-disabled build
-/// returns `UNAVAILABLE`; otherwise session/pack failures carry classified statuses and missing
-/// emission output or frontmatter reconstruction failures return `DATA_ERROR`. No partial
-/// replacement document is returned.
-fn convert_single_doc(
-    path: &Path,
-    to: &str,
-    from: Option<&str>,
-    source: &str,
-    diagnostic_mode: radix::services::DiagnosticMode,
-    normalize_kernel_heads: bool,
-) -> Result<String, i32> {
-    #[cfg(not(feature = "hir-faber"))]
-    {
-        // Consume the parameters so the signature stays identical across
-        // feature sets; the refusal below is the whole contract of this
-        // build.
-        drop((
-            path,
-            to,
-            from,
-            source,
-            diagnostic_mode,
-            normalize_kernel_heads,
-        ));
-        eprintln!(
-            "error: reader-locale conversion requires a faber build with feature `hir-faber`"
-        );
-        Err(exit_status::UNAVAILABLE)
-    }
-    #[cfg(feature = "hir-faber")]
-    {
-        super::format::convert_single_doc(
-            path,
-            to,
-            from,
-            source,
-            diagnostic_mode,
-            normalize_kernel_heads,
-        )
-    }
 }
 
 #[cfg(test)]

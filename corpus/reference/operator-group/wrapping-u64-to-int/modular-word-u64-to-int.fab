@@ -9,13 +9,6 @@ syntax = "(<wrapping<u64>> % m) ↦ int"
 related = ["wrapping", "int", "↦"]
 locale = "en"
 
-+++ text stdout
-187565860
-175
-14
-4073552
-537
-
 +++ faber
 # =============================================================================
 # wrapping<u64> to int — reduce first, convert the exact result
@@ -47,3 +40,10 @@ main {
     let int total ← (h % 1000 + h % 7) ↦ int
     print total
 }
+
++++ text stdout
+187565860
+175
+14
+4073552
+537

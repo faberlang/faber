@@ -1068,6 +1068,11 @@ pub struct HirStatic {
     /// `value`. Faber re-emission prints it so formatting never rewrites the
     /// source; every other consumer reads the folded `value`.
     pub authored: Option<Box<HirExpression>>,
+
+    /// The constant was declared with the static `const size` / `fixum magnitudo` form.
+    /// This source-form witness distinguishes it from an ordinary numeric module constant.
+    #[serde(default)]
+    pub size_decl: bool,
 }
 
 /// Import declaration retained after package/library resolution.
@@ -1129,15 +1134,23 @@ pub struct HirImportItem {
 pub enum HirBreakableKind {
     /// `fac { }` try body (not the `cape` handler).
     Fac,
-    /// `fac omnia { }` try body: same breakable semantics as `Fac`; the
-    /// marker stays in HIR for re-emission and enables deferred delivery of
-    /// recoverable kernel errors to the owning handler in runner/device code.
+    /// `fac omnia { }` try body: the legacy spelling, with the same breakable
+    /// semantics as `FacBatch`; the marker stays in HIR for re-emission and
+    /// enables deferred delivery of recoverable kernel errors to the owning
+    /// handler.
     FacOmnia,
+    /// `fac gregatim { }` (en `do batch`) try body: same delivery semantics as
+    /// `FacOmnia`, while preserving the authored modifier for re-emission.
+    FacBatch,
     /// Marker on the synthesized loop block of `fac omnia { } … dum cond`. It
     /// is **not** a breakable scope ([`HirBreakableKind::is_scope`] is false):
     /// host loop control remains ordinary `fac … dum`, while the marker keeps
     /// its authored form and per-iteration delivery information for the runner.
     FacOmniaLoop,
+    /// Marker on the synthesized loop block of `fac gregatim { } … dum cond`.
+    /// Like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope and
+    /// preserves per-iteration delivery with the batch spelling.
+    FacBatchLoop,
     /// `fac machina { }` (en `do device`) try body: a checked device-resident
     /// region. It is a breakable scope like `Fac` and lowers exactly as
     /// `FacOmnia` in V0.
@@ -1160,30 +1173,37 @@ impl HirBreakableKind {
     pub fn is_scope(self) -> bool {
         !matches!(
             self,
-            Self::FacOmniaLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
+            Self::FacOmniaLoop | Self::FacBatchLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
         )
     }
 
     /// Latin keyword key of the modifier the authored `fac` carried, for the
-    /// re-emitter (`omnia`, `machina`, or `idonea`); `None` for a plain `fac`.
+    /// re-emitter (`omnia`, `gregatim`, `machina`, or `idonea`); `None` for a plain `fac`.
     #[must_use]
     pub fn fac_modifier_key(self) -> Option<&'static str> {
         match self {
             Self::Fac => None,
             Self::FacOmnia | Self::FacOmniaLoop => Some("omnia"),
+            Self::FacBatch | Self::FacBatchLoop => Some("gregatim"),
             Self::FacMachina | Self::FacMachinaLoop => Some("machina"),
             Self::FacIdonea | Self::FacIdoneaLoop => Some("idonea"),
         }
     }
 
     /// Whether this modifier defers recoverable kernel-error delivery in a
-    /// handled block (`omnia` and `machina` alike). Delivery can occur before
-    /// block exit, including when a host read synchronizes device data.
+    /// handled block (`omnia`, `gregatim`, and the existing `machina` region).
+    /// Delivery can occur before block exit, including when a host read
+    /// synchronizes device data.
     #[must_use]
     pub fn defers_faults(self) -> bool {
         matches!(
             self,
-            Self::FacOmnia | Self::FacOmniaLoop | Self::FacMachina | Self::FacMachinaLoop
+            Self::FacOmnia
+                | Self::FacOmniaLoop
+                | Self::FacBatch
+                | Self::FacBatchLoop
+                | Self::FacMachina
+                | Self::FacMachinaLoop
         )
     }
 
@@ -1375,12 +1395,33 @@ pub enum HirIncDecOp {
     Dec,
 }
 
+/// Presentation metadata for source `size` declarations.
+///
+/// Keeping the flags together prevents declaration presentation details from
+/// obscuring the core local binding state. The nested record sits at the tail of
+/// `HirLocal`; postcard serializes it positionally without adding a wrapper.
+/// Serde `flatten` cannot be used here because postcard needs a known sequence length.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HirLocalSize {
+    /// Source declared this binding with the `size` (la `magnitudo`) form.
+    /// Presentation-only: the Faber re-emitter prints the declaration
+    /// spelling instead of an ordinary immutable binding.
+    #[serde(default)]
+    pub size_decl: bool,
+
+    /// Static `const size N = 3` (compile-time natural) versus the runtime
+    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
+    /// older interface snapshots keep loading.
+    #[serde(default)]
+    pub size_static: bool,
+}
+
 /// Local binding introduced inside a block.
 ///
 /// The optional type distinguishes explicit annotations from inference. The
 /// initializer remains an expression so typecheck can establish the final local
 /// type from annotation, initializer, or both.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HirLocal {
     /// Definition identity of the local binding.
     pub def_id: DefId,
@@ -1409,22 +1450,105 @@ pub struct HirLocal {
     /// after the await, the value is checked against the slot under its
     /// policy (trap, `wrapping` reduce, `saturating` clamp). `None` when the
     /// result is assignable to the slot.
-    #[serde(deserialize_with = "required_option")]
     pub await_store: Option<HirStoreSite>,
 
-    /// Source declared this binding with the `size` (la `magnitudo`) form.
-    /// Presentation-only: the Faber re-emitter prints the declaration
-    /// spelling instead of an ordinary immutable binding.
+    /// Presentation flags for source `size` declarations.
+    pub size: HirLocalSize,
+}
+
+/// Positional postcard representation and named-map representation of [`HirLocal`].
+///
+/// `serde(flatten)` routes serialization through an unknown-length map, which postcard cannot
+/// encode. Keeping these flags as direct fields in the serde representation preserves the
+/// historical flattened field order while supporting both positional postcard and named formats.
+#[derive(Deserialize)]
+#[serde(rename = "HirLocal")]
+#[allow(clippy::struct_excessive_bools)]
+struct HirLocalSerde {
+    def_id: DefId,
+    name: Symbol,
+    ty: Option<TypeId>,
+    init: Option<HirExpression>,
+    mutable: bool,
+    is_await: bool,
+    runtime_provided: bool,
+    #[serde(deserialize_with = "required_option")]
+    await_store: Option<HirStoreSite>,
     #[serde(default)]
-    pub size_decl: bool,
-    /// Static `const size N = 3` (compile-time natural) versus the runtime
-    /// `←` lift; only meaningful when `size_decl` is set. Serde-defaulted so
-    /// older interface snapshots keep loading.
+    size_decl: bool,
     #[serde(default)]
-    pub size_static: bool,
+    size_static: bool,
+}
+
+impl Serialize for HirLocal {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        let mut state = serializer.serialize_struct("HirLocal", 10)?;
+        state.serialize_field("def_id", &self.def_id)?;
+        state.serialize_field("name", &self.name)?;
+        state.serialize_field("ty", &self.ty)?;
+        state.serialize_field("init", &self.init)?;
+        state.serialize_field("mutable", &self.mutable)?;
+        state.serialize_field("is_await", &self.is_await)?;
+        state.serialize_field("runtime_provided", &self.runtime_provided)?;
+        state.serialize_field("await_store", &self.await_store)?;
+        state.serialize_field("size_decl", &self.size.size_decl)?;
+        state.serialize_field("size_static", &self.size.size_static)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for HirLocal {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = HirLocalSerde::deserialize(deserializer)?;
+        Ok(Self {
+            def_id: wire.def_id,
+            name: wire.name,
+            ty: wire.ty,
+            init: wire.init,
+            mutable: wire.mutable,
+            is_await: wire.is_await,
+            runtime_provided: wire.runtime_provided,
+            await_store: wire.await_store,
+            size: HirLocalSize {
+                size_decl: wire.size_decl,
+                size_static: wire.size_static,
+            },
+        })
+    }
+}
+
+impl std::ops::Deref for HirLocal {
+    type Target = HirLocalSize;
+
+    fn deref(&self) -> &Self::Target {
+        &self.size
+    }
+}
+
+impl std::ops::DerefMut for HirLocal {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.size
+    }
 }
 
 impl HirLocal {
+    /// Build the presentation flags for a source `size` declaration.
+    #[must_use]
+    pub const fn size_flags(size_decl: bool, size_static: bool) -> HirLocalSize {
+        HirLocalSize {
+            size_decl,
+            size_static,
+        }
+    }
+
     /// The stored value of a narrowing await-binding, as one expression a
     /// backend can emit through its ordinary checked-narrowing path:
     /// `Conversio { implicit, source: Reddet(init) }` targeting the slot.

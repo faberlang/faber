@@ -41,6 +41,7 @@ fn program_with(expr: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),
@@ -70,7 +71,7 @@ fn scan_fails_closed_when_the_walker_stops() {
 }
 
 #[test]
-fn frame_member_only_in_incipit_exitus_is_a_use() {
+fn frame_member_only_in_entrypoint_exit_is_a_use() {
     let mut interner = Interner::new();
     let exitus = Expr {
         id: 0,
@@ -99,6 +100,7 @@ fn frame_member_only_in_incipit_exitus_is_a_use() {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     };
     let program = Program {
         statements: vec![Stmt {
@@ -112,6 +114,7 @@ fn frame_member_only_in_incipit_exitus_is_a_use() {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),

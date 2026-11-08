@@ -23,7 +23,9 @@ pub(super) struct FloatSum {
 
 impl FloatSum {
     /// Add a float carrier or integer converted to binary64. `None` denotes a nonnumeric carrier
-    /// or a practically unreachable exponent-bin coefficient overflow.
+    /// or a practically unreachable exponent-bin coefficient overflow. Integer-to-float conversion
+    /// intentionally applies binary64 rounding before exact accumulation, matching source coercion.
+    #[allow(clippy::cast_precision_loss)]
     pub(super) fn add(&mut self, value: &Value) -> Option<()> {
         let value = match value {
             Value::Int(value) => *value as f64,
@@ -91,6 +93,7 @@ impl FloatSum {
 /// Round an exact signed integer measured in units of 2^-1074 to binary64. The retained 53-bit
 /// significand and discarded remainder implement round-to-nearest, ties-to-even; overflow becomes
 /// infinity. Values below the normal range are already integer multiples of the least subnormal.
+#[allow(clippy::cast_precision_loss)] // This cast is the final binary64 rounding step.
 fn exact_float_sum_to_f64(value: &handroll::Magnus) -> Option<f64> {
     if value.is_zero() {
         return Some(0.0);

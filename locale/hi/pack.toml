@@ -101,6 +101,8 @@ axis = "अक्ष"
 lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "बैच"
 machina = "उपकरण"
 idonea = "योग्य"
 scriptum = "लिखित"
@@ -354,12 +356,15 @@ message = "समाप्त न हुई C-style block comment; Faber line co
 help = "comments के आगे // या /* */ के बजाय # लगाएं"
 
 [diagnostics.LEX007]
-message = "inline comments स्वीकार नहीं हैं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment केवल उसी पंक्ति के अंत में हो सकता है जो पूरी statement समाप्त करे या block खोले"
+help = "# को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर कभी न रखें।"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments को पंक्ति की शुरुआत में होना चाहिए; इस comment को code के ऊपर ले जाएं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"
+help = "comment को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर न रखें।"
+[diagnostics.CODEGEN001]
+message = "source को फिर से emit नहीं किया जा सका"
+help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
 
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
@@ -595,7 +600,19 @@ help = "`{keyword} T {name} ← {marker} value` लिखें; बाद क�
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "रन-टाइम `{keyword}` घोषणा हटा दी गई है; `{name}` एक रन-टाइम नाम है"
-help = "`{sit} T {name} ← …` लिखें (प्रकार अनुमान के लिए `{sit} _ {name} ← …`); `{fixum}` कंपाइल-टाइम तथ्य बताता है और `=` के साथ आता है"
+help = "`{sit} T {name} ← …` लिखें (रन-टाइम आकार-साक्षी के लिए `{sit} {magnitudo} N ← value`); `{fixum}` और `{fixum} {magnitudo}` केवल कंपाइल-टाइम हैं और `=` लेते हैं; प्रतीक्षित initializer में `{sit}` लिखें, `{fixum}` नहीं"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` में केवल मान के साथ `←` रूप मान्य है; स्थिर `=` रूप `const size` है"
+help = "स्थिर आकार के लिए `const size {name} = <natural-number literal>` लिखें, या रन-टाइम साक्षी के लिए `let size {name} ← <value>` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` आकार-साक्षी घोषित नहीं करता"
+help = "रन-टाइम साक्षी के लिए `let size N ← value`, या स्थिर आकार के लिए `const size N = literal` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "रन-टाइम आकार-साक्षी के लिए `let size {name}` के बाद आरंभिक मान चाहिए"
+help = "रन-टाइम आयाम बाँधने के लिए `let size {name} ← value` लिखें"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` घोषणा में प्रकार का स्थान लिखना ज़रूरी है; `{name}` के लिए कोई प्रकार नहीं लिखा"
@@ -754,8 +771,8 @@ message = "'{fac}' लूप में '{cape}' को '{dum}' से पहल�
 help = "हैंडलर को शर्त से पहले लिखें: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' ब्लॉक एक ही संशोधक शब्द लेता है, '{omnia}' और '{machina}' साथ नहीं"
-help = "'{machina}' ब्लॉक के अंत में सभी दोष एक बार पहले ही सौंप देता है; '{omnia}' हटाएँ"
+message = "'{fac}' ब्लॉक में केवल एक संशोधक हो सकता है; '{gregatim}' और पुराना '{omnia}' उसी एक स्थान का उपयोग करते हैं"
+help = "केवल एक संशोधक रखें: '{gregatim}' बैच का मानक संशोधक है, और पुराना '{omnia}' उसी स्थान में अब भी स्वीकार है"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "अब अल्पविराम '{discerne}' के विषयों को अलग नहीं करता"
@@ -1927,6 +1944,10 @@ help = "अभिव्यक्ति के प्रकार को अप�
 [diagnostics.SEM010.issues.main_exit_requires_integer]
 message = "main निकास अभिव्यक्ति का प्रकार पूर्णांक होना चाहिए"
 help = "main निकास कोड के लिए पूर्णांक अभिव्यक्ति लिखें"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main निकास मान POSIX सीमा 0..255 में होना चाहिए'
+help = '0 से 255 तक का main निकास मान उपयोग करें'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "अज्ञात प्रकार का विदेशी मान ({found}) {expected} प्रकार के सेल में संग्रहीत नहीं किया जा सकता"
@@ -4600,3 +4621,117 @@ help = "{ab} श्रेणी खंड उपयोग करें या {e
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "{ab} श्रेणी खंड {et} से स्रोत नहीं जोड़ सकता"
 help = "हर श्रेणी को अल्पविराम के बाद अलग खंड में लिखें"
+
+[diagnostics.ENGINE001]
+message = 'MIR इंटरप्रेटर पर चल रहा है (धीमा): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार (strict engine mode): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'कर्नेल `{kernel}` interpreted lane engine पर चलता है (धीमा): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार (strict engine mode): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = '{adfirma} संदेश से पहले `{mori}` अपेक्षित था'
+
+help = '{adfirma} cond {mori} message लिखें'
+
+[diagnostics.LOCALE003]
+message = 'frontmatter में अज्ञात या अमान्य reader locale `{locale_id}`'
+
+help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'frontmatter locale `{locale_id}` मान्य locale identifier नहीं है; locale ids साधारण directory नाम होने चाहिए'
+
+help = 'configured reader-pack root के अंतर्गत locale pack के लिए path नहीं, एक directory नाम उपयोग करें।'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter locale `{locale_id}` घोषित करता है लेकिन कोई language-pack root configured नहीं है'
+
+help = 'reader-pack root configured करें, फिर उसके अंतर्गत एक locale directory चुनें।'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'frontmatter locale `{locale_id}` का resolve language-pack root के बाहर होता है'
+
+help = 'locale directory और उसके symlinks जाँचें; उसका pack configured reader-pack root के अंदर resolve होना चाहिए।'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'frontmatter में अज्ञात reader locale `{locale_id}`: {detail}'
+
+help = 'जाँचें कि locale directory में पढ़ने योग्य, मान्य `pack.toml` है।'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'frontmatter `locale` key एक string होनी चाहिए'
+
+help = '`locale` को उद्धरणों में string के रूप में लिखें, उदाहरण: `locale = "en"`।'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = 'इस source के लिए reader locale resolve नहीं हुआ'
+
+help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "फ़ाइल नहीं मिली"
+help = "जाँचें कि पथ मौजूद है और उस तक पहुँच संभव है।"
+
+[diagnostics.ERR002]
+message = "अनुमति अस्वीकृत"
+help = "आवश्यक अनुमतियाँ और पहुँच नीति जाँचें।"
+
+[diagnostics.ERR003]
+message = "पथ कोई निर्देशिका नहीं है"
+help = "इस क्रिया के लिए निर्देशिका पथ दें।"
+
+[diagnostics.ERR004]
+message = "पथ फ़ाइल नहीं, निर्देशिका है"
+help = "निर्देशिका के बजाय फ़ाइल पथ दें।"
+
+[diagnostics.ERR005]
+message = "अमान्य तर्क"
+help = "इस क्रिया द्वारा स्वीकार किया गया तर्क दें।"
+
+[diagnostics.ERR006]
+message = "आइटम पहले से मौजूद है"
+help = "नया नाम चुनें या प्रतिस्थापन की अनुमति दें।"
+
+[diagnostics.ERR007]
+message = "कार्य का समय समाप्त हुआ"
+help = "फिर प्रयास करें या समय-सीमा बढ़ाएँ।"
+
+[diagnostics.ERR008]
+message = "कनेक्शन अस्वीकृत"
+help = "जाँचें कि सेवा चल रही है और कनेक्शन स्वीकार कर रही है।"
+
+[diagnostics.ERR009]
+message = "कनेक्शन रीसेट हुआ"
+help = "फिर कनेक्ट करें; दूसरे छोर या नेटवर्क ने इसे बंद किया हो सकता है।"
+
+[diagnostics.ERR010]
+message = "पता पहले से उपयोग में है"
+help = "दूसरा पता चुनें या इस पते को मुक्त करें।"
+
+[diagnostics.ERR011]
+message = "इनपुट/आउटपुट क्रिया विफल हुई"
+help = "डिवाइस, स्ट्रीम या फ़ाइल सिस्टम जाँचें।"
+
+[diagnostics.ERR012]
+message = "संसाधन बंद है"
+help = "उपयोग से पहले संसाधन खोलें या बनाएँ।"
+
+[diagnostics.ERR013]
+message = "मान सेट नहीं है"
+help = "पढ़ने से पहले आवश्यक मान सेट करें।"
+
+[diagnostics.ERR014]
+message = "संसाधन उपलब्ध नहीं है"
+help = "जाँचें कि यह संसाधन इस सिस्टम पर उपलब्ध है।"
+
+[diagnostics.ERR015]
+message = "कार्य रद्द किया गया"
+help = "फिर प्रयास तभी करें जब दोहराना सुरक्षित हो।"

@@ -11,9 +11,6 @@ aliases = ["default"]
 related = ["elige", "discerne"]
 locale = "en"
 
-+++ text stdout
-default
-
 +++ faber
 # =============================================================================
 # ceterum — Starts the default branch of an elige or discerne statement.
@@ -54,3 +51,6 @@ main {
         }
     }
 }
+
++++ text stdout
+default

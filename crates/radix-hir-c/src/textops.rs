@@ -10,8 +10,8 @@
 //! containing byte and code-point counts; a nullable optional must be unwrapped
 //! before it reaches this boundary. Length, indices, and slice endpoints use code
 //! points, not bytes or grapheme clusters. `runtime/c/faber.h` owns bounds
-//! traps, allocation, and transformations; for example, case mapping there refuses
-//! non-ASCII input at runtime. This module records read/allocation requirements for
+//! traps, allocation, and transformations; case mapping supports one-to-one
+//! ASCII and Latin-1 mappings and refuses unsupported expanding/out-of-range cases. This module records read/allocation requirements for
 //! `helpers.rs` but performs no file I/O or tool execution. Unsupported signatures,
 //! argument forms, or index classes return named `CodegenError` rejections rather
 //! than an approximate byte-wise operation. A rejection may leave helper requests
@@ -22,7 +22,7 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::Elem;
+use crate::ty::{Elem, Inner, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirCallArg, HirExpression};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
@@ -41,7 +41,8 @@ enum Call {
     IsEmpty,
     /// Two-text predicate with a fixed suffix: `contains`, `starts_with`, or `ends_with`.
     Test(&'static str),
-    /// ASCII case conversion; `true` requests uppercase, `false` lowercase.
+    /// ASCII and one-to-one Latin-1 case conversion; `true` requests uppercase,
+    /// `false` lowercase.
     Case(bool),
     /// Remove runtime-defined Unicode whitespace from both ends.
     Trim,
@@ -51,8 +52,8 @@ enum Call {
     /// Replace nonoverlapping occurrences of one text with another. An empty search
     /// text matches at every code-point boundary, including both ends.
     Replace,
-    /// Copy a clamped, half-open code-point interval given two integer endpoints.
-    /// Negative endpoints trap; a nonincreasing interval returns empty text.
+    /// A checked half-open code-point window. Invalid endpoints take the
+    /// failable error channel; the runtime receives only a validated window.
     Slice,
     /// Read one code point as text; invalid positions trap in the runtime.
     At,
@@ -113,9 +114,9 @@ impl Emitter<'_> {
     /// `self.types`. Catalog lookup uses the interned method spelling and argument
     /// count, rather than a separate table of locale spellings. The receiver and
     /// arguments are sequenced together when source calls require ordering.
-    /// Optional text reads are deliberately excluded: `Call::At` returns text or traps,
-    /// not an optional result. Queries request `TextRead`; transformations and
-    /// splitting request `TextAlloc` and therefore the hidden arena parameter.
+    /// Optional text reads use a nullable pointer, while `Call::At` returns text
+    /// or traps. Queries request `TextRead`; reads, transformations and splitting
+    /// request `TextAlloc` and therefore the hidden arena parameter.
     /// Integer positions retain either their signed or exact carrier: runtime index
     /// helpers accept `faber_i128`, so this path does not narrow them through an
     /// `int64_t` store. Truth results retain the parentheses required by statement
@@ -193,11 +194,15 @@ impl Emitter<'_> {
             // The optional read needs a presence-bearing result representation;
             // reusing the trapping `At` helper would erase that distinction.
             MirCollectionOp::Index
-                if count == 2
-                    && texts(0, &operands[..1])
-                    && index(&operands[1])
-                    && entry.return_kind != IntrinsicReturnKind::OptionTextus =>
+                if count == 2 && texts(0, &operands[..1]) && index(&operands[1]) =>
             {
+                if entry.return_kind == IntrinsicReturnKind::OptionTextus {
+                    let effect = operands.iter().any(|operand| operand.effect);
+                    let mut operands = operands;
+                    let prelude = self.sequence(&mut operands)?;
+                    let [base, position] = [operands[0].text.clone(), operands[1].text.clone()];
+                    return Ok(self.text_get_read(&prelude, &base, &position, effect));
+                }
                 // The failable read faults the channel with the at-report
                 // payload instead of trapping, exactly as the runner reports.
                 if entry.failable && entry.faber_name == "apud" {
@@ -211,6 +216,9 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("text method outside the subset")),
         };
+        if matches!(call, Call::Slice) {
+            return self.text_slice_read(operands);
+        }
         let (value, helper) = call.result();
         self.support.need(helper);
         let effect = operands.iter().any(|operand| operand.effect);
@@ -223,6 +231,84 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(effect))
+    }
+
+    /// Emit a checked text window `slice(lo, hi)` with the runner's failable
+    /// `slice_out_of_range lo hi len` payload. Inputs are evaluated once, in
+    /// source order; only a valid code-point window reaches the runtime copier.
+    ///
+    /// # Errors
+    /// Propagates text-literal pooling and sequencing errors.
+    fn text_slice_read(&mut self, mut operands: Vec<Operand>) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::TextAlloc);
+        self.support.need(Helper::TextRead);
+        self.support.need(Helper::Join);
+        self.support.need(Helper::ExactText);
+        self.support.need(Helper::IntText);
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let base = operands[0].text.clone();
+        let from = operands[1].text.clone();
+        let to = operands[2].text.clone();
+        let from_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let to_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let length_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let prefix = self.text_literal("slice_out_of_range ")?;
+        let space = self.text_literal(" ")?;
+        let payload = format!(
+            "faber_join(faber_a, 6, {prefix}, faber_exact_text(faber_a, {from_name}), {space}, faber_exact_text(faber_a, {to_name}), {space}, faber_int_text(faber_a, {length_name}))"
+        );
+        let route = self.fault_route(&payload);
+        let body = format!(
+            "const faber_i128 {from_name} = (faber_i128)({from}); \
+             const faber_i128 {to_name} = (faber_i128)({to}); \
+             const int64_t {length_name} = faber_text_length({base}); \
+             const char *{slot} = NULL; \
+             if ({from_name} < 0 || {from_name} > {to_name} || \
+                 {to_name} > (faber_i128){length_name}) {{ {route} }} \
+             else {{ {slot} = faber_text_slice(faber_a, {base}, {from_name}, {to_name}); }} \
+             {slot};"
+        );
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Text,
+        )
+        .with_effect(effect))
+    }
+
+    /// Emit a nontrapping text `get`/`accipe`: invalid code-point positions
+    /// produce the nullable optional representation, while valid positions use
+    /// the same Unicode-aware runtime accessor as bracket reads.
+    ///
+    /// # Errors
+    /// Propagates text-literal and optional-type support errors.
+    fn text_get_read(
+        &mut self,
+        prelude: &str,
+        base: &str,
+        position: &str,
+        effect: bool,
+    ) -> Operand {
+        self.support.need(Helper::TextAlloc);
+        self.need_class(Ty::Opt(Inner::Text));
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let body = format!(
+            "const char *{slot} = NULL; \\
+            if (({position}) >= 0 && (faber_i128)({position}) < (faber_i128)faber_text_hdr({base})->cps) {{ \\
+                {slot} = faber_text_at(faber_a, {base}, {position}); \\
+            }} {slot};"
+        );
+        Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Opt(Inner::Text),
+        )
+        .with_effect(effect)
     }
 
     /// Emit the failable text read `apud(i)`: a code-point bounds guard that

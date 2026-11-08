@@ -12,7 +12,7 @@
 //! bodyless function, so a pack or emit-site drift fails here.
 //! Issue rows are out of scope: their arg lists vary per issue.
 
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_semantic::locale::LocalePack;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -74,6 +74,21 @@ fn load_pack(locale: &str) -> LocalePack {
         .join(locale)
         .join("pack.toml");
     LocalePack::from_toml_path(path).expect("validated reference pack")
+}
+
+#[test]
+fn codegen_refusal_without_an_issue_row_keeps_the_backend_message() {
+    let pack = radix_semantic::locale::latin_locale_pack();
+    let diagnostic = Diagnostic::codegen_error("clif target declines: stepped cursor stream")
+        .with_arg("issue", "clif-subset");
+    assert_eq!(diagnostic.phase, DiagnosticPhase::Codegen);
+
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("backend refusal text renders")
+        .expect("the CODEGEN001 envelope exists");
+    assert!(rendered.message.contains("stepped cursor stream"));
+    assert!(!rendered.message.contains("locale pack missing row"));
 }
 
 /// Required `{name}` placeholders of one template string.

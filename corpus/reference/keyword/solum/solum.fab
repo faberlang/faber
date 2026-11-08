@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # solum — Marks a test as the only test to run.
@@ -46,3 +45,5 @@ check_only = true
 test "focus me" only {
     assert true
 }
+
++++ text stdout

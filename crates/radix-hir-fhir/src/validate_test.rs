@@ -174,6 +174,65 @@ fn decode_checks_cli_argument_defaults() {
 }
 
 #[test]
+fn decode_accepts_host_path_to_declared_backward_companion() {
+    use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
+    let mut artifact = stub_artifact();
+    artifact.radix_lanes.push(RadixLaneEntryWire {
+        def_id: DefId(0),
+        lane: RadixLaneWire::Air,
+        backward: Some(RadixBackwardWire {
+            companion_name: Symbol(0),
+            companion_def_id: DefId(radix_types::COMPANION_DEF_ID_FLAG),
+            selected_params: None,
+        }),
+    });
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        Vec::new(),
+        Some(Box::new(HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(DefId(radix_types::COMPANION_DEF_ID_FLAG)),
+            ty: None,
+            span: Span::default(),
+        })),
+        Span::default(),
+    ));
+
+    let bytes = encode(&artifact).expect("declared companion path must encode");
+    let decoded = decode(&bytes).expect("declared companion path must decode");
+    let reemitted = encode(&decoded).expect("decoded companion path must re-emit");
+    decode(&reemitted).expect("re-emitted companion path must decode");
+}
+
+#[test]
+fn decode_rejects_host_path_to_undeclared_backward_companion() {
+    let mut artifact = stub_artifact();
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        Vec::new(),
+        Some(Box::new(HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(DefId(radix_types::COMPANION_DEF_ID_FLAG)),
+            ty: None,
+            span: Span::default(),
+        })),
+        Span::default(),
+    ));
+
+    let err = decode(&encode(&artifact).expect("encode artifact"))
+        .expect_err("undeclared companion path must fail validation");
+    assert!(
+        matches!(
+            err,
+            crate::error::HirArtifactError::DanglingIndex {
+                kind: "DefId",
+                index: radix_types::COMPANION_DEF_ID_FLAG,
+                ..
+            }
+        ),
+        "unexpected rejection: {err:?}"
+    );
+}
+
+#[test]
 fn decode_accepts_synthesized_backward_companion_identity() {
     use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
     let mut artifact = stub_artifact();
@@ -512,8 +571,7 @@ fn authored_type_artifact() -> crate::artifact::HirArtifact {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocal::size_flags(false, false),
                 }),
                 span: Span::default(),
             },
@@ -528,8 +586,7 @@ fn authored_type_artifact() -> crate::artifact::HirArtifact {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocal::size_flags(false, false),
                 }),
                 span: Span::default(),
             },
@@ -638,8 +695,7 @@ fn zero_arg_array_artifact(element: Type) -> crate::artifact::HirArtifact {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -735,8 +791,7 @@ fn imported_alias_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -866,8 +921,7 @@ fn bounded_octeti_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -996,8 +1050,7 @@ fn generic_alias_named_form_artifact(child: Type) -> crate::artifact::HirArtifac
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -1115,8 +1168,7 @@ fn transparent_tensor_record_alias_artifact(witness_width: u64) -> crate::artifa
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -1213,8 +1265,7 @@ fn generic_alias_type_artifact(element: Type) -> crate::artifact::HirArtifact {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],
@@ -1894,7 +1945,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         let mut types = TypeTable::new();
         let target = types.intern(Type::Primitive(Primitive::Numerus));
         artifact.types = types.snapshot();
-        let conversio = HirExpression {
+        let conversion_expr = HirExpression {
             id: HirId(1),
             kind: HirExpressionKind::Conversio {
                 source: Box::new(lit(2, 0)),
@@ -1910,7 +1961,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         stub_function(&mut artifact).body = Some(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Expr(conversio),
+                kind: HirStatementKind::Expr(conversion_expr),
                 span: Span::default(),
             }],
             None,
@@ -2181,8 +2232,7 @@ fn conversation_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocal::size_flags(false, false),
             }),
             span: Span::default(),
         }],

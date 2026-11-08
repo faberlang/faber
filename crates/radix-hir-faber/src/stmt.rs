@@ -20,10 +20,11 @@ use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirLocal, HirOwnerRef,
-    HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
+    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
+    HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, TokenKind};
+use radix_types::{Primitive, Type};
 
 impl super::FaberCodegen<'_> {
     /// Print ` omnia` or ` machina` after `fac` when the synthesized `fac … dum` loop block
@@ -438,7 +439,7 @@ impl super::FaberCodegen<'_> {
     ) {
         // Only the synthetic runtime-provided binding local is skipped. A
         // `cape err { … }` handler whose first authored statement is a real
-        // local (`sit textus c ← …`) must keep it — skipping on "first
+        // local (`sit text c ← …`) must keep it — skipping on "first
         // statement is a local" alone dropped authored bindings.
         let skip_binding_local = block.statements.first().is_some_and(
             |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.runtime_provided),
@@ -786,6 +787,29 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Return the raw regex pattern when an inferred non-null regex initializes
+    /// an optional regex binding. Re-emitting the concrete `regex` word would
+    /// infer the initializer as optional too, changing the HIR value type.
+    fn inferred_optional_regex_literal(
+        &self,
+        local: &HirLocal,
+        init: &HirExpression,
+    ) -> Option<Symbol> {
+        let slot = local.ty?;
+        let Type::Option(inner) = self.types.get(slot) else {
+            return None;
+        };
+        if !matches!(self.types.get(*inner), Type::Primitive(Primitive::Regex))
+            || init.ty != Some(*inner)
+        {
+            return None;
+        }
+        let HirExpressionKind::Literal(HirLiteral::Regex(pattern, _)) = &init.kind else {
+            return None;
+        };
+        Some(*pattern)
+    }
+
     /// Emit a local declaration using semantic facts plus authored type/assignment witnesses.
     ///
     /// Size declarations have their own head and assignment glyph. Ordinary declarations
@@ -801,11 +825,15 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if local.size_decl {
-            // `const size H ← h` / static `const size N = 3` (la `magnitudo`):
+            // `let size H ← h` / static `const size N = 3` (la `magnitudo`):
             // the declaration spelling is the whole statement — no type
             // annotation, no generic params; the glyph law picks `=` for the
             // compile-time natural and `←` for the runtime lift.
-            writer.write(surface.contextual_keyword("fixum"));
+            writer.write(surface.contextual_keyword(if local.size_static {
+                "fixum"
+            } else {
+                "sit"
+            }));
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Magnitudo));
             writer.write(" ");
@@ -908,7 +936,7 @@ impl super::FaberCodegen<'_> {
                 // ↤ source`.
                 writer.write(" ↤ ");
                 self.write_expr_prec(source, 1, names, surface, writer);
-                self.write_conversio_assign_via(params, surface, writer);
+                self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -926,7 +954,11 @@ impl super::FaberCodegen<'_> {
                     writer.write(word);
                     writer.write(" ");
                 }
-                self.write_expr(init, names, surface, writer);
+                if let Some(pattern) = self.inferred_optional_regex_literal(local, init) {
+                    self.write_inferred_regex_literal(pattern, writer);
+                } else {
+                    self.write_expr(init, names, surface, writer);
+                }
             }
         }
         writer.newline();

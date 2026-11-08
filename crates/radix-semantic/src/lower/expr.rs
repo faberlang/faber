@@ -46,10 +46,7 @@ fn has_overflowing_template_index(template: &str) -> bool {
         if ch != '§' {
             continue;
         }
-        let start = chars
-            .peek()
-            .map(|(index, _)| *index)
-            .unwrap_or(template.len());
+        let start = chars.peek().map_or(template.len(), |(index, _)| *index);
         let mut end = start;
         while let Some((index, digit)) = chars.peek() {
             if !digit.is_ascii_digit() {
@@ -171,7 +168,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Cede(cede_expr) => lowerer.lower_cede(cede_expr),
         ExprKind::Array(array) => lowerer.lower_serie(array),
         ExprKind::Object(_) => {
-            // WHY: bare `{ }` is a JSON valor; `ExprKind::Object` survives
+            // WHY: bare `{ }` is a JSON value; `ExprKind::Object` survives
             // only inside `Verte` for genus construction, lowered by `lower_verte`.
             // Reaching this arm means a parser invariant broke.
             lowerer.error_with_args(issue_args("unknown_lowering_error"));
@@ -180,7 +177,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Finge(finge) => lowerer.lower_finge(finge, id),
         ExprKind::Clausura(closure) => lowerer.lower_clausura(closure, id),
         ExprKind::Intervallum(range) => lowerer.lower_intervallum(range),
-        ExprKind::Conversio(conversio) => lowerer.lower_conversio(conversio),
+        ExprKind::Conversio(conversion) => lowerer.lower_conversion(conversion),
         ExprKind::Ad(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::Scriptum(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
         ExprKind::Lege(lege) => lowerer
@@ -279,7 +276,7 @@ fn lower_reducta(
         .group
         .as_ref()
         .map(|e| Box::new(lower_expr(lowerer, e)));
-    let filum = reduction.filum.as_ref().map(|ident| {
+    let thread = reduction.filum.as_ref().map(|ident| {
         let id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, id);
         (id, ident.name)
@@ -311,7 +308,7 @@ fn lower_reducta(
         source,
         coordinates,
         group,
-        filum,
+        filum: thread,
         binding,
         body,
         identity,
@@ -347,8 +344,8 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         .group
         .as_ref()
         .map(|expr| Box::new(lower_expr(lowerer, expr)));
-    let filum_id = lowerer.next_def_id();
-    lowerer.bind_local(scan.filum.name, filum_id);
+    let thread_id = lowerer.next_def_id();
+    lowerer.bind_local(scan.filum.name, thread_id);
     let binding_id = lowerer.next_def_id();
     lowerer.bind_local(scan.binding.name, binding_id);
     let body = lowerer.lower_block(&scan.body);
@@ -384,7 +381,7 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         group,
         group_domain: None,
         order,
-        filum: (filum_id, scan.filum.name),
+        filum: (thread_id, scan.filum.name),
         binding: (binding_id, scan.binding.name),
         body,
     }
@@ -482,12 +479,12 @@ fn lower_literal(lowerer: &mut Lowerer, lit: &Literal) -> HirExpressionKind {
 ///
 /// Authored blocks lower with `expr: None` (block values are ordinarily
 /// `redde`-driven), but some expression bodies are bare trailing expressions:
-/// the `ubi` predicate (`ubi x { x < 0.0 }`) and the `capta` trap body (its
-/// final expression is the success value). The last expression statement of
-/// the block becomes the block value; everything before it is ordinary
-/// sequential preamble. The source statement's presentation owner follows
-/// the expression into that slot; leaving it on the removed statement would
-/// orphan its comments even though the value itself survives.
+/// a predicate body and the `capta` trap body (whose final expression is the
+/// success value). The last expression statement of the block becomes the
+/// block value; everything before it is ordinary sequential preamble. The
+/// source statement's presentation owner follows the expression into that
+/// slot; leaving it on the removed statement would orphan its comments even
+/// though the value itself survives.
 fn lift_trailing_expression_stmt(lowerer: &mut Lowerer, body: &mut radix_hir::HirBlock) {
     if body.expr.is_some() {
         return;
@@ -1074,22 +1071,18 @@ impl Lowerer<'_> {
     /// Accepts a literal directly or through a literal/parenthesized `size`
     /// lift. Other forms diagnose and return zero, which is indistinguishable
     /// from a valid zero extent without consulting diagnostics. Literal `u64`
-    /// values are cast to host `usize` without a range or allocation-size check.
+    /// values must fit the host `usize` range; failure diagnoses and returns zero.
     fn construct_literal_extent(
         &mut self,
         dim: &radix_syntax::FiguraExpr,
         span: radix_lexer::Span,
     ) -> usize {
         match dim {
-            radix_syntax::FiguraExpr::Literal(value) => {
-                // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
-                *value as usize
-            }
+            radix_syntax::FiguraExpr::Literal(value) => usize::try_from(*value)
+                .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
             radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
-                radix_syntax::LiftExtent::Literal(value) => {
-                    // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
-                    *value as usize
-                }
+                radix_syntax::LiftExtent::Literal(value) => usize::try_from(*value)
+                    .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
                 radix_syntax::LiftExtent::Paren(term) => self.construct_literal_extent(term, span),
                 _ => self.construct_literal_extent_refusal(span),
             },
@@ -1838,7 +1831,7 @@ impl Lowerer<'_> {
                     .map(|fallback| Box::new(lower_expr(self, fallback)));
                 // The cell type is not known until typecheck, so only the
                 // hint's name is validated here; whether the pairing takes a
-                // hint is the checker's rule (`check_conversio`).
+                // hint is the checker's rule (`check_conversion`).
                 let mut params = Vec::new();
                 if let Some(via) = &assign.via {
                     let hint = self.interner.resolve(via.name).to_owned();
@@ -1910,13 +1903,17 @@ impl Lowerer<'_> {
         // hole and solves from the shape the same way; an explicit `_ { … }`
         // hole (form `LONG`) is unmarked and keeps failing closed without an
         // expected type.
-        let record_defaults_from_shape =
-            matches!(verte.ty.kind, radix_syntax::TypeExprKind::FieldListHole)
-                || (matches!(verte.ty.kind, radix_syntax::TypeExprKind::Infer)
-                    && verte.ty.form == radix_syntax::TypeFormLevel::BARE_LITERAL);
+        let explicit_record_hole =
+            matches!(verte.ty.kind, radix_syntax::TypeExprKind::FieldListHole);
+        let record_defaults_from_shape = explicit_record_hole
+            || (matches!(verte.ty.kind, radix_syntax::TypeExprKind::Infer)
+                && verte.ty.form == radix_syntax::TypeFormLevel::BARE_LITERAL);
         if record_defaults_from_shape && let crate::Type::Infer(var) = self.types.get(target) {
             let var = *var;
             self.types.mark_default_record_hole(var);
+            if explicit_record_hole {
+                self.types.mark_default_empty_record_hole(var);
+            }
         }
         // WHY: `{} ∷ Genus` is the same value as `Genus {}` (constructor =
         // type + shape; the bare literal takes the ascribed cell type), so the
@@ -2339,21 +2336,21 @@ impl Lowerer<'_> {
     /// not a typecheck-inserted store conversion. `recovery: None` means no
     /// authored fallback. A rejected `via` hint diagnoses and is omitted from
     /// `params`, but the conversion node remains.
-    fn lower_conversio(&mut self, conversio: &radix_syntax::ConversioExpr) -> HirExpressionKind {
-        let source = lower_expr(self, &conversio.expr);
+    fn lower_conversion(&mut self, conversion: &radix_syntax::ConversioExpr) -> HirExpressionKind {
+        let source = lower_expr(self, &conversion.expr);
         let mut params = Vec::new();
-        let target = match &conversio.target {
+        let target = match &conversion.target {
             radix_syntax::ConversioTarget::Explicit(ty) => {
-                HirConversioTarget::Type(lower_conversio_target_type(self, ty, &mut params))
+                HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params))
             }
             radix_syntax::ConversioTarget::Intervallum(expr) => {
                 HirConversioTarget::Intervallum(Box::new(lower_expr(self, expr)))
             }
         };
-        if let Some(via) = &conversio.via {
+        if let Some(via) = &conversion.via {
             self.lower_via_hint(via, &target, &mut params);
         }
-        let recovery = conversio
+        let recovery = conversion
             .recovery
             .as_ref()
             .map(|fb| Box::new(lower_expr(self, fb)));
@@ -2424,7 +2421,7 @@ impl Lowerer<'_> {
 
     /// Lower `expr est <type>` / `expr non est <type>` into a `TypeCheck` HIR node.
     /// The target type is resolved here; typecheck and codegen decide whether
-    /// it maps to a Valor variant tag check.
+    /// it maps to a value variant tag check.
     fn lower_type_check(
         &mut self,
         tc: &radix_syntax::TypeCheckExpr,
@@ -2528,7 +2525,7 @@ impl Lowerer<'_> {
     /// Lower an unshadowed script/template invocation: the builtin keeps the
     /// template symbol and its lowered arguments. Rendering is not a behavior
     /// of the node — typecheck checks the arguments and gives the form its
-    /// textus result, and the backends lower the builtin call.
+    /// text result, and the backends lower the builtin call.
     fn lower_scriptum(&mut self, scriptum: &radix_syntax::ScriptumExpr) -> HirExpressionKind {
         let args = scriptum
             .args
@@ -2880,7 +2877,7 @@ fn call_arg_names_caller_size_param(lowerer: &Lowerer<'_>, name: radix_lexer::Sy
 /// other primitive families whose bracketed names are hints, not types —
 /// those collapse to the bare primitive after the named arguments are
 /// harvested into `params`. Everything else lowers as an ordinary type.
-fn lower_conversio_target_type(
+fn lower_conversion_target_type(
     lowerer: &mut Lowerer<'_>,
     ty: &radix_syntax::TypeExpr,
     params: &mut Vec<radix_lexer::Symbol>,
@@ -2889,7 +2886,7 @@ fn lower_conversio_target_type(
         radix_syntax::TypeExprKind::Named(ident, target_params)
             if lowerer.is_lexical_type_param(ident.name) =>
         {
-            params.extend(target_params.iter().filter_map(conversio_hint_symbol));
+            params.extend(target_params.iter().filter_map(conversion_hint_symbol));
             lowerer.lower_type(ty)
         }
         radix_syntax::TypeExprKind::Named(ident, target_params)
@@ -2938,7 +2935,7 @@ fn lower_conversio_target_type(
                 )
             ) =>
         {
-            params.extend(target_params.iter().filter_map(conversio_hint_symbol));
+            params.extend(target_params.iter().filter_map(conversion_hint_symbol));
             let bare = radix_syntax::TypeExpr {
                 nullable: ty.nullable,
                 mode: ty.mode,
@@ -3032,7 +3029,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
     loop {
         match lowerer.types.get(ty) {
             crate::Type::Option(inner) | crate::Type::Ref(_, inner) => ty = *inner,
-            // `Octeti` takes `Be`/`Le` for the `inf` encode row.
+            // `Bytes` takes `Be`/`Le` for the `inf` encode row.
             crate::Type::Primitive(
                 Primitive::Numerus
                 | Primitive::Fractus
@@ -3099,7 +3096,7 @@ fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTa
 /// symbols; nested arguments and wrappers on a named type are not inspected.
 /// Other type shapes, sizes, and ranges yield `None`. Callers use `filter_map`,
 /// so this helper silently omits those forms rather than diagnosing them.
-fn conversio_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
+fn conversion_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
     match arg {
         GenericArgExpr::Name(ident) => Some(ident.name),
         GenericArgExpr::Type(ty) => match &ty.kind {

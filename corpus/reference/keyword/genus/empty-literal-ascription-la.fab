@@ -9,9 +9,6 @@ syntax = "<type> <name> ← {} ∷ <Class>"
 related = ["genus"]
 locale = "la"
 
-+++ text stdout
-5
-
 +++ faber
 # =============================================================================
 # genus — empty literal ascription
@@ -36,3 +33,6 @@ incipit {
     c.set(5)
     nota c.value
 }
+
++++ text stdout
+5

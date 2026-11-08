@@ -6,7 +6,7 @@
 //! namespaces whose members are used qualified; their bindings stay value
 //! patterns. The scrutinee's closed-set rule (SEM010) owns type-vs-value.
 
-use crate::test_support::parse_ok;
+use crate::test_support::parse_ok_la;
 use radix_syntax::{Pattern, StmtKind, TypeExprKind};
 
 fn discerne_first_arm_pattern(
@@ -27,7 +27,7 @@ fn discerne_first_arm_pattern(
 
 #[test]
 fn selective_import_member_is_a_type_pattern_target() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./figura.fab\" fixum Figura, Forma ut FormaAliena\n\
          genus Punctum { varia numerus x }\n\
          functio f(Punctum ∪ Figura ∪ FormaAliena u) → vacuum {\n\
@@ -53,7 +53,7 @@ fn selective_import_member_is_a_type_pattern_target() {
 
 #[test]
 fn named_import_binding_stays_a_value_pattern() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./aux\" aux\n\
          genus Punctum { varia numerus x }\n\
          functio f(Punctum u) → vacuum {\n\
@@ -72,7 +72,7 @@ fn named_import_binding_stays_a_value_pattern() {
 
 #[test]
 fn wildcard_import_alias_stays_a_value_pattern() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./gloria\" * ut g\n\
          genus Punctum { varia numerus x }\n\
          functio f(Punctum u) → vacuum {\n\
@@ -91,7 +91,7 @@ fn wildcard_import_alias_stays_a_value_pattern() {
 
 #[test]
 fn selective_import_keyword_spelled_member_keeps_later_members() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./figura.fab\" fixum solum, Figura\n\
          genus Punctum { varia numerus x }\n\
          functio f(Punctum ∪ Figura u) → vacuum {\n\
@@ -113,7 +113,7 @@ fn selective_import_keyword_spelled_member_keeps_later_members() {
 
 #[test]
 fn selective_import_keyword_spelled_alias_keeps_later_members() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./figura.fab\" fixum Forma ut solum, Figura\n\
          genus Punctum { varia numerus x }\n\
          functio f(Punctum ∪ Figura u) → vacuum {\n\
@@ -135,7 +135,7 @@ fn selective_import_keyword_spelled_alias_keeps_later_members() {
 
 #[test]
 fn selective_import_trailing_comma_before_declaration_still_ends_list() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "importa ex \"./figura.fab\" fixum Figura,\n\
          genus Punctum { varia numerus x }",
     );

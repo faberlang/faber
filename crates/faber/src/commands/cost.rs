@@ -179,7 +179,7 @@ pub(crate) struct CostSpanJson {
 /// Writes pretty JSON or human text to stdout. Configuration/lowering diagnostics determine the
 /// failure status; JSON serialization failure exits with `SOFTWARE`. Extra inputs are not visited.
 #[cfg(feature = "runner")]
-pub(super) fn cmd_cost(args: CostArgs) {
+pub(super) fn cmd_cost(args: &CostArgs) {
     if args.input.is_empty() || args.input[0] == "-" {
         eprintln!("error: package cost requires a path input");
         faber_cli::exit_status::exit_usage();
@@ -220,7 +220,7 @@ pub(super) fn cmd_cost(args: CostArgs) {
 
 /// Refuse cost reporting with `UNAVAILABLE` when package MIR support is not compiled in.
 #[cfg(not(feature = "runner"))]
-pub(super) fn cmd_cost(_args: CostArgs) {
+pub(super) fn cmd_cost(_args: &CostArgs) {
     super::exit_runner_feature_unavailable("cost");
 }
 
@@ -365,29 +365,25 @@ pub(crate) fn render_human(report: &CostReport) -> String {
                 .as_deref()
                 .map(strip_controls)
                 .unwrap_or_else(|| format!("fn={}", function.id));
-            out.push_str(&format!(
-                "  {label}: {}\n",
-                render_rollup_body(
-                    function.dominant.as_deref(),
-                    &function.histogram,
-                    function.foldable,
-                    function.uncosted,
-                    function.hot
-                )
-            ));
+            let body = render_rollup_body(
+                function.dominant.as_deref(),
+                &function.histogram,
+                function.foldable,
+                function.uncosted,
+                function.hot,
+            );
+            out.push_str(&format!("  {label}: {body}\n"));
         }
     }
     out.push('\n');
-    out.push_str(&format!(
-        "package: {}\n",
-        render_rollup_body(
-            report.package.dominant.as_deref(),
-            &report.package.histogram,
-            report.package.foldable,
-            report.package.uncosted,
-            report.package.hot
-        )
-    ));
+    let body = render_rollup_body(
+        report.package.dominant.as_deref(),
+        &report.package.histogram,
+        report.package.foldable,
+        report.package.uncosted,
+        report.package.hot,
+    );
+    out.push_str(&format!("package: {body}\n"));
     out
 }
 

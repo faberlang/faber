@@ -35,8 +35,10 @@ mod token;
 /// Single-quoted ASCII payload decoding and validation; delimiter scanning stays in the lexer.
 pub mod ascii_literal;
 /// Pipe-delimited hexadecimal payload decoding; returns bytes rather than assigning a type.
+#[path = "byte_literal.rs"]
 pub mod octeti_literal;
 /// Text payload escape decoding and delimiter-specific escape validation.
+#[path = "string_literal.rs"]
 pub mod textus_literal;
 
 #[cfg(test)]
@@ -44,8 +46,8 @@ pub mod textus_literal;
 mod ascii_literal_tests;
 
 #[cfg(test)]
-#[path = "octeti_literal_test.rs"]
-mod octeti_literal_tests;
+#[path = "byte_literal_test.rs"]
+mod bytes_literal_tests;
 
 #[cfg(test)]
 #[path = "regex_literal_census_test.rs"]

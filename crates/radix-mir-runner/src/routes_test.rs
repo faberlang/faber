@@ -6,12 +6,12 @@ use crate::host::BufferHost;
 use crate::value::LedgerValue;
 use std::{cell::RefCell, rc::Rc};
 
-fn lista(items: Vec<Value>) -> Value {
+fn list(items: Vec<Value>) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
 }
 
 fn byte_list(bytes: &[u8]) -> Value {
-    lista(bytes.iter().map(|b| Value::UInt(u64::from(*b))).collect())
+    list(bytes.iter().map(|b| Value::UInt(u64::from(*b))).collect())
 }
 
 fn serve(route: &str, opener: &Value) -> Result<Vec<Value>, Value> {
@@ -43,7 +43,7 @@ fn consolum_funde_writes_a_whole_opener_byte_list() {
 
 #[test]
 fn consolum_funde_writes_a_signed_int_byte_list() {
-    let opener = lista(b"ok\n".iter().map(|b| Value::Int(i64::from(*b))).collect());
+    let opener = list(b"ok\n".iter().map(|b| Value::Int(i64::from(*b))).collect());
     assert_eq!(serve("consolum:funde", &opener), Ok(Vec::new()));
 }
 
@@ -59,9 +59,9 @@ fn solum_funde_writes_a_nested_signed_int_byte_list() {
     let path =
         std::env::temp_dir().join(format!("radix-routes-test-{}-int.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
-    let opener = lista(vec![
+    let opener = list(vec![
         Value::Str(path_text.clone().into()),
-        lista(vec![Value::Int(0x6f), Value::Int(0x6b)]),
+        list(vec![Value::Int(0x6f), Value::Int(0x6b)]),
     ]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into()));
@@ -80,10 +80,10 @@ fn solum_funde_does_not_convert_a_non_byte_int_list() {
     ));
     let path_text = path.to_string_lossy().into_owned();
     for data in [
-        lista(vec![Value::Int(300), Value::Int(0x6b)]),
-        lista(vec![Value::Int(0x6f), Value::Str("not an integer".into())]),
+        list(vec![Value::Int(300), Value::Int(0x6b)]),
+        list(vec![Value::Int(0x6f), Value::Str("not an integer".into())]),
     ] {
-        let opener = lista(vec![Value::Str(path_text.clone().into()), data]);
+        let opener = list(vec![Value::Str(path_text.clone().into()), data]);
         assert!(
             serve("solum:funde", &opener).is_err(),
             "non-byte list must be refused"
@@ -100,7 +100,7 @@ fn solum_funde_round_trips_a_nested_byte_list() {
     let path = std::env::temp_dir().join(format!("radix-routes-test-{}.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
     let data = [0x68_u8, 0x69, 0x00, 0xff];
-    let opener = lista(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
+    let opener = list(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into()));
     std::fs::remove_file(&path).expect("remove scratch file");
@@ -136,7 +136,7 @@ fn solum_hauri_reply_reaches_consolum_funde() {
     let path = std::env::temp_dir().join(format!("radix-routes-chain-{}.bin", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
     let data = b"chain\n".to_vec();
-    let opener = lista(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
+    let opener = list(vec![Value::Str(path_text.clone().into()), byte_list(&data)]);
     assert_eq!(serve("solum:funde", &opener), Ok(Vec::new()));
     let read = serve("solum:hauri", &Value::Str(path_text.into())).expect("read bytes");
     std::fs::remove_file(&path).expect("remove scratch file");

@@ -1,5 +1,5 @@
-//! A non-dynamic (`json`) source converting into a genus applies the declared
-//! field defaults of a nested genus, not the zero value of its field type.
+//! A non-dynamic (`json`) source converting into a struct applies the declared
+//! field defaults of a nested struct, not the zero value of its field type.
 
 use crate::host::BufferHost;
 use crate::value::MatrixValue;
@@ -85,7 +85,7 @@ fn nested_genus_field_absent_from_json_takes_its_declared_default() {
     );
 }
 
-/// One `json`/`valor` source converting into a genus through the runner
+/// One `json`/`valor` source converting into a struct through the runner
 /// seam, with the test's own interner so field symbols resolve to their wire
 /// keys (a fresh interner would renumber them).
 fn convert_genus(
@@ -114,7 +114,7 @@ fn convert_genus(
     )
 }
 
-/// The genus shape the JSON extraction tests share: `Leaf { ratio: f64 }` and
+/// The struct shape the JSON extraction tests share: `Leaf { ratio: f64 }` and
 /// `Outer { gamma: f64, cells: int, note: f64 optional, leaf: Leaf, leaves:
 /// list<Leaf>, index: map<string, Leaf> }`, matching the metadata a real
 /// lowering records (`note` is optional; every other field is required).
@@ -401,7 +401,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
 }
 
 #[test]
-fn json_genus_integer_field_widens_into_fractus() {
+fn json_genus_integer_field_widens_into_float() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     intern_json_genus_names(&mut interner);
@@ -430,7 +430,7 @@ fn json_genus_integer_field_widens_into_fractus() {
 }
 
 #[test]
-fn json_and_valor_missing_field_policies_stay_distinct() {
+fn json_and_value_missing_field_policies_stay_distinct() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     intern_json_genus_names(&mut interner);
@@ -438,8 +438,8 @@ fn json_and_valor_missing_field_policies_stay_distinct() {
     let context = json_genus_context(&types, &interner, &shape);
 
     // The same complete document with `cells` missing: the JSON policy fails
-    // the conversion (a required field), while the valor policy zero-fills
-    // the defaultable numerus slot, as `docs/design/conversio-valor.md`
+    // the conversion (a required field), while the value policy zero-fills
+    // the defaultable integer slot, as `docs/design/conversio-valor.md`
     // records.
     let mut cells_missing = json_genus_document(Value::Float(1.4), Value::Int(100));
     let Value::Map(map) = &mut cells_missing else {
@@ -601,7 +601,7 @@ fn vector_to_tensor_keeps_lanes_in_order() {
 }
 
 #[test]
-fn matrix_to_lista_flattens_row_major() {
+fn matrix_to_list_flattens_row_major() {
     let mut types = TypeTable::new();
     let element = f32_element(&mut types);
     let shape = literal_shape(&mut types, &[2, 2]);
@@ -656,9 +656,9 @@ fn matrix_to_tensor_of_mismatched_literal_shape_fails_without_recovery() {
     );
 }
 
-/// The runner metadata for a one-field genus whose declared field type is
+/// The runner metadata for a one-field struct whose declared field type is
 /// `field_ty`, so a JSON document `{"ratio": …}` decodes into that field.
-/// Callers intern `ratio` and intern the genus before the context borrows
+/// Callers intern `ratio` and intern the struct before the context borrows
 /// the type table.
 fn single_field_genus<'a>(
     types: &'a TypeTable,
@@ -721,7 +721,7 @@ fn json_genus_f32_field_rounds_exactly_as_the_static_path() {
 }
 
 #[test]
-fn valor_to_sized_fractus_rounds_exactly_as_the_static_path() {
+fn value_to_sized_float_rounds_exactly_as_the_static_path() {
     let mut types = TypeTable::new();
     let valor = types.primitive(Primitive::Valor);
     let f64_ty = types.primitive(Primitive::Fractus);
@@ -1045,7 +1045,7 @@ fn json_genus_invalid_nullable_container_payload_fails_as_one_conversion() {
 }
 
 #[test]
-fn lista_conversio_to_queue_and_stack_preserves_order() {
+fn list_conversion_to_queue_and_stack_preserves_order() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Numerus);
     let lista_ty = types.intern(Type::Array(element));
@@ -1062,7 +1062,7 @@ fn lista_conversio_to_queue_and_stack_preserves_order() {
         ])))
     };
 
-    // queue FIFO and stack top-last both keep the lista carrier order; the
+    // queue FIFO and stack top-last both keep the list carrier order; the
     // runtime carrier is the shared array cell either way.
     for target in [queue_ty, stack_ty] {
         let converted = convert_register(&types, &context, lista_ty, target, items())

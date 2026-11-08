@@ -1,0 +1,19 @@
++++ toml
+term = "vel range fallback"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "vel_expr", "vel_rhs", "vel_range_tail", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "range"
+canonical = false
+summary = "A range immediately after vel is the nullable fallback value."
+syntax = "optional vel lower … upper"
+locale = "en"
+
++++ faber
+main {
+    let range<int> ∪ none maybe_range ← null
+    let range<int> recovered ← maybe_range coalesce 0 … 4
+    print recovered.length()
+}
+
++++ text stdout
+5

@@ -60,11 +60,11 @@ use super::mir::{
 /// requested device mode already applied) and the diagnostics pack it selected;
 /// a configuration failure is `None` and falls through, because the generic JIT
 /// compile reports it. Preparation runs exactly like the interpreter's device
-/// route, and only a unit that declares a compute-stage function claims the
-/// route: a claimed failure prints and exits, a claimed run never returns, and
-/// a kernel-free unit returns here so the caller continues with the generic
-/// kernel-free JIT compile unchanged. The explicit target always runs on the CPU
-/// device with its default shape.
+/// route. Kernel packages claim the device-session route; kernel-free tensor
+/// programs use the same bridge without opening a session, and other kernel-free
+/// units fall through to generic JIT compilation. The resolved device selection
+/// and shape are used for admission; reference is refused for kernels because
+/// it has no device session.
 ///
 /// A unit that needs package preparation (`package_prep`) and fails to prepare would otherwise
 /// reach the generic compile, which binds no `@ cli` operands, so nothing has run and this returns
@@ -77,6 +77,8 @@ pub(super) fn run_if_kernel_package(
     )>,
     input: &Path,
     program_args: &[String],
+    selection: DeviceSelection,
+    shape: CpuDeviceShape,
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
 ) -> bool {
@@ -91,8 +93,8 @@ pub(super) fn run_if_kernel_package(
         &config,
         input,
         program_args,
-        DeviceSelection::Cpu,
-        CpuDeviceShape::default(),
+        selection,
+        shape,
         Route::Explicit {
             rendering: &rendering,
         },
@@ -109,9 +111,19 @@ pub(super) fn run_if_kernel_package(
             eprintln!("compilation failed");
             crate::exit_status::exit_for_compile_failure(&diagnostics);
         }
-        DeviceJitOutcome::Interpreted(_) => {
-            unreachable!("the explicit route reports a refusal; only the default route resumes")
-        }
+        DeviceJitOutcome::Interpreted(result) => match result {
+            Ok(()) => {
+                eprintln!(
+                    "error: explicit Cranelift route unexpectedly returned an interpreted run"
+                );
+                crate::exit_status::exit_software();
+            }
+            Err(diagnostics) => {
+                crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, pack.as_ref());
+                eprintln!("compilation failed");
+                crate::exit_status::exit_for_compile_failure(&diagnostics);
+            }
+        },
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
@@ -144,9 +156,9 @@ pub(super) enum DefaultKernelRoute {
 /// runs, whichever engine runs it. A successful attempt never returns; the accepted image owns the
 /// process.
 ///
-/// The package is prepared once. When the JIT refuses the host half, the refusal is announced
-/// (`ENGINE001`), `before_interpreter` runs, and the interpreter then runs the entry over that same
-/// preparation and the dispatcher already built, rather than preparing the package again.
+/// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
+/// before the interpreter or program effects begin. The preserved preparation is not used to retry
+/// the host program on the interpreter.
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -269,6 +281,12 @@ struct Resume {
     dispatcher: SessionDispatcher,
     /// The device discovery line, printed before the interpreter runs.
     receipt: String,
+    /// Kernel backend selected at admission.
+    kernel_engine: String,
+    /// CPU execution workers, or zero for a GPU backend.
+    workers: u32,
+    /// Admitted logical partitions.
+    partitions: u32,
     /// Time spent admitting the session, in nanoseconds.
     admit_ns: u64,
     /// Whether the session was admitted to trace kernel calls.
@@ -360,16 +378,35 @@ fn run_clif_jit_on_device_with(
                 ) {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                if !package_prep {
+                let host_tensors = has_host_tensors(validated);
+                if !package_prep && !host_tensors {
                     return Ok(DeviceJitOutcome::KernelFree);
+                }
+                if host_tensors {
+                    return Ok(run_bound_host_tensors(
+                        &input_path,
+                        validated,
+                        exit_code,
+                        &args,
+                        &route,
+                    ));
                 }
                 return Ok(run_bound_cli_host(
                     &input_path,
                     validated,
                     exit_code,
                     &args,
-                    route,
+                    &route,
                 ));
+            }
+            if crate::package::mir::lowered_declares_kernels(lowered)
+                && selection == DeviceSelection::Reference
+            {
+                return Ok(DeviceJitOutcome::Failed(vec![
+                    crate::exit_status::usage_diagnostic_error(
+                        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
+                    ),
+                ]));
             }
             let admitted = match &route {
                 Route::Explicit { .. } => crate::package::mir::admit_device_session(
@@ -393,7 +430,8 @@ fn run_clif_jit_on_device_with(
                 validated,
                 exit_code,
                 &args,
-                route.clone(),
+                shape,
+                &route,
                 emit,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
@@ -427,11 +465,10 @@ fn run_clif_jit_on_device_with(
 
 /// Continue a refused default-route attempt on the interpreter, over the preparation in hand.
 ///
-/// Announces the refusal (`ENGINE001`; under strict engine mode this ends the run), runs the
-/// route's pre-interpreter setup, prints the device receipt the interpreted route prints at
-/// admission, and then runs the entry over the dispatcher the attempt already built. No analysis,
-/// lowering, admission or image construction repeats. Statistics are never requested on this
-/// route, which the interpreter alone serves, so the run's measurements are discarded.
+/// Reports the host decline (`ENGINE001`) and, under the default policy, exits before interpreter
+/// setup or program effects. The remaining continuation is retained for error-handling paths that
+/// do not carry a `KernelHostDeclined` reason. No analysis, lowering, admission or image construction
+/// repeats. Statistics are never requested on this route.
 #[allow(clippy::too_many_arguments)]
 fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
@@ -447,11 +484,19 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         || "the JIT refused the host program".to_owned(),
         |diagnostic| diagnostic.message.clone(),
     );
+    eprintln!(
+        "engine: runner (clif-jit declined: {})",
+        crate::engine_route::one_line(&reason)
+    );
     crate::engine_route::note_host_interpreter(
         &crate::engine_route::HostFallback::KernelHostDeclined(reason),
     );
     before_interpreter();
     eprintln!("{}", resume.receipt);
+    eprintln!(
+        "kernels: {}, {} workers, {} partitions",
+        resume.kernel_engine, resume.workers, resume.partitions
+    );
     crate::package::mir::run_dispatched_device_session(
         input,
         resume.dispatcher,
@@ -536,7 +581,8 @@ fn run_bound_clif_jit_on_device(
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
-    route: Route<'_>,
+    shape: CpuDeviceShape,
+    route: &Route<'_>,
     emit: EmitHost,
 ) -> Result<Infallible, BoundFailure> {
     let interner = validated
@@ -561,6 +607,24 @@ fn run_bound_clif_jit_on_device(
         )]));
     }
     let receipt = admitted.receipt.clone();
+    let kernel_engine = match admitted.backend {
+        crate::package::device::DeviceImageBackend::Cpu => "cpu",
+        crate::package::device::DeviceImageBackend::Metal
+        | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
+        crate::package::device::DeviceImageBackend::Cuda
+        | crate::package::device::DeviceImageBackend::CudaSpanned
+        | crate::package::device::DeviceImageBackend::CudaNvvm
+        | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
+    };
+    let workers = if kernel_engine == "cpu" {
+        shape
+            .workers
+            .or_else(crate::package::mir::default_cpu_workers)
+            .map_or(1, std::num::NonZeroU32::get)
+    } else {
+        0
+    };
+    let partitions = shape.partitions.get();
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
@@ -571,6 +635,9 @@ fn run_bound_clif_jit_on_device(
             resume: Box::new(Resume {
                 dispatcher,
                 receipt: receipt.clone(),
+                kernel_engine: kernel_engine.to_owned(),
+                workers,
+                partitions,
                 admit_ns,
                 trace_kernels,
             }),
@@ -600,6 +667,7 @@ fn run_bound_clif_jit_on_device(
     };
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
+        eprintln!("engine: clif-jit");
         // The interpreted route prints this at admission; the default route held it back so a
         // refusal above leaves the interpreter to print it once.
         eprintln!("{receipt}");
@@ -607,6 +675,7 @@ fn run_bound_clif_jit_on_device(
             eprintln!("debug: engine: clif-jit (default, device bridge)");
         }
     }
+    eprintln!("kernels: {kernel_engine}, {workers} workers, {partitions} partitions");
     let report = matches!(
         &route,
         Route::Default {
@@ -662,6 +731,56 @@ fn constant_status_refusal(
     })
 }
 
+/// Whether kernel-free MIR constructs a tensor that needs the host bridge.
+fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    let types = validated.validation().types.as_table();
+    validated.program().functions.iter().any(|function| {
+        let tensor_parameter = function.params.iter().any(|parameter| {
+            matches!(
+                types.get(parameter.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_local = function.locals.iter().any(|local| {
+            matches!(
+                types.get(local.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_temp = function.temps.iter().any(|temp| {
+            matches!(
+                types.get(temp.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        tensor_parameter
+            || tensor_local
+            || tensor_temp
+            || function.blocks.iter().any(|block| {
+                block
+                    .statements
+                    .iter()
+                    .any(|statement| match &statement.kind {
+                        radix_mir::MirStatementKind::Construct { aggregate, .. } => {
+                            aggregate.kind == radix_mir::MirAggregateKind::Tensor
+                        }
+                        radix_mir::MirStatementKind::RuntimeCall { call, .. } => matches!(
+                            call.intrinsic,
+                            radix_mir::MirIntrinsic::Collection(
+                                radix_mir::MirCollectionOp::TensorCreate
+                                    | radix_mir::MirCollectionOp::TensorFlatten
+                                    | radix_mir::MirCollectionOp::TensorFromFlat
+                                    | radix_mir::MirCollectionOp::TensorGet
+                                    | radix_mir::MirCollectionOp::TensorSet
+                                    | radix_mir::MirCollectionOp::TensorShape
+                            )
+                        ),
+                        _ => false,
+                    })
+            })
+    })
+}
+
 /// Whether the unit has no explicit entry function.
 fn has_no_entry(
     validated: &radix_mir::ValidatedMir<'_>,
@@ -676,20 +795,76 @@ fn has_no_entry(
     .is_none()
 }
 
+/// Compile and run a kernel-free tensor program against the host tensor bridge.
+///
+/// Tensor representation and collection intrinsics use the bridge ABI, but no device session is
+/// needed unless the MIR declares and launches kernels. The empty route admits those host tensor
+/// operations while refusing any kernel dispatch not backed by a session.
+fn run_bound_host_tensors(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    exit_code: Option<i32>,
+    args: &[String],
+    route: &Route<'_>,
+) -> DeviceJitOutcome {
+    let Some(interner) = validated.validation().interner.as_interner() else {
+        return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
+            input,
+            "host tensor run requires interner context",
+        )]);
+    };
+    if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
+        return DeviceJitOutcome::HostDeclined(vec![refusal]);
+    }
+    if matches!(route, Route::Default { .. }) && has_no_entry(validated, interner) {
+        return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
+            input,
+            radix_mir::names::NO_ENTRY_FUNCTION,
+        )]);
+    }
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge_symbols());
+    let device_route = radix_mir_clif::capability::DeviceRoute::default();
+    let program =
+        match radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route) {
+            Ok(program) => program,
+            Err(error) => {
+                return DeviceJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(
+                    input, &error,
+                )]);
+            }
+        };
+    if matches!(route, Route::Default { .. }) {
+        eprintln!("engine: clif-jit");
+    }
+    if let Route::Default {
+        debug_note: true, ..
+    } = route
+    {
+        eprintln!("debug: engine: clif-jit (default, host tensor bridge)");
+    }
+    install_host_tensors(
+        args.to_vec(),
+        input.to_path_buf(),
+        route.rendering().clone(),
+    );
+    run_image(&radix::module::ClifJitOutput { program }, args)
+}
+
 /// The host-only half of a kernel-free program that needs package preparation, JIT-compiled over
 /// the unit the interpreter's route would run: its `@ cli` operands and options are bound into the
 /// MIR by the same preparation, with the same errors for bad input, so the image sees the values
 /// the interpreter would. No device session exists, so the plain host JIT emits the unit.
 ///
 /// An accepted image owns the process and never returns. A refusal before execution is returned
-/// as [`DeviceJitOutcome::HostDeclined`]; the default engine then interprets the unit and the
-/// explicit target reports it.
+/// as [`DeviceJitOutcome::HostDeclined`]; the default engine refuses a JIT host decline, while
+/// the explicit target reports its compile-time result.
 fn run_bound_cli_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
-    route: Route<'_>,
+    route: &Route<'_>,
 ) -> DeviceJitOutcome {
     let Some(interner) = validated.validation().interner.as_interner() else {
         return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
@@ -716,6 +891,9 @@ fn run_bound_cli_host(
             }
         };
     let image = radix::module::ClifJitOutput { program };
+    if matches!(&route, Route::Default { .. }) {
+        eprintln!("engine: clif-jit");
+    }
     if let Route::Default {
         debug_note: true, ..
     } = &route
@@ -738,8 +916,8 @@ fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> D
 
 /// Bridge state for one JIT run: the session dispatcher and the tensor registry.
 struct BridgeState {
-    /// The dispatcher the interpreted device route would drive.
-    dispatcher: Rc<RefCell<SessionKernelDispatcher>>,
+    /// The dispatcher the interpreted device route would drive, absent for host-only tensors.
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     /// The tensors generated code holds by handle. A handle is freed once no root frame names it
     /// and it is not pinned, so the registry follows the tensors the program still uses.
     tensors: TensorRegistry,
@@ -768,6 +946,29 @@ thread_local! {
 /// Install the bridge for a run; a previous install is replaced wholesale.
 pub(crate) fn install(
     dispatcher: Rc<RefCell<SessionKernelDispatcher>>,
+    args: Vec<String>,
+    report: bool,
+    input: PathBuf,
+    rendering: FailureRendering,
+    stats_reporter: Option<JitStatsReporter>,
+) {
+    install_bridge(
+        Some(dispatcher),
+        args,
+        report,
+        input,
+        rendering,
+        stats_reporter,
+    );
+}
+
+/// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
+fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
+    install_bridge(None, args, false, input, rendering, None);
+}
+
+fn install_bridge(
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     args: Vec<String>,
     report: bool,
     input: PathBuf,
@@ -807,7 +1008,9 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
+        (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (
@@ -921,7 +1124,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
     match tag {
         t if t == abi::TAG_INT as i32 => Value::Int(bits),
         t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
-            Value::Float(f64::from_bits(bits as u64))
+            Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
@@ -982,8 +1185,11 @@ fn collect_if_due(state: &mut BridgeState, extra_roots: &[i64]) {
 fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
     match value {
         Value::Int(bits) => (abi::TAG_INT as i32, *bits),
-        Value::UInt(bits) => (abi::TAG_INT as i32, *bits as i64),
-        Value::Float(bits) => (abi::TAG_FLOAT as i32, bits.to_bits() as i64),
+        Value::UInt(bits) => (abi::TAG_INT as i32, i64::from_ne_bytes(bits.to_ne_bytes())),
+        Value::Float(bits) => (
+            abi::TAG_FLOAT as i32,
+            i64::from_ne_bytes(bits.to_bits().to_ne_bytes()),
+        ),
         Value::Bool(set) => (abi::TAG_BOOL as i32, i64::from(*set)),
         Value::Tensor(tensor) => {
             let handle = tensor_handle(state, tensor);
@@ -1151,7 +1357,7 @@ unsafe extern "C" fn tensor_from_flat(
             if data.len() > count {
                 trap(
                     arena,
-                    radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+                    radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
                 );
             }
             let fill = cell_value(arena, state, fill_tag, fill_bits);
@@ -1300,6 +1506,37 @@ unsafe extern "C" fn tensor_get(arena: *const Arena, handle: i64, index: *mut Li
     })
 }
 
+/// Read one element by coordinate list as an optional; malformed coordinate cells still fail,
+/// while a wrong-rank or out-of-range coordinate returns `nil`.
+///
+/// # Safety
+///
+/// `index` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_get_opt(arena: *const Arena, handle: i64, index: *mut List) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = shape_from_list(arena, index, ERR_ACCIPE_INVALID_INDEX);
+    with_bridge(arena, move |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let value = {
+            let borrow = tensor.borrow();
+            let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
+                return 0;
+            };
+            borrow.value_at(offset)
+        };
+        let Some(value) = value else {
+            if let Some(error) = tensor.borrow().take_residency_error() {
+                fail_run(arena, state, &error);
+            }
+            return 0;
+        };
+        let (tag, bits) = value_cell(arena, state, &value);
+        faber_rt_clif::__faber_clif_v1_opt_some(arena as *const Arena, tag, bits) as i64
+    })
+}
+
 /// Write one element by coordinate list.
 ///
 /// # Safety
@@ -1328,6 +1565,65 @@ unsafe extern "C" fn tensor_set(
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_PONDE_INVALID_INDEX),
             }
+        }
+    })
+}
+
+/// Sum a dense tensor's logical cells using the scalar carrier expected by its element type.
+///
+/// # Safety
+///
+/// `handle` names a live tensor in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        match kind {
+            DenseKind::F32 | DenseKind::F64 => {
+                let total = radix_mir_runner::exact_float_sum(values)
+                    .unwrap_or_else(|error| trap(arena, &error.message));
+                i64::from_ne_bytes(total.to_bits().to_ne_bytes())
+            }
+            DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                let mut total = 0_i128;
+                for value in values {
+                    let Value::Int(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(i128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                i64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                })
+            }
+            DenseKind::U64 => {
+                let mut total = 0_u128;
+                for value in values {
+                    let Value::UInt(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(u128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                let total = u64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                });
+                i64::from_ne_bytes(total.to_ne_bytes())
+            }
+            DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
         }
     })
 }
@@ -1379,7 +1675,7 @@ unsafe extern "C" fn tensor_shape_check(
     descriptor: *const u8,
     length: i64,
     arguments: *mut List,
-) -> i32 {
+) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let length = usize::try_from(length).unwrap_or(0);
@@ -1401,7 +1697,7 @@ unsafe extern "C" fn tensor_shape_check(
             if let Err(error) =
                 recoverable_shape_expression_value(&binding.witness, &arguments, Span::default())
             {
-                trap(arena, &error.message);
+                return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
             }
         }
         for relation in &check.relations {
@@ -1411,7 +1707,9 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             let right = match recoverable_shape_expression_value(
                 &relation.right,
@@ -1419,17 +1717,17 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             if left != right {
-                trap(
-                    arena,
-                    &format!("tensor runtime shape mismatch: {left} != {right}"),
-                );
+                let message = format!("tensor runtime shape mismatch: {left} != {right}");
+                return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
             }
         }
-    });
-    0
+        0
+    })
 }
 
 /// Evaluate one shape extent against the tagged call arguments and return it as `f64`.
@@ -1483,7 +1781,7 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 4;
-        u32::from_le_bytes(word.try_into().expect("four bytes"))
+        u32::from_le_bytes([word[0], word[1], word[2], word[3]])
     }
     /// Read eight little-endian bytes or trap on a short descriptor.
     fn u64_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> u64 {
@@ -1491,7 +1789,9 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 8;
-        u64::from_le_bytes(word.try_into().expect("eight bytes"))
+        u64::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
+        ])
     }
     /// Read sixteen little-endian bytes or trap on a short descriptor.
     fn i128_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> i128 {
@@ -1499,7 +1799,10 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 16;
-        i128::from_le_bytes(word.try_into().expect("sixteen bytes"))
+        i128::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7], word[8],
+            word[9], word[10], word[11], word[12], word[13], word[14], word[15],
+        ])
     }
     /// Read one recursive extent expression.
     fn expr(arena: &Arena, bytes: &[u8], at: &mut usize) -> MirShapeExpr {
@@ -1583,8 +1886,10 @@ unsafe extern "C" fn device_call(
             .into_iter()
             .map(|(tag, bits)| cell_value(arena, state, tag, bits))
             .collect::<Vec<_>>();
-        let dispatched = state
-            .dispatcher
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            trap(arena, "kernel dispatch without a device session");
+        };
+        let dispatched = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1622,8 +1927,10 @@ unsafe extern "C" fn device_flush(arena: *const Arena) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
-        let flushed = state
-            .dispatcher
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            return;
+        };
+        let flushed = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1651,8 +1958,10 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 stats.created, stats.freed, stats.peak, stats.live, stats.collections
             );
         }
-        let finished = state
-            .dispatcher
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            return;
+        };
+        let finished = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1664,32 +1973,27 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
         if let Err(error) = finished {
             fail_run(arena, state, &error);
         }
-        let leftover = state
-            .dispatcher
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut dispatcher| {
-                KernelDispatcher::deliver_faults(&mut *dispatcher)
-                    .ok()
-                    .flatten()
-            });
+        let leftover = dispatcher.try_borrow_mut().ok().and_then(|mut dispatcher| {
+            KernelDispatcher::deliver_faults(&mut *dispatcher)
+                .ok()
+                .flatten()
+        });
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
         if let Some(reporter) = state.stats_reporter.clone() {
-            let receipt = state
-                .dispatcher
+            let receipt = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(reporter, receipt);
+            emit_jit_device_stats(&reporter, &receipt);
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable

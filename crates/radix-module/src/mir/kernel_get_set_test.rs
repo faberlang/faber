@@ -28,8 +28,8 @@ fn k<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → v
 @ operand int rows
 @ operand int cols
 main args args {
-    const size R ← args.rows
-    const size C ← args.cols
+    let size R ← args.rows
+    let size C ← args.cols
     mut tensor<f32, [R, C]> src ← tf32[R, C] {}
     mut tensor<f32, [R, C]> dst ← tf32[R, C] {}
     do all {

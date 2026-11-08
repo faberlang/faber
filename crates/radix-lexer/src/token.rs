@@ -124,7 +124,7 @@ pub enum TokenKind {
         /// Separator-free decimal spelling, retaining the authored exponent marker and sign.
         text: Symbol,
     },
-    /// Raw double-quoted or guillemet-delimited `textus` contents, without delimiters.
+    /// Raw double-quoted or guillemet-delimited string contents, without delimiters.
     ///
     /// Escapes remain authored; an empty literal stores empty text. Consult the
     /// original source at the span to distinguish short from block delimiters.
@@ -392,6 +392,8 @@ pub enum TokenKind {
     Lineam,
     /// Keyword identity `omnia` in declaration-marker or reduction-operator slots.
     Omnia,
+    /// Keyword identity `gregatim` for the `fac` modifier (en `batch`).
+    Gregatim,
     /// Keyword identity `machina` for the device-region modifier after `fac`.
     Machina,
     /// `idonea` (en `eligible`): active execution permits proved device variants.
@@ -649,9 +651,12 @@ pub enum TokenKind {
     // === Comments and trivia ===
     /// Hash-comment contents without `#` or trailing whitespace, interned raw.
     ///
-    /// The scanner admits hashes only before code on the line. Empty content is a
-    /// valid payload; its span still includes the hash and consumed trailing whitespace.
+    /// The scanner admits hashes at line start as `LineComment` and hashes after
+    /// code as `InlineLineComment`; the parser decides whether the latter is at
+    /// a legal statement or block-opener boundary.
     LineComment(Symbol), // #
+    /// Hash comment following code on the same logical line.
+    InlineLineComment(Symbol), // trailing #
     /// Line-break trivia outside literal payloads; LF, CR, and CRLF each yield one token.
     ///
     /// CRLF retains a two-byte span rather than rewriting the source. Literal-internal
@@ -675,7 +680,10 @@ impl TokenKind {
     /// Newline trivia is not a comment; payload handles are not resolved here.
     #[must_use]
     pub fn is_comment(&self) -> bool {
-        matches!(self, TokenKind::LineComment(_))
+        matches!(
+            self,
+            TokenKind::LineComment(_) | TokenKind::InlineLineComment(_)
+        )
     }
 
     /// Classify comment or newline trivia without resolving any payload.
@@ -685,7 +693,10 @@ impl TokenKind {
     /// when grammar lookahead skips it; this predicate does not attach ownership.
     #[must_use]
     pub fn is_trivia(&self) -> bool {
-        matches!(self, TokenKind::LineComment(_) | TokenKind::Newline)
+        matches!(
+            self,
+            TokenKind::LineComment(_) | TokenKind::InlineLineComment(_) | TokenKind::Newline
+        )
     }
 }
 

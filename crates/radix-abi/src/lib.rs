@@ -214,6 +214,7 @@ abi_string_family! {
         SYMBOL_FORMAT_I64 = "__faber_rt_v1_format_i64",
         SYMBOL_FORMAT_I1 = "__faber_rt_v1_format_i1",
         SYMBOL_FORMAT_I64_I64 = "__faber_rt_v1_format_i64_i64",
+        SYMBOL_FORMAT_D64_D64 = "__faber_rt_v1_format_d64_d64",
         SYMBOL_FORMAT_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64",
         SYMBOL_FORMAT_F64 = "__faber_rt_v1_format_f64",
         // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not the widened
@@ -255,6 +256,7 @@ abi_string_family! {
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
         SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
+        SYMBOL_FLOAT_TO_D64 = "__faber_rt_v1_float_to_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
@@ -421,7 +423,10 @@ abi_string_family! {
         SYMBOL_TENSOR_FROM_FLAT = "__faber_rt_v1_tensor_from_flat",
         SYMBOL_TENSOR_LENGTH = "__faber_rt_v1_tensor_length",
         SYMBOL_TENSOR_RANK = "__faber_rt_v1_tensor_rank",
+        SYMBOL_TENSOR_AXIS = "__faber_rt_v1_tensor_axis",
         SYMBOL_TENSOR_SHAPE = "__faber_rt_v1_tensor_shape",
+        SYMBOL_TENSOR_SHAPE_ERROR_TEXT = "__faber_rt_v1_tensor_shape_error_text",
+        SYMBOL_TENSOR_SHAPE_CHECK_FAILURE = "__faber_rt_v1_tensor_shape_check_failure",
         SYMBOL_TENSOR_RESHAPE = "__faber_rt_v1_tensor_reshape",
         SYMBOL_TENSOR_GET = "__faber_rt_v1_tensor_get",
         SYMBOL_TENSOR_SET = "__faber_rt_v1_tensor_set",
@@ -773,6 +778,10 @@ abi_enum_family! {
         ARRAY_OPTION_REMOVE_FIRST = 4,
         // Remove and return the last element.
         ARRAY_OPTION_REMOVE_LAST = 5,
+        // Return the optional index of the largest element (first index wins ties).
+        ARRAY_OPTION_ARG_MAX = 0x100,
+        // Return the optional index of the smallest element (first index wins ties).
+        ARRAY_OPTION_ARG_MIN = 0x101,
     }
 }
 

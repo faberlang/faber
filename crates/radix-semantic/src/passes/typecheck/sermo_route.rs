@@ -141,11 +141,11 @@ impl TypeChecker<'_> {
         };
         let Some(route_types) = self.ad_routes.get(&route).copied() else {
             if let Some(opener) = opener {
-                let valor = self.types.primitive(Primitive::Valor);
-                let opener_ty = self.check_expr_with_expected(opener, Some(valor));
+                let value = self.types.primitive(Primitive::Valor);
+                let opener_ty = self.check_expr_with_expected(opener, Some(value));
                 self.unify_assign_issue(
                     opener_ty,
-                    valor,
+                    value,
                     opener.span,
                     super::expr::ISSUE_STREAM_AD_OPENER_TYPE_MISMATCH,
                 );

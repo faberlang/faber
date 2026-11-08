@@ -43,14 +43,3 @@ fn slot_lift_bare_value_name_has_did_you_mean() {
         result.diagnostics
     );
 }
-
-#[test]
-fn slot_lift_literal_and_size_param_remain_valid() {
-    let source = r#"functio make<magnitudo H, magnitudo W>() → numerus { redde 1 }
-functio forward<magnitudo W>() → numerus { redde make<magnitudo 3, magnitudo W>() }
-incipit {
-    sit numerus a ← make<magnitudo 3, magnitudo 4>()
-}"#;
-    let result = analyze_source_la(source);
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}

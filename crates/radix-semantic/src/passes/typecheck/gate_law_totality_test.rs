@@ -17,8 +17,8 @@
 //!   GT-1  ≅/≇ and ≈/≉ × decimal pairs join at the d64 scale in MIR
 //!         (conversion temps, mirroring the ordering join). With `d32`
 //!         removed (D11.7) the P7 column is the identical `d64 × d64` pair.
-//!   GT-2  ≅/≇ and ≈/≉ × decimal/fractus now REJECT with
-//!         `mixed_decimal_fractus_equality`, mirroring the ordering gate
+//!   GT-2  ≅/≇ and ≈/≉ × decimal/float now REJECT with
+//!         `mixed_decimal_float_equality`, mirroring the ordering gate
 //!         (the pair was admitted but carrier-blind before).
 //!   GT-3  negative signed→unsigned ↦ fails closed at runtime (conversion
 //!         never wraps — DEFER-116 boundary contract), so print/≡/≅/ordering
@@ -136,7 +136,7 @@ const TABLE: [[Pin; 9]; 9] = [
         join(),
         join(), // ruling 22: cross-family comparison admitted
     ],
-    // < — ordering joins at the widened carrier; decimal/fractus rejects.
+    // < — ordering joins at the widened carrier; decimal/float rejects.
     [
         join(),
         join(),
@@ -198,7 +198,7 @@ const TABLE: [[Pin; 9]; 9] = [
         reject(ARITH_FAMILY_CROSSING),
         reject(ARITH_FAMILY_CROSSING),
     ],
-    // ↦ — conversio is directional; every family direction admits.
+    // ↦ — conversion is directional; every family direction admits.
     // GT-3 closed: the pair stays admitted; a negative value into an unsigned
     // target fails closed at runtime (conversion never wraps), so the join
     // verdict holds for every value that converts.
@@ -278,7 +278,7 @@ fn probe(op: Op, family: Family) -> String {
 /// Static completeness: the table is closed over the enumerated product, the
 /// reject pins name real issues, and the tallies match the corpus table
 /// (81 cells = 69 joins + 12 rejections; ruling 22 moved the six
-/// decimal/fractus comparison cells to joins; GT-2 moved the two decimal/fractus
+/// decimal/float comparison cells to joins; GT-2 moved the two decimal/float
 /// equality cells from joins to named rejections; D23.1 removed the `est`
 /// row, which is a type test rather than an equality gate).
 #[test]

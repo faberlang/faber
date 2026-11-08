@@ -5,10 +5,11 @@ locale = "en"
 exit = 70
 stderr_contains = "numerus overflow"
 
-+++ text stdout
 +++ faber
 import from "norma:math" math
 
 main {
     print math.shift_left(1, 64)
 }
+
++++ text stdout

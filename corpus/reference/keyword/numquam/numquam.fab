@@ -14,7 +14,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # numquam — Primitive never type for code paths that do not return normally.
@@ -45,3 +44,5 @@ check_only = true
 fn fail(string message) → never {
     panic message
 }
+
++++ text stdout

@@ -8,12 +8,6 @@ syntax = "<lista>.extend(<lista>)"
 related = ["appende", "addita", "reperta"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 4, 5]
-[1, 2, 3, 4, 5, 1, 2, 3, 4, 5]
-10
-["a", "b", "c"]
-
 +++ faber
 # =============================================================================
 # extende — list join (en `extend`).
@@ -58,3 +52,9 @@ main {
     names.extend(["b", "c"])
     print names
 }
+
++++ text stdout
+[1, 2, 3, 4, 5]
+[1, 2, 3, 4, 5, 1, 2, 3, 4, 5]
+10
+["a", "b", "c"]

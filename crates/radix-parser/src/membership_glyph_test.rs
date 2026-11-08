@@ -5,11 +5,11 @@
 //! range or collection semantics from the right operand. The retired keyword
 //! forms `intra` / `inter` are pinned in `membership_retired_test.rs`.
 
-use crate::test_support::{parse_ok, parse_program};
+use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_syntax::{BinOp, Expr, ExprKind, StmtKind};
 
 fn initializer(source: &str) -> ExprKind {
-    let program = parse_ok(source).program.expect("program");
+    let program = parse_ok_la(source).program.expect("program");
     let StmtKind::Var(decl) = program.statements.into_iter().next().expect("stmt").kind else {
         panic!("expected a binding");
     };
@@ -71,6 +71,6 @@ fn membership_binds_tighter_than_logical_and() {
 
 #[test]
 fn element_of_without_a_right_operand_is_a_parse_error() {
-    let result = parse_program("sit _ v ← x ∈");
+    let result = parse_program_la("sit _ v ← x ∈");
     assert!(!result.errors.is_empty());
 }

@@ -8,13 +8,6 @@ syntax = "<list>.sum()"
 related = ["sum", "word-list-sum", "inf", "trapping"]
 locale = "en"
 
-+++ text stdout
-300
-200
-5070602400912917605986812821505
-18446744073709551614
-18446744073709551614
-
 +++ faber
 # =============================================================================
 # sum — A sum over a list is exact: `trapping`, `inf` and `u64` lists print their exact total, and a store into a slot that fits keeps it.
@@ -52,3 +45,10 @@ main {
     let u64 stored ← us.sum()
     print stored
 }
+
++++ text stdout
+300
+200
+5070602400912917605986812821505
+18446744073709551614
+18446744073709551614

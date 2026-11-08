@@ -130,9 +130,9 @@ impl super::FaberCodegen<'_> {
     /// first, then raw arguments, without sorting or deduplicating either sequence. The number
     /// of type-valued fields must fit in `u32`; that counter is not checked here.
     ///
-    /// Empty markers retain authored braces except for the always-bare conversion marker.
-    /// Rendering failures record an error for `FaberCodegen::generate`, not a return value;
-    /// callers must not expose partial text before that final check. `contract_id` is ignored.
+    /// Empty markers, whether authored bare or with an empty brace body, emit bare. Rendering
+    /// failures record an error for `FaberCodegen::generate`, not a return value; callers must
+    /// not expose partial text before that final check. `contract_id` is ignored.
     ///
     /// # Panics
     ///
@@ -169,15 +169,6 @@ impl super::FaberCodegen<'_> {
         }
 
         if annotation.fields.is_empty() && annotation.raw_args.is_empty() {
-            // Only an authored empty braced record re-emits braces; a bare
-            // marker (`@ public`) stays bare. `@ conversio` is always bare:
-            // its parser production accepts no braced record, so the braced
-            // form fails PARSE018 on re-parse and breaks the locale round
-            // trip.
-            if annotation.brace_authored && self.symbol_to_string(annotation.family) != "conversio"
-            {
-                writer.write(" { }");
-            }
             return;
         }
 
@@ -291,7 +282,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match value {
-            HirAnnotationValue::String(sym) => self.write_textus_literal(*sym, writer),
+            HirAnnotationValue::String(sym) => self.write_text_literal(*sym, writer),
             HirAnnotationValue::Symbol(sym) => writer.write(&self.symbol_to_string(*sym)),
             HirAnnotationValue::Bool(true) => writer.write(surface.contextual_keyword("verum")),
             HirAnnotationValue::Bool(false) => writer.write(surface.contextual_keyword("falsum")),
@@ -335,7 +326,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if let HirExpressionKind::Literal(HirLiteral::String(sym)) = &expr.kind {
-            self.write_textus_literal(*sym, writer);
+            self.write_text_literal(*sym, writer);
             return;
         }
         self.write_expr(expr, names, surface, writer);
@@ -362,7 +353,7 @@ impl super::FaberCodegen<'_> {
             TokenKind::String(sym)
             | TokenKind::AsciiString(sym)
             | TokenKind::BacktickString(sym) => {
-                self.write_textus_literal(*sym, writer);
+                self.write_text_literal(*sym, writer);
             }
             TokenKind::Integer(value) => writer.write(&value.to_string()),
             TokenKind::BigInteger(text) => writer.write(self.interner.resolve(*text)),

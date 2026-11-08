@@ -350,10 +350,12 @@ pub fn load_package_source(
     load_peeled_body(
         path,
         path,
-        raw_source,
-        frontmatter,
-        body,
-        body_byte_offset,
+        PeeledBody {
+            raw_source,
+            frontmatter,
+            body,
+            body_byte_offset,
+        },
         manifest,
         config,
         locale_loader,
@@ -406,10 +408,12 @@ pub fn load_package_test_section(
     load_peeled_body(
         path,
         locale_probe_path,
-        raw_source.to_owned(),
-        frontmatter,
-        test.content.to_owned(),
-        test.byte_offset,
+        PeeledBody {
+            raw_source: raw_source.to_owned(),
+            frontmatter,
+            body: test.content.to_owned(),
+            body_byte_offset: test.byte_offset,
+        },
         manifest,
         config,
         locale_loader,
@@ -451,16 +455,26 @@ pub fn append_test_section_source(
     *unit = load_peeled_body(
         path,
         locale_probe_path,
-        raw_source.to_owned(),
-        unit.frontmatter.clone(),
-        body,
-        body_byte_offset,
+        PeeledBody {
+            raw_source: raw_source.to_owned(),
+            frontmatter: unit.frontmatter.clone(),
+            body,
+            body_byte_offset,
+        },
         manifest,
         config,
         locale_loader,
         diagnostics,
     )?;
     Some(())
+}
+
+/// Source text and section metadata passed through the shared body-loading path.
+struct PeeledBody {
+    raw_source: String,
+    frontmatter: Option<FileFrontmatter>,
+    body: String,
+    body_byte_offset: u32,
 }
 
 /// Shared body of the program and test-section loaders: validate, lex, parse.
@@ -471,15 +485,18 @@ pub fn append_test_section_source(
 fn load_peeled_body(
     path: &Path,
     locale_probe_path: &Path,
-    raw_source: String,
-    frontmatter: Option<FileFrontmatter>,
-    body: String,
-    body_byte_offset: u32,
+    peeled: PeeledBody,
     manifest: Option<&FaberManifest>,
     config: &Config,
     locale_loader: LocaleLoader,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoadedPackageSource> {
+    let PeeledBody {
+        raw_source,
+        frontmatter,
+        body,
+        body_byte_offset,
+    } = peeled;
     let display_name = path.display().to_string();
     if let Some(manifest) = manifest
         && let Some(diagnostic) =

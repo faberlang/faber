@@ -437,7 +437,7 @@ fn policy_float_store_element_and_field_assignments_are_stores() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn policy_float_store_the_exemplum_source_checks_clean() {
+fn policy_float_store_the_example_source_checks_clean() {
     let source = r"
 main {
     let f32 m ← 3.4028235e38

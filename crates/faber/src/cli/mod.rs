@@ -23,16 +23,18 @@
 mod emit;
 
 use clap::{Parser, Subcommand, ValueEnum};
-/// Emission payload and shared target spelling table defined in `cli/emit.rs`.
-pub use emit::{EmitArgs, FaberCliTarget};
+/// Emission payload defined in `cli/emit.rs`; target spellings are shared with the product library.
+pub use emit::EmitArgs;
 use faber_cli::package::DeviceChoice;
+pub use faber_cli::target_catalog::FaberCliTarget;
 use std::path::PathBuf;
 
 /// Compile-time device admission, independent of runtime backend selection.
 ///
 /// This policy permits analysis to admit variants; it does not prove that a device runtime is
 /// present or select where code executes. Clap and `Default` select `Explicit`.
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DeviceMode {
     /// Admit explicitly annotated device functions only.
     #[default]
@@ -222,6 +224,9 @@ pub enum Command {
     /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
 
+    /// Compare a performance scenario described by its per-directory perf.toml
+    Perf(PerfArgs),
+
     /// Show supported targets and current capability notes
     Targets,
 
@@ -278,20 +283,28 @@ pub enum Command {
     #[command(name = "__fmir-run", hide = true)]
     FmirRun(FmirRunArgs),
 
-    /// Tokenize source and output JSON (compatibility alias for `radix lex`)
+    /// Hidden compiler and runtime inspection commands.
+    #[command(hide = true)]
+    Debug(DebugArgs),
+
+    /// Tokenize source and output JSON (one-release hidden compatibility alias for `debug lex`)
+    #[command(hide = true)]
     Lex(InputArgs),
 
-    /// Parse source and output AST as JSON (compatibility alias for `radix parse`)
+    /// Parse source and output AST as JSON (one-release hidden compatibility alias for `debug parse`)
+    #[command(hide = true)]
     Parse(InputArgs),
 
-    /// Lower AST to HIR and output as JSON (compatibility alias for `radix hir`)
+    /// Lower AST to HIR and output as JSON (one-release hidden compatibility alias for `debug hir`)
+    #[command(hide = true)]
     Hir(InputArgs),
 
-    /// Lower checked HIR to MIR and output a deterministic text dump
-    /// (compatibility alias for `radix mir`)
+    /// Lower checked HIR to MIR and output a deterministic text dump (one-release hidden compatibility alias for `debug mir`)
+    #[command(hide = true)]
     Mir(InputArgs),
 
-    /// Validate and output normalized CLI IR as JSON (compatibility alias for `radix cli-ir`)
+    /// Validate and output normalized CLI IR as JSON (one-release hidden compatibility alias for `debug cli-ir`)
+    #[command(hide = true)]
     CliIr(InputArgs),
 
     /// Compile to target for stdout (compatibility alias for `radix emit`)
@@ -310,6 +323,11 @@ pub enum Command {
     /// is given (see `faber convert --help`)
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
+
+    /// Replace legacy `fac all` modifiers with the reader locale's `batch` spelling (span-based;
+    /// report-only unless `--write` is given)
+    #[command(name = "fac-batch-codemod")]
+    FacBatchCodemod(FacBatchCodemodArgs),
 
     /// Insert `mut` before every unmarked class field (span-based, every
     /// other byte unchanged; report-only unless `--write`
@@ -338,6 +356,7 @@ impl Command {
                 args.library.library_home.clone(),
                 Some(PathBuf::from(&args.input)),
             ),
+            Self::Perf(args) => (None, Some(args.directory.clone())),
             Self::Check(args) => (
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
@@ -360,8 +379,8 @@ impl Command {
     /// Whether dispatch should install embedded Norma into an otherwise unset shared home.
     ///
     /// Standalone module-resolver routes need that setting on an installed binary; package
-    /// routes can obtain embedded fallback through their own resolver. `build` predicts its
-    /// single-file route using the explicit target, manifest target, or Rust default. This can
+    /// routes can obtain embedded fallback through their own resolver. Check and emit use the
+    /// standalone resolver; `build` predicts its single-file route from target policy. This can
     /// read the manifest, suppressing errors that the real build later reports. Other variants
     /// use only their flags; this method itself never installs or materializes anything.
     ///
@@ -369,18 +388,30 @@ impl Command {
     /// and pre-installing fallback would make an embedded home appear configured. True only
     /// requests an installation attempt; existing configuration and materialization failure are
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
+    #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
+            Self::Check(args) => {
+                args.air
+                    || args.input.is_empty()
+                    || args.input.first().is_some_and(|input| input == "-")
+            }
             Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
-            Self::Build(args) => build_runs_a_single_file_lane(args),
-            Self::Check(args) => args.air,
+            Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane that needs the standalone
+/// resolver's embedded-home setting. Package routes use their package resolver's own fallback.
+#[cfg(test)]
+pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool {
+    build_runs_a_single_file_lane(args)
 }
 
 /// Whether `faber build` runs its input through a single-file lane: the
@@ -395,6 +426,7 @@ impl Command {
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
+#[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {
@@ -406,6 +438,54 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
             .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
     };
     !faber_cli::package::use_package_compiler(target, path, args.package)
+}
+
+/// Arguments for `faber debug`, a hidden group of low-level developer commands.
+#[derive(clap::Args, Debug)]
+pub struct DebugArgs {
+    /// Selected developer command.
+    #[command(subcommand)]
+    pub command: DebugCommand,
+}
+
+/// Low-level compiler inspection and ABI output commands.
+#[derive(Subcommand, Debug)]
+pub enum DebugCommand {
+    /// Tokenize source and output JSON
+    Lex(InputArgs),
+    /// Parse source and output AST as JSON
+    Parse(InputArgs),
+    /// Lower AST to HIR and output as JSON
+    Hir(InputArgs),
+    /// Lower checked HIR to MIR and output a deterministic text dump
+    Mir(InputArgs),
+    /// Validate and output normalized CLI IR as JSON
+    #[command(name = "cli-ir")]
+    CliIr(InputArgs),
+    /// Print the host ABI contract emitted by this Faber compiler
+    Abi(AbiArgs),
+}
+
+/// Parsed `debug abi` command payload.
+#[derive(clap::Args, Debug)]
+pub struct AbiArgs {
+    /// Output format for the ABI contract.
+    #[arg(short = 'f', long = "format", value_enum, default_value_t = AbiFormat::Json)]
+    pub format: AbiFormat,
+
+    /// Optional output path. When omitted, writes to stdout.
+    #[arg(short = 'o', long = "output")]
+    pub output: Option<PathBuf>,
+}
+
+/// ABI artifact format selected by `faber debug abi --format`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum AbiFormat {
+    /// Canonical pretty JSON with a computed fingerprint.
+    #[default]
+    Json,
+    /// Runtime-facing Rust constants artifact.
+    Rust,
 }
 
 /// Arguments for `faber doctor`.
@@ -536,6 +616,27 @@ pub struct ConvertArgs {
     pub normalize_kernel_heads: bool,
 }
 
+/// Span-based fac modifier rewrite request; the reader locale controls the replacement spelling.
+/// Report mode is the default and writes no source files.
+#[derive(clap::Args, Debug)]
+pub struct FacBatchCodemodArgs {
+    /// Files or directories to codemod (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Print rewritten source instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Rewrite changed files in place (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
+}
+
 /// Span-based field-modifier rewrite request; no HIR re-emission is implied.
 ///
 /// Clap excludes conflicting modes. The handler discovers files and inserts the reader pack's
@@ -603,6 +704,12 @@ pub struct BuildArgs {
     #[arg(long)]
     pub release: bool,
 
+    /// Worker count baked into emitted host targets. With no explicit value,
+    /// `[device] threads` is used when configured; otherwise the generated
+    /// program chooses half of the available cores at runtime (minimum one).
+    #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub threads: Option<u32>,
+
     /// Run the target language's formatter on the emitted code before writing files
     #[arg(long)]
     pub format: bool,
@@ -637,6 +744,31 @@ pub struct BuildArgs {
     /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
+}
+
+/// Performance scenario runner request. The command owns manifest discovery and execution; clap
+/// validates only the selected size/repetition values, not the manifest or package paths.
+#[derive(clap::Args, Debug)]
+pub struct PerfArgs {
+    /// Scenario directory, or a parent directory containing scenarios
+    #[arg(value_name = "DIR")]
+    pub directory: PathBuf,
+
+    /// Named size from each selected scenario's manifest
+    #[arg(long, default_value = "medium")]
+    pub size: String,
+
+    /// Run only a variant with this manifest name
+    #[arg(long)]
+    pub variant: Option<String>,
+
+    /// Override each manifest's repetition count
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub reps: Option<u32>,
+
+    /// Write one JSON object per variant to this file
+    #[arg(long, value_name = "FILE")]
+    pub json: Option<PathBuf>,
 }
 
 /// Corpus verification request; target names and case selection are interpreted by the harness.
@@ -689,8 +821,7 @@ pub struct CorpusArgs {
 /// reading and service failures are diagnosed by those adapters, not clap.
 #[derive(clap::Args, Debug)]
 pub struct InputArgs {
-    /// Compatibility option for an analyzed `.fhir` input. The `faber hir` adapter currently
-    /// rejects `Some` with usage guidance; the other inspection aliases do not consume it.
+    /// Load an analyzed `.fhir` unit instead of lowering source input (HIR only).
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
@@ -964,6 +1095,15 @@ pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
     #[value(name = "runner", hide = true)]
     Runner,
+    /// Build and run the package as a Python program.
+    #[value(name = "python")]
+    Python,
+    /// Build and run the package as a C program.
+    #[value(name = "c")]
+    C,
+    /// Build and run the package as a Swift program.
+    #[value(name = "swift")]
+    Swift,
     /// Build the package as a Node project and run it with `node`.
     #[value(name = "ts")]
     Ts,
@@ -1051,12 +1191,13 @@ pub struct RunArgs {
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
-    /// Worker count for the `cpu` device. Without it the manifest
-    /// `[device] threads` applies, and without that the default is half the
-    /// available cores, minimum one. CPU workers run at reduced priority,
-    /// below interactive programs, whether the count is the default or given
-    /// here. Results are identical at any worker count. Valid only with
-    /// `--device cpu`.
+    /// Worker count for the `cpu` device, or the emitted host target selected by `--target`.
+    /// For `--device cpu`, the manifest `[device] threads` applies when absent, followed by
+    /// the CPU device's half-core default. For emitted host targets, the count is baked into the
+    /// program; absent a CLI or manifest count, it is computed at runtime. Valid for emitted
+    /// `python`, `c`, `swift`, `go`, and `ts` targets, or with `--device cpu`. With a fixed
+    /// count the emitted source gets that literal; otherwise it calculates half the host cores at
+    /// runtime, at least one. No environment variable participates.
     #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub threads: Option<u32>,
 
@@ -1075,7 +1216,9 @@ pub struct RunArgs {
     /// applied first), each with its own memory, and fewer devices than N
     /// fails closed naming both counts. CUDA partitions copy every buffer to
     /// every GPU through the host and do not yet split kernels, so this
-    /// proves placement and fail-closed admission, not a speedup.
+    /// proves placement and fail-closed admission, not a speedup. On emitted host targets
+    /// `python`, `c`, `swift`, `go`, and `ts`, partitions are accepted and ignored: emitted
+    /// programs do not select device clusters.
     #[arg(long = "partitions", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub partitions: Option<u32>,
 
@@ -1105,15 +1248,14 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Refuse every slow engine fallback instead of announcing it. By default a run that
-    /// the JIT declines, or that uses an option only the interpreter serves
-    /// (`--shuffle-seed`, a zip archive, an `@ cli` entry), prints one
-    /// `ENGINE001` line and runs on the slow MIR interpreter; `--stats` on a kernel
-    /// package stays on the JIT host and reports device-runtime counters without
-    /// enabling per-launch GPU timing. A CPU kernel the native compiler declines prints one
-    /// `ENGINE002` line per kernel. With this flag each fallback is an error with the same reason
-    /// and exit status 69, before the program runs. `--device reference` is the interpreter by
-    /// request and is never refused. `[run] strict-engine = true` in `faber.toml` sets it for the
+    /// Refuse every non-reference interpreter landing instead of announcing it. A host compile-time decline by
+    /// clif-jit is already an `ENGINE001` error by default; use `--device reference` to run that
+    /// program on the MIR interpreter. Other host interpreter reasons (for example
+    /// `--shuffle-seed`, a zip archive, or `--stats` without a kernel device route) are `ENGINE001`
+    /// notes by default and errors with this flag. A CPU kernel the native compiler declines
+    /// prints an `ENGINE002` note per kernel by default and is refused with this flag. Errors exit
+    /// with status 69 before the program runs. `--device reference` is the interpreter by request
+    /// and is never refused. `[run] strict-engine = true` in `faber.toml` sets this policy for the
     /// package.
     #[arg(long = "strict-engine")]
     pub strict_engine: bool,
@@ -1225,6 +1367,12 @@ pub struct TestArgs {
     /// OS name.
     #[arg(long = "only-in", value_name = "NAME")]
     pub only_in: Option<String>,
+
+    /// Reject every `only` (`solum`) test instead of letting it focus the run,
+    /// so a focused test can never hide the others; the rest still run.
+    /// `faber corpus` passes it for committed cases.
+    #[arg(long = "forbid-only")]
+    pub forbid_only: bool,
 
     /// Promote all warning diagnostics to errors
     #[arg(long)]
@@ -1366,4 +1514,22 @@ pub enum ModelCommand {
 pub struct ModelInspectArgs {
     /// Path to a .safetensors model file
     pub path: PathBuf,
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn plain_file_check_installs_embedded_library_fallback() {
+        let parsed = Cli::try_parse_from(["faber", "check", "source.fab"]);
+        assert!(parsed.is_ok(), "parse plain-file check");
+        if let Ok(cli) = parsed {
+            assert!(cli.command.is_some(), "check command");
+            if let Some(command) = cli.command {
+                assert!(command.installs_embedded_library_fallback());
+            }
+        }
+    }
 }

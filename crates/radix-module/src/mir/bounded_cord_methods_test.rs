@@ -1,7 +1,7 @@
 //! Need: text methods on bounded cord receivers (`ascii<N>`,
 //! `string<N>`) widen the receiver to `textus` at the lowering seam, the same
 //! copy a `↦ textus` conversion performs. The checker already resolves these
-//! intrinsics for cord receivers; MIR validation requires the unbounded textus.
+//! intrinsics for cord receivers; MIR validation requires the unbounded text.
 //!
 //! ASCII-typed arguments of the text predicates, `split` and `replace` take the
 //! same seam: bare `ascii` and `ascii<1>` widen implicitly to `textus` (the
@@ -37,7 +37,7 @@ fn ok(body: &str) -> Vec<String> {
 }
 
 #[test]
-fn bounded_cord_textus_range_window_reads_a_textus_window() {
+fn bounded_cord_text_range_window_reads_a_text_window() {
     assert_eq!(
         ok("sit textus<magnitudo 8> s ← \"abcdef\" ↦ textus<magnitudo 8>\nnota s[1‥3]"),
         ["bc"]
@@ -64,7 +64,7 @@ fn frontend_rejection(body: &str) -> String {
 }
 
 #[test]
-fn bounded_cord_ascii_literal_arguments_widen_to_textus() {
+fn bounded_cord_ascii_literal_arguments_widen_to_text() {
     let prelude = "sit ascii<magnitudo 16> a ← ' Hello '\n";
     assert_eq!(ok(&format!("{prelude}nota a.initium(' H')")), ["verum"]);
     assert_eq!(ok(&format!("{prelude}nota a.finis('o ')")), ["verum"]);
@@ -73,7 +73,7 @@ fn bounded_cord_ascii_literal_arguments_widen_to_textus() {
 }
 
 #[test]
-fn bounded_cord_ascii_variable_arguments_widen_to_textus() {
+fn bounded_cord_ascii_variable_arguments_widen_to_text() {
     let prelude = "sit ascii<magnitudo 16> a ← ' Hello '\nsit ascii p ← ' H'\nsit ascii<magnitudo 1> l ← 'l'\nsit ascii<magnitudo 1> u ← 'L'\n";
     assert_eq!(ok(&format!("{prelude}nota a.initium(p)")), ["verum"]);
     assert_eq!(ok(&format!("{prelude}nota a.finis(p)")), ["falsum"]);
@@ -82,7 +82,7 @@ fn bounded_cord_ascii_variable_arguments_widen_to_textus() {
 }
 
 #[test]
-fn textus_receiver_ascii_arguments_widen_to_textus() {
+fn text_receiver_ascii_arguments_widen_to_text() {
     let prelude = "sit textus s ← \"hello\"\nsit ascii p ← 'he'\n";
     assert_eq!(ok(&format!("{prelude}nota s.initium('he')")), ["verum"]);
     assert_eq!(ok(&format!("{prelude}nota s.initium(p)")), ["verum"]);
@@ -100,7 +100,7 @@ fn bounded_ascii_argument_over_one_is_refused_at_check() {
 }
 
 #[test]
-fn bounded_cord_ascii_slice_out_of_range_aborts_like_textus() {
+fn bounded_cord_ascii_slice_out_of_range_aborts_like_text() {
     // The runner host aborts by panicking; both receivers report the same reason.
     let abort_reason = |body: &str| {
         let body = body.to_owned();

@@ -19,15 +19,20 @@ use radix_diagnostics::{Diagnostic, DiagnosticArg};
 
 #[test]
 fn lex_error_normalization_carries_identity_and_facts_only() {
-    let source = "nota x  # explains\n";
-    let lex_result = lex(source);
-    let err = lex_result
+    let source = "nota x +  # explains\n";
+    let parsed = crate::parser::parse(lex(source));
+    let err = parsed
         .errors
         .iter()
-        .find(|err| err.kind == LexErrorKind::InlineComment)
+        .find(|err| {
+            matches!(
+                err.error_kind,
+                Some(radix_diagnostics::PhaseErrorKind::Lex(LexErrorKind::InlineComment))
+            )
+        })
         .expect("inline comment diagnostic");
 
-    let diagnostic = from_lex_error("inline.fab", source, err);
+    let diagnostic = from_parse_error("inline.fab", source, err);
 
     assert_transport(
         &diagnostic,
@@ -35,12 +40,15 @@ fn lex_error_normalization_carries_identity_and_facts_only() {
         DiagnosticPhase::Lex,
         "LEX007",
         Some("inline_hash_after_code"),
-        &[DiagnosticArg::new("issue", "inline_hash_after_code")],
+        &[
+            DiagnosticArg::new("issue", "inline_hash_after_code"),
+            DiagnosticArg::new("comment", " explains"),
+        ],
     );
     assert_eq!(diagnostic.lex_kind(), Some(LexErrorKind::InlineComment));
     assert_eq!(diagnostic.file, "inline.fab");
     assert_eq!(diagnostic.span, Some(err.span));
-    assert_eq!(diagnostic.source_line.as_deref(), Some("nota x  # explains"));
+    assert_eq!(diagnostic.source_line.as_deref(), Some("nota x +  # explains"));
 }
 
 /// PRP-031: typed `LexErrorKind` survives convert; not Debug-text reconstruction.

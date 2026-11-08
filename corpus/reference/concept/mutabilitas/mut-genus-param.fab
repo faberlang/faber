@@ -8,9 +8,6 @@ syntax = "fn bump(mut C c)"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-33
-
 +++ faber
 # =============================================================================
 # mutabilitas — mut genus parameter
@@ -40,3 +37,6 @@ main {
     twice(mut c)
     print c.n
 }
+
++++ text stdout
+33

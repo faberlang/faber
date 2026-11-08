@@ -6,16 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_body", "filum_clause"]
 canonical = false
 
-+++ text stdout
-3.0
-1.0
-18.0
-0
-1
-2
-false
-true
-
 +++ faber
 # =============================================================================
 # reduce … thread — every reduction operator admits the `thread` clause
@@ -167,3 +157,13 @@ main {
     print p_any(a)
     print p_all(a)
 }
+
++++ text stdout
+3.0
+1.0
+18.0
+0
+1
+2
+false
+true

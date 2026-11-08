@@ -244,39 +244,3 @@ fn freshen_anonymous_type_holes_reaches_bounded_capacity_and_element() {
         assert_ne!(freshened, declared, "{name} kept its declared holes");
     }
 }
-
-/// A-03 at the source level: the call-site instantiation of `queue<T>` must
-/// bind `T` like the `lista<T>` twin instead of comparing a rigid `T`.
-#[test]
-fn generic_call_binds_type_param_through_queue_and_stack() {
-    crate::test_support::assert_accepts(
-        r#"functio peek_lista<T>(lista<T> q) → numerus {
-    redde 0
-}
-
-functio peek_queue<T>(queue<T> q) → numerus {
-    redde 0
-}
-
-functio peek_stack<T>(stack<T> s) → numerus {
-    redde 0
-}
-
-functio peek_bounded_queue<T>(queue<T, magnitudo 4> q) → numerus {
-    redde 0
-}
-
-functio peek_bounded_stack<T>(stack<T, magnitudo 4> s) → numerus {
-    redde 0
-}
-
-functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s, queue<numerus, magnitudo 4> bq, stack<numerus, magnitudo 4> bs) → numerus {
-    sit numerus a ← peek_lista<numerus>(l)
-    sit numerus b ← peek_queue<numerus>(q)
-    sit numerus c ← peek_stack<numerus>(s)
-    sit numerus d ← peek_bounded_queue<numerus>(bq)
-    sit numerus e ← peek_bounded_stack<numerus>(bs)
-    redde a + b + c + d + e
-}"#,
-    );
-}

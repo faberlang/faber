@@ -784,3 +784,6 @@ fn kernel_d64_tensor_cell_load_and_store_preserve_scale_eight_bits() {
     );
     assert_eq!(output, input);
 }
+
+#[path = "arg_extremum_test.rs"]
+mod arg_extremum_tests;

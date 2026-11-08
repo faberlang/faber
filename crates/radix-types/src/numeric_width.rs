@@ -309,8 +309,8 @@ impl NumericWidth {
             ("u16", Primitive::Numerus) => Ok(Self::U16),
             ("u32", Primitive::Numerus) => Ok(Self::U32),
             ("u64", Primitive::Numerus) => Ok(Self::U64),
-            // Decimal carriers belong to numerus despite their fractional scale;
-            // binary-float markers still require the fractus family.
+            // Decimal carriers belong to integer despite their fractional scale;
+            // binary-float markers still require the float family.
             ("d64", Primitive::Numerus) => Ok(Self::D64),
             // Marker spellings are locale-neutral and need no reader-pack lookup.
             ("inf", Primitive::Numerus) => Ok(Self::Inf),

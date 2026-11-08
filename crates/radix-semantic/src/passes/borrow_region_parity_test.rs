@@ -217,7 +217,7 @@ fn divergence_corpus_preserves_parity() {
 }
 
 #[test]
-fn exempla_corpus_preserves_parity() {
+fn examples_corpus_preserves_parity() {
     let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     if !corpus.is_dir() {
         // Corpus relocation is not a parity defect; the inline divergence

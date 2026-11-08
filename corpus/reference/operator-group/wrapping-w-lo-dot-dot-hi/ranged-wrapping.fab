@@ -10,18 +10,6 @@ syntax = "wrapping<u32, 0 ‥ 5>"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
-+++ text stdout
-2
-1
-6
-8
-1
-1
-0
-17
-3
-0
-
 +++ faber
 # =============================================================================
 # wrapping<W, lo ‥ hi> — a store wraps around a range inside the width
@@ -85,3 +73,15 @@ main {
     let wrapping<u32, 0 ‥ 5> fromInt ← n ↦ wrapping<u32, 0 ‥ 5>
     print fromInt
 }
+
++++ text stdout
+2
+1
+6
+8
+1
+1
+0
+17
+3
+0

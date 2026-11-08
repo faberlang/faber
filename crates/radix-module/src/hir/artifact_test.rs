@@ -608,8 +608,8 @@ fn comptime_class_constant_survives_the_fhir_round_trip() {
 }
 
 #[test]
-fn insere_local_static_loads() {
-    // `insere-local.fab` carries a module-level `const string SUMMA = comptime
+fn embed_local_static_loads() {
+    // `insere-local.fab` carries a module-level `const string Sum = comptime
     // { return embed "nuntius.txt" }`. The authored body survives folding in
     // `HirStatic::authored` and holds HirIds (the `embed` site) that the loader
     // must keep resolvable; this pins the dangling `HirId` case.
@@ -746,7 +746,7 @@ fn serve_typed_round_trips() {
 }
 
 #[test]
-fn octeti_zero_argument_type_form_survives_the_fhir_round_trip() {
+fn bytes_zero_argument_type_form_survives_the_fhir_round_trip() {
     // `lista<b8>` is authored as a list type form, but its
     // finalized semantic witness is the byte-list array type. The FHIR
     // validator must accept the authored/semantic pairing.
@@ -967,7 +967,7 @@ fn optional_function_alias_round_trips() {
 }
 
 #[test]
-fn genus_union_alias_survives_the_fhir_round_trip() {
+fn class_union_alias_survives_the_fhir_round_trip() {
     // `type Figura = Circulus ∪ Quadratum` is a transparent alias whose
     // annotation finalizes to a union of genus types at the HIR site. The
     // authored `Named` head must load with the recorded alias-to-body fact.
@@ -1014,7 +1014,7 @@ fn inferred_constructor_map_survives_the_fhir_round_trip() {
 }
 
 #[test]
-fn genus_ascribed_literal_survives_the_fhir_round_trip() {
+fn class_ascribed_literal_survives_the_fhir_round_trip() {
     // `{ flag = true } ∷ Calc` is a typed constructor whose `∷` ascription
     // target is recorded at an expression slot, not a binding slot. The
     // authored hole and the resolved witness must load.
@@ -1037,7 +1037,7 @@ fn genus_ascribed_literal_survives_the_fhir_round_trip() {
 }
 
 #[test]
-fn genus_inferred_constructor_survives_the_fhir_round_trip() {
+fn class_inferred_constructor_survives_the_fhir_round_trip() {
     // `_ { x = 7, y = 9 }` is an inferred constructor whose authored `_` hole
     // is recorded at the site of the constructor expression, not a binding
     // slot. The artifact boundary must carry the resolved witness and load.
@@ -1060,7 +1060,7 @@ fn genus_inferred_constructor_survives_the_fhir_round_trip() {
 }
 
 #[test]
-fn genus_inferred_constructor_optional_survives_the_fhir_round_trip() {
+fn class_inferred_constructor_optional_survives_the_fhir_round_trip() {
     // Against an optional cell, `_ { … }` builds the non-optional format and
     // is legal in binding, argument and return positions.
     use crate::codegen::Target;
@@ -1344,8 +1344,7 @@ fn user_range_def_id_loads_ok() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocal::size_flags(false, false),
                         init: Some(radix_hir::HirExpression {
                             id: radix_hir::HirId(1),
                             kind: radix_hir::HirExpressionKind::Path(radix_types::DefId(
@@ -1488,8 +1487,7 @@ fn serialize_load_roundtrip_ok() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocal::size_flags(false, false),
                         init: None,
                     }),
                 }],
@@ -2393,13 +2391,19 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
 
     let mut pinned = 0;
-    for name in [
-        "equality-whole",
-        "shape-bounded",
-        "runtime-extent-use",
-        "runtime-shape-boundary",
+    for (name, fixture) in [
+        ("equality-whole", "reference/operator-group/tensor/equality-whole.fab"),
+        ("shape-bounded", "reference/type/tensor-shape-bounded/shape-bounded.fab"),
+        (
+            "runtime-extent-use",
+            "reference/type/tensor-runtime-extent-loop/runtime-extent-use.fab",
+        ),
+        (
+            "runtime-shape-boundary",
+            "reference/type/tensor-runtime-shape/runtime-shape-boundary.fab",
+        ),
     ] {
-        let path = format!("{}/../../corpus/tensor/{name}.fab", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../../corpus/{fixture}", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).expect("tensor fixture");
         let session = Session::new(Config::default().with_dev_locale_root());
         let direct = analyze_source(&session, &path, &source, AnalyzeRequest::default()).expect("fixture analyzes");
@@ -2670,7 +2674,7 @@ fn output_code(output: &crate::Output) -> &str {
 /// must carry the order rows that say so. Without them it lowered the
 /// comparison as a plain operator and gave wrong results on every target.
 #[test]
-fn ordo_order_rows_survive_the_fhir_round_trip() {
+fn enum_order_rows_survive_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
@@ -2760,7 +2764,7 @@ fn ordo_order_rows_survive_the_fhir_round_trip() {
 }
 
 #[test]
-fn conversio_assign_fhir_artifact_round_trip_preserves_operator() {
+fn conversion_assign_fhir_artifact_round_trip_preserves_operator() {
     // CDA-U7 — FHIR validation walks `↤` (target/source/recovery): the
     // artifact round-trip (serialize → load_fhir, which runs referential-
     // integrity validation) must carry the conversion-directed assignment
@@ -3192,7 +3196,7 @@ fn zz_debug_presentation() {
 }
 
 #[test]
-fn size_generic_genus_applied_to_size_survives_round_trip() {
+fn size_generic_class_applied_to_size_survives_round_trip() {
     // A size-generic genus applied to a concrete size (`Box<3>`) used to trip
     // the FHIR unit gate twice. Lowering recorded no authored child form for
     // the magnitude argument, so the witness carried one `AppliedArg::Size`

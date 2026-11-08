@@ -96,10 +96,10 @@ impl TypeChecker<'_> {
         if let Some(step_expr) = step {
             let step_ty = self.check_expr(step_expr);
             if self.is_infer(self.resolve_inferred_type(step_ty)) {
-                let numerus = self.numerus_type();
+                let number = self.number_type();
                 self.unify_assign_issue(
                     step_ty,
-                    numerus,
+                    number,
                     step_expr.span,
                     ISSUE_RANGE_STEP_MUST_BE_NUMERIC,
                 );
@@ -203,8 +203,8 @@ impl TypeChecker<'_> {
             return;
         }
         if self.is_infer(resolved) {
-            let numerus = self.numerus_type();
-            self.unify_assign_issue(ty, numerus, span, ISSUE_INTERVALLUM_BOUND_REQUIRED);
+            let number = self.number_type();
+            self.unify_assign_issue(ty, number, span, ISSUE_INTERVALLUM_BOUND_REQUIRED);
             return;
         }
         if !is_intervallum_bound_type(self.types, resolved) {
@@ -286,7 +286,7 @@ impl TypeChecker<'_> {
     /// `false` without diagnostics, even when they are valid interval bounds. The
     /// caller passes the bound itself, not `Intervallum(bound, step)`. Access markers
     /// are not peeled and the method does not constrain an unknown bound.
-    pub fn is_intervallum_runtime_numerus_bound(&mut self, bound: TypeId) -> bool {
+    pub fn is_intervallum_runtime_number_bound(&mut self, bound: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(bound)),
             Type::Primitive(Primitive::Numerus)
@@ -305,7 +305,7 @@ impl TypeChecker<'_> {
         bound: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.is_intervallum_runtime_numerus_bound(bound) {
+        if self.is_intervallum_runtime_number_bound(bound) {
             return true;
         }
         self.invalid_operand_types(ISSUE_INTERVALLUM_LONGITUDO_BOUND, span);

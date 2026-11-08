@@ -560,7 +560,10 @@ fn link_package_unit_imports(
             let resolution =
                 resolve_import(&package.spec, library_resolver, &unit.path, import_path);
             match resolution {
-                ImportResolution::Local(target_path) => {
+                ImportResolution::Local(target_path)
+                | ImportResolution::Template {
+                    path: target_path, ..
+                } => {
                     let Some(sibling) = units_by_path.get(&target_path).copied() else {
                         continue;
                     };

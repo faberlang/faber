@@ -11,11 +11,6 @@ aliases = ["ergo", "therefore"]
 related = ["si", "redde", "clausura", "ergo"]
 locale = "en"
 
-+++ text stdout
-0
-100
-42
-
 +++ faber
 # =============================================================================
 # ergo — Compact consequent after si/dum heads via ergo, with ∴ reserved for closure bodies.
@@ -60,3 +55,8 @@ main {
     print clamp(150)
     print inveni([10, 20, 42], 42)
 }
+
++++ text stdout
+0
+100
+42

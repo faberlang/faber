@@ -558,7 +558,7 @@ fn template_text_decodes_escapes_like_plain_strings() {
 }
 
 #[test]
-fn converts_numeric_array_to_octeti_in_one_step() {
+fn converts_numeric_array_to_bytes_in_one_step() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::MirValidationContext;
@@ -584,7 +584,7 @@ fn converts_numeric_array_to_octeti_in_one_step() {
 }
 
 #[test]
-fn rounding_ops_return_numerus_so_bound_compares_do_not_mismatch() {
+fn rounding_ops_return_integer_so_bound_compares_do_not_mismatch() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::MirValidationContext;
@@ -2699,7 +2699,7 @@ fn f029_tensor_add_u8_overflow_rejected() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<u8> type so width checking applies.
+    // Register integer<u8> type so width checking applies.
     let mut type_table = TypeTable::new();
     let u8_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
     let shape = type_table.rank0_shape();
@@ -2770,7 +2770,7 @@ fn f029_uint_tensor_add_succeeds() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<u64> type for UInt tensors.
+    // Register integer<u64> type for UInt tensors.
     let mut type_table = TypeTable::new();
     let u64_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64));
 
@@ -2848,7 +2848,7 @@ fn f029_tensor_div_zero_rejected() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<i32> type.
+    // Register integer<i32> type.
     let mut type_table = TypeTable::new();
     let i32_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32));
 
@@ -3363,6 +3363,52 @@ fn sum_numeric_u8_overflow_rejects() {
     );
 }
 
+#[test]
+fn fuzzy_comparison_uses_f32_width_for_temp_and_neutral_literal() {
+    use crate::host::BufferHost;
+    use radix_lexer::Interner;
+    use radix_mir::{
+        MirBlockId, MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirProgram,
+        MirRuntimeCall, MirTemp, MirTempId, MirType, MirValidationContext,
+    };
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+
+    let mut type_table = TypeTable::new();
+    let f32_ty = type_table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let bool_ty = type_table.primitive(Primitive::Bivalens);
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    let mut function = make_function();
+    function.temps.push(MirTemp {
+        id: MirTempId(0),
+        ty: MirType::semantic(f32_ty),
+        span: Span::default(),
+    });
+    program.functions.push(function);
+
+    let mut host = BufferHost::default();
+    let interner = Interner::new();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    let fn0 = program.functions.first().unwrap();
+    runner.push_frame(fn0.id, MirBlockId(0));
+    runner.frames.last_mut().unwrap().temps[0] =
+        Some(crate::Value::Float(f64::from(0.1_f32 + 0.2_f32)));
+
+    let comparison = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+        args: vec![
+            MirOperand::Temp(MirTempId(0)),
+            MirOperand::Constant(MirConstant::Float(0.3)),
+            MirOperand::Constant(MirConstant::Float(1e-9)),
+            MirOperand::Constant(MirConstant::Float(0.0)),
+            MirOperand::Constant(MirConstant::Bool(false)),
+        ],
+        return_ty: MirType::semantic(bool_ty),
+    };
+    let result = runner.eval_runtime_call(&comparison, Span::default());
+    assert_eq!(result.ok(), Some(crate::Value::Bool(true)));
+}
+
 /// `MirIntrinsic::Pow` evaluates the host libm pow: `2^1023` is the largest
 /// power of two below `f64::MAX`, and `2^1024` overflows to infinity.
 #[test]
@@ -3781,9 +3827,9 @@ fn f083_required_variant_field_errors() {
     );
 }
 
-/// F-086: Octeti append on non-Place must return the modified Octeti.
+/// F-086: byte append on a non-Place must return the modified bytes.
 #[test]
-fn f086_octeti_append_non_place_returns_modified() {
+fn f086_bytes_append_non_place_returns_modified() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::{
@@ -3804,7 +3850,7 @@ fn f086_octeti_append_non_place_returns_modified() {
     let fn0 = program.functions.first().unwrap();
     runner.push_frame(fn0.id, MirBlockId(0));
 
-    // Create empty octeti as a plain Value (not a Place).
+    // Create an empty byte value (not a Place).
     runner
         .frames
         .last_mut()
@@ -4748,7 +4794,7 @@ fn runner_gradient_operations_fail_closed_on_unknown_or_foreign_handle() {
         "expected opaque-handle issue, got: {err:?}"
     );
 
-    // A non-handle value (a numerus) is not a valid opaque handle.
+    // A non-handle value (an integer) is not a valid opaque handle.
     let zero = MirRuntimeCall {
         intrinsic: MirIntrinsic::Gradient(MirGradientOp::Zero),
         args: vec![MirOperand::Constant(MirConstant::Int(1))],
@@ -4794,7 +4840,7 @@ fn runner_type_check_dispatches_on_runtime_variant_tag() {
     let textus = type_table.primitive(Primitive::Textus);
     let numerus = type_table.primitive(Primitive::Numerus);
 
-    // Slot 0: a textus; slot 1: a numerus.
+    // Slot 0: text; slot 1: an integer.
     runner.frames.last_mut().unwrap().values.extend([
         (MirValueId(0), Value::Str("faber".into())),
         (MirValueId(1), Value::Int(42)),
@@ -6813,10 +6859,10 @@ fn measure_tensor_matmul_128() {
 }
 
 /// AEU-5 Route C: `TensorFromFlat` with a trailing fill operand pads a shorter
-/// bounded-lista snapshot to the literal shape; the fill is a real value, and a
+/// bounded-list snapshot to the literal shape; the fill is a real value, and a
 /// flat longer than the shape still fails the exact-count contract.
 #[test]
-fn conversio_padded_tensor_from_flat_fills_dead_slots() {
+fn conversion_padded_tensor_from_flat_fills_dead_slots() {
     use crate::host::BufferHost;
     use radix_lexer::{Interner, Span};
     use radix_mir::{
@@ -6912,7 +6958,7 @@ fn conversio_padded_tensor_from_flat_fills_dead_slots() {
 }
 
 #[test]
-fn lista_elementwise_dynamic_pair_checks_length_and_broadcasts() {
+fn list_elementwise_dynamic_pair_checks_length_and_broadcasts() {
     use crate::Value;
     use crate::host::BufferHost;
     use radix_lexer::Interner;

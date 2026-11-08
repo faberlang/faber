@@ -15,7 +15,7 @@ use radix_lexer::Interner;
 use radix_syntax::FiguraExpr;
 
 #[test]
-fn lower_figura_literal_tuple_and_infer() {
+fn lower_function_literal_tuple_and_infer() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
@@ -41,7 +41,7 @@ fn lower_figura_literal_tuple_and_infer() {
 }
 
 #[test]
-fn lower_figura_infer_holes_are_distinct_across_calls() {
+fn lower_function_infer_holes_are_distinct_across_calls() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let h0 = lower_figura_expr(&FiguraExpr::Infer, &resolver, &mut types).unwrap();
@@ -52,7 +52,7 @@ fn lower_figura_infer_holes_are_distinct_across_calls() {
 }
 
 #[test]
-fn format_figura_renders_literals_tuple_and_holes() {
+fn format_function_renders_literals_tuple_and_holes() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let d2 = types.intern_index(IndexExpr::Literal(2));
@@ -71,7 +71,7 @@ fn format_figura_renders_literals_tuple_and_holes() {
 }
 
 #[test]
-fn lower_figura_arithmetic_checks_static_naturals_and_division() {
+fn lower_function_arithmetic_checks_static_naturals_and_division() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
@@ -127,7 +127,7 @@ fn lower_figura_arithmetic_checks_static_naturals_and_division() {
 }
 
 #[test]
-fn format_figura_keeps_arithmetic_precedence() {
+fn format_function_keeps_arithmetic_precedence() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let n = types.intern_index(IndexExpr::Param(interner.intern("N")));

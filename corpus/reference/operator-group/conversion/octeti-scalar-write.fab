@@ -9,13 +9,6 @@ syntax = "<W> ↦ list<b8, size N> via Be|Le"
 related = ["↦", "list", "int", "float"]
 locale = "en"
 
-+++ text stdout
-2
-1
-258
-258
-1.5
-
 +++ faber
 # =============================================================================
 # ↦ — Sized numeric scalar to a fixed-width byte string.
@@ -69,3 +62,10 @@ main {
     let list<b8> fb_raw ← fb ↦ list<b8>
     print fb_raw ↦ f32 via Le
 }
+
++++ text stdout
+2
+1
+258
+258
+1.5

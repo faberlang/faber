@@ -860,7 +860,7 @@ impl NucleumProgramMetadata {
     }
 }
 
-/// Whether a nucleum item is on the cross-package import surface.
+/// Whether a kernel item is on the cross-package import surface.
 ///
 /// `Fragment` items are importable at any visibility (they exist only to be
 /// composed), and a public device function is a consumer-nameable export.

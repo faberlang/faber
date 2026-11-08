@@ -135,7 +135,7 @@ fn bits_lists_decode_and_encode_text_at_widths_8_16_32() {
 
 #[test]
 fn bits_list_to_unsigned_list_compares_equal_to_an_equal_literal() {
-    // A lista<u8> produced from a lista<b8> keeps bit-pattern cells while the
+    // A list<u8> produced from a list<b8> keeps bit-pattern cells while the
     // literal holds number cells; equality compares collections elementwise
     // by value, so the two compare equal.
     assert_eq!(

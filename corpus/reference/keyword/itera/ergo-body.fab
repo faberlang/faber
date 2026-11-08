@@ -9,15 +9,6 @@ syntax = "for … let <binder> then <statement>"
 related = ["ergo", "si", "dum", "itera", "redde"]
 locale = "en"
 
-+++ text stdout
-0
-1
-2
-3
-20
-40
-60
-
 +++ faber
 # =============================================================================
 # ergo-body — compact one-statement loop bodies via the ergo joint.
@@ -58,3 +49,12 @@ main {
         print x * 2
     }
 }
+
++++ text stdout
+0
+1
+2
+3
+20
+40
+60

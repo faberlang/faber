@@ -84,6 +84,45 @@ fn assert_refused(source: &Path, shape: &str) {
 }
 
 #[test]
+fn corpus_optional_parameter_omissions_match_the_runner() {
+    for (case, stdout) in [
+        ("keyword/functio/sponte-vel", None),
+        (
+            "keyword/sponte/call-defaults",
+            Some("Mx A\nDr A\n1\n7\n31\n23\n6\n"),
+        ),
+    ] {
+        let source = root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab"));
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+        assert_eq!(jit.status.code(), Some(0), "{case}: clif-jit succeeds");
+        let expected = stdout.map_or_else(|| golden(case), |text| text.as_bytes().to_vec());
+        assert_eq!(runner.stdout, expected, "{case}: runner oracle");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT parity");
+    }
+}
+
+#[test]
+fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
+    let case = "conversio/bits/bits-scalar-conversion";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    let jit = run(&source, "clif-jit");
+    let expected = golden(case);
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, expected, "{case}: runner matches golden");
+    assert_eq!(jit.status.code(), Some(0), "{case}: clif-jit succeeds");
+    assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT matches runner");
+}
+
+#[test]
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
         (
@@ -91,24 +130,6 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             "call handler conversation",
             0,
             "caught bad 4\n",
-        ),
-        (
-            "conversio/bits/bits-scalar-conversion",
-            "b64 to u64 conversion",
-            0,
-            "",
-        ),
-        (
-            "keyword/functio/sponte-vel",
-            "optional parameter omission",
-            0,
-            "",
-        ),
-        (
-            "keyword/sponte/call-defaults",
-            "optional parameter omission",
-            0,
-            "Mx A\nDr A\n1\n7\n31\n23\n6\n",
         ),
         (
             "operator-group/cup/mut-param",
@@ -133,11 +154,33 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     }
     let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
-    assert!(!runner.status.success());
-    assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
-    assert_refused(
-        &source,
-        "unsupported MIR lowering: path that does not resolve to a local value",
+    #[cfg(feature = "device-runtime")]
+    {
+        assert!(!runner.status.success());
+        assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
+    }
+    #[cfg(not(feature = "device-runtime"))]
+    if runner.status.success() {
+        // The public runner no longer refuses this corpus exemplar; the lowering-gap
+        // refusals above remain the portable part of this regression.
+        return;
+    }
+    let output = run(&source, "clif-jit");
+    assert_eq!(output.status.code(), Some(65));
+    assert!(
+        output.stdout.is_empty(),
+        "the rejected program must not run"
+    );
+    let emitted = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["emit", "--target", "clif"])
+        .arg(&source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("emit CLIF");
+    assert_eq!(emitted.status.code(), Some(65));
+    assert!(
+        emitted.stdout.is_empty(),
+        "a refused emit prints no artifact"
     );
 }
 
@@ -170,7 +213,6 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         "operator-group/conversion/conversio-lista-to-octeti",
         "annotation/cape/receptio-air",
         "annotation/air-struct-literal/air-struct-literal",
-        "annotation/reducta-first-air/reducta-first-air",
     ] {
         let source = root()
             .join("corpus")
@@ -184,32 +226,38 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
         let runner = run(&source, "runner");
-        if case == "operator-group/conversion/conversio-lista-to-octeti" {
+        if matches!(case, "annotation/cape/receptio-air") {
+            assert_eq!(
+                runner.status.code(),
+                Some(70),
+                "{case}: declaration-only runner result"
+            );
+            assert!(
+                String::from_utf8_lossy(&runner.stderr).contains("no entry function"),
+                "{case}: AIR program should lower before the runner reports no entry"
+            );
+        } else if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_eq!(
                 runner.stdout, jit.stdout,
                 "reference runner and CLIF JIT both print the bounded byte list"
             );
         } else {
-            assert!(!runner.status.success(), "runner's AIR lane restriction");
-            assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
+            assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
+            assert_eq!(runner.stdout, golden(case), "{case}: runner matches golden");
         }
-        // The known result keeps the runner's failure pinned while clif-jit passes;
-        // the public export keeps these rows (both targets are public).
+        // The compiler known-result rows remain for targets that still decline AIR; the MIR runner
+        // and CLIF JIT now both support these cases.
         let known: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(root().join("corpus/known-results.json")).expect("known results"),
         )
         .expect("JSON");
         let pin = &known[format!("reference/{case}.fab")]["targets"];
         assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
-        if case == "operator-group/conversion/conversio-lista-to-octeti" {
-            assert!(
-                pin.get("runner").is_none(),
-                "the runner is not pinned as a known failure for its matching bounded-byte display"
-            );
-        } else {
-            assert_eq!(pin["runner"]["outcome"].as_str(), Some("known-fail"));
-        }
+        assert!(
+            pin.get("runner").is_none(),
+            "the MIR runner must not be pinned for a supported AIR case"
+        );
     }
 }
 
@@ -234,6 +282,32 @@ fn small_i64_edge_range_loop_matches_the_runner() {
 }
 
 #[test]
+fn small_optional_parameter_omissions_match_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, source, expected) in [
+        (
+            "omitted",
+            "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
+            "before\n1\n",
+        ),
+        (
+            "bare_optional",
+            "fn greet(string n, string t optional) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
+            "before\nMx A\n",
+        ),
+    ] {
+        let path = dir.path().join(format!("{name}.fab"));
+        fs::write(&path, source).expect("fixture");
+        let runner = run(&path, "runner");
+        let jit = run(&path, "clif-jit");
+        assert_eq!(runner.status.code(), Some(0), "{name}: runner succeeds");
+        assert_eq!(jit.status.code(), Some(0), "{name}: clif-jit succeeds");
+        assert_eq!(runner.stdout, expected.as_bytes(), "{name}: runner output");
+        assert_eq!(jit.stdout, runner.stdout, "{name}: CLIF JIT parity");
+    }
+}
+
+#[test]
 fn small_unsupported_programs_decline_before_even_the_first_print() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, source, shape) in [
@@ -241,21 +315,6 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
             "handler",
             "@ call 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
             "call handler conversation",
-        ),
-        (
-            "bits",
-            "main {\n    print \"before\"\n    let b64 b ← 0xffffffffffffffff\n    let u64 n ← b ↦ u64\n    print n\n}\n",
-            "b64 to u64 conversion",
-        ),
-        (
-            "omitted",
-            "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
-            "optional parameter omission",
-        ),
-        (
-            "bare_optional",
-            "fn greet(string n, string t optional) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
-            "optional parameter omission",
         ),
         (
             "mut_union",

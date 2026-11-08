@@ -7,6 +7,7 @@ summary = "Delimiter-leading document split into opaque metadata and corpus wire
 syntax = "split_frontmatter(<documentum>, <delimiter>)"
 related = ["chorda", "toml", "textus"]
 locale = "en"
+
 +++ faber
 # chorda/diducta — front-block document split
 #

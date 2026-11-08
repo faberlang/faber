@@ -136,7 +136,7 @@ fn find_complexity_warning(findings: &[SemanticError]) -> &SemanticError {
 }
 
 /// `count` standalone `si` branches: base 1 + one decision point per branch.
-fn si_branches(count: usize) -> Vec<HirExpression> {
+fn if_branches(count: usize) -> Vec<HirExpression> {
     (0..count)
         .map(|_| {
             expr(HirExpressionKind::Si {
@@ -167,7 +167,7 @@ fn base_score_is_one_for_plain_body() {
 // ── Contract rows: counted constructs ────────────────────────────────────────
 
 #[test]
-fn row_conditional_si_counts_one_each() {
+fn row_conditional_if_counts_one_each() {
     let si = || {
         expr(HirExpressionKind::Si {
             cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
@@ -189,7 +189,7 @@ fn row_conditional_si_counts_one_each() {
 }
 
 #[test]
-fn row_discerne_counts_one_per_match_not_per_arm() {
+fn row_match_counts_one_per_match_not_per_arm() {
     let arm = || HirCasuArm {
         patterns: vec![HirPattern::Wildcard],
         body: lit(),
@@ -292,7 +292,7 @@ fn row_short_circuit_connectives_count_one_each() {
 }
 
 #[test]
-fn row_coalesce_vel_counts_one_each() {
+fn row_coalesce_fallback_counts_one_each() {
     let score_one = score(vec![expr(HirExpressionKind::Binary(
         HirBinOp::Coalesce,
         boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
@@ -365,7 +365,7 @@ fn row_custodi_clauses_count_one_each() {
 }
 
 #[test]
-fn row_conversio_assign_recovery_counts_when_present() {
+fn row_conversion_assign_recovery_counts_when_present() {
     let target = || boxed(HirExpressionKind::Path(DefId(3)));
     let source = || boxed(HirExpressionKind::Literal(HirLiteral::Int(1)));
     assert_eq!(
@@ -391,7 +391,7 @@ fn row_conversio_assign_recovery_counts_when_present() {
 }
 
 #[test]
-fn row_conversio_expression_recovery_counts_when_present() {
+fn row_conversion_expression_recovery_counts_when_present() {
     let conv = |recovery: Option<Box<HirExpression>>| {
         expr(HirExpressionKind::Conversio {
             route: None,
@@ -473,7 +473,7 @@ fn row_reduction_identity_tail_counts_when_present() {
 // ── Contract rows: excluded constructs ───────────────────────────────────────
 
 #[test]
-fn row_loop_jumps_rumpe_perge_do_not_count() {
+fn row_loop_jumps_break_continue_do_not_count() {
     let mut body = block(vec![]);
     body.statements.push(HirStatement {
         id: HirId(0),
@@ -683,7 +683,7 @@ fn over_budget_function_warns_with_identity() {
 fn at_baked_default_score_does_not_warn() {
     // Boundary at the census-derived baked default: 11 branches score 12 —
     // exactly the budget.
-    let (module, interner) = module_with_function("edge", block(si_branches(11)));
+    let (module, interner) = module_with_function("edge", block(if_branches(11)));
     assert!(
         complexity(
             &module,
@@ -693,13 +693,13 @@ fn at_baked_default_score_does_not_warn() {
         )
         .is_empty()
     );
-    assert_eq!(score(si_branches(11)), DEFAULT_COMPLEXITY_BUDGET);
+    assert_eq!(score(if_branches(11)), DEFAULT_COMPLEXITY_BUDGET);
 }
 
 #[test]
 fn one_over_baked_default_warns() {
     // 12 branches score 13: the first score that warns at the baked default.
-    let (module, interner) = module_with_function("over", block(si_branches(12)));
+    let (module, interner) = module_with_function("over", block(if_branches(12)));
     let findings = complexity(
         &module,
         &interner,
@@ -732,7 +732,7 @@ fn complexity_warning_takes_catalog_code_warn027() {
 /// Kernel boundary fixture: score 2 = base + one `si` (the census kernel
 /// max), score 3 = base + two `si` (the first future kernel that trips).
 fn kernel_body(si_count: usize) -> HirBlock {
-    block(si_branches(si_count))
+    block(if_branches(si_count))
 }
 
 #[test]

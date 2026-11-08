@@ -10,11 +10,6 @@ aliases = ["function"]
 related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
 locale = "en"
 
-+++ text stdout
-mutabile
-6
-salve
-
 +++ faber
 # =============================================================================
 # functio — Declares a named function or method
@@ -77,3 +72,8 @@ main {
     # own consumes the literal into consume
     print consume(own "salve")
 }
+
++++ text stdout
+mutabile
+6
+salve

@@ -170,7 +170,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimeTensorShapeCheck, Implement),
         (MirRuntimeAbiFamily::RuntimeTensorShapeSize, Implement),
         (MirRuntimeAbiFamily::RuntimeTensorLimes, Implement),
-        // SFR-5: the filum sum declaration is device-lane only; the host script
+        // SFR-5: the thread sum declaration is device-lane only; the host script
         // runner rejects it by target policy.
         (MirRuntimeAbiFamily::RuntimeFilumReduce, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeScan, Implement),
@@ -178,7 +178,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         // K4: elementwise operator lift over tensors; the runner is the
         // reference, other lanes reject it.
         (MirRuntimeAbiFamily::RuntimeTensorLift, Implement),
-        // IEEE pow over fractus: the runner evaluates the host libm pow.
+        // IEEE pow over float: the runner evaluates the host libm pow.
         (MirRuntimeAbiFamily::RuntimePow, Implement),
         // A deferred vector op is expanded before any executor runs, so no lane
         // dispatches this family.
@@ -199,11 +199,11 @@ fn every_runtime_family_has_a_runner_ledger_status() {
     }
 }
 
-/// A filum reduction declaration is device-lane only: the host script runner
+/// A thread reduction declaration is device-lane only: the host script runner
 /// rejects it by target policy (its ledger status is `IntentionalReject`), so
 /// the structural verdict is a policy rejection, not a missing shape.
 #[test]
-fn filum_reduce_is_a_target_policy_rejection() {
+fn thread_reduce_is_a_target_policy_rejection() {
     let types = TypeTable::new();
     let numerus = ty(&types, Primitive::Numerus);
     let fractus = ty(&types, Primitive::Fractus);

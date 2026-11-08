@@ -9,8 +9,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # vector — vector cross product lowers for GPU text emit.
@@ -35,3 +33,5 @@ kernel transversum(f32 x) → f32 {
     let vf32[3] c ← a.cross(b)
     return c.dot(b)
 }
+
++++ text stdout

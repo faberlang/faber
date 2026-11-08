@@ -9,7 +9,6 @@ syntax = "@ optio { binding = NAME, brevis = \"x\", longum = \"name\", typus = T
 related = ["optio", "cli", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # optio — Braced canonical @ optio CLI option record.
@@ -36,3 +35,5 @@ locale = "en"
 @ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Verbose mode", global = true }
 main args args {
 }
+
++++ text stdout

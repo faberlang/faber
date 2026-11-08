@@ -150,7 +150,7 @@ fn expect_int(
     }
 }
 
-/// Collect bytes from an opener that flattened an `octeti` value into one
+/// Collect bytes from an opener that flattened a byte sequence into one
 /// positional integer per byte, while still accepting a single `Arg::Bytes`.
 /// No arguments means missing data; a single empty byte vector is an explicit empty write.
 fn expect_byte_list(route: &'static str, args: &[Arg]) -> Result<Vec<u8>, LeafError> {

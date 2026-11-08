@@ -8,10 +8,6 @@ syntax = "<expression> ↦ <type>"
 related = ["↦", "⊥", "fallibilis"]
 locale = "en"
 
-+++ text stdout
-42
-before
-
 +++ faber
 # =============================================================================
 # ↦ — A failing conversion in `main` with no handler aborts the run: stdout before it is printed, the run exits non-zero.
@@ -42,3 +38,7 @@ main {
     print bad ↦ int
     print "after"
 }
+
++++ text stdout
+42
+before

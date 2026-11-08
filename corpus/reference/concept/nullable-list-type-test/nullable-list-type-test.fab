@@ -8,10 +8,6 @@ syntax = "<expression> is <type> | <expression> not is <type>"
 related = ["est", "∪"]
 locale = "en"
 
-+++ text stdout
-false
-true
-
 +++ faber
 fn next(mut list<int> calls, int ∪ none result) → int ∪ none {
     calls.append(1)
@@ -37,3 +33,7 @@ main {
     assert (next(mut calls, 3) not is int) ≡ false
     assert calls.length() ≡ 4
 }
+
++++ text stdout
+false
+true

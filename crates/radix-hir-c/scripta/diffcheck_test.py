@@ -18,9 +18,14 @@ HERE = Path(__file__).resolve().parent.parent
 MOCK_BINARY = r'''#!/usr/bin/env python3
 import os
 import sys
+if "--trap-class" in sys.argv:
+    class_index = sys.argv.index("--trap-class")
+    status = int(sys.argv[class_index + 1])
+    print("error: runtime class test", file=sys.stderr)
+    sys.exit(status)
 if "--overflow-capacity" in sys.argv:
     print("error: collection allocation size overflow", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(70)
 print("ok")
 sys.exit(0 if RUNTIME else int(os.environ.get("MOCK_BIN_EXIT", "0")))
 '''
@@ -92,7 +97,7 @@ class DiffcheckTest(unittest.TestCase):
         faber.write_text(MOCK_TOOL)
         faber.chmod(0o755)
         self.log = self.root / "calls.jsonl"
-        self.env = dict(os.environ, CC=str(tools / "cc"), MOCK_LOG=str(self.log))
+        self.env = dict(os.environ, CC=str(tools / "cc"), MOCK_LOG=str(self.log), TMPDIR=str(self.root))
         self.env["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
 
     def run_diffcheck(self, *args, **env):

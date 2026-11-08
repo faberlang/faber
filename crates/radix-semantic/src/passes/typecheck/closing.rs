@@ -116,14 +116,14 @@ impl TypeChecker<'_> {
         let returns_bool = method
             .ret_ty
             .is_some_and(|ret| matches!(self.types.get(ret), Type::Primitive(Primitive::Bivalens)));
-        let fails_textus = method
+        let fails_text = method
             .err_ty
             .is_some_and(|err| matches!(self.types.get(err), Type::Primitive(Primitive::Textus)));
         interface.type_params.is_empty()
             && method.params.is_empty()
             && names_close
             && returns_bool
-            && fails_textus
+            && fails_text
     }
 
     /// Whether a bare or typed `sermo` satisfies the registered closing contract.

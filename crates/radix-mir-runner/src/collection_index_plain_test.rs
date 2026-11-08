@@ -188,7 +188,7 @@ fn interval_index_still_slices() {
         eval_index(Value::Str("abcdef".into()), range(1, 4, false)).unwrap(),
         Value::Str("bcd".into())
     );
-    // A lista<u8> carrier windows back to octeti.
+    // A list<u8> carrier windows back to bytes.
     assert_eq!(
         eval_index(list(&[1, 2, 3, 4]), range(0, 2, false)).unwrap(),
         Value::Octeti(vec![1, 2])

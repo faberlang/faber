@@ -11,10 +11,6 @@ aliases = ["panic"]
 related = ["iace", "ergo"]
 locale = "en"
 
-+++ text stdout
-valor: 5.0
-valor: 2
-
 +++ faber
 # =============================================================================
 # mori — Raises a fatal error or panic.
@@ -71,3 +67,7 @@ main {
     # 2
     print "valor: §"(lectum)
 }
+
++++ text stdout
+valor: 5.0
+valor: 2

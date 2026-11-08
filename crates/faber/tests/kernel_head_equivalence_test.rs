@@ -955,7 +955,7 @@ fn explicit_normalization_rewrites_annotation_kernels_to_keyword_heads() {
 /// The explicit normalization reaches genus methods: the keyword method head
 /// re-emits inside the class body, the annotation method keeps its line.
 #[test]
-fn normalization_covers_genus_methods() {
+fn normalization_covers_class_methods() {
     let annotation = "\
 class Grid {
     @ kernel

@@ -89,7 +89,7 @@ fn exact_integer_to_narrow_float(
 ///
 /// # Errors
 /// Returns a conversion error for any payload other than `Float` or `Int`, including `UInt`.
-pub(super) fn extract_fractus_at_width(
+pub(super) fn extract_float_at_width(
     value: Value,
     width: NumericWidth,
     span: Span,
@@ -205,7 +205,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Array(items) => {
                 // `octeti` is semantically bidirectionally assignable with
                 // `lista<numerus<u8>>`. The runner keeps those carriers
-                // distinct, so a list assigned into an octeti slot must be
+                // distinct, so a list assigned into a byte slot must be
                 // normalized at this conversion boundary before UTF-8
                 // decoding. Backends with a shared byte-vector carrier do
                 // not need this representation repair.

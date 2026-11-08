@@ -16,10 +16,13 @@
 
 use super::*;
 use radix_hir::{HirId, HirImportItem, HirModule, LibraryRegistry, TensorEdgePolicyTable};
+use radix_mir::validate::{MirInterner, MirValidationContext, validate_program};
+use radix_mir::{MirCallee, MirFunction, MirFunctionId, MirLocal, MirProgram, MirTerminatorKind};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::analyzed_application::PackageImportIdentities;
 use radix_semantic::file_interface::{
-    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceTypeSnapshot,
+    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport, InterfaceStructExport,
+    InterfaceTypeSnapshot,
 };
 use radix_semantic::passes::kernel_requirements::KernelRequirementsReport;
 use radix_semantic::{
@@ -287,4 +290,205 @@ fn wildcard_alias_import_records_identity_under_the_binding() {
         Some(1),
         "provider import must carry the binding-resolved call targets"
     );
+}
+
+#[test]
+fn imported_async_failable_receiver_method_awaits_and_validates() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Socket".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Socket".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods: vec![InterfaceMethodExport {
+                name: "read_async".to_owned(),
+                callable: InterfaceCallable {
+                    type_params: Vec::new(),
+                    tensor_edge_policy_requirements: Vec::new(),
+                    params: Vec::new(),
+                    ret: Box::new(InterfaceTypeSnapshot::Option(Box::new(InterfaceTypeSnapshot::Primitive(
+                        Primitive::Octeti,
+                    )))),
+                    err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
+                    is_async: true,
+                    is_generator: false,
+                    eligibility: None,
+                    device: None,
+                },
+                visibility: radix_syntax::MemberVisibility::Publica,
+                unavailable: Vec::new(),
+            }],
+            annotation_contract: None,
+        }),
+    });
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("connection".to_owned(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("the package method interface installs");
+    let namespace = interner.intern("connection");
+    let (owner_def, _, imported_methods, _) = resolver
+        .imported_file_structs_for_namespace(namespace)
+        .into_iter()
+        .next()
+        .expect("the package exports Socket");
+    let imported_method = imported_methods
+        .iter()
+        .find(|method| interner.resolve(method.name) == "read_async")
+        .expect("the package exports the async method");
+    let payload_ty = match types.get(imported_method.sig.ret) {
+        Type::PromissumFailable(payload, _) => *payload,
+        other => panic!("async failable method has promise result: {other:?}"),
+    };
+    let error_ty = types.primitive(Primitive::Textus);
+    let target_def = DefId(190);
+    let import_def = DefId(50);
+    let path = interner.intern("norma:net/connection");
+    let binding = interner.intern("connection");
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id: DefId(51),
+            annotations: Vec::new(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Privata,
+                items: vec![HirImportItem { def_id: import_def, name: binding, alias: None }],
+                selective: false,
+                target: None,
+            }),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let identities = PackageImportIdentities {
+        product: "probe".to_owned(),
+        module_segments: vec!["main".to_owned()],
+        imports: BTreeMap::from([(
+            "connection".to_owned(),
+            vec!["norma".to_owned(), "net".to_owned(), "connection".to_owned()],
+        )]),
+        device_interfaces: BTreeMap::new(),
+        method_targets: std::collections::HashMap::from([((owner_def, "read_async".to_owned()), target_def)]),
+    };
+    let method_name = interner.intern("read_async");
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: &hir,
+        types: &types,
+        shape_obligations: &ShapeObligationTable::default(),
+        kernel_requirements: &KernelRequirementsReport::default(),
+        kernel_eligibility: &radix_semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
+        tensor_edge_policies: &TensorEdgePolicyTable::default(),
+        resolver: &resolver,
+        annotation_contracts: &AnnotationContractMetadata::default(),
+        libraries: &LibraryRegistry::default(),
+        function_facts: &FunctionFactTable::default(),
+        resolved_uses: &ResolvedUseIndex::default(),
+        qualified_identities: &QualifiedIdentityTable::default(),
+        package_import_identities: Some(&identities),
+        provenance: &FunctionProvenanceTable::default(),
+        radix_lanes: &RadixLaneMetadata::default(),
+        gpu_builtins: &[],
+        cli_program: None,
+        display_tokens: &DisplayTokens::latin(),
+        interner: &interner,
+    };
+    let maps = LoweringContextMaps::collect(view);
+    let signature = maps.validation.functions[&target_def].clone();
+    assert_eq!(signature.return_ty, MirType::semantic(payload_ty));
+    assert_eq!(signature.error_ty, Some(MirType::semantic(error_ty)));
+    assert_eq!(maps.frozen.function_async.get(&target_def), Some(&true));
+    assert_eq!(maps.frozen.function_errors.get(&target_def), Some(&MirType::semantic(error_ty)));
+
+    let socket_ty = types.find_struct(owner_def).expect("imported Socket type");
+    let context = FunctionBuilderContext {
+        interner: Some(&interner),
+        function_errors: Arc::clone(&maps.frozen.function_errors),
+        function_async: Arc::clone(&maps.frozen.function_async),
+        method_targets: Arc::clone(&maps.frozen.method_targets),
+        ..FunctionBuilderContext::empty()
+    };
+    let mut builder =
+        FunctionBuilder::for_function(&types, Some(MirType::semantic(error_ty)), context, MirFunctionId(0), None, None);
+    let span = Span::default();
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    let receiver_def = DefId(702);
+    let receiver_local = builder.next_local_id();
+    builder.locals.push(MirLocal {
+        id: receiver_local,
+        name: None,
+        ty: MirType::semantic(socket_ty),
+        mutable: false,
+        span,
+    });
+    builder.bindings.insert(
+        receiver_def,
+        LocalBinding { local: receiver_local, ty: MirType::semantic(socket_ty) },
+    );
+    let destination = builder.next_local_id();
+    builder.locals.push(MirLocal {
+        id: destination,
+        name: None,
+        ty: MirType::semantic(payload_ty),
+        mutable: false,
+        span,
+    });
+    let receiver =
+        HirExpression { id: HirId(2), kind: HirExpressionKind::Path(receiver_def), ty: Some(socket_ty), span };
+    let call = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::MethodCall(Box::new(receiver.clone()), method_name, Vec::new(), Vec::new(), None),
+        ty: Some(imported_method.sig.ret),
+        span,
+    };
+    builder
+        .lower_await_store(
+            &call,
+            MirPlace::local(destination),
+            MirType::semantic(payload_ty),
+            radix_hir::HirStoreSite {
+                kind: radix_hir::HirStoreKind::AwaitBinding,
+                slot: None,
+                inferred_from: None,
+                inferred_text: None,
+            },
+            span,
+        )
+        .expect("the awaited package method lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    builder.terminate_current(MirTerminatorKind::Return(None), span);
+    let blocks = builder.finish_blocks();
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: builder.locals,
+        temps: builder.temps,
+        blocks,
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: Some(MirType::semantic(error_ty)),
+        is_async: true,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let program = MirProgram { functions: vec![function] };
+    let mut validation = MirValidationContext::new(&types);
+    validation.interner = MirInterner::Borrowed(&interner);
+    validation.functions.insert(target_def, signature);
+    validate_program(&program, &validation).expect("lowered awaited failable method MIR validates");
 }

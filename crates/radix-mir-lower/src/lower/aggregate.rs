@@ -449,7 +449,7 @@ impl FunctionBuilder<'_> {
             }
             Type::Map(_, _) | Type::Ledger(_, _) => {
                 // A bare `{ "k": v }` literal ascribed with `∷` stays a JSON
-                // valor literal source (it has no object entries); its members
+                // value literal source (it has no object entries); its members
                 // are the key/value pairs of the ascribed map type, exactly as
                 // the declaration form lowers them.
                 let fields = match (entries, &source.kind) {
@@ -912,7 +912,7 @@ impl FunctionBuilder<'_> {
     ///
     /// `ty: None`, a mismatched JSON shape, or an unsupported target type is
     /// diagnosed and returns `None`; nested lowering failures propagate.
-    pub(super) fn lower_json_valor_literal(
+    pub(super) fn lower_json_value_literal(
         &mut self,
         value: &radix_syntax::JsonValue,
         ty: Option<TypeId>,

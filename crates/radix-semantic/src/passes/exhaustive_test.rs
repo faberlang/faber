@@ -8,6 +8,7 @@
 //! `omnia` alignment through the enum-shaped HIR they lower to — see the probe
 //! note in the union section below.
 
+use super::coverage::{Coverage, coverage};
 use super::exhaustive::{check, collect_enum_variants, discerne_definitely_covered};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
@@ -158,6 +159,24 @@ fn program_with_match(enum_def: DefId, match_expr: HirExpression) -> HirModule {
 }
 
 #[test]
+fn empty_or_pattern_is_unchecked_for_coverage() {
+    let mut types = TypeTable::new();
+    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bivalens));
+    let mut scrutinee = lit_expr(1);
+    scrutinee.ty = Some(bool_ty);
+    let arms = [HirCasuArm {
+        patterns: vec![HirPattern::Or(Vec::new())],
+        body: lit_expr(2),
+        span: test_span(),
+    }];
+
+    assert!(matches!(
+        coverage(&[scrutinee], &arms, &types, &FxHashMap::default()),
+        Coverage::Unchecked
+    ));
+}
+
+#[test]
 fn reports_non_exhaustive_match() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
@@ -293,9 +312,9 @@ fn program_with_bare_match(match_expr: HirExpression) -> HirModule {
 #[test]
 fn warns_when_wildcard_absorbs_nullable_constituent() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
     let nihil = types.primitive(crate::Primitive::Nihil);
-    let nullable = types.intern(Type::Union(vec![numerus, nihil]));
+    let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr(nullable, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
 
@@ -321,8 +340,8 @@ fn warns_when_wildcard_absorbs_nullable_constituent() {
 #[test]
 fn warns_when_binding_absorbs_option_constituent() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let optional = types.option(numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let optional = types.option(number);
     let match_expr = match_expr(
         optional,
         vec![HirPattern::Binding(DefId(9), radix_lexer::Symbol(9))],
@@ -347,9 +366,9 @@ fn warns_when_binding_absorbs_option_constituent() {
 #[test]
 fn suppresses_warning_when_explicit_null_arm_present() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
     let nihil = types.primitive(crate::Primitive::Nihil);
-    let nullable = types.intern(Type::Union(vec![numerus, nihil]));
+    let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr_with_arms(
         nullable,
         vec![
@@ -379,8 +398,8 @@ fn suppresses_warning_when_explicit_null_arm_present() {
 #[test]
 fn no_warning_when_scrutinee_is_not_nullable() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = match_expr(numerus, vec![HirPattern::Wildcard]);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = match_expr(number, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
 
     let errors = check(
@@ -402,11 +421,11 @@ fn no_warning_when_scrutinee_is_not_nullable() {
 // explicitly — the keyword is an author promise that new variants will not
 // be silently absorbed by a default arm.
 
-fn omnia_match_expr(scrutinee_ty: TypeId, patterns: Vec<HirPattern>) -> HirExpression {
+fn all_match_expr(scrutinee_ty: TypeId, patterns: Vec<HirPattern>) -> HirExpression {
     match_expr_with_exhaustive(scrutinee_ty, patterns, true)
 }
 
-fn omnia_multi_scrutinee_match_expr(scrutinee_ty: TypeId) -> HirExpression {
+fn all_multi_scrutinee_match_expr(scrutinee_ty: TypeId) -> HirExpression {
     let scrutinee = |id| HirExpression {
         id: radix_hir::HirId(id),
         kind: HirExpressionKind::Path(DefId(100 + id)),
@@ -427,11 +446,11 @@ fn omnia_multi_scrutinee_match_expr(scrutinee_ty: TypeId) -> HirExpression {
 }
 
 #[test]
-fn omnia_accepts_all_variants_named() {
+fn all_accepts_all_variants_named() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
-    let match_expr = omnia_match_expr(
+    let match_expr = all_match_expr(
         enum_ty,
         vec![
             HirPattern::Variant(DefId(2), Vec::new()),
@@ -453,11 +472,11 @@ fn omnia_accepts_all_variants_named() {
 }
 
 #[test]
-fn omnia_rejects_wildcard_catchall() {
+fn all_rejects_wildcard_catchall() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
-    let match_expr = omnia_match_expr(
+    let match_expr = all_match_expr(
         enum_ty,
         vec![
             HirPattern::Variant(DefId(2), Vec::new()),
@@ -482,11 +501,11 @@ fn omnia_rejects_wildcard_catchall() {
 }
 
 #[test]
-fn omnia_rejects_binding_catchall() {
+fn all_rejects_binding_catchall() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
-    let match_expr = omnia_match_expr(
+    let match_expr = all_match_expr(
         enum_ty,
         vec![
             HirPattern::Variant(DefId(2), Vec::new()),
@@ -511,10 +530,10 @@ fn omnia_rejects_binding_catchall() {
 }
 
 #[test]
-fn omnia_rejects_non_enum_scrutinee() {
+fn all_rejects_non_enum_scrutinee() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = omnia_match_expr(numerus, vec![HirPattern::Literal(HirLiteral::Int(1))]);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = all_match_expr(number, vec![HirPattern::Literal(HirLiteral::Int(1))]);
     // Non-enum scrutinee — use a bare match (no enum definition needed).
     let program = program_with_bare_match(match_expr);
 
@@ -534,10 +553,10 @@ fn omnia_rejects_non_enum_scrutinee() {
 }
 
 #[test]
-fn omnia_rejects_multi_scrutinee() {
+fn all_rejects_multi_scrutinee() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = omnia_multi_scrutinee_match_expr(numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = all_multi_scrutinee_match_expr(number);
     let program = program_with_bare_match(match_expr);
 
     let errors = check(
@@ -556,13 +575,13 @@ fn omnia_rejects_multi_scrutinee() {
 }
 
 #[test]
-fn omnia_still_reports_missing_variants() {
+fn all_still_reports_missing_variants() {
     // omnia without a catchall and with a missing variant should still fire
     // the existing NonExhaustiveMatch error alongside any omnia checks.
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
-    let match_expr = omnia_match_expr(enum_ty, vec![HirPattern::Variant(DefId(2), Vec::new())]);
+    let match_expr = all_match_expr(enum_ty, vec![HirPattern::Variant(DefId(2), Vec::new())]);
     let program = program_with_match(enum_def, match_expr);
 
     let errors = check(
@@ -585,7 +604,7 @@ fn omnia_still_reports_missing_variants() {
 /// exactly the catchall-in-disguise that omnia exists to forbid. Regression for
 /// the `all` → `any` quantifier fix: `all` let this slip through.
 #[test]
-fn omnia_rejects_mixed_variant_wildcard_arm() {
+fn all_rejects_mixed_variant_wildcard_arm() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
@@ -651,7 +670,7 @@ fn program_with_variants(
 }
 
 #[test]
-fn empty_enum_omnia_accepts_zero_arms() {
+fn empty_enum_all_accepts_zero_arms() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
@@ -716,7 +735,7 @@ fn single_variant_enum_accepts_exact_match() {
 }
 
 #[test]
-fn single_variant_omnia_accepts_exact_match() {
+fn single_variant_all_accepts_exact_match() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));
@@ -891,7 +910,7 @@ incipit {{
 }
 
 #[test]
-fn union_omnia_accepts_all_variants_named() {
+fn union_all_accepts_all_variants_named() {
     // done_when (c): `omnia` over a union scrutinee with all variants named
     // checks green (finite declared variant set).
     let source = format!(
@@ -919,7 +938,7 @@ incipit {{
 }
 
 #[test]
-fn union_omnia_forbids_catchall() {
+fn union_all_forbids_catchall() {
     // Malformed omnia arms keep their current errors: a catchall arm under
     // omnia is forbidden even when the scrutinee is a union.
     let source = format!(
@@ -946,7 +965,7 @@ incipit {{
 }
 
 #[test]
-fn union_omnia_reports_missing_variants() {
+fn union_all_reports_missing_variants() {
     // omnia over a union that omits a variant still reports the missing one.
     let source = format!(
         r"{EVENTUM_SCRUTINY}

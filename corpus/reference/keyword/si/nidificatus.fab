@@ -10,9 +10,6 @@ aliases = ["if"]
 related = ["sin", "secus", "ergo"]
 locale = "en"
 
-+++ text stdout
-Access granted
-
 +++ faber
 # =============================================================================
 # si — Starts a conditional branch that runs when its condition is true.
@@ -61,3 +58,6 @@ main {
         print "Please log in"
     }
 }
+
++++ text stdout
+Access granted

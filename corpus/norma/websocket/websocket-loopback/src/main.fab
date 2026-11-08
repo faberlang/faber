@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-websocket-loopback-ok
-
 +++ faber
 # websocket-loopback: both ends of one WebSocket upgrade and echo exchange in
 # one program on an ephemeral 127.0.0.1 port. The client handshake is split
@@ -50,3 +47,6 @@ main {
     listener.stop()
     print "websocket-loopback-ok"
 }
+
++++ text stdout
+websocket-loopback-ok

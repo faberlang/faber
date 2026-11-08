@@ -563,7 +563,7 @@ fn lower_alias_pattern(
 ///
 /// # Errors
 ///
-/// JSON, regex, and forma payloads record `json_valor_pattern`,
+/// JSON, regex, and forma payloads record `json_value_pattern`,
 /// `regex_literal_pattern`, and `forma_literal_pattern`, respectively. A
 /// `Literal::Float` NaN records `nan_pattern` because NaN cannot equal itself;
 /// `FloatText` is mapped without that guard. Mapping failures go through the

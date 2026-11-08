@@ -448,16 +448,16 @@ impl CollectionKernelPlan {
     /// consumption. No signature is checked here.
     #[must_use]
     pub fn from_filum_summa(
-        filum: &crate::MirFilumReduceOp,
+        thread: &crate::MirFilumReduceOp,
         length: u64,
     ) -> Option<CollectionKernelPlan> {
-        let workgroup_x = filum.lane_width;
+        let workgroup_x = thread.lane_width;
         if workgroup_x == 0 || !workgroup_x.is_power_of_two() || length == 0 {
             return None;
         }
         let partials = length.div_ceil(u64::from(workgroup_x));
         Some(CollectionKernelPlan::DistributedSum(DistributedSumPlan {
-            filum: filum.clone(),
+            thread: thread.clone(),
             length,
             workgroup_x,
             partials,
@@ -552,6 +552,7 @@ impl CollectionKernelPlan {
                     });
                 }
                 let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
+                let axis_index = usize::try_from(axis).ok()?;
                 let count = dims_product(&dims)?;
                 if !signature_matches_transformer_counts(signature, count, count) {
                     return None;
@@ -567,8 +568,8 @@ impl CollectionKernelPlan {
                 let plan = if op == MirCollectionOp::TensorSoftmax {
                     CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         batched: None,
@@ -579,8 +580,8 @@ impl CollectionKernelPlan {
                         layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         epsilon_bits,

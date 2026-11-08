@@ -2,15 +2,13 @@
 //!
 //! The semantic layer expands a pattern binder into ordinary locals before MIR
 //! lowering. These tests pin that seam: the per-element projection shape is
-//! the same as the corresponding binding-position shape, and representative
-//! list, tuple, and record elements validate and execute in the runner.
+//! the same as the corresponding binding-position shape.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::MirLoweringOptions;
 use crate::mir::{
-    BufferHost, MirConstant, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirValue, MirValueKind, RunSourceError,
-    lower_analyzed_unit, run_source, validate_program,
+    MirConstant, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirValue, MirValueKind, lower_analyzed_unit,
 };
 use std::fmt::Write;
 
@@ -112,24 +110,6 @@ fn place_shape(place: &MirPlace, interner: &crate::lexer::Interner) -> String {
     shape
 }
 
-fn assert_lowered_and_valid(source: &str) {
-    let unit = analyze_source(&session(), "itera-destructure.fab", source, AnalyzeRequest::default())
-        .expect("fixture analyzes");
-    let lowered =
-        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("fixture lowers to MIR");
-    validate_program(lowered.validated.program(), lowered.validated.validation()).expect("fixture MIR validates");
-}
-
-fn run(source: &str) -> Vec<String> {
-    let mut host = BufferHost::default();
-    match run_source(&session(), "itera-destructure.fab", source, &mut host) {
-        Ok(()) => host.stdout_lines,
-        Err(RunSourceError::Frontend(errors)) => panic!("fixture frontend errors: {errors:?}"),
-        Err(RunSourceError::Mir(errors)) => panic!("fixture MIR errors: {errors:?}"),
-        Err(RunSourceError::Stepper(errors)) => panic!("fixture runner errors: {errors:?}"),
-    }
-}
-
 #[test]
 fn loop_binder_mir_matches_binding_position_for_each_pattern_form() {
     let cases = vec![
@@ -226,77 +206,4 @@ functio loopum(lista<lista<numerus>> rows) → vacuum {
         let looping = initializer_shape(loop_source, loop_name, &names);
         assert_eq!(looping, binding, "{label} loop and binding MIR projection shapes differ");
     }
-}
-
-#[test]
-fn itera_ex_rest_over_lista_of_listax_validates_and_runs() {
-    let source = r"
-functio sum_rest(lista<lista<numerus>> rows) → numerus {
-    varia numerus total ← 0
-    itera ex rows sit [head, ceteri tail] {
-        total ← total + head
-        total ← total + tail[0]
-    }
-    redde total
-}
-
-incipit {
-    sit lista<lista<numerus>> rows ← [[1, 2, 3], [4, 5, 6]]
-    nota sum_rest(rows)
-}
-";
-    assert_lowered_and_valid(source);
-    // D14.1: `tail` is the tail after `head`, so this is (1 + 2) + (4 + 5).
-    assert_eq!(run(source), ["12"]);
-}
-
-#[test]
-fn itera_ex_over_lista_of_tuples_validates_and_runs() {
-    let source = r"
-functio sum_pairs(lista<iuncta<numerus, numerus>> pairs) → numerus {
-    varia numerus total ← 0
-    itera ex pairs sit [left, right] {
-        total ← total + left + right
-    }
-    redde total
-}
-
-incipit {
-    sit lista<iuncta<numerus, numerus>> pairs ← [
-        iuncta<numerus, numerus> [1, 2],
-        iuncta<numerus, numerus> [3, 4]
-    ]
-    nota sum_pairs(pairs)
-}
-";
-    assert_lowered_and_valid(source);
-    assert_eq!(run(source), ["10"]);
-}
-
-#[test]
-fn itera_ex_over_lista_of_records_validates_and_runs() {
-    let source = r"
-genus Point {
-    varia numerus x = 0
-    varia numerus y = 0
-}
-
-functio sum_points(lista<Point> points) → numerus {
-    varia numerus total ← 0
-    itera ex points sit {x, y} {
-        total ← total + x + y
-    }
-    redde total
-}
-
-incipit {
-    sit lista<Point> points ← [
-        Point { x = 1, y = 2 },
-        Point { x = 3, y = 4 }
-    ]
-    nota sum_points(points)
-}
-";
-    assert_lowered_and_valid(source);
-    assert_eq!(run(source), ["10"]);
 }

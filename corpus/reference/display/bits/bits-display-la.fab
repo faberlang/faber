@@ -9,13 +9,6 @@ syntax = "print x | print lista<b8>"
 related = ["bits", "print"]
 locale = "la"
 
-+++ text stdout
-0x01
-0x0001
-0x00000001
-0x0000000000000001
-[0x00, 0x0f, 0xa5, 0xff]
-
 +++ faber
 # =============================================================================
 # bits — Display is hex at full width
@@ -48,3 +41,10 @@ incipit {
     sit lista<b8> bytes ← [0, 15, 165, 255]
     nota bytes
 }
+
++++ text stdout
+0x01
+0x0001
+0x00000001
+0x0000000000000001
+[0x00, 0x0f, 0xa5, 0xff]

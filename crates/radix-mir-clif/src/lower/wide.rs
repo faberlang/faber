@@ -367,10 +367,10 @@ impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
 ///
 /// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, which no `I64` slot carries. The
 /// conversion is therefore admitted only when everything derived from it stays exact: it flows
-/// through copies and integer arithmetic, bit and shift results (themselves tracked) and ends in
-/// comparisons. Any other consumer (a call, a return, a projected store, a branch on it) would
-/// narrow the value at run time, so the flow reports `None` and the conversion declines before
-/// execution instead of trapping on some bit patterns.
+/// through copies and integer arithmetic, bit and shift results (themselves tracked), range-checked
+/// integer conversions, wide diagnostics, pattern calls or an exact `u64` return. Any other
+/// consumer would narrow the value at run time, so the conversion declines before execution
+/// instead of trapping on some bit patterns.
 ///
 /// On success returns the tracked slots; the caller declares the locals among them `I128` (the
 /// tracked temporaries are already in `wide_temps`). A tracked local is defined by plain
@@ -401,6 +401,14 @@ pub(super) fn bit_pattern_flow(
                 }
                 // A range-checked conversion to an integer consumes the exact value whole.
                 if exact_u64_consumer(table, statement, &slots, &values) {
+                    continue;
+                }
+                // Reading an exact u64 as its same-width b64 pattern preserves all 64 bits.
+                if wide_u64_bits_consumer(table, statement) {
+                    continue;
+                }
+                // A wide diagnostic renderer consumes an exact `u64` without narrowing it.
+                if wide_diagnostic_consumer(statement) {
                     continue;
                 }
                 // So does a call that takes the exact value as a pattern.
@@ -510,6 +518,36 @@ pub(super) fn bit_pattern_flow(
         }
     }
     Some(slots)
+}
+
+/// Whether a runtime conversion exposes an exact `u64` as its same-width b64 pattern.
+fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement) -> bool {
+    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+        return false;
+    };
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        return false;
+    };
+    conversion.store.is_none()
+        && conversion.recovery.is_none()
+        && call.args.len() == 1
+        && matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )
+        && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::Bits(BitsWidth::B64)
+        )
+}
+
+/// Whether a single-argument diagnostic consumes an exact integer through the wide display path.
+fn wide_diagnostic_consumer(statement: &radix_mir::MirStatement) -> bool {
+    matches!(
+        &statement.kind,
+        MirStatementKind::RuntimeCall { call, .. }
+            if matches!(&call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1
+    )
 }
 
 /// Comparison operators, whose result is a boolean rather than an integer.

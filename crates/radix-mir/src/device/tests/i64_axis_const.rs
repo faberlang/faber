@@ -25,7 +25,7 @@ use radix_types::TypeTable;
 /// body carrying a DEAD non-kernel-scalar const-copy Assign at statement
 /// 0 — `Assign(Local(3) <- Constant(Int(axis)))` typed i64 (the recipe
 /// call carries the axis directly, so the const local is never read).
-/// `read_axis` adds a statement-level consumer so the "same value when
+/// `read_axis` adds a statement-level consumer so the "same valor when
 /// READ" regression shares the exact body.
 ///
 /// Locals: 0 tensor param, 1 tensor result, 3 i64 axis const, 4 (only

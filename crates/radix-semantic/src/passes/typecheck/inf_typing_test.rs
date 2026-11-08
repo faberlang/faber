@@ -186,7 +186,7 @@ fn true_division_of_inf_is_f64() {
 }
 
 #[test]
-fn summa_of_a_list_of_inf_is_inf() {
+fn sum_of_a_list_of_inf_is_inf() {
     assert_eq!(
         width_of("sit inf x ← 3\nsit lista<inf> xs ← [x, x]", "xs.summa()"),
         Some(Inf)
@@ -246,14 +246,6 @@ fn u64_with_a_signed_operand_is_still_an_error_with_both_fixes() {
 }
 
 #[test]
-fn every_bounded_width_widens_into_inf_without_a_conversion() {
-    test_support::assert_accepts_la(
-        "functio f(u64 u, i64 i, u8 b, i8 s) → inf {\n\
-         sit inf a ← u\nsit inf c ← i\nsit inf d ← b\nsit inf e ← s\nnota c\nnota d\nnota e\nredde a\n}\n",
-    );
-}
-
-#[test]
 fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing() {
     // The implicit store of ruling 38: accepted, a trap at run time.
     test_support::assert_accepts_la("functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n");
@@ -309,16 +301,6 @@ fn inf_equality_stays_exact_type() {
 // ---------------------------------------------------------------------------
 // Ruling 38: stores
 // ---------------------------------------------------------------------------
-
-#[test]
-fn a_store_into_an_inf_slot_is_total() {
-    test_support::assert_accepts_la(
-        "functio f(u64 a, u64 b) → inf {\nsit inf d ← a - b\nredde d\n}\n",
-    );
-    test_support::assert_accepts_la(
-        "functio f(i64 a) → inf {\nvaria inf d ← 0\nd ← a * a\nredde d\n}\n",
-    );
-}
 
 #[test]
 fn an_inf_store_into_a_bounded_slot_is_an_implicit_checked_narrowing() {
@@ -404,11 +386,6 @@ fn inf_into_a_bounded_trapping_integer_is_failable() {
 }
 
 #[test]
-fn a_constant_that_fits_converts_out_of_inf_without_a_handler() {
-    test_support::assert_accepts_la("functio f() → u8 {\nredde 200 ↦ u8\n}\n");
-}
-
-#[test]
 fn inf_into_a_policy_word_reduces_or_clamps_and_cannot_fail() {
     test_support::assert_accepts_la(&conversion("inf a", "modulus<u8>", "a ↦ modulus<u8>"));
     test_support::assert_accepts_la(&conversion("inf a", "saturatus<u8>", "a ↦ saturatus<u8>"));
@@ -467,7 +444,7 @@ fn inf_packs_into_ascii_digits_through_a_radix_hint() {
 }
 
 #[test]
-fn inf_converts_to_and_from_octeti_through_an_endian_hint() {
+fn inf_converts_to_and_from_bytes_through_an_endian_hint() {
     test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Be"));
     test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Le"));
     test_support::assert_accepts_la(&conversion("inf a", "lista<b8>", "a ↦ lista<b8> via Be"));
@@ -488,7 +465,7 @@ fn inf_converts_to_and_from_octeti_through_an_endian_hint() {
 }
 
 #[test]
-fn inf_and_valor_convert_both_ways() {
+fn inf_and_value_convert_both_ways() {
     test_support::assert_accepts_la(&conversion("inf a", "valor", "a ↦ valor"));
     test_support::assert_accepts_la(&conversion("valor a", "inf", "a ↦ inf ⊥ 0"));
 }
@@ -528,14 +505,6 @@ fn a_conversion_into_a_float_of_a_constant_beyond_its_range_is_a_compile_error()
 // ---------------------------------------------------------------------------
 // Value flow and unrelated code keep working
 // ---------------------------------------------------------------------------
-
-#[test]
-fn increment_and_range_loops_over_inf_type_check() {
-    test_support::assert_accepts_la("incipit {\nvaria inf x ← 1\nx ↑\nnota x\n}\n");
-    test_support::assert_accepts_la(
-        "incipit {\nsit inf n ← 3\nitera ab 0‥n sit i {\nnota i\n}\n}\n",
-    );
-}
 
 #[test]
 fn shift_and_potentia_counts_follow_the_existing_negative_rules_on_inf() {
@@ -619,7 +588,7 @@ fn a_big_literal_normalises_to_canonical_decimal_in_hir() {
 }
 
 #[test]
-fn a_big_literal_pattern_on_an_inf_subject_elige_is_accepted() {
+fn a_big_literal_pattern_on_an_inf_subject_match_is_accepted() {
     test_support::assert_accepts_la(&format!(
         "functio f(inf x) → numerus {{\nelige x {{\ncasu {TWO_TO_64} ergo redde 1\ncasu -{TWO_TO_64} ergo redde 2\nceterum ergo redde 0\n}}\n}}\n"
     ));

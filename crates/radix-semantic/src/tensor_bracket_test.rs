@@ -25,8 +25,8 @@ fn is_tensor_type_recognizes_tensor_surface() {
 #[test]
 fn is_bracket_index_list_expr_detects_literal_and_typed_list() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let list = types.array(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let list = types.array(number);
 
     let literal = HirExpression {
         id: HirId(0),
@@ -39,10 +39,10 @@ fn is_bracket_index_list_expr_detects_literal_and_typed_list() {
     let scalar = HirExpression {
         id: HirId(1),
         kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
-        ty: Some(numerus),
+        ty: Some(number),
         span: Span::default(),
     };
     assert!(!is_bracket_index_list_expr(&scalar, &types));
-    assert!(!is_bracket_index_list_type(&types, numerus));
+    assert!(!is_bracket_index_list_type(&types, number));
     assert!(is_bracket_index_list_type(&types, list));
 }

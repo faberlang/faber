@@ -32,18 +32,17 @@ fn block_with_closure_body(locals: &[DefId], body: HirExpression) -> HirBlock {
     for (ordinal, def_id) in locals.iter().enumerate() {
         let local = HirLocal {
             def_id: *def_id,
-            name: Symbol(ordinal as u32),
+            name: Symbol(u32::try_from(ordinal).expect("fixture local index fits in u32")),
             ty: None,
             init: None,
             mutable: true,
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: HirLocal::size_flags(false, false),
         };
         statements.push(HirStatement {
-            id: HirId(10 + ordinal as u32),
+            id: HirId(10 + u32::try_from(ordinal).expect("fixture local index fits in u32")),
             kind: HirStatementKind::Local(local),
             span: Span::default(),
         });

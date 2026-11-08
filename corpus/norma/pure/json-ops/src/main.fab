@@ -1,41 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-true
-false
-4
-1
-true
-false
-true
-true
-false
-true
-false
-true
-true
-false
-\n
-true
-\u000a
-true
-true
-15
-10
-true
-true
-faber
-42
-3
-true
-false
-true
-true
-{"n":42,"name":"faber","none":null,"ok":true,"xs":[1,2,3]}
-{"a":[true,false]}
-{"s":"a\nb\u0001"}
-
 +++ faber
 # Pure-module proof for norma:json and its lexer, parser and serializer leaves.
 # Every public route is called by this case: the facade (parse, try_parse,
@@ -96,3 +61,38 @@ main {
     print encoder.stringify(parser.parse(«{"a":[true,false]}»))
     print json_codec.stringify(json_codec.parse("{\"s\":\"a\\nb\\u0001\"}"))
 }
+
++++ text stdout
+true
+false
+4
+1
+true
+false
+true
+true
+false
+true
+false
+true
+true
+false
+\n
+true
+\u000a
+true
+true
+15
+10
+true
+true
+faber
+42
+3
+true
+false
+true
+true
+{"n":42,"name":"faber","none":null,"ok":true,"xs":[1,2,3]}
+{"a":[true,false]}
+{"s":"a\nb\u0001"}

@@ -309,7 +309,7 @@ fn run_ungrouped_with_op(
 #[test]
 fn float_grid_sum_uses_shared_exact_float_accumulator() {
     let f64_values = std::iter::once(1.0e16)
-        .chain(std::iter::repeat(1.0).take(2046))
+        .chain(std::iter::repeat_n(1.0, 2046))
         .chain(std::iter::once(-1.0e16))
         .collect::<Vec<_>>();
     let mut f64_left = 0.0_f64;
@@ -332,7 +332,7 @@ fn float_grid_sum_uses_shared_exact_float_accumulator() {
     assert_eq!(f64_left.to_bits(), 0.0_f64.to_bits());
 
     let f32_values = std::iter::once(100_000_000.0_f32)
-        .chain(std::iter::repeat(1.0_f32).take(2046))
+        .chain(std::iter::repeat_n(1.0_f32, 2046))
         .chain(std::iter::once(-100_000_000.0_f32))
         .collect::<Vec<_>>();
     let mut f32_left = 0.0_f32;
@@ -353,16 +353,17 @@ fn float_grid_sum_uses_shared_exact_float_accumulator() {
     let Value::Float(f32_result) = f32_result else {
         panic!("f32 grid sum returned a non-float");
     };
-    assert_eq!((f32_result as f32).to_bits(), 2046.0_f32.to_bits());
-    assert_ne!((f32_result as f32).to_bits(), f32_left.to_bits());
+    let expected_f32 = f64::from(2046.0_f32);
+    assert_eq!(f32_result.to_bits(), expected_f32.to_bits());
+    assert_ne!(f32_result.to_bits(), f64::from(f32_left).to_bits());
     assert_eq!(f32_left.to_bits(), 0.0_f32.to_bits());
 }
 
 #[test]
-fn float_filum_sum_rounds_exact_total_once_for_grid_and_host_routes() {
+fn float_thread_sum_rounds_exact_total_once_for_grid_and_host_routes() {
     let square_values = (0..1_048_576_usize)
         .map(|index| {
-            let value = (index % 97) as f32;
+            let value = f32::from(u8::try_from(index % 97).expect("remainder fits in u8"));
             Value::Float(f64::from(value * value))
         })
         .collect::<Vec<_>>();
@@ -471,7 +472,7 @@ fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
 }
 
 #[test]
-fn float_filum_sum_uses_exact_accumulation_for_f16_bf16_and_f64() {
+fn float_thread_sum_uses_exact_accumulation_for_f16_bf16_and_f64() {
     for (width, values) in [
         (
             NumericWidth::F16,
@@ -537,7 +538,7 @@ fn grouped_float_sum_keeps_each_bucket_exact_until_its_result_rounding() {
 }
 
 #[test]
-fn nested_filum_reduce_executes_as_a_row_major_reference_fold() {
+fn nested_thread_reduce_executes_as_a_row_major_reference_fold() {
     let result = run_ungrouped(
         MirFilumForm::Nested,
         NumericWidth::F32,
@@ -545,7 +546,7 @@ fn nested_filum_reduce_executes_as_a_row_major_reference_fold() {
         false,
     )
     .expect("nested reduction");
-    assert!(matches!(result, Value::Float(value) if value == 7.0));
+    assert!(matches!(result, Value::Float(value) if value.to_bits() == 7.0_f64.to_bits()));
 }
 
 #[test]

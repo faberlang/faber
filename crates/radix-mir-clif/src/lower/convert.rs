@@ -83,7 +83,7 @@ pub(crate) enum Num {
     Regex,
     /// A `d64`: an exact decimal behind a handle.
     Dec,
-    /// Open data (`valor`, `json`): a box of one tagged payload.
+    /// Open data (`value`, `json`): a box of one tagged payload.
     Dyn,
     /// An unbounded integer behind a handle.
     Inf,
@@ -269,15 +269,15 @@ pub(crate) fn numeric_conversion(
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && to.width == NumericWidth::I64,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
-        // A trapping integer can expose a same-width pattern, including u64 to b64. The reverse
-        // u64 conversion is refused below because it would promise the whole unsigned domain.
+        // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
+        // carrier until the low bits are extracted by conversion_source_int.
         (Num::Int(from), Num::Bits(width)) => {
             from.policy == IntPolicy::Trap && width.bits() == int_bits(from.width)
         }
+        // A matching trapping integer and bit pattern share their full carrier width. `u64`
+        // keeps its exact value in an `I128` flow when the pattern's high bit is set.
         (Num::Bits(width), Num::Int(to)) => {
-            to.policy == IntPolicy::Trap
-                && to.width != NumericWidth::U64
-                && width.bits() == int_bits(to.width)
+            to.policy == IntPolicy::Trap && width.bits() == int_bits(to.width)
         }
         (Num::Float(float), Num::Bits(width)) | (Num::Bits(width), Num::Float(float)) => {
             matches!(
@@ -396,7 +396,7 @@ fn bits_unsigned_pair(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
 /// A bounded array of trapping integers read as raw bits, such as the literal `[8] ↦ list<b8>`.
 ///
 /// The runner copies a bounded array's cells without converting them, so the elements stay
-/// integers (they display as `8`, not `0x08`) and a later `↦ textus` reads their values. The plan
+/// integers (they display as `8`, not `0x08`) and a later `↦ text` reads their values. The plan
 /// is therefore a plain copy. An unbounded array source converts element by element in the
 /// runner, which has no native route yet.
 fn bounded_ints_as_bits(table: &TypeTable, source: TypeId, from: TypeId, to: TypeId) -> bool {
@@ -538,7 +538,7 @@ pub(crate) fn flat_tensor_conversion(
         return None;
     };
     (resolve(table, *from) == resolve(table, *to)
-        && radix_mir::lista_tensor_conversio::literal_tensor_dims(target, table).is_some())
+        && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
 }
 
@@ -834,10 +834,25 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<Value> {
+        let table = self.state.input.types;
         if !self.is_wide(value) {
             return Ok(value);
         }
-        let table = self.state.input.types;
+        // A wide integer's low 64 bits are the b64 pattern. Preserve those bits without a
+        // checked signed narrowing, which would fail for values above i64::MAX.
+        if matches!(
+            numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ),
+            Some(Plan {
+                target: Num::Bits(_),
+                ..
+            })
+        ) {
+            return Ok(self.builder.ins().ireduce(types::I64, value));
+        }
         match numeric_conversion(
             table,
             conversion.source_ty.semantic_id(),
@@ -1091,7 +1106,7 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        match radix_mir::lista_tensor_conversio::literal_tensor_dims(
+        match radix_mir::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {
@@ -1117,7 +1132,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Build a tensor from a flat list with literal extents, failing as `lista ↦ tensor` does.
+    /// Build a tensor from a flat list with literal extents, failing as `list ↦ tensor` does.
     ///
     /// The bridge returns a zero handle when the list does not fill the shape, which follows the
     /// conversion's recovery or error route with the interpreter's own wording.
@@ -1302,10 +1317,176 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Extract a valor map into a nominal record, seeding absent list/map/set fields.
+    ///
+    /// Present collection fields are accepted when their outer tag matches; collection elements
+    /// retain the source handle, just as a same-type collection conversion does. Missing fields
+    /// use declared conversion-site defaults first, then the value policy's empty collection
+    /// default. Other field kinds decline by name rather than receiving placeholder bits.
+    ///
+    /// # Errors
+    ///
+    /// Missing metadata, unsupported field carriers, or runtime-call failures decline emission.
+    /// A non-map source or incompatible/nonempty field takes the conversion's recovery or error
+    /// route when the generated program runs.
+    pub(super) fn valor_struct_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let def = self.struct_def(conversion.target_ty)?;
+        let meta = self.state.input.structs;
+        let order = meta
+            .order
+            .get(&def)
+            .ok_or_else(|| Decline::new("valor to genus fields"))?;
+        let name = meta
+            .names
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", def.0));
+        let name = self.text_literal(name.as_bytes())?;
+        let variant = self.builder.ins().iconst(types::I32, 0);
+        let record = self
+            .call_runtime(&abi::RECORD_NEW, &[name, variant])?
+            .ok_or_else(|| Decline::new("valor genus record result"))?;
+
+        // A wrong source tag still needs a valid map handle for the generated lookups. The
+        // separate tag flag sends that path through conversion failure after the record is built.
+        let zero_flag = self.builder.ins().iconst(types::I32, 0);
+        let empty_source = self
+            .call_runtime(&abi::MAP_NEW, &[zero_flag])?
+            .ok_or_else(|| Decline::new("valor source map result"))?;
+        let wanted_map = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
+        let is_map = self
+            .call_runtime(&abi::UNION_HAS_TAG, &[value, wanted_map])?
+            .ok_or_else(|| Decline::new("valor source tag result"))?;
+        let zero_i8 = self.builder.ins().iconst(types::I8, 0);
+        let mut failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let empty_source_bits = self.element_bits(empty_source, Rep::Map);
+        let map_bits = self
+            .call_runtime(&abi::OPT_BITS_OR, &[value, empty_source_bits])?
+            .ok_or_else(|| Decline::new("valor source payload result"))?;
+        let source_map = self.element_value(map_bits, Rep::Map);
+        let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+        let null = self.builder.ins().iconst(types::I64, 0);
+
+        for (position, field) in order.iter().enumerate() {
+            let field_ty = meta
+                .fields
+                .get(&def)
+                .and_then(|fields| fields.get(field))
+                .copied()
+                .ok_or_else(|| Decline::new("valor genus field type"))?;
+            let field_rep = rep_of(self.state.input.types, field_ty)?;
+            let (empty, wanted_tag) = match resolve(self.state.input.types, field_ty.semantic_id())
+            {
+                Type::Array(_) if field_rep == Rep::List => (
+                    self.call_runtime(&abi::LIST_NEW, &[])?
+                        .ok_or_else(|| Decline::new("valor empty list result"))?,
+                    abi::TAG_LIST,
+                ),
+                Type::Map(..) if field_rep == Rep::Map => {
+                    let flag = self.builder.ins().iconst(types::I32, 0);
+                    (
+                        self.call_runtime(&abi::MAP_NEW, &[flag])?
+                            .ok_or_else(|| Decline::new("valor empty map result"))?,
+                        abi::TAG_MAP,
+                    )
+                }
+                Type::Set(_) if field_rep == Rep::Set => {
+                    let flag = self.builder.ins().iconst(types::I32, 1);
+                    (
+                        self.call_runtime(&abi::MAP_NEW, &[flag])?
+                            .ok_or_else(|| Decline::new("valor empty set result"))?,
+                        abi::TAG_MAP,
+                    )
+                }
+                _ => {
+                    return Err(Decline::new(
+                        "runtime call Convert Runtime explicit Valor->Struct",
+                    ));
+                }
+            };
+            let field_default = conversion
+                .struct_defaults
+                .iter()
+                .find(|defaults| defaults.def_id == def)
+                .and_then(|defaults| defaults.fields.iter().find(|item| item.name == *field));
+            let default = if let Some(default) = field_default {
+                let (default, have) = self.scalar(&default.value)?;
+                self.coerce(default, have, field_rep)?
+            } else {
+                empty
+            };
+
+            let wire_key = meta
+                .json_keys
+                .get(&def)
+                .and_then(|keys| keys.get(field))
+                .cloned()
+                .unwrap_or_else(|| self.state.input.interner.resolve(*field).to_owned());
+            let key = self.text_literal(wire_key.as_bytes())?;
+            let key_bits = self.element_bits(key, Rep::Text);
+            let found = self
+                .call_runtime(&abi::MAP_HAS, &[source_map, text_tag, key_bits])?
+                .ok_or_else(|| Decline::new("valor genus field presence result"))?;
+            let field_value = self
+                .call_runtime(&abi::MAP_GET_OPEN, &[source_map, text_tag, key_bits])?
+                .ok_or_else(|| Decline::new("valor genus field result"))?;
+            let expected_tag = self.builder.ins().iconst(types::I32, wanted_tag);
+            let matching_tag = self
+                .call_runtime(&abi::UNION_HAS_TAG, &[field_value, expected_tag])?
+                .ok_or_else(|| Decline::new("valor genus field tag result"))?;
+            let field_bits = self
+                .call_runtime(&abi::OPT_BITS_OR, &[field_value, null])?
+                .ok_or_else(|| Decline::new("valor genus field payload result"))?;
+            let input_field = self.element_value(field_bits, field_rep);
+
+            // A wrong tag carries arbitrary bits, so keep the default there. A matching tag is
+            // already the collection representation; element policy is the same-type conversion.
+            let tag_matches = self
+                .builder
+                .ins()
+                .icmp(IntCC::NotEqual, matching_tag, zero_i8);
+            let present = self.builder.ins().icmp(IntCC::NotEqual, found, zero_i8);
+            let not_matching_tag = self.builder.ins().bnot(tag_matches);
+            let invalid_value = self.builder.ins().band(present, not_matching_tag);
+            failed = self.builder.ins().bor(failed, invalid_value);
+            let use_input = self.builder.ins().band(present, tag_matches);
+            let field_value = self.builder.ins().select(use_input, input_field, default);
+
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("valor genus field index"))?,
+            );
+            let field_name = self.state.input.interner.resolve(*field).as_bytes();
+            let field_name = self.text_literal(field_name)?;
+            let tag = self.cell_tag_value(field_rep, field_ty)?;
+            let bits = self.element_bits(field_value, field_rep);
+            self.call_runtime(&abi::RECORD_SET, &[record, position, field_name, tag, bits])?;
+        }
+        let converted = self.finish_conversion(
+            record,
+            Some((failed, Failure::Static("valor to genus conversion failed"))),
+            recovery,
+            Rep::Record,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
     /// absent box) as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `lista<valor>` destination: the document's
+    /// The caller establishes a `value` source and a `list<value>` destination: the document's
     /// elements are already open-data boxes, so none is converted. The runtime returns a fresh list
     /// sharing those element cells, or null for a mismatch, which follows the conversion's
     /// recovery or error route.
@@ -1343,7 +1524,7 @@ impl FunctionLower<'_, '_> {
     /// Copy the byte list an open-data box holds into a `b8` list variable, routing any other
     /// payload, an absent box, or an element outside `0..=255` as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `list<b8>` destination. The runtime returns
+    /// The caller establishes a `value` source and a `list<b8>` destination. The runtime returns
     /// a fresh list of byte patterns, or null for a mismatch, which follows the conversion's
     /// recovery or error route with the interpreter's wording.
     ///
@@ -1377,7 +1558,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Build the json object for a struct value, failing as `valor ↦ json` does on a non-finite
+    /// Build the json object for a struct value, failing as `value ↦ json` does on a non-finite
     /// number.
     ///
     /// The caller establishes a struct source and a `json` destination. The object holds one entry
@@ -1485,7 +1666,7 @@ impl FunctionLower<'_, '_> {
     /// Read an open-data box as a json document: the same box, once the runtime has checked it
     /// is an object root holding only finite numbers, otherwise a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `json` destination. Both are the one boxed
+    /// The caller establishes a `value` source and a `json` destination. Both are the one boxed
     /// representation, so a document passes through unchanged.
     ///
     /// # Errors
@@ -2266,17 +2447,15 @@ impl FunctionLower<'_, '_> {
 
     /// Read a same-width bit pattern as an integer, sign-extending signed narrow targets.
     ///
-    /// The planner guarantees matching widths. `u64` is refused even if this particular pattern
-    /// would fit, because the backend cannot promise the full target domain in its signed carrier.
+    /// The planner guarantees matching widths. A `u64` target is handled by the exact-pattern
+    /// slot path in `explicit_convert`; reaching this helper with it would lose the unsigned
+    /// upper half in the ordinary `i64` carrier.
     fn convert_bits_int(
         &mut self,
         value: Value,
         to: IntKind,
         width: BitsWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        // The upper half of u64 is valid, but does not fit the signed carrier.
-        // Decline the conversion before execution, not only those bit patterns
-        // that happen to set the top bit at run time.
         if to.width == NumericWidth::U64 {
             return Err(Decline::new("b64 to u64 conversion"));
         }
@@ -2570,7 +2749,7 @@ impl FunctionLower<'_, '_> {
             .unwrap_or(10)
     }
 
-    /// `textus ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
+    /// `text ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
     /// parse status for malformed text; the unbounded target has no range to check.
     fn text_to_inf(
         &mut self,
@@ -2588,7 +2767,7 @@ impl FunctionLower<'_, '_> {
         Ok((parsed, Some((failed, Failure::Code(status)))))
     }
 
-    /// `textus ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
+    /// `text ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
     /// otherwise), range-checked against the target.
     fn text_to_int(
         &mut self,
@@ -2618,7 +2797,7 @@ impl FunctionLower<'_, '_> {
     /// This return path currently omits the mutable-parameter write-back used by MIR terminators.
     /// Message materialization/import failures decline; arena setup must already have run.
     fn raise(&mut self, failed: Value, failure: Failure) -> Lowered<()> {
-        // Only a textus-compatible channel carries a conversion failure. Any other channel type
+        // Only a text-compatible channel carries a conversion failure. Any other channel type
         // ends the run as an internal error, as the interpreter does when the failure reaches
         // such a function; `ignotum` is the open-data channel that carries the failure text.
         if let Some(rep) = self.error_rep

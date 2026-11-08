@@ -11,7 +11,7 @@ use crate::test_support;
 use radix_target::Target;
 
 #[test]
-fn si_observes_an_import_value() {
+fn if_observes_an_import_value() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -27,7 +27,7 @@ incipit {
 }
 
 #[test]
-fn dum_observes_an_import_value() {
+fn while_observes_an_import_value() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m

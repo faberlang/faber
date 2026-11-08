@@ -13,7 +13,7 @@
 //! an unsupported pair emits a glyph diagnostic and returns `Some(error_type)` rather
 //! than falling through to scalar rules. Helpers may intern types/indices but neither
 //! rewrite HIR nor perform I/O. Runtime pairing and target admission belong to later
-//! HIR consumers or MIR lowering, not this type rule. List glyphs live in `lista_lift.rs`.
+//! HIR consumers or MIR lowering, not this type rule. List glyphs live in `list_lift.rs`.
 
 use super::{
     GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED,
