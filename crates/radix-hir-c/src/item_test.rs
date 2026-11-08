@@ -46,6 +46,27 @@ fn an_uncalled_function_is_marked_unused() {
 }
 
 #[test]
+fn unreferenced_async_and_promissum_declarations_do_not_block_an_executable() {
+    let code = emitted(
+        "fn pass_failable(promise<int ⇥ string> pending) → promise<int ⇥ string> {\n    return pending\n}\nfn compute() async → int {\n    return 7\n}\nmain {\n    print \"promissum typus notus\"\n}",
+    );
+    assert!(code.contains("promissum typus notus"), "{code}");
+    assert!(!code.contains("f_pass_failable"), "{code}");
+    assert!(!code.contains("f_compute"), "{code}");
+}
+
+#[test]
+fn a_referenced_async_function_still_has_a_named_c_refusal() {
+    let construct = rejected_construct(
+        "async_call.fab",
+        &crate::test_support::inline(
+            "fn compute() async → int {\n    return 7\n}\nmain {\n    let promise<int> result ← compute()\n}",
+        ),
+    );
+    assert_eq!(construct, "async or generator function");
+}
+
+#[test]
 fn a_function_only_it_calls_is_marked_unused() {
     let code = emitted(
         "fn down(int n) → int {\n    if n ≤ 0 {\n        return 0\n    }\n    return down(n - 1)\n}",

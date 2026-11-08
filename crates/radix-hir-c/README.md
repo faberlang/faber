@@ -129,6 +129,13 @@ matching operations, and every other expression and statement kind. Each is an
 `unsupported(<construct>)` site; async posture is refused as `futura annotation`
 or `async entry`, and the construct name tables are in `expr.rs` and `ty.rs`.
 
+For executable emission, a non-exported top-level async/generator declaration whose deferred
+signature is never referenced by any HIR expression is omitted: `faber run` executes the entry
+block, and the declaration cannot affect that program. A reference from any function body keeps
+the declaration subject to the normal named rejection, even if that body is itself unused. Module-only
+units, package exports, and CLI commands also keep their declaration so their callable surface is
+not silently erased. This omits dead source; it does not represent or emulate a promise/cursor in C.
+
 ## Genus-list differential regression subset
 
 `tests/genus-list-corpus.txt` lists six corpus pass sources covering callee
