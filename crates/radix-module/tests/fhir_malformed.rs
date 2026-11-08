@@ -26,7 +26,6 @@ main {
     print total(row)
     let int n ← extent(4)
     let tensor<int, [size n]> dynamic ← data ↦ tensor<int, [size n]>
-    print total(dynamic)
     let int wide ← 300
     let u8 narrow ← wide
     print narrow

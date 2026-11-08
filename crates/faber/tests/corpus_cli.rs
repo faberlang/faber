@@ -1,7 +1,7 @@
 //! The corpus command judges file and package routes on the selected target.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn smoke_case() -> PathBuf {
@@ -1360,10 +1360,23 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
         rows[0]["reason"]
     );
 
-    let pid = fs::read_to_string(suite.path().join("target/corpus/probe/case_0000/child.pid"))
-        .expect("the hanging case recorded its child")
-        .trim()
-        .to_owned();
+    let relative_suite: PathBuf = suite
+        .path()
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let pid = fs::read_to_string(
+        faber_cli::package::cache_dir()
+            .join("corpus")
+            .join(relative_suite)
+            .join("probe/case_0000/child.pid"),
+    )
+    .expect("the hanging case recorded its child")
+    .trim()
+    .to_owned();
     let alive = || {
         Command::new("sh")
             .args(["-c", "kill -0 \"$1\"", "sh", &pid])
@@ -1686,6 +1699,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
     assert_eq!(output.status.code(), Some(69));
 }
 
+#[cfg(feature = "hir-go")]
 #[test]
 fn corpus_write_failures_exit_73() {
     // The suite's `target` entry is a file, so no workspace can be created

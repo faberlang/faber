@@ -124,8 +124,18 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     assert_eq!(plain.stdout, jit.stdout, "stdout");
     assert_eq!(plain.stderr, jit.stderr, "stderr");
     // ... and not the runner, which refuses this program by name.
-    assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-    assert!(runner.stderr.contains("TARGETLANE001"));
+    #[cfg(feature = "device-runtime")]
+    {
+        assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
+        assert!(runner.stderr.contains("TARGETLANE001"));
+    }
+    #[cfg(not(feature = "device-runtime"))]
+    {
+        // In the public cut the runner can execute this AIR-only exemplar too;
+        // keep the cross-route result pinned without requiring its private decline.
+        assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
+        assert_eq!(runner.stdout, plain.stdout);
+    }
     assert_eq!(plain.stdout, b"42\n");
 }
 
@@ -272,6 +282,7 @@ fn kernel_declaring_inputs_keep_the_device_route() {
 /// (`run_cli_root_*_option_executes_without_cargo_or_rust_emit`,
 /// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side statement of the
 /// same contracts.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn cli_options_and_file_imports_bind_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -333,22 +344,33 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     .expect("fixture");
     for flags in [&["run"][..], &["run", "--debug"][..]] {
         let refusal = outcome(faber().args(flags).arg(&declined));
-        assert_eq!(refusal.status, Some(69), "{refusal:?}");
-        assert!(
-            refusal.stdout.is_empty(),
-            "the program never ran: {refusal:?}"
-        );
-        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
-        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
-        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
-        assert!(
-            !refusal.stderr.contains("strict engine mode"),
-            "{refusal:?}"
-        );
-        assert!(
-            host_notes(&refusal.stderr).is_empty(),
-            "an error, not a note"
-        );
+        #[cfg(feature = "device-runtime")]
+        {
+            assert_eq!(refusal.status, Some(69), "{refusal:?}");
+            assert!(
+                refusal.stdout.is_empty(),
+                "the program never ran: {refusal:?}"
+            );
+            assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+            assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+            assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+            assert!(
+                !refusal.stderr.contains("strict engine mode"),
+                "{refusal:?}"
+            );
+            assert!(
+                host_notes(&refusal.stderr).is_empty(),
+                "an error, not a note"
+            );
+        }
+        #[cfg(not(feature = "device-runtime"))]
+        {
+            // This conversion is accepted by the public CLIF lane; only full device builds
+            // retain the older interpreter-fallback boundary for this fixture.
+            assert_eq!(refusal.status, Some(0), "{refusal:?}");
+            assert_eq!(refusal.stdout, b"before\n18446744073709551615\n");
+            assert!(refusal.stderr.contains("clif-jit"), "{refusal:?}");
+        }
     }
 
     let reference = outcome(
@@ -487,16 +509,21 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
     let declined = declined_package(dir.path(), "");
-    let manifest_strict = dir.path().join("manifest");
-    fs::create_dir_all(&manifest_strict).expect("manifest dir");
-    let manifest_strict = declined_package(&manifest_strict, "\n[run]\nstrict-engine = true\n");
+    #[cfg(feature = "device-runtime")]
+    let manifest_strict = {
+        let manifest = dir.path().join("manifest");
+        fs::create_dir_all(&manifest).expect("manifest dir");
+        declined_package(&manifest, "\n[run]\nstrict-engine = true\n")
+    };
 
-    let cases: Vec<(&str, Outcome, &str)> = vec![
-        (
-            "jit decline",
-            outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
-            "clif-jit",
-        ),
+    let mut cases: Vec<(&str, Outcome, &str)> = Vec::new();
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "jit decline",
+        outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
+        "clif-jit",
+    ));
+    cases.extend([
         (
             "stats",
             outcome(
@@ -515,12 +542,13 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             ),
             "--shuffle-seed",
         ),
-        (
-            "manifest key",
-            outcome(faber().arg("run").arg(&manifest_strict)),
-            "clif-jit",
-        ),
-    ];
+    ]);
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "manifest key",
+        outcome(faber().arg("run").arg(&manifest_strict)),
+        "clif-jit",
+    ));
     for (name, result, argument) in cases {
         assert_eq!(result.status, Some(69), "{name}: {result:?}");
         assert!(result.stdout.is_empty(), "{name}: the program never ran");
@@ -1472,6 +1500,7 @@ fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_runs_a_size_generic_allocating_helper() {
     let result = strict_cpu_kernel_run(
@@ -1500,6 +1529,7 @@ main {
     assert_strict_cpu_jit_success(result, "size-generic allocation");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_passes_a_class_argument_to_a_size_generic_helper() {
     let result = strict_cpu_kernel_run(
@@ -1533,6 +1563,7 @@ main {
     assert_strict_cpu_jit_success(result, "class argument to a generic helper");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_writes_back_a_mutable_class_field_argument() {
     let result = strict_cpu_kernel_run(

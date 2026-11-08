@@ -113,6 +113,7 @@ fn targets_reports_faber_package_capability_for_fmir_targets() {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
     let (stdout, stderr, ok) = run_faber(&["targets"]);
@@ -1233,6 +1234,7 @@ fn check_reader_locale_rejects_multiple_direct_inputs() {
     );
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
     let (stdout, stderr, ok) = run_faber(&["check", "--locale", "th-TH", "missing-package"]);
@@ -1249,6 +1251,7 @@ fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
     assert_structured_missing_path(&stderr, "missing-package", "file");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_missing_directory_surfaces_structured_missing_path() {
     let (stdout, stderr, ok) = run_faber(&["check", "./no-such-dir"]);
@@ -3184,7 +3187,7 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
@@ -3206,7 +3209,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
