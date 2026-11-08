@@ -546,9 +546,13 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     )
     .expect("write case");
     fs::write(case.join("main.fab"), hello_with_stdout("Salve, Munde!\n")).expect("write source");
+    // Corpus suites can inherit the workspace's shared Cargo target directory. Keep this
+    // generated crate private to the test so parallel corpus tests cannot race on its artifact.
+    let cargo_target = temp.path().join("cargo-target");
     let first = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build first binary");
     assert!(
@@ -568,6 +572,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     let changed = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build changed binary");
     assert!(
