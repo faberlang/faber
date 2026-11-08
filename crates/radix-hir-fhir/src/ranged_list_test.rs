@@ -61,8 +61,10 @@ fn a_length_range_round_trips_through_the_msgpack_envelope() {
 
 #[test]
 fn the_wire_schema_version_moved_with_the_new_type_variant() {
-    assert!(
-        crate::artifact::SCHEMA_VERSION >= 59,
-        "Type::RangedArray is part of the serialized type enum from schema 59"
-    );
+    const {
+        assert!(
+            crate::artifact::SCHEMA_VERSION >= 59,
+            "Type::RangedArray is part of the serialized type enum from schema 59"
+        );
+    }
 }

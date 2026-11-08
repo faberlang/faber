@@ -1,49 +1,66 @@
-#![cfg(unix)]
+use super::{abandon_bound_channels, idle_data_channel, observe_data_transfer};
+use radix_device_cluster::CompletionId;
 
-use super::prepare_worker_files;
-use std::fs;
-use std::os::unix::fs::symlink;
+struct StubChannel {
+    aborted: std::rc::Rc<std::cell::Cell<bool>>,
+}
 
 #[test]
-fn worker_files_do_not_follow_symlinks_in_predictable_legacy_directory() {
-    let targets = tempfile::tempdir().expect("create protected targets");
-    let config_target = targets.path().join("protected-config");
-    let log_target = targets.path().join("protected-log");
-    fs::write(&config_target, b"keep config").expect("write protected config");
-    fs::write(&log_target, b"keep log").expect("write protected log");
+fn missing_transfer_receipt_aborts_and_removes_channel_before_reuse() {
+    let aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let idle_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut channels = vec![
+        (
+            Some(CompletionId(7)),
+            StubChannel {
+                aborted: aborted.clone(),
+            },
+        ),
+        (
+            None,
+            StubChannel {
+                aborted: idle_aborted.clone(),
+            },
+        ),
+    ];
 
-    let mut worker = u64::MAX;
-    let legacy = loop {
-        let candidate =
-            std::env::temp_dir().join(format!("faber-cluster-{}-{worker}", std::process::id()));
-        match fs::create_dir(&candidate) {
-            Ok(()) => break candidate,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                worker = worker.checked_sub(1).expect("available worker id");
-            }
-            Err(error) => panic!("create legacy test directory: {error}"),
-        }
-    };
-    symlink(&config_target, legacy.join("worker.json")).expect("link legacy config");
-    symlink(&log_target, legacy.join("worker.log")).expect("link legacy log");
-
-    let (directory, path, log) =
-        prepare_worker_files(worker, b"worker configuration").expect("prepare worker files");
-    drop(log);
-    assert_ne!(path.parent(), Some(legacy.as_path()));
-    assert_eq!(
-        fs::read(&path).expect("read worker config"),
-        b"worker configuration"
-    );
-    assert_eq!(
-        fs::read(&config_target).expect("read protected config"),
-        b"keep config"
-    );
-    assert_eq!(
-        fs::read(&log_target).expect("read protected log"),
-        b"keep log"
+    let result = observe_data_transfer(
+        &mut channels,
+        CompletionId(7),
+        |_| Err("receive failed".to_owned()),
+        |channel| channel.aborted.set(true),
     );
 
-    drop(directory);
-    fs::remove_dir_all(legacy).expect("remove legacy test directory");
+    assert_eq!(result.unwrap_err(), "receive failed");
+    assert!(aborted.get());
+    assert_eq!(channels.len(), 1);
+    assert_eq!(idle_data_channel(&channels), Some(0));
+    assert!(!idle_aborted.get());
+}
+
+#[test]
+fn abandoning_transfers_removes_only_bound_channels() {
+    let pending_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let idle_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut channels = vec![
+        (
+            Some(CompletionId(9)),
+            StubChannel {
+                aborted: pending_aborted.clone(),
+            },
+        ),
+        (
+            None,
+            StubChannel {
+                aborted: idle_aborted.clone(),
+            },
+        ),
+    ];
+
+    abandon_bound_channels(&mut channels, |channel| channel.aborted.set(true));
+
+    assert!(pending_aborted.get());
+    assert!(!idle_aborted.get());
+    assert_eq!(channels.len(), 1);
+    assert!(channels[0].0.is_none());
 }

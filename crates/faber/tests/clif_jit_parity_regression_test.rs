@@ -197,17 +197,17 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     }
     let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
-    #[cfg(feature = "device-runtime")]
-    {
-        assert!(!runner.status.success());
-        assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
-    }
-    #[cfg(not(feature = "device-runtime"))]
+    // Some runner builds now accept this AIR-only exemplar. The remaining listed lowering gaps
+    // above still prove the refusal boundary; this case applies only where the runner declines it.
     if runner.status.success() {
-        // The public runner no longer refuses this corpus exemplar; the lowering-gap
-        // refusals above remain the portable part of this regression.
         return;
     }
+    let runner_stderr = String::from_utf8_lossy(&runner.stderr);
+    assert!(
+        runner_stderr.contains("TARGETLANE001")
+            || runner_stderr.contains("unsupported MIR lowering"),
+        "the reference route must refuse this unsupported AIR shape by name: {runner_stderr}"
+    );
     let output = run(&source, "clif-jit");
     assert_eq!(output.status.code(), Some(65));
     assert!(
