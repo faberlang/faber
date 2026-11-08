@@ -953,6 +953,15 @@ pub const SCALAR_BYTES: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I32, I32],
     ret: Some(Ptr),
 };
+/// Every element of a list written as its own bytes, bulk-encoding the list:
+/// (list, byte count, flags) -> list of raw bytes, four times the elements for
+/// `list<f32>`, eight for `list<f64>`, and so on. Flags follow
+/// [`SCALAR_BYTES`] exactly (1 big-endian, 4 float); element tags are not checked.
+pub const LIST_ENCODE_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_encode_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
 /// Intersection (mode 0) or union (mode 1) of two integer intervals:
 /// (mode, left, right) -> a boxed optional interval, null when the result is
 /// empty (intersection) or the parts are disjoint (union).
@@ -1709,15 +1718,39 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
+    /// Create a vector-element tensor by repeating one fill vector: (fill lane list, shape list of
+    /// `TAG_INT` cells, lane element kind code, lane count) -> handle. The fill list carries one
+    /// tagged scalar cell per lane; every logical cell is an independent copy of that vector, as
+    /// the interpreter's `tensor_create` over a vector element builds boxed vector values. The
+    /// lane kind must be one of the dense scalar codes; the storage keeps boxed vectors, exactly
+    /// as the interpreter's construction does, so kernel binding encodes lanes on upload.
+    pub const TENSOR_CREATE_LANES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_create_lanes",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Build a vector-element tensor from a flat list of vectors: (flat list whose cells are
+    /// `TAG_LIST` lane lists, shape list of `TAG_INT` cells, lane element kind code, lane count)
+    /// -> handle, or zero on a count mismatch, which records the counts for
+    /// [`TENSOR_FLAT_FAILURE`] exactly as [`TENSOR_FROM_FLAT`] does. Each cell's lane list must
+    /// carry exactly the lane count; the bridge traps otherwise, as a wrong-shape element is not
+    /// a recoverable conversion failure.
+    pub const TENSOR_FROM_FLAT_LANES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_from_flat_lanes",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
     /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
     /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
     /// image or a flat list built into a tensor, and a device call.
     pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
         [
             TENSOR_CREATE.name,
+            TENSOR_CREATE_LANES.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
             TENSOR_FROM_FLAT.name,
+            TENSOR_FROM_FLAT_LANES.name,
             DEVICE_CALL.name,
         ]
         .contains(&symbol.name)
@@ -1981,6 +2014,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_RETAG,
     LIST_READ_SCALAR,
     SCALAR_BYTES,
+    LIST_ENCODE_BYTES,
     INTERVAL_COMBINE,
     INTERVAL_QUERY,
     INTERVAL_MATERIALIZE,
