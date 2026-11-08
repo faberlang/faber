@@ -2388,8 +2388,10 @@ fn format_check_resolves_a_package_files_import_templates() {
         Some(0),
         "format --check must accept a package file's template imports: {stderr}"
     );
+    // No error header at all (stricter than ruling out the old SEM006), read
+    // structurally: non-renderer tests do not search rendered diagnostic text.
     assert!(
-        !stderr.contains("SEM006"),
+        stderr.lines().all(|line| !line.starts_with("error[")),
         "template-form imports must resolve from the manifest [paths]: {stderr}"
     );
 }
