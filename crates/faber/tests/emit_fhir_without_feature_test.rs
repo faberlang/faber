@@ -28,12 +28,23 @@ fn emit_fhir_without_feature_refuses_by_identity() {
         "expected unavailable exit status"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("PKG001:target_not_in_this_build"),
+    assert_eq!(
+        first_error_identity(&stderr),
+        Some("PKG001:target_not_in_this_build"),
         "refusal must preserve its structured identity, got:\n{stderr}"
     );
     assert!(
         !output_path.exists(),
         "unavailable target refusal must not create an output artifact"
     );
+}
+
+/// The `CODE:issue` identity of the first rendered error header, or `None`
+/// when there is no coded error. Comparing the identity, not searching the
+/// rendered text, keeps this test off the diagnostic wording.
+fn first_error_identity(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        rest.split_once(']').map(|(identity, _)| identity)
+    })
 }
