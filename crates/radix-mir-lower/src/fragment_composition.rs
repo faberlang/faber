@@ -35,6 +35,7 @@ use radix_mir::{
     MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_semantic::arg_value;
+use radix_types::TypeTable;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -246,6 +247,33 @@ pub fn compose_with_metadata(
         interner,
         launch_entries,
         &[],
+        None,
+    )
+}
+
+/// [`compose_with_metadata`] with the semantic arena of `functions`, so read-only arguments
+/// that are caller locals of the parameter's type alias in place instead of being copied.
+#[allow(clippy::too_many_arguments)]
+pub fn compose_with_metadata_and_types(
+    functions: &mut Vec<MirFunction>,
+    monomorphizations: &[MirMonomorphization],
+    roles: &FxHashMap<DefId, MirDeviceRole>,
+    metadata: &MirDeviceFunctionMetadataMap,
+    budget: ExpansionBudget,
+    interner: Option<&Interner>,
+    launch_entries: &FxHashSet<DefId>,
+    types: &TypeTable,
+) -> Vec<FragmentCompositionError> {
+    compose_keeping_template_callees(
+        functions,
+        monomorphizations,
+        roles,
+        metadata,
+        budget,
+        interner,
+        launch_entries,
+        &[],
+        Some(types),
     )
 }
 
@@ -271,6 +299,7 @@ pub fn compose_keeping_template_callees(
     interner: Option<&Interner>,
     launch_entries: &FxHashSet<DefId>,
     templates: &[MirFunction],
+    types: Option<&TypeTable>,
 ) -> Vec<FragmentCompositionError> {
     let template_callees = {
         templates
@@ -287,6 +316,7 @@ pub fn compose_keeping_template_callees(
         budget,
         interner,
         launch_entries,
+        types,
         template_callees,
         inlined: FxHashSet::default(),
         errors: Vec::new(),
@@ -369,6 +399,10 @@ struct CompositionPass<'a> {
     budget: ExpansionBudget,
     interner: Option<&'a Interner>,
     launch_entries: &'a FxHashSet<DefId>,
+    /// The semantic arena of the composed functions, when the caller supplies it. With it, a
+    /// read-only argument that is a caller local of the same type aliases in place; without it
+    /// every read-only argument keeps its typed bind.
+    types: Option<&'a TypeTable>,
     /// Callees named by this unit's generic templates (never pruned).
     template_callees: Vec<MirCallee>,
     /// Functions inlined at least once during this pass (prune candidates).
@@ -833,6 +867,7 @@ impl CompositionPass<'_> {
         if try_route.is_none() && stmt_index >= target.blocks[site.block_index].statements.len() {
             return None;
         }
+        let types = self.types;
         let mut ids = IdGen::from_function(target);
         let mut alpha = Alpha::default();
         let mut binds = Vec::new();
@@ -854,6 +889,25 @@ impl CompositionPass<'_> {
             .zip(site.args.iter())
         {
             let mut mut_target = None;
+            // A read-only parameter the callee never writes aliases a bare caller local of the
+            // same type in place, like a `mut` one: a copy would only duplicate the value (on a
+            // device, a whole tensor) and hide the caller's buffer from the kernels that read
+            // it. A caller local of another type keeps the typed bind, which converts.
+            if param.mode != MirParamMode::MutRef
+                && let MirOperand::Place(place) = arg
+                && place.projections.is_empty()
+                && let MirPlaceBase::Local(caller_local) = place.base
+                && types.is_some_and(|types| {
+                    local_type(target, caller_local).is_some_and(|caller_ty| {
+                        caller_ty.layout_id() == param.ty.layout_id()
+                            && types.equals(caller_ty.semantic_id(), param.ty.semantic_id())
+                    })
+                })
+                && !callee_writes_local(callee, param.local)
+            {
+                alpha.locals.insert(param.local, caller_local);
+                continue;
+            }
             if param.mode == MirParamMode::MutRef
                 && let MirOperand::Place(place) = arg
             {
@@ -1519,6 +1573,38 @@ fn normalize_cycle(cycle: &[MirFunctionId]) -> Vec<MirFunctionId> {
 /// Both explicit and inherited lanes are implicit call bindings, not positional arguments.
 fn is_lane_param(param: &MirParam) -> bool {
     matches!(param.mode, MirParamMode::Lane | MirParamMode::LaneInherited)
+}
+
+/// The declared type of `local` in `function`, from its parameters or locals.
+fn local_type(function: &MirFunction, local: MirLocalId) -> Option<MirType> {
+    function
+        .params
+        .iter()
+        .find(|param| param.local == local)
+        .map(|param| param.ty)
+        .or_else(|| {
+            function
+                .locals
+                .iter()
+                .find(|candidate| candidate.id == local)
+                .map(|candidate| candidate.ty)
+        })
+}
+
+/// Whether any statement of `callee` stores to `local` (as a whole or through a projection).
+fn callee_writes_local(callee: &MirFunction, local: MirLocalId) -> bool {
+    let writes = |place: &MirPlace| place.base == MirPlaceBase::Local(local);
+    callee
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| match &statement.kind {
+            MirStatementKind::Assign { place, .. } => writes(place),
+            MirStatementKind::Call { destination, .. } | MirStatementKind::RuntimeCall { destination, .. } => {
+                destination.as_ref().is_some_and(writes)
+            }
+            MirStatementKind::Construct { destination, .. } => writes(destination),
+        })
 }
 
 /// Recover the single iteration binding expected by composition. Multiple lane parameters
