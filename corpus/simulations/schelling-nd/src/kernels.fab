@@ -129,7 +129,7 @@ kernel probe_f<size A>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<f32,
 # Candidate priorities (lane over prio): the least rank among satisfying
 # empty cells wins; BIG means not a candidate.
 @ public
-kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<i32, [3]> info_u, tensor<f32, [1]> info_f, mut tensor<f32, [C]> prio) → void {
+kernel mask_prio<size C, size OFF>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<i32, [C, OFF]> nbr, tensor<i32, [3]> info_u, tensor<f32, [1]> info_f, mut tensor<f32, [C]> prio) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let f32 big ← 16777216.0
@@ -137,9 +137,22 @@ kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a
         let i32 col ← info_u[0]
         if board[y] ≡ 0 and col ≢ 0 {
             {
+                let i32 x ← info_u[1]
+                # As-if-moved: a candidate next to the mover's current cell
+                # still counts the mover, who will have left - drop that
+                # neighbour from both sides (it is the mover, whose colour
+                # is the eval colour).
+                mut f32 adj ← fzero
+                for range 0 ‥ OFF let j {
+                    if nbr[[y, j]] ≡ x {
+                        {
+                            adj ← fone
+                        }
+                    }
+                }
                 let f32 num ← info_f[0]
-                let f32 occ ← cnt_a[y] + cnt_b[y]
-                let f32 nl ← col ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
+                let f32 occ ← cnt_a[y] + cnt_b[y] - adj
+                let f32 nl ← (col ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]) - adj
                 if occ ≡ fzero or nl * den ≥ num * occ {
                     {
                         prio[y] ← order[y]
@@ -321,7 +334,7 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
 # flips from satisfied to unsatisfied inherits the mover's cascade id.
 # Runs after transfer_cid and update_counts, before update_sat.
 @ public
-kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, mut tensor<f32, [C]> cid_c) → void {
+kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<i32, [C]> flip_from) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
@@ -362,6 +375,8 @@ kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, te
                                         if sat_c[y] ≡ fone {
                                             {
                                                 cid_c[y] ← mcid
+                                                flip_mark[y] ← flip_mark[y] + fone
+                                                flip_from[y] ← t
                                             }
                                         }
                                     }

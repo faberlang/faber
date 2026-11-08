@@ -124,6 +124,20 @@ diagnostic (the run "succeeded" with stale data); fresh tensor bindings
 per round (`let tensor<…> visit ← list ↦ …`) upload correctly. Not
 isolated to a minimal file; recorded from the session transcript.
 
+## 13. No conditional launch or scatter: happy visits still pay the board sweeps
+
+A visit whose agent is satisfied still launches the full per-move kernel
+sequence, and each of those kernels sweeps all C cells (three of them
+scan each cell's whole neighbour row): one round costs about
+agents x cells whether or not anyone moves, and the launch stream alone
+was 9.23M launches for a 19k-move run. Skipping the no-op visits needs
+a device feature the routes lack - a conditional launch, a host-visible
+per-visit flag cheap enough to branch on, or scatter writes so the
+point-write kernels need not scan. This, more than the O(C*OFF) per
+move, is what caps the board sizes (see PATTERNS.md A12 and the
+schelling-nd receipts). Filed as a Vivi need with the reviewer's
+analysis.
+
 ## Non-gaps (language rules this package leans on, verified live)
 
 - Runtime-extent tensors via `let size` witnesses and size-generic
