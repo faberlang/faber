@@ -5550,6 +5550,23 @@ fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
 }
 
 #[test]
+fn ungrouped_float_host_sum_uses_the_portable_sequential_fold() {
+    let dump = dump_source(
+        r"functio total(tensor<f32, [4]> values) → f32 {
+    redde reducta via summa ex values
+}",
+    );
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "flat host sums must traverse the source tensor in portable MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "host-only sums must not require a device reduction ABI:\n{dump}"
+    );
+}
+
+#[test]
 fn ungrouped_integer_host_sum_keeps_the_sequential_fold() {
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let unit = crate::driver::analyze_source(
