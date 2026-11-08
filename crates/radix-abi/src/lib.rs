@@ -255,6 +255,7 @@ abi_string_family! {
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
         SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
+        SYMBOL_FLOAT_TO_D64 = "__faber_rt_v1_float_to_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
