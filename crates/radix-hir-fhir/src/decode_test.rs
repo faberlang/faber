@@ -32,7 +32,7 @@ fn encode_decode_round_trip_preserves_await_assignment_presentation() {
                 is_await: true,
                 runtime_provided: false,
                 await_store: None,
-                size: HirLocal::size_flags(false, false),
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],

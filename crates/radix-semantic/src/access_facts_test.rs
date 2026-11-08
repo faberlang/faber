@@ -258,7 +258,7 @@ fn admitted_constructor_shapes_are_fresh() {
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size: HirLocal::size_flags(false, false),
+            size: radix_hir::HirLocalSize::None,
         };
         let hir = HirModule {
             items: Vec::new(),
