@@ -627,7 +627,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
 # reads (combine copies their input). The kernel split is the GF13
 # workaround: the native engine binds at most 31 tensor buffers per kernel.
 @ public
-kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fe_col, tensor<i32, [R, C]> nW_col, tensor<i32, [R, C]> nE_col, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
+kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> bed, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fe_col, tensor<i32, [R, C]> nW_col, tensor<i32, [R, C]> nE_col, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 h_dry ← prm[params.PRM_H_DRY]
     for from mass at [i, j] thread lane let old {
@@ -637,11 +637,16 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 hW ← cur_h[[sr, nW_col[[i, j]]]]
         let f64 hE ← cur_h[[sr, nE_col[[i, j]]]]
         mut f64 sx ← 0.0
+        mut f64 se ← 0.0
         if hW ≻ h_dry and h0 ≻ h_dry and hE ≻ h_dry {
             sx ← minmod(h0 - hW, hE - h0)
+            se ← minmod(h0 + bed[[sr, sc]] - (hW + bed[[sr, nW_col[[i, j]]]]), hE + bed[[sr, nE_col[[i, j]]]] - (h0 + bed[[sr, sc]]))
         }
         let f64 hfw ← h0 - 0.5 * sx
         let f64 hfe ← h0 + 0.5 * sx
+        # The cell's own surface (eta) face values for the source correction.
+        let f64 etw ← h0 + bed[[sr, sc]] - 0.5 * se
+        let f64 ete ← h0 + bed[[sr, sc]] + 0.5 * se
         # The west face (at (sr, sc), cell on its right): flux, correction,
         # geometry, seam mean.
         let i32 wcode ← mx_code[[sr, sc]]
@@ -702,17 +707,25 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 el ← x_len[[sr, ec]]
         let f64 pgw ← 0.5 * g * hfw * hfw * wl
         let f64 pge ← 0.5 * g * hfe * hfe * el
+        # The bed-slope source: the curved-cell face-pressure terms (exact for
+        # constant eta, the well-balanced cancellation) minus the surface
+        # slope part g (h_w + h_e)/2 (eta_e - eta_w) along the mean outward
+        # face direction -- in 1-D exactly A2's 1/2 g (h_w + h_e)(z_w - z_e),
+        # which leaves the physical -g h grad(eta) force standing.
+        let f64 sdx ← g * 0.5 * (hfw + hfe) * (ete - etw) * 0.5 * (el * enx + wl * wnx)
+        let f64 sdy ← g * 0.5 * (hfw + hfe) * (ete - etw) * 0.5 * (el * eny + wl * wny)
+        let f64 sdz ← g * 0.5 * (hfw + hfe) * (ete - etw) * 0.5 * (el * enz + wl * wnz)
         mass[[i, j]] ← fwm - fem
-        rx[[i, j]] ← fwx + pw * wnx - fex - pe * enx + pge * enx - pgw * wnx
-        ry[[i, j]] ← fwy + pw * wny - fey - pe * eny + pge * eny - pgw * wny
-        rz[[i, j]] ← fwz + pw * wnz - fez - pe * enz + pge * enz - pgw * wnz
+        rx[[i, j]] ← fwx + pw * wnx - fex - pe * enx + pge * enx - pgw * wnx - sdx
+        ry[[i, j]] ← fwy + pw * wny - fey - pe * eny + pge * eny - pgw * wny - sdy
+        rz[[i, j]] ← fwz + pw * wnz - fez - pe * enz + pge * enz - pgw * wnz - sdz
     }
 }
 
 # The y-direction part of L(cur): the same, from the south and north faces
 # and the y MUSCL slope.
 @ public
-kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fn_row, tensor<i32, [R, C]> nS_row, tensor<i32, [R, C]> nN_row, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
+kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> bed, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fn_row, tensor<i32, [R, C]> nS_row, tensor<i32, [R, C]> nN_row, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 h_dry ← prm[params.PRM_H_DRY]
     for from mass at [i, j] thread lane let old {
@@ -722,11 +735,15 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 hS ← cur_h[[nS_row[[i, j]], sc]]
         let f64 hN ← cur_h[[nN_row[[i, j]], sc]]
         mut f64 sy ← 0.0
+        mut f64 se ← 0.0
         if hS ≻ h_dry and h0 ≻ h_dry and hN ≻ h_dry {
             sy ← minmod(h0 - hS, hN - h0)
+            se ← minmod(h0 + bed[[sr, sc]] - (hS + bed[[nS_row[[i, j]], sc]]), hN + bed[[nN_row[[i, j]], sc]] - (h0 + bed[[sr, sc]]))
         }
         let f64 hfs ← h0 - 0.5 * sy
         let f64 hfn ← h0 + 0.5 * sy
+        let f64 ets ← h0 + bed[[sr, sc]] - 0.5 * se
+        let f64 etn ← h0 + bed[[sr, sc]] + 0.5 * se
         # The south face (at (sr, sc), cell on its right).
         let i32 scode ← my_code[[sr, sc]]
         let i32 smr ← my_row[[sr, sc]]
@@ -786,10 +803,13 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 nl ← y_len[[nr, sc]]
         let f64 pgs ← 0.5 * g * hfs * hfs * sl
         let f64 pgn ← 0.5 * g * hfn * hfn * nl
+        let f64 sdx ← g * 0.5 * (hfs + hfn) * (etn - ets) * 0.5 * (nl * nnx + sl * snx)
+        let f64 sdy ← g * 0.5 * (hfs + hfn) * (etn - ets) * 0.5 * (nl * nny + sl * sny)
+        let f64 sdz ← g * 0.5 * (hfs + hfn) * (etn - ets) * 0.5 * (nl * nnz + sl * snz)
         mass[[i, j]] ← fsm - fnm
-        rx[[i, j]] ← fsx + ps * snx - fnx - pn * nnx + pgn * nnx - pgs * snx
-        ry[[i, j]] ← fsy + ps * sny - fny - pn * nny + pgn * nny - pgs * sny
-        rz[[i, j]] ← fsz + ps * snz - fnz - pn * nnz + pgn * nnz - pgs * snz
+        rx[[i, j]] ← fsx + ps * snx - fnx - pn * nnx + pgn * nnx - pgs * snx - sdx
+        ry[[i, j]] ← fsy + ps * sny - fny - pn * nny + pgn * nny - pgs * sny - sdy
+        rz[[i, j]] ← fsz + ps * snz - fnz - pn * nnz + pgn * nnz - pgs * snz - sdz
     }
 }
 

@@ -118,6 +118,22 @@ Out of scope for the build: compiler fixes. Record each new gap in
 `GAPS.md` with a probe and work around it inside the contract; the operator
 routes compiler work.
 
+## Perf ledger
+
+Known deviations from the intended shape, to revisit in the perf work (not
+correctness bugs):
+
+- Each step launches eight `copy_plane` passes: four rotate the finished
+  step into the start buffer (three buffers exist, so an in-place-free
+  rotation could alternate roles instead) and four are the GF14 workaround
+  copying the stage-1 base. PLAN's launch graph wanted ping-pong buffers.
+- Each step is its own `do device` region on the host loop (the readback
+  schedule wants fewer).
+- The smoke case runs the full 100-step solve on the corpus runner
+  (interpreter): about 19 s, up from 1.2 s at rung 0.
+- The two reductions still run interpreted (GF3): the per-step CFL max and
+  the diagnostics sums.
+
 ## Scale
 
 Cell size at C`N` is about 10,000 km / N. Memory today is about 400 bytes

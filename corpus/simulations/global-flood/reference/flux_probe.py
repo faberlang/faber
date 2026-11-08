@@ -124,6 +124,61 @@ def check_axis(planes, case, axis, step_r, step_c):
     return faces, worst_mass, worst_mom
 
 
+def check_slope(planes):
+    """The moving-water oracle: over the flat aquaplanet bed with a surface
+    linear in the local cell indices (case "slope", q = 0, sills far below
+    the bed so nothing limits), every face reconstruction is exact, so each
+    interior cell's momentum rhs must be, to rounding,
+        -g h0 (se_x 1/2 (l_e n_e + l_w n_w) + se_y 1/2 (l_n n_n + l_s n_s))
+    with h0 the cell depth, se the exact per-cell surface slope (50 m here)
+    and the face lengths and normals of the cell's own four faces. Cells two
+    away from every edge are checked (their stencils never reach a ghost)."""
+    if "slope" not in {k[0] for k in planes}:
+        print("flux probe: slope case absent, moving-water check skipped")
+        return None
+    g = planes[("slope", "h")]
+    bed = planes[("slope", "bed")]
+    xl = planes[("slope", "x_len")]
+    yl = planes[("slope", "y_len")]
+    xn = tuple(planes[("slope", f"xn_{k}")] for k in "xyz")
+    yn = tuple(planes[("slope", f"yn_{k}")] for k in "xyz")
+    rows = sorted({r for r, _ in g})
+    cols = sorted({c for _, c in g})
+    worst = ("", 0.0)
+    cells = 0
+    mass_worst = 0.0
+    for r in rows:
+        for c in cols:
+            f = r // 12
+            lr, lc = r - f * 12 - 2, c - 2
+            if not (2 <= lr < 8 - 2 and 2 <= lc < 8 - 2):
+                continue
+            h0 = g[(r, c)]
+            se_x = h0 + bed[(r, c)] - (g[(r, c - 1)] + bed[(r, c - 1)])
+            se_y = h0 + bed[(r, c)] - (g[(r - 1, c)] + bed[(r - 1, c)])
+            exp = [0.0, 0.0, 0.0]
+            for k in range(3):
+                exp[k] = -G * h0 * (
+                    se_x * 0.5 * (xl[(r, c + 1)] * xn[k][(r, c + 1)] + xl[(r, c)] * xn[k][(r, c)])
+                    + se_y * 0.5 * (yl[(r + 1, c)] * yn[k][(r + 1, c)] + yl[(r, c)] * yn[k][(r, c)]))
+            got = (
+                planes[("slope", "x_rx")][(r, c)] + planes[("slope", "y_rx")][(r, c)],
+                planes[("slope", "x_ry")][(r, c)] + planes[("slope", "y_ry")][(r, c)],
+                planes[("slope", "x_rz")][(r, c)] + planes[("slope", "y_rz")][(r, c)],
+            )
+            scale = max(abs(e) for e in exp)
+            rel = max(abs(got[k] - exp[k]) for k in range(3)) / scale
+            cells += 1
+            if rel > worst[1]:
+                worst = (f"cell ({r},{c})", rel)
+            m = planes[("slope", "x_mass")][(r, c)] + planes[("slope", "y_mass")][(r, c)]
+            mass_worst = max(mass_worst, abs(m))
+    print(f"flux probe: {cells} cells checked on the linear sloped surface (moving water)")
+    print(f"  worst -g h grad(eta) residual: {worst[1]:.3e} (limit 1e-9) at {worst[0]}")
+    print(f"  worst mass rhs (must be 0): {mass_worst:.3e}")
+    return worst[1]
+
+
 def main():
     planes = load(sys.argv[1] if len(sys.argv) > 1 else None)
     total_faces = 0
@@ -137,11 +192,14 @@ def main():
                 worst_mass = (f"{case} {wm[0]}", wm[1])
             if wo[1] > worst_mom[1]:
                 worst_mom = (f"{case} {wo[0]}", wo[1])
+    slope_rel = check_slope(planes)
     print(f"flux probe: {total_faces} faces checked (aquaplanet and ridged bed, at rest)")
     print(f"  worst mass flux: {worst_mass[1]:.3e} (must be exactly 0) at {worst_mass[0]}")
     print(f"  worst momentum identity residual: {worst_mom[1]:.3e} (limit 1e-9) at {worst_mom[0]}")
     ok = worst_mass[1] == 0.0 and worst_mom[1] <= 1e-9
-    print("PASS: fluxes are well-balanced" if ok else "FAIL: flux oracle violated")
+    if slope_rel is not None:
+        ok = ok and slope_rel <= 1e-9
+    print("PASS: fluxes are well-balanced and the sloped surface feels its gradient" if ok else "FAIL: flux oracle violated")
     return 0 if ok else 1
 
 

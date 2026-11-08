@@ -8,10 +8,13 @@
 #                 ridges crossing seams), so a well-balanced scheme must hold
 #                 the lake at rest: max |q| / h below 1e-12 m/s, h unchanged.
 #   phase moving: the standard corpus flip drives the aquaplanet from rest
-#                 (no wetting or drying: the A2 dry clip removes water, a
-#                 property of the mandated clip_dry, not of the flux
-#                 machinery); total water volume sum(h * area) must be
-#                 conserved to 1e-13 relative over the 1000 steps.
+#                 (no wetting or drying, which the A2 dry clip does not
+#                 conserve: clipping a negative depth up to zero ADDS water,
+#                 and the CFL signal -- one speed times the longest edge over
+#                 the area -- allows the four-face outflow sum to reach about
+#                 1.6 at CFL 0.4, so a cell can drain past empty); total
+#                 water volume sum(h * area) must be conserved to 1e-13
+#                 relative over the 1000 steps.
 #
 #   faber run corpus/simulations/global-flood/restprobe [--device cpu|reference]
 
@@ -97,11 +100,13 @@ kernel depth_drift<size R, size C>(tensor<f64, [R, C]> h, tensor<f64, [R, C]> h_
     }
 }
 
-# The parameter block with the flip gain overridden (k = 0 disables the flip
-# forces while keeping every other slot).
-fn prm_block(int flip_k) → tensor<f64, [32]> {
+# The parameter block with the flip gain zeroed (k = 0 disables the flip
+# forces while keeping every other slot); flip_on = 1 keeps the profile.
+fn prm_block(int flip_on) → tensor<f64, [32]> {
     mut list<f64> block ← params.parameter_block(params.CORPUS_N, params.flip_profile())
-    block[params.PRM_FLIP_K ↦ int] ← flip_k ↦ f64
+    if flip_on ≡ 0 {
+        block[params.PRM_FLIP_K ↦ int] ← 0.0
+    }
     return block ↦ tensor<f64, [32]> ⊥ tensor<f64, [32]> {}
 }
 
@@ -276,8 +281,8 @@ main {
                 kernels.kinematics(prm, mut clock)
                 kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
                 kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, ha, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, ha, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+                kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
                 copy_plane(ha, mut hat)
                 copy_plane(hax, mut hat_qx)
                 copy_plane(hay, mut hat_qy)
@@ -285,8 +290,8 @@ main {
                 kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
                 kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
                 kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, hb, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, hb, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+                kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
                 kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
                 kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
                 kernels.wave_speed(scratch, mut clock)
