@@ -159,6 +159,14 @@ pub const TAG_REGEX: i64 = 14;
 /// The payload is an address, not the scale-8 stored integer carrier.
 pub const TAG_DEC: i64 = 15;
 
+/// The captured program arguments as a fresh list of text cells: () -> list handle.
+/// The list excludes the host executable name and each text value is owned by the run arena.
+pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_entry_args",
+    params: &[],
+    ret: Some(Ptr),
+};
+
 /// New empty map (flag 0) or set (flag 1); any nonzero flag selects set display.
 pub const MAP_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_map_new",
@@ -1649,8 +1657,7 @@ pub mod device {
         ret: Some(Ptr),
     };
     /// The process argument vector as one fresh list of text cells: () -> list handle.
-    /// Serves the `processus::argv` provider route, which the interpreter resolves from
-    /// the host's captured program arguments; the bridge does the same.
+    /// The device embedder serves it from the run's captured program arguments.
     pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_entry_args",
         params: &[],
@@ -1853,6 +1860,7 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
 /// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
+    ENTRY_ARGS,
     PRINT_I64,
     PRINT_WIDE,
     REGEX_COMPILE,

@@ -29,6 +29,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_char_from_text),
         sym!(root, __faber_clif_v1_convert_message),
         sym!(root, __faber_clif_v1_duplicate),
+        sym!(root, __faber_clif_v1_entry_args),
         sym!(root, __faber_clif_v1_dyn_box),
         sym!(root, __faber_clif_v1_dyn_json),
         sym!(root, __faber_clif_v1_dyn_bytes),

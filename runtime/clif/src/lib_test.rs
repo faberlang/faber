@@ -421,6 +421,26 @@ fn text_parse_bool_returns_one_zero_and_minus_one() {
 }
 
 #[test]
+fn entry_arguments_are_fresh_lists_of_text_cells() {
+    let arena = crate::test_arena_ptr();
+    let expected = vec!["a".to_owned(), "b".to_owned()];
+    let first = entry_argument_list(arena, &expected);
+    let second = entry_argument_list(arena, &expected);
+    assert_ne!(first, second);
+
+    let values = unsafe { list_ref(first) };
+    let rendered = values
+        .items
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, TAG_TEXT);
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rendered, expected);
+}
+
+#[test]
 fn arguments_skip_program_name_and_preserve_invalid_utf8() {
     let program = b"program\0";
     let text = b"ordinary\0";
