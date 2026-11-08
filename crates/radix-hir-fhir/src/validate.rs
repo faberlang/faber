@@ -566,7 +566,10 @@ fn validate_type_arg(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
-    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
+    named_defaults: &FxHashMap<
+        radix_types::DefId,
+        Vec<Option<radix_types::SemanticGenericParamDefault>>,
+    >,
     conversation: Option<radix_types::DefId>,
     check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
     check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
@@ -699,7 +702,10 @@ fn validate_named_form(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
-    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
+    named_defaults: &FxHashMap<
+        radix_types::DefId,
+        Vec<Option<radix_types::SemanticGenericParamDefault>>,
+    >,
     conversation: Option<radix_types::DefId>,
     path_def: radix_types::DefId,
     path: &[radix_lexer::Symbol],
@@ -722,8 +728,9 @@ fn validate_named_form(
 
     let (witness_def, applied_args) = match named_witness(types, form.ty) {
         Some(witness) if witness.0 == path_def => witness,
-        Some(_) if alias_params.get(&path_def).is_none_or(Vec::is_empty)
-            && transparent_alias_body_witness(types, path_def, form.ty) =>
+        Some(_)
+            if alias_params.get(&path_def).is_none_or(Vec::is_empty)
+                && transparent_alias_body_witness(types, path_def, form.ty) =>
         {
             (path_def, Vec::new())
         }
@@ -1588,7 +1595,10 @@ fn validate_type_form(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
-    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
+    named_defaults: &FxHashMap<
+        radix_types::DefId,
+        Vec<Option<radix_types::SemanticGenericParamDefault>>,
+    >,
     conversation: Option<radix_types::DefId>,
     check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
     check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
