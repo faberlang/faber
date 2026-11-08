@@ -108,6 +108,33 @@ int main(int argc, char **argv) {
         check_int("range terminal update is held", current, INT64_MIN);
         check_int("range terminal update completes", done, true);
     }
+    {
+        bool done = false;
+        int64_t current = faber_range_advance_i64(0, 3, 1, true, false, &done);
+        check_int("native range ascends", current, 1);
+        check_int("native range remains active", done, false);
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, true, &done);
+        check_int("native range reaches signed maximum", current, INT64_MAX);
+        check_int("native range maximum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MAX, 1, true, true, &done);
+        check_int("native range maximum update is held", current, INT64_MAX);
+        check_int("native range maximum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MIN + 1, INT64_MIN, 1, false, true, &done);
+        check_int("native range reaches signed minimum", current, INT64_MIN);
+        check_int("native range minimum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MIN, 1, false, true, &done);
+        check_int("native range minimum update is held", current, INT64_MIN);
+        check_int("native range minimum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 2, true, true, &done);
+        check_int("native range overflowing step is held", current, INT64_MAX - 1);
+        check_int("native range overflowing step completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, false, &done);
+        check_int("native range exclusive endpoint is held", current, INT64_MAX - 1);
+        check_int("native range exclusive endpoint completes", done, true);
+    }
 
     /* The fast path flags overflow and keeps going without UB. */
     (void)faber_mul_o(INT64_MAX, 2, &overflow);

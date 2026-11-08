@@ -57,6 +57,8 @@ pub(crate) enum Helper {
     Add,
     /// Checked exact integer subtraction.
     Sub,
+    /// Checked native range-counter advancement.
+    RangeAdvanceI64,
     /// Checked exact integer multiplication.
     Mul,
     /// Checked exact integer division with floor semantics, not float true division.
@@ -170,6 +172,7 @@ impl Helper {
             | Helper::LeafHeader(_)
             | Helper::Add
             | Helper::Sub
+            | Helper::RangeAdvanceI64
             | Helper::Mul
             | Helper::Div
             | Helper::Rem

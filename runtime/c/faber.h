@@ -275,6 +275,23 @@ static inline faber_i128 faber_range_advance(faber_i128 current, faber_i128 end,
     return ascending ? faber_add(current, step) : faber_sub(current, step);
 }
 
+/* The all-i64 form computes the candidate with checked builtins. Overflow is
+ * necessarily terminal: the endpoint is also an int64_t and the positive step
+ * moves away from it. Holding the current value matches the exact helper. */
+static inline int64_t faber_range_advance_i64(int64_t current, int64_t end,
+                                              int64_t step, bool ascending,
+                                              bool inclusive, bool *done) {
+    int64_t next;
+    bool overflow = ascending ? __builtin_add_overflow(current, step, &next)
+                              : __builtin_sub_overflow(current, step, &next);
+    if (overflow || (ascending ? (inclusive ? next > end : next >= end)
+                               : (inclusive ? next < end : next <= end))) {
+        *done = true;
+        return current;
+    }
+    return next;
+}
+
 static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
     faber_i128 product;
     if (__builtin_mul_overflow(a, b, &product)) {
