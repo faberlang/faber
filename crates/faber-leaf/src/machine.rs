@@ -142,12 +142,13 @@ struct Previous {
 /// `None` means no cached sample; replay then returns empty rows and zero memory.
 static PREVIOUS: Mutex<Option<Previous>> = Mutex::new(None);
 
-/// Test-only stand-in for the host read, so a test can drive the reader
-/// thread deterministically on any target.
+/// Test-only callback type for deterministic host-collection fixtures.
 #[cfg(test)]
-static COLLECT_OVERRIDE: Mutex<
-    Option<std::sync::Arc<dyn Fn() -> Result<Collected, LeafError> + Send + Sync>>,
-> = Mutex::new(None);
+pub(crate) type CollectOverride =
+    std::sync::Arc<dyn Fn() -> Result<Collected, LeafError> + Send + Sync>;
+
+#[cfg(test)]
+static COLLECT_OVERRIDE: Mutex<Option<CollectOverride>> = Mutex::new(None);
 
 /// Issue counter used to reject older cache writes, independently of the age marker taken during
 /// collection. The timely-result path still requires ordered baselines when taking the old slot.
@@ -173,9 +174,7 @@ pub fn reset_previous() {
 /// Replace the worker's host collector for deterministic tests; `None` restores native reads.
 /// Tests must serialize access and finish their workers before removing an override.
 #[cfg(test)]
-pub(crate) fn set_collect_override(
-    f: Option<std::sync::Arc<dyn Fn() -> Result<Collected, LeafError> + Send + Sync>>,
-) {
+pub(crate) fn set_collect_override(f: Option<CollectOverride>) {
     match COLLECT_OVERRIDE.lock() {
         Ok(mut guard) => *guard = f,
         Err(poisoned) => *poisoned.into_inner() = f,
@@ -534,7 +533,7 @@ fn collect() -> Result<Collected, LeafError> {
         cores: collect_cores()?,
         used_bytes,
         total_bytes,
-        procs: collect_procs()?,
+        procs: collect_procs(),
     })
 }
 
@@ -575,7 +574,7 @@ fn scale_mach_ticks(ticks: u64, numer: u32, denom: u32) -> u64 {
 /// The assumption that these libproc CPU totals use Mach ticks is not verified; the tests only
 /// pin the scaling arithmetic.
 #[cfg(target_os = "macos")]
-fn collect_procs() -> Result<Vec<ProcTicks>, LeafError> {
+fn collect_procs() -> Vec<ProcTicks> {
     // `PROC_ALL_PIDS` is defined by libproc.h but is not exported by libc.
     const PROC_ALL_PIDS: u32 = 1;
 
@@ -584,7 +583,7 @@ fn collect_procs() -> Result<Vec<ProcTicks>, LeafError> {
     if initial_size < 0 {
         // Process rows are best-effort: a failed listing costs the snapshot
         // its process table, not its memory and CPU.
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let pid_size = std::mem::size_of::<u32>();
     let initial_pids = usize::try_from(initial_size).unwrap_or(0) / pid_size;
@@ -600,7 +599,7 @@ fn collect_procs() -> Result<Vec<ProcTicks>, LeafError> {
         let listed =
             unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, pids.as_mut_ptr().cast(), buffer_size) };
         if listed < 0 {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let listed_bytes = usize::try_from(listed).unwrap_or(usize::MAX);
         if listed_bytes < usize::try_from(buffer_size).unwrap_or(0) {
@@ -656,7 +655,7 @@ fn collect_procs() -> Result<Vec<ProcTicks>, LeafError> {
             mem_bytes: info.ptinfo.pti_resident_size,
         });
     }
-    Ok(procs)
+    procs
 }
 
 /// Scheduling-tick rate of the host CPU counters, in Hz. `_SC_CLK_TCK` is the

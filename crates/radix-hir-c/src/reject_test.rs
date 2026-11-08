@@ -66,6 +66,30 @@ fn generic_function() {
     );
 }
 
+/// The C target has no erased-interface ABI or vtable lowering; retain the named
+/// refusal for a call dispatched through an interface-typed parameter.
+#[test]
+fn interface_dispatch_parameter() {
+    assert_eq!(
+        rejected(
+            "interface Nominatum {\n    fn plenum() → string\n}\nclass Civis implements Nominatum {\n    mut string nomen\n    fn plenum() → string {\n        return self.nomen\n    }\n}\nfn nomen_of(Nominatum civis) → string {\n    return civis.plenum()\n}\nmain {\n    let Civis civis ← Civis { nomen = \"Aurelia\" }\n    print nomen_of(civis)\n}"
+        ),
+        "interface type"
+    );
+}
+
+/// C has no generic function ABI, and this backend does not monomorphize bounded
+/// functions at their call sites; keep the construct rejected by name.
+#[test]
+fn bounded_generic_intersection_function() {
+    assert_eq!(
+        rejected(
+            "interface A {\n    fn a() → int\n}\ninterface B {\n    fn b() → int\n}\nclass C implements A, B {\n    fn a() → int {\n        return 1\n    }\n    fn b() → int {\n        return 2\n    }\n}\nfn both<T implements A ∩ B>(T x) → int {\n    return x.a() + x.b()\n}\nmain {\n    print both(C {})\n}"
+        ),
+        "generic function"
+    );
+}
+
 #[test]
 fn nested_list_type() {
     // A nested list emits through its own family (see `list_test`), but its

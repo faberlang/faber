@@ -47,6 +47,7 @@ mod emit;
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
+mod fac_batch_codemod;
 mod field_modifier_codemod;
 mod format;
 #[cfg(test)]
@@ -128,6 +129,7 @@ use cost::cmd_cost;
 use doc::cmd_doc;
 use doctor::cmd_doctor;
 use explain::cmd_explain;
+use fac_batch_codemod::cmd_fac_batch_codemod;
 use field_modifier_codemod::cmd_field_modifier_codemod;
 use format::cmd_format;
 use host::cmd_host;
@@ -611,6 +613,14 @@ fn dispatch(command: Command) {
             width: args.width.and_then(std::num::NonZeroU32::new),
             normalize_kernel_heads: args.normalize_kernel_heads,
         }),
+        Command::FacBatchCodemod(args) => {
+            cmd_fac_batch_codemod(&fac_batch_codemod::FacBatchCodemodCommand {
+                paths: args.paths,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
+            });
+        }
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
                 paths: args.paths,

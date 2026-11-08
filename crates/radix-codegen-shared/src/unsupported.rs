@@ -99,9 +99,10 @@ pub fn reject_genus_collection_keys(
         _ => return Ok(()),
     };
     for index in 0..types.type_count() {
-        // `TypeId` is u32 by design and `type_count` is bounded by `u32::MAX`,
-        // so the narrowing cast cannot truncate.
-        let type_id = radix_types::TypeId(index as u32);
+        let Ok(index) = u32::try_from(index) else {
+            continue;
+        };
+        let type_id = radix_types::TypeId(index);
         let key = match types.get(type_id) {
             radix_types::Type::Map(key, _) | radix_types::Type::Set(key) => *key,
             _ => continue,
@@ -117,6 +118,19 @@ pub fn reject_genus_collection_keys(
         }
     }
     Ok(())
+}
+
+/// Construct the named refusal for a bounded buffer whose element has no typed zero.
+#[must_use]
+pub fn bounded_element_zero_unsupported(target: &str, element: &str) -> CodegenError {
+    CodegenError {
+        message: format!("bounded buffer element {element} has no typed zero on {target}"),
+        args: vec![
+            DiagnosticArg::new("issue", "bounded_element_zero_unsupported"),
+            DiagnosticArg::new("target", target),
+            DiagnosticArg::new("element", element),
+        ],
+    }
 }
 
 /// Construct the unsupported glyph-product diagnostic for a caller-selected target.

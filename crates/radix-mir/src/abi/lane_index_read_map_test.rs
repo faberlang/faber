@@ -773,7 +773,7 @@ fn a_complete_transposed_lane_store_is_reported_as_not_a_lane_slice() {
         MirLocalId(0),
     )
     .expect("recognized transposed write, but not a lane slice");
-    assert!(maps.is_empty());
+    assert_eq!(maps.len(), 0);
 }
 
 #[test]
@@ -1094,8 +1094,8 @@ fn rank_n_fixture(
                 }
             };
             let mut acc = coordinate(self, 0);
-            for axis in 1..dims.len() {
-                let extent = i64::try_from(dims[axis]).expect("small extent");
+            for (axis, dim) in dims.iter().enumerate().skip(1) {
+                let extent = i64::try_from(*dim).expect("small extent");
                 let next = coordinate(self, axis);
                 let scaled = self.binary(
                     MirBinOp::Mul,

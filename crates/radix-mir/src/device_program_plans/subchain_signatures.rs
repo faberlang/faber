@@ -1,17 +1,17 @@
-//! Recipe-only and emission signatures for decomposed MIR kernels.
+//! Recipe-only and emission signatures for decomposed `MIR` kernels.
 //!
 //! `contract_shape_signature` and `transformer_shape_signature` reconstruct the resources and
 //! launch facts used by recipe constructors in `crate::kernel_plan`. A synthetic slice need not
-//! have the parameter/return relationship required by whole-function ABI synthesis. The emission
+//! have the parameter/return relationship required by whole-function `ABI` synthesis. The emission
 //! builders add cross-slice data-flow inputs and consumed outputs; the explicit-output builder
-//! instead delegates to the whole-function ABI so a final indexed store targets its parameter.
+//! instead delegates to the whole-function `ABI` so a final indexed store targets its parameter.
 //! Recipe selection belongs to `subchain_resolution.rs`, not to these signature builders.
 //!
 //! Inputs are a typed synthetic `MirFunction`, its resolved contract or selected recipe op, and
 //! matching `MirValidationContext` type/layout arenas. Emission also needs an ordered output-local
 //! list; source-aware forms accept the original function for reduced-buffer producer facts. A
 //! slice and its source must retain the same local IDs. Interner-dependent ABI synthesis also
-//! requires the matching symbol interner. These helpers do not validate arbitrary MIR.
+//! requires the matching symbol interner. These helpers do not validate arbitrary `MIR`.
 //!
 //! Results are owned `MirKernelSignature` values whose type handles still refer to those arenas.
 //! Buffer counts are elements, not bytes. `RUNTIME_SHAPED_ELEMENT_COUNT` is a launch-time marker,
@@ -84,7 +84,7 @@ pub(super) fn first_collection_call(
 /// Extract a tensor's semantic element type using the matching validation type arena.
 ///
 /// Rejects a non-tensor with `PlanMappingError`; does not check rank, dimensions, or element
-/// layout. The result is a semantic type handle without a separately assigned MIR layout ID.
+/// layout. The result is a semantic type handle without a separately assigned `MIR` layout `ID`.
 fn tensor_element_ty(
     ty: MirType,
     validation: &MirValidationContext<'_>,
@@ -97,10 +97,10 @@ fn tensor_element_ty(
     Ok(MirType::semantic(*element))
 }
 
-/// Admit shared kernel-cell scalar layouts except F64 for cross-subchain transport.
+/// Admit shared kernel-cell scalar layouts except `F64` for cross-subchain transport.
 ///
-/// End-to-end F64 transport on this path is not verified. The shared ABI's wider scalar
-/// surface therefore does not authorize F64 data-flow resources here.
+/// End-to-end `F64` transport on this path is not verified. The shared `ABI`'s wider scalar
+/// surface therefore does not authorize `F64` data-flow resources here.
 fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
     scalar != MirScalarLayout::F64 && crate::tensor_type::is_kernel_element_layout(scalar)
 }
@@ -113,7 +113,7 @@ fn is_subchain_data_flow_scalar_layout(scalar: MirScalarLayout) -> bool {
 ///
 /// # Errors
 /// Returns `PlanMappingError` for missing layouts, non-tensor device views, runtime dimensions,
-/// zero/overflowing/reserved-marker literal products, unsupported scalars (including F64), or
+/// zero/overflowing/reserved-marker literal products, unsupported scalars (including `F64`), or
 /// layouts other than a device view or admitted scalar.
 pub(crate) fn data_flow_element_ty_and_count(
     ty: MirType,
@@ -257,7 +257,7 @@ fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelRes
     }
 }
 
-/// Build the recipe-only resources and launch geometry for a resolved ABI contract.
+/// Build the recipe-only resources and launch geometry for a resolved `ABI` contract.
 ///
 /// `contract` must have been resolved from `function` with the same validation arenas; this is
 /// not an independent verifier of caller-supplied contract fields. Recipe operands lead the
@@ -729,7 +729,7 @@ pub fn contract_shape_signature(
 ///
 /// `op` must name the slice's unique recipe and use `validation`'s arenas. This path derives
 /// shape/axis facts directly rather than requiring a `CollectionOpContract`; some admitted row
-/// recipes also have a specialized ABI row-reduction contract, but it is not used here.
+/// recipes also have a specialized `ABI` row-reduction contract, but it is not used here.
 ///
 /// The primary input is binding zero. Extra recipe inputs precede the output: `RMSNorm`'s optional
 /// local epsilon and mandatory gamma, `RoPE`'s explicit angle table, or gather's ID vector. Literal
@@ -739,7 +739,7 @@ pub fn contract_shape_signature(
 ///
 /// Gather and the supported softmax/normalization row ops preserve runtime axes with the reserved
 /// count marker; runtime row ops also append per-axis extent resources. Workgroup size is initially
-/// `(1, 1, 1)` and X dispatch is the output count, possibly the runtime marker: launch consumers
+/// `(1, 1, 1)` and `X` dispatch is the output count, possibly the runtime marker: launch consumers
 /// must interpret it rather than treating it as a literal grid. Other transformer shapes must
 /// resolve literally. Missing source identity is left as `None`, never guessed from buffer size.
 ///
@@ -1118,8 +1118,8 @@ pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> O
 /// Starts with [`contract_shape_signature`], attaches recipe operand locals, and appends other
 /// synthetic parameters in declaration order as read resources. A parameter already identified
 /// as the primary output is not rebound as an input. Tensors use checked element counts or the
-/// runtime-shaped marker; admitted scalars use one cell of their own type. F64 scalars remain
-/// unsupported on this data-flow path, even though the shared ABI can describe them.
+/// runtime-shaped marker; admitted scalars use one cell of their own type. `F64` scalars remain
+/// unsupported on this data-flow path, even though the shared `ABI` can describe them.
 ///
 /// `outputs` is ordered: its first entry conventionally names the recipe result, whose resource
 /// is already derived from the call, and is not used to select or resize that primary output.
@@ -1473,7 +1473,7 @@ fn runtime_extent_count_resource(binding: u32, element_ty: MirType) -> MirKernel
 /// entry is not consulted to choose the already-derived primary output; an empty list keeps
 /// that output. Other entries are sized from their local types, including runtime markers.
 ///
-/// Dispatch X becomes the maximum output element count so a full-sized folded tail is not
+/// Dispatch `X` becomes the maximum output element count so a full-sized folded tail is not
 /// limited to a reduced recipe output. Individual writes still need their own bounds guards.
 /// For admitted literal rank-two `RMSNorm`/causal-softmax with no extra outputs, row-reduction
 /// geometry replaces this union dispatch. This wrapper supplies no original-function reduction
@@ -1625,7 +1625,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     Ok(signature)
 }
 
-/// Use the maximum output element count for X dispatch without changing other geometry.
+/// Use the maximum output element count for `X` dispatch without changing other geometry.
 ///
 /// A folded full-shape tail must not inherit a smaller reduction-only extent. The emitter
 /// must guard each output separately. Runtime markers remain markers under `max`, not literal
@@ -1902,7 +1902,7 @@ pub(crate) fn recipe_result_is_param(function: &MirFunction, param: MirLocalId) 
 /// Ordinary recipes treat every argument as a data operand. Batched attention instead strips
 /// its trailing kind/axis metadata and, for the recognized forms, the preceding layout or scale
 /// constant. Numeric kind decoding follows the existing MIR call convention; it is not tensor
-/// shape validation. Constants, temporaries, and value IDs inside the retained operand prefix
+/// shape validation. Constants, temporaries, and value `IDs` inside the retained operand prefix
 /// return `PlanMappingError`, as does an absent recipe. Place projections are not rejected.
 /// An empty retained prefix returns an empty vector; callers needing an operand must check it.
 fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, PlanMappingError> {

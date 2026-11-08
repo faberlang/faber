@@ -1,6 +1,6 @@
 //! Tests for `Config` defaults, builder methods, and `Session` wrapping.
 //!
-//! Contract: `Session` is a thin wrapper over `Config`; config fields are stable across default construction.
+//! Contract: `Session::re_wrap` replaces per-module config while preserving run-scoped memo identity.
 
 use super::{Config, Session, WarnPolicy};
 use crate::codegen::Target;
@@ -79,6 +79,32 @@ fn session_wraps_config() {
     let session = Session::new(config);
 
     assert_eq!(session.config.target, Target::HirTypeScript);
+}
+
+#[test]
+fn session_re_wrap_shares_run_memos_but_new_sessions_do_not() {
+    let session = Session::new(Config::default());
+    let wrapped = session.re_wrap(Config::default().with_target(Target::HirTypeScript));
+    let independent = Session::new(Config::default());
+
+    assert!(std::rc::Rc::ptr_eq(
+        &session.memos.import_targets,
+        &wrapped.memos.import_targets
+    ));
+    assert!(std::rc::Rc::ptr_eq(
+        &session.memos.provider_units,
+        &wrapped.memos.provider_units
+    ));
+    assert!(std::rc::Rc::ptr_eq(
+        &session.memos.namespace_parses,
+        &wrapped.memos.namespace_parses
+    ));
+    assert!(std::rc::Rc::ptr_eq(&session.memos.package_roots, &wrapped.memos.package_roots));
+    assert!(!std::rc::Rc::ptr_eq(
+        &session.memos.import_targets,
+        &independent.memos.import_targets
+    ));
+    assert_eq!(wrapped.config.target, Target::HirTypeScript);
 }
 
 #[test]

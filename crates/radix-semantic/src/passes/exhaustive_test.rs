@@ -8,6 +8,7 @@
 //! `omnia` alignment through the enum-shaped HIR they lower to — see the probe
 //! note in the union section below.
 
+use super::coverage::{Coverage, coverage};
 use super::exhaustive::{check, collect_enum_variants, discerne_definitely_covered};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
@@ -155,6 +156,24 @@ fn program_with_match(enum_def: DefId, match_expr: HirExpression) -> HirModule {
         entry_args_name: None,
         entry_is_async: false,
     }
+}
+
+#[test]
+fn empty_or_pattern_is_unchecked_for_coverage() {
+    let mut types = TypeTable::new();
+    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bivalens));
+    let mut scrutinee = lit_expr(1);
+    scrutinee.ty = Some(bool_ty);
+    let arms = [HirCasuArm {
+        patterns: vec![HirPattern::Or(Vec::new())],
+        body: lit_expr(2),
+        span: test_span(),
+    }];
+
+    assert!(matches!(
+        coverage(&[scrutinee], &arms, &types, &FxHashMap::default()),
+        Coverage::Unchecked
+    ));
 }
 
 #[test]

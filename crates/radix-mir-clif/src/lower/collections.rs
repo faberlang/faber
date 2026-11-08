@@ -2198,22 +2198,26 @@ impl FunctionLower<'_, '_> {
                 let Some(destination) = destination else {
                     return Err(Decline::new("tensor get without destination"));
                 };
-                if matches!(
+                let optional = matches!(
                     self.state.input.types.get(call.return_ty.semantic_id()),
                     Type::Option(_)
-                ) {
-                    return Err(Decline::new("device tensor optional read"));
-                }
+                );
                 let (handle, handle_rep) = self.scalar(receiver)?;
                 if handle_rep != Rep::Tensor {
                     return Err(Decline::new("tensor get receiver"));
                 }
-                let element = self.tensor_element_type(receiver)?;
-                let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
                 let (index, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::List {
                     return Err(Decline::new("tensor get index operand"));
                 }
+                if optional {
+                    let value = self
+                        .call_runtime(&abi::device::TENSOR_GET_OPT, &[handle, index])?
+                        .ok_or_else(|| Decline::new("optional tensor get result"))?;
+                    return self.define_result(destination, Some(value), Rep::Opt);
+                }
+                let element = self.tensor_element_type(receiver)?;
+                let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
                 let bits = self
                     .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?
                     .expect("tensor get returns bits");
@@ -2369,12 +2373,9 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, extent, Rep::Float)
     }
 
-    /// Evaluate one serialized shape-check obligation set against the call's operands.
-    ///
-    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
-    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
-    /// the lowering itself never sees a failure path, exactly like the interpreter's own
-    /// fatal shape-mismatch error.
+    /// Evaluate one serialized shape-check obligation set against the call's operands. A failing
+    /// check returns a text handle that a following `TryCall` routes to its error edge; if the
+    /// check is not immediately guarding a failable call, the lowering keeps the fatal behavior.
     pub(super) fn tensor_shape_check(
         &mut self,
         check: &MirShapeCheck,
@@ -2382,7 +2383,10 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let bytes = crate::abi::encode_shape_check(check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
-        self.shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?;
+        let error = self
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?
+            .ok_or_else(|| Decline::new("tensor shape check result"))?;
+        self.pending_shape_error = Some(error);
         Ok(())
     }
 }

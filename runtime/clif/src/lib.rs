@@ -373,6 +373,13 @@ fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
     arena.put_text(bytes)
 }
 
+/// Allocate a text value with the ABI's `[length][UTF-8 bytes]` representation.
+/// Embedders that synthesize typed Faber error values use this instead of treating a diagnostic
+/// string as a raw pointer.
+pub fn text_from_utf8(arena: &Arena, bytes: &[u8]) -> *const u8 {
+    text_new(arena, bytes)
+}
+
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(bytes)
 }

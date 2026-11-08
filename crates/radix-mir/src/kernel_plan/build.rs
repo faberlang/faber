@@ -552,6 +552,7 @@ impl CollectionKernelPlan {
                     });
                 }
                 let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
+                let axis_index = usize::try_from(axis).ok()?;
                 let count = dims_product(&dims)?;
                 if !signature_matches_transformer_counts(signature, count, count) {
                     return None;
@@ -567,8 +568,8 @@ impl CollectionKernelPlan {
                 let plan = if op == MirCollectionOp::TensorSoftmax {
                     CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         batched: None,
@@ -579,8 +580,8 @@ impl CollectionKernelPlan {
                         layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         epsilon_bits,
