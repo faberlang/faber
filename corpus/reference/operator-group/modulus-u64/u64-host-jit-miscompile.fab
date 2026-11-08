@@ -1,5 +1,7 @@
 +++ toml
 locale = "en"
+term = "modulus<u64>"
+kind = "operator-group"
 category = "arithmetic"
 summary = "Wrapping u64 host arithmetic retains its bit pattern through device-route kernel dispatch."
 syntax = "wrapping<u64> state; state ← state + gamma; splitmix64"
