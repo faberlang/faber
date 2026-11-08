@@ -1606,11 +1606,12 @@ impl super::FaberCodegen<'_> {
     /// `owner` identifies the target's authored type site and inferred-constructor
     /// witness. `entries == None` takes the ordinary `source ∷ target` path;
     /// `Some`, including an empty slice, permits template/nominal/record/collection
-    /// constructor recovery according to the target type. Record fields sort by
-    /// label, while nominal fields retain order and spread sources follow `ex`.
-    /// The target type is rendered before trying those recovery paths, so its
-    /// failure remains recorded even when a constructor branch does not use that
-    /// text. Type-rendering errors are deferred to generation, not returned here.
+    /// constructor recovery according to the target type. Record and nominal constructor fields
+    /// retain their HIR/source order; record type declarations are independently rendered in
+    /// canonical label order. Nominal spread sources follow `ex`. The target type is rendered
+    /// before trying those recovery paths, so its failure remains recorded even when a
+    /// constructor branch does not use that text. Type-rendering errors are deferred to
+    /// generation, not returned here.
     #[allow(clippy::too_many_arguments)]
     fn write_verte_expr(
         &self,
@@ -1696,25 +1697,11 @@ impl super::FaberCodegen<'_> {
                     if entries.is_empty() {
                         writer.write(" {}");
                     } else {
-                        let mut ordered: Vec<_> = entries.iter().collect();
-                        if !self.authored_type_forms.contains_key(&site) {
-                            ordered.sort_by(|left, right| {
-                                let key = |field: &&HirObjectField| match field.key {
-                                    HirObjectKey::Ident(symbol) | HirObjectKey::String(symbol) => {
-                                        Some(self.interner.resolve(symbol))
-                                    }
-                                    HirObjectKey::Computed(_) | HirObjectKey::Spread(_) => None,
-                                };
-                                match (key(left), key(right)) {
-                                    (Some(left), Some(right)) => left.cmp(right),
-                                    (Some(_), None) => std::cmp::Ordering::Less,
-                                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                                    (None, None) => std::cmp::Ordering::Equal,
-                                }
-                            });
-                        }
+                        // Construction entries are source-ordered HIR, unlike the canonical
+                        // label order used to render the record type itself. Preserve that order
+                        // for re-emission and round trips, whether or not a type-form witness exists.
                         writer.write(" { ");
-                        for (idx, field) in ordered.into_iter().enumerate() {
+                        for (idx, field) in entries.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
