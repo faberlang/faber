@@ -2031,14 +2031,13 @@ impl FunctionLower<'_, '_> {
 }
 
 impl FunctionLower<'_, '_> {
-    /// Checker-proven access to an exactly represented flat scalar list uses its current cell.
+    /// Checked access to an exactly represented flat scalar list uses its current payload cell.
     pub(super) fn direct_list_cell(
         &self,
-        projection: &MirProjection,
         current_rep: Rep,
         ty: MirType,
     ) -> Option<&'static RuntimeSymbol> {
-        if current_rep != Rep::List || !matches!(projection, MirProjection::ProvenIndex(_)) {
+        if current_rep != Rep::List {
             return None;
         }
         let mut ty = ty.semantic_id();
@@ -2055,6 +2054,7 @@ impl FunctionLower<'_, '_> {
                         | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
                             Some(&abi::LIST_I64_CELL)
                         }
+                        Type::Primitive(Primitive::Bivalens) => Some(&abi::LIST_BOOL_CELL),
                         _ => None,
                     };
                 }
@@ -2135,7 +2135,7 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
+                if let Some(cell_abi) = self.direct_list_cell(current_rep, ty) {
                     let cell = self
                         .call_runtime(cell_abi, &[current, index])?
                         .ok_or_else(|| Decline::new("typed list cell result"))?;

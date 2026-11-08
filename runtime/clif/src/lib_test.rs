@@ -56,6 +56,28 @@ fn i64_cell_addresses_reacquire_after_growth_and_preserve_integer_bits() {
 }
 
 #[test]
+fn bool_cell_addresses_preserve_tags_and_reacquire_after_growth() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+    let list = list_new_from(arena, &[(TAG_BOOL, 0), (TAG_BOOL, 1)]);
+
+    let before = unsafe { __faber_clif_v1_list_bool_cell(arena, list, 1) };
+    assert_eq!(unsafe { *before }, 1);
+    unsafe { before.write(0) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_BOOL, 0));
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, list, 1) }, 0);
+
+    for value in 0..8 {
+        unsafe { __faber_clif_v1_list_push(arena, list, TAG_BOOL, value & 1) };
+    }
+    let current = unsafe { __faber_clif_v1_list_bool_cell(arena, list, 1) };
+    assert_ne!(before, current, "growth must trigger address reacquisition");
+    assert_eq!(unsafe { *current }, 0);
+    unsafe { current.write(1) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_BOOL, 1));
+}
+
+#[test]
 fn read_line_preserves_blank_lines_and_distinguishes_eof() {
     let mut input = std::io::Cursor::new(b"first\r\n\nlast\r");
     assert_eq!(
