@@ -31,11 +31,12 @@ use radix_lexer::Interner;
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId,
     MirCallee, MirCaptureMode, MirClosureEnvironment, MirClosureEnvironmentId, MirCollectionOp,
-    MirConstant, MirConversion, MirDiagnosticKind, MirFunction, MirFunctionId, MirIntrinsic,
-    MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp, MirParamMode,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
+    MirConstant, MirConversion, MirDeviceBlockOp, MirDiagnosticKind, MirFunction, MirFunctionId,
+    MirIntrinsic, MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase,
+    MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
+    MirValueKind,
 };
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{

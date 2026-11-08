@@ -56,7 +56,7 @@ kernel paired_derivative<size P>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> grad
 }
 
 @ public
-kernel partial_samples<size P, size Q>(tensor<f32, [Q]> sample_domain, tensor<f32, [6]> component_domain, tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients, f32 normal, f32 lambda_modulus, f32 mu, i32 nx, i32 ny, i32 nz, i32 physical_cells, i32 include_centers, mut tensor<f32, [Q, 6]> strain, mut tensor<f32, [Q, 6]> stress) → void ⇥ string {
+kernel partial_samples<size P, size Q>(tensor<f32, [Q]> sample_domain, tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients, f32 normal, f32 lambda_modulus, f32 mu, i32 nx, i32 ny, i32 nz, i32 physical_cells, i32 include_centers, mut tensor<f32, [Q, 6]> strain, mut tensor<f32, [Q, 6]> stress) → void ⇥ string {
     for from sample_domain at [s] thread lane let lane_value {
         let i64 sample ← s
         let i64 physical_samples ← physical_cells * 9
@@ -111,7 +111,7 @@ kernel partial_samples<size P, size Q>(tensor<f32, [Q]> sample_domain, tensor<f3
             syz ← mu * gyz
             sxz ← mu * gxz
         }
-        for from component_domain at [component] let component_value {
+        for range 0 ‥ 6 let component {
             mut f32 strain_value ← 0.0
             mut f32 stress_value ← 0.0
             if component ≡ 0 {

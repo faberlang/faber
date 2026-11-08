@@ -34,11 +34,11 @@ use radix_lexer::Interner;
 use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
-    MirConversion, MirFunction, MirFunctionId, MirFunctionSignature, MirIntrinsic, MirLocal,
-    MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
-    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind,
-    MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
-    ValidatedMir,
+    MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
+    MirIntrinsic, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode,
+    MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
+    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
+    MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -1373,6 +1373,18 @@ impl MirVisitor for ClifCapability<'_> {
                 radix_mir::visit::walk_runtime_call(self, call);
                 return;
             }
+        }
+        // A plain device handled block takes a failable kernel's fault at the call, so its
+        // enter/exit markers are bookkeeping on this target, like the eligibility markers;
+        // the synchronizing delivery point completes queued work through the bridge. An
+        // omnia region queues faults for its handler, which this host half does not
+        // implement, so it stays a named gap.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::DeviceBlock(op) if !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
+        ) {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
         }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
         // The conversion predicate recognizes only reply shapes with a lowering path; other
