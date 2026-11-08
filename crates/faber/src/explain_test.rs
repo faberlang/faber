@@ -8,6 +8,15 @@ fn disk_registry() -> Registry {
     Registry::load().expect("embedded registry")
 }
 
+/// True in the private workspace, false in the public export: the export's
+/// path rules (scripta/export-public/paths.txt) leave out the private backend
+/// crates, so their presence beside this crate tells the two trees apart.
+pub(crate) fn private_workspace() -> bool {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-hir-rust")
+        .is_dir()
+}
+
 #[test]
 fn disk_registry_resolves_core_terms() {
     let registry = disk_registry();
@@ -68,6 +77,13 @@ fn all_entries_validate() {
         registry.entries().len(),
         manifest.canonical_terms.len() + manifest.legacy_terms.len()
     );
+    // The private workspace also pins the exact count (205 explained terms plus
+    // 14 legacy redirects; history in reference_test), so an exemplum dropped
+    // from both the registry and the manifest still fails here. The public
+    // export strips private exempla, so there only the check above applies.
+    if private_workspace() {
+        assert_eq!(registry.entries().len(), 219);
+    }
 
     for entry in registry.entries() {
         assert_ne!(entry.term, "");
