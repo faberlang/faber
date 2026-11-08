@@ -644,6 +644,67 @@ fn division_by_zero_exits_one_with_a_named_trap() {
     );
 }
 
+#[test]
+fn power_of_two_division_preserves_signed_floor_results() {
+    let types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let cases = [
+        (MirBinOp::Div, -9, 2, -5),
+        (MirBinOp::Mod, -9, 2, 1),
+        (MirBinOp::Div, 7, 2, 3),
+        (MirBinOp::Mod, 7, 2, 1),
+        (MirBinOp::Div, i64::MIN, 2, i64::MIN / 2),
+        (MirBinOp::Mod, i64::MIN, 2, 0),
+        (MirBinOp::Div, -9, 4, -3),
+        (MirBinOp::Mod, -9, 4, 3),
+        (MirBinOp::Div, -10, 3, -4),
+        (MirBinOp::Mod, -10, 3, 2),
+        (MirBinOp::Div, -9, -2, 4),
+        (MirBinOp::Mod, -9, -2, -1),
+    ];
+    let mut tail = Vec::new();
+    for (index, &(op, lhs, rhs, _)) in cases.iter().enumerate() {
+        let id = u32::try_from(index + 1).expect("fixture index fits u32");
+        tail.push(assign(
+            MirPlace::temp(MirTempId(id)),
+            id,
+            number,
+            binary(
+                op,
+                MirOperand::Constant(MirConstant::Int(lhs)),
+                MirOperand::Constant(MirConstant::Int(rhs)),
+            ),
+        ));
+        tail.push(nota(MirOperand::Temp(MirTempId(id)), vacuum));
+    }
+    let temps = (1..=cases.len())
+        .map(|id| temp(u32::try_from(id).expect("fixture index fits u32"), number))
+        .collect();
+    let (program, _) = fixture(tail, temps);
+    let (_, table) = fixture(vec![], vec![]);
+    let run = build_and_run(
+        "power-of-two-division",
+        &program,
+        &table,
+        &mut Interner::new(),
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let expected = cases
+        .iter()
+        .map(|(_, _, _, want)| format!("{want}\n"))
+        .collect::<String>();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        format!("3628800\n1.5\ntrue\n{expected}")
+    );
+}
+
 /// Intermediates are exact in `[-2^63, 2^64 - 1]`: `max + 1` prints, adding
 /// `max` reaches the top of the range, the squared product goes through the
 /// runtime, `/ 3` and `% 7` through the runtime
