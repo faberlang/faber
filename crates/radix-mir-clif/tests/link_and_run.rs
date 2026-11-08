@@ -600,6 +600,110 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     );
 }
 
+fn projected_f64_list_program(index: i64, proven: bool) -> (MirProgram, TypeTable) {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let list = MirType::semantic(types.array(float.semantic_id()));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let projection = || {
+        let index = MirOperand::Constant(MirConstant::Int(index));
+        if proven {
+            MirProjection::ProvenIndex(index)
+        } else {
+            MirProjection::Index(index)
+        }
+    };
+    let cell = || MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(1)),
+        projections: vec![projection()],
+    };
+    program.functions[1]
+        .temps
+        .extend([temp(1, list), temp(2, float)]);
+    program.functions[1].blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(2.5))),
+                ]),
+            },
+        }),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            10,
+            float,
+            MirValueKind::Operand(MirOperand::Place(cell())),
+        ),
+        assign(
+            cell(),
+            11,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.25))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            12,
+            float,
+            MirValueKind::Operand(MirOperand::Place(cell())),
+        ),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ]);
+    (program, types)
+}
+
+#[test]
+fn proven_f64_list_reads_and_writes_link_and_run() {
+    let (program, types) = projected_f64_list_program(1, true);
+    let run = build_and_run("proven-f64-list", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n9.25\n"
+    );
+}
+
+#[test]
+fn list_index_controls_keep_native_bounds_traps() {
+    for (name, index, proven, message) in [
+        (
+            "proven-f64-negative",
+            -1,
+            true,
+            "expected non-negative numerus index",
+        ),
+        (
+            "proven-f64-out-of-range",
+            2,
+            true,
+            "array index out of bounds",
+        ),
+        (
+            "ordinary-list-out-of-range",
+            2,
+            false,
+            "array index out of bounds",
+        ),
+    ] {
+        let (program, types) = projected_f64_list_program(index, proven);
+        let run = build_and_run(name, &program, &types, &mut Interner::new());
+        assert_eq!(run.status.code(), Some(70), "{name}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains(message),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
 #[test]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);

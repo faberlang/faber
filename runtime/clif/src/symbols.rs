@@ -48,6 +48,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_list_eq),
         sym!(root, __faber_clif_v1_list_extend),
         sym!(root, __faber_clif_v1_list_extremum),
+        sym!(root, __faber_clif_v1_list_f64_cell),
         sym!(root, __faber_clif_v1_list_get),
         sym!(root, __faber_clif_v1_list_get_opt),
         sym!(root, __faber_clif_v1_list_len),

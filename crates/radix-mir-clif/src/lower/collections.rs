@@ -2031,6 +2031,32 @@ impl FunctionLower<'_, '_> {
 }
 
 impl FunctionLower<'_, '_> {
+    /// Checker-proven scalar access to a flat `f64` list can use the current typed payload cell.
+    pub(super) fn direct_f64_list_element(
+        &self,
+        projection: &MirProjection,
+        current_rep: Rep,
+        ty: MirType,
+    ) -> bool {
+        if current_rep != Rep::List || !matches!(projection, MirProjection::ProvenIndex(_)) {
+            return false;
+        }
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.state.input.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Array(element) => {
+                    return matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Primitive(Primitive::Fractus)
+                            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
+                    );
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// Read container/capture payload bits; unsupported projections decline.
     pub(super) fn read_projection_bits(
         &mut self,
@@ -2103,7 +2129,18 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                self.call_runtime(&abi::LIST_GET, &[current, index])?
+                if self.direct_f64_list_element(projection, current_rep, ty) {
+                    let cell = self
+                        .call_runtime(&abi::LIST_F64_CELL, &[current, index])?
+                        .ok_or_else(|| Decline::new("list f64 cell result"))?;
+                    Some(
+                        self.builder
+                            .ins()
+                            .load(types::I64, MemFlagsData::new(), cell, 0),
+                    )
+                } else {
+                    self.call_runtime(&abi::LIST_GET, &[current, index])?
+                }
             }
             MirProjection::Field(name) => {
                 if current_rep != Rep::Record {

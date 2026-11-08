@@ -92,6 +92,133 @@ fn runtime_call(
     }
 }
 
+fn list_access_program(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: MirProjection,
+) -> MirProgram {
+    let vacuum = ty(types, Primitive::Vacuum);
+    let projected = || MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![projection.clone()],
+    };
+    single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, list), local(1, element)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Constant(MirConstant::Float(1.0)),
+                        )]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(projected())),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: projected(),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.0))),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    })
+}
+
+fn emit_list_access(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: MirProjection,
+) -> Vec<u8> {
+    emit_program(
+        &list_access_program(types, list, element, projection),
+        types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("list access lowers")
+    .bytes
+}
+
+fn names(object: &[u8], symbol: &str) -> bool {
+    object
+        .windows(symbol.len())
+        .any(|window| window == symbol.as_bytes())
+}
+
+#[test]
+fn proven_flat_f64_list_accesses_use_typed_cells() {
+    let mut types = TypeTable::new();
+    let element = ty(&types, Primitive::Fractus);
+    let list = MirType::semantic(types.array(element.semantic_id()));
+    let object = emit_list_access(
+        &types,
+        list,
+        element,
+        MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+    );
+    assert!(names(&object, "__faber_clif_v1_list_f64_cell"));
+    assert!(!names(&object, "__faber_clif_v1_list_get"));
+    assert!(!names(&object, "__faber_clif_v1_list_set"));
+}
+
+#[test]
+fn other_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let f64 = ty(&types, Primitive::Fractus);
+    let f32 =
+        MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32));
+    let flat = MirType::semantic(types.array(f64.semantic_id()));
+    let narrow = MirType::semantic(types.array(f32.semantic_id()));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector = MirType::semantic(types.intern(Type::Vector(f64.semantic_id(), extent)));
+    let bounded = MirType::semantic(types.bounded_array(f64.semantic_id(), extent));
+    let index = || MirOperand::Constant(MirConstant::Int(0));
+    for (list, element, projection) in [
+        (flat, f64, MirProjection::Index(index())),
+        (narrow, f32, MirProjection::ProvenIndex(index())),
+        (vector, f64, MirProjection::ProvenIndex(index())),
+        (bounded, f64, MirProjection::ProvenIndex(index())),
+    ] {
+        let object = emit_list_access(&types, list, element, projection);
+        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+    }
+}
+
 #[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();

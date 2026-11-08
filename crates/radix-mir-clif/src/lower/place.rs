@@ -5,7 +5,8 @@
 //! emits updates for projections whose carrier and runtime operation are known.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirPlace, MirProjection, Rep, Value, abi, types,
+    Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirPlace, MirProjection, Rep,
+    Value, abi, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -63,7 +64,14 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+                if self.direct_f64_list_element(last, handle_rep, container_ty) {
+                    let cell = self
+                        .call_runtime(&abi::LIST_F64_CELL, &[handle, index])?
+                        .ok_or_else(|| Decline::new("list f64 cell result"))?;
+                    self.builder.ins().store(MemFlagsData::new(), bits, cell, 0);
+                } else {
+                    self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+                }
             }
             MirProjection::Field(name) => {
                 if handle_rep != Rep::Record {

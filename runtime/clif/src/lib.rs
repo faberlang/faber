@@ -1323,6 +1323,31 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get(
     }
 }
 
+/// Address the payload of one `f64` cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_FLOAT {
+        exact_trap("list element is not f64");
+    }
+    bits
+}
+
 /// Read the element's tag at `index`; an index out of range ends the run.
 ///
 /// The embedder's device bridge reads mixed tagged cells back; generated code
