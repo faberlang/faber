@@ -413,12 +413,12 @@ impl Emitter<'_> {
                 // A test function is not part of the program: `faber run`
                 // runs the entry block only, and `faber test` is another route.
                 HirItemKind::Function(function) if function.test.is_some() => {}
-                // A generic function has no C body until it is instantiated at
-                // a concrete type. One nothing calls contributes nothing to the
-                // program (`faber run` runs the entry only), so it is skipped;
-                // a call to one is refused where it is written.
+                // A generic function has no C body until a supported direct
+                // call instantiates it. Uncalled declarations contribute no text;
+                // unsupported called shapes are refused at their call sites.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     self.generics.insert(item.def_id);
+                    self.generic_functions.insert(item.def_id, (**function).clone());
                 }
                 HirItemKind::Function(function) => {
                     self.signature(item.def_id, function, None)?;

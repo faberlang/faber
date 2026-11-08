@@ -5,11 +5,13 @@
 //! a `✓ ✗` anywhere inside another — condition or either branch — is
 //! rejected with `conditional_nested`, spanned at the inner conditional.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok, parse_program};
+use crate::test_support::{
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la,
+};
 use radix_syntax::{BinOp, Expr, ExprKind, StmtKind};
 
 fn initializer(source: &str) -> ExprKind {
-    let program = parse_ok(source).program.expect("program");
+    let program = parse_ok_la(source).program.expect("program");
     let StmtKind::Var(decl) = program.statements.into_iter().next().expect("stmt").kind else {
         panic!("expected a binding");
     };
@@ -18,7 +20,7 @@ fn initializer(source: &str) -> ExprKind {
 }
 
 fn nested_error_span(source: &str, inner: &str) {
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -54,18 +56,18 @@ fn check_ballot_condition_binds_looser_than_aut() {
 
 #[test]
 fn check_without_ballot_is_rejected() {
-    assert!(!parse_program("sit _ v ← c ✓ 1").success());
+    assert!(!parse_program_la("sit _ v ← c ✓ 1").success());
 }
 
 #[test]
 fn sibling_conditionals_are_not_nested() {
-    let _ = parse_ok("sit _ v ← f(c ✓ 1 ✗ 2, d ✓ 3 ✗ 4)");
-    let _ = parse_ok("sit _ v ← c ✓ 1 ✗ 2\nsit _ w ← d ✓ 3 ✗ 4");
+    let _ = parse_ok_la("sit _ v ← f(c ✓ 1 ✗ 2, d ✓ 3 ✗ 4)");
+    let _ = parse_ok_la("sit _ v ← c ✓ 1 ✗ 2\nsit _ w ← d ✓ 3 ✗ 4");
 }
 
 #[test]
 fn conditional_in_else_branch_is_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c ✓ 1 ✗ d ✓ 2 ✗ 3",
         ParseExpectation::Issue("conditional_nested"),
     );
@@ -73,11 +75,11 @@ fn conditional_in_else_branch_is_rejected() {
 
 #[test]
 fn conditional_in_then_branch_is_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c ✓ (d ✓ 1 ✗ 2) ✗ 3",
         ParseExpectation::Issue("conditional_nested"),
     );
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c ✓ d ✓ 1 ✗ 2 ✗ 3",
         ParseExpectation::Issue("conditional_nested"),
     );
@@ -85,7 +87,7 @@ fn conditional_in_then_branch_is_rejected() {
 
 #[test]
 fn conditional_deep_inside_a_branch_is_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c ✓ f(d ✓ 1 ✗ 2) ✗ 3",
         ParseExpectation::Issue("conditional_nested"),
     );
@@ -93,7 +95,7 @@ fn conditional_deep_inside_a_branch_is_rejected() {
 
 #[test]
 fn conditional_in_condition_is_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← (c ✓ a ✗ b) ✓ 1 ✗ 2",
         ParseExpectation::Issue("conditional_nested"),
     );

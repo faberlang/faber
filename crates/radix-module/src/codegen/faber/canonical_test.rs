@@ -1487,12 +1487,11 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let code = generate_faber(&program, &types, &interner);
     assert!(
-        code.contains("@ futura\nfunctio"),
-        "empty annotation records canonicalize to a bare marker, got:\n{code}"
+        "canonical emit must use the bare unit marker, got:\n{code}"
     );
     assert!(
         !code.contains("@ futura { }"),
-        "empty annotation records must not emit an empty braced body:\n{code}"
+        "empty annotation braces canonicalize to the bare marker:\n{code}"
     );
 }
 

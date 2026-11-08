@@ -957,10 +957,10 @@ fn dispatch(
             bytes,
             alignment,
         } => {
-            if alignment
-                > u32::try_from(radix_device_core::runtime::BUFFER_BINDING_ALIGNMENT_BYTES)
-                    .expect("buffer binding alignment fits u32")
-            {
+            let max_alignment =
+                u32::try_from(radix_device_core::runtime::BUFFER_BINDING_ALIGNMENT_BYTES)
+                    .unwrap_or(u32::MAX);
+            if alignment > max_alignment {
                 return Err("requested alignment exceeds CPU buffer ABI".into());
             }
             let runtime = state

@@ -139,8 +139,7 @@ impl TsRecipe {
             Value::Object(self.compiler_options.clone()),
         );
         config.insert("include".to_owned(), Value::from(vec!["src"]));
-        let mut text = serde_json::to_string_pretty(&Value::Object(config))
-            .expect("JSON values serialize to strings");
+        let mut text = serde_json::to_string_pretty(&Value::Object(config)).unwrap_or_default();
         text.push('\n');
         text
     }

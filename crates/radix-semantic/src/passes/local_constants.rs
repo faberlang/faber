@@ -97,7 +97,10 @@ pub fn check(
                 value: init,
                 mutable: false,
                 is_await: false,
-                statica: Some(HirStatic { authored: None }),
+                statica: Some(HirStatic {
+                    authored: None,
+                    size_decl: false,
+                }),
             }),
         });
         next_id += 1;

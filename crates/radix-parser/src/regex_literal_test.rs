@@ -5,7 +5,7 @@
 //! 44def1ae, need). A bare `/` in operand position stays division.
 
 use crate::ParseResult;
-use crate::test_support::{parse_ok, symbol_name};
+use crate::test_support::{parse_ok_la, symbol_name};
 use radix_syntax::{BinOp, Expr, ExprKind, IfBody, Literal, Stmt, StmtKind, TypeExprKind};
 
 fn var_initializer(statement: &Stmt) -> &Expr {
@@ -33,7 +33,7 @@ fn entry_initializer(result: &ParseResult) -> &Expr {
 
 #[test]
 fn regex_type_word_literal_parses() {
-    let result = parse_ok(r"incipit { sit regex r ← regex /\d+/ }");
+    let result = parse_ok_la(r"incipit { sit regex r ← regex /\d+/ }");
     let init = entry_initializer(&result);
     let ExprKind::Literal(Literal::Regex(pattern)) = init.kind else {
         panic!("expected regex literal, got {:?}", init.kind);
@@ -43,7 +43,7 @@ fn regex_type_word_literal_parses() {
 
 #[test]
 fn inferred_regex_literal_parses() {
-    let result = parse_ok(r"incipit { sit regex r ← _ /a/ }");
+    let result = parse_ok_la(r"incipit { sit regex r ← _ /a/ }");
     let init = entry_initializer(&result);
     let ExprKind::Verte(verte) = &init.kind else {
         panic!("expected inferred hole, got {:?}", init.kind);
@@ -60,7 +60,7 @@ fn inferred_regex_literal_parses() {
 
 #[test]
 fn bare_slash_stays_division() {
-    let result = parse_ok(r"incipit { sit numerus q ← 6 / 2 }");
+    let result = parse_ok_la(r"incipit { sit numerus q ← 6 / 2 }");
     let init = entry_initializer(&result);
     let ExprKind::Binary(binary) = &init.kind else {
         panic!("expected binary expression, got {:?}", init.kind);
@@ -70,7 +70,7 @@ fn bare_slash_stays_division() {
 
 #[test]
 fn regex_literal_accepts_member_call_suffix() {
-    let result = parse_ok(r#"incipit { nota regex /a+/.consentit("aaa") }"#);
+    let result = parse_ok_la(r#"incipit { nota regex /a+/.consentit("aaa") }"#);
     let statement = entry_statement(&result);
     let StmtKind::Scribe(scribe) = &statement.kind else {
         panic!("expected nota statement, got {:?}", statement.kind);

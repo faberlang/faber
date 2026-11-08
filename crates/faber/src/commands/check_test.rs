@@ -457,6 +457,7 @@ main {
 }
 ";
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn check_target_refuses_what_the_target_policy_refuses() {
     let root = tempfile::tempdir().expect("create fixture root");
@@ -480,16 +481,19 @@ fn check_target_refuses_what_the_target_policy_refuses() {
         "refusal identity is code+issue, never prose:\n{stderr}"
     );
 
-    let rust = Command::new(&binary)
-        .args(["check", "--target", "rust"])
-        .arg(&file)
-        .output()
-        .expect("run faber check --target rust");
-    assert!(
-        rust.status.success(),
-        "the Rust target compiles the same program:\n{}",
-        String::from_utf8_lossy(&rust.stderr)
-    );
+    #[cfg(feature = "hir-rust")]
+    {
+        let rust = Command::new(&binary)
+            .args(["check", "--target", "rust"])
+            .arg(&file)
+            .output()
+            .expect("run faber check --target rust");
+        assert!(
+            rust.status.success(),
+            "the Rust target compiles the same program:\n{}",
+            String::from_utf8_lossy(&rust.stderr)
+        );
+    }
 }
 
 #[test]
@@ -515,18 +519,22 @@ fn check_target_reports_codegen_refusals_analysis_cannot_see() {
         "refusal identity is code+issue, never prose:\n{stderr}"
     );
 
-    let rust = Command::new(&binary)
-        .args(["check", "--target", "rust"])
-        .arg(&file)
-        .output()
-        .expect("run faber check --target rust");
-    assert!(
-        rust.status.success(),
-        "the Rust target compiles the same program:\n{}",
-        String::from_utf8_lossy(&rust.stderr)
-    );
+    #[cfg(feature = "hir-rust")]
+    {
+        let rust = Command::new(&binary)
+            .args(["check", "--target", "rust"])
+            .arg(&file)
+            .output()
+            .expect("run faber check --target rust");
+        assert!(
+            rust.status.success(),
+            "the Rust target compiles the same program:\n{}",
+            String::from_utf8_lossy(&rust.stderr)
+        );
+    }
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn plain_check_uses_a_manifest_declared_target_and_the_flag_wins() {
     let root = tempfile::tempdir().expect("create fixture root");

@@ -6,10 +6,10 @@
 //! same pipeline over every corpus exemplum and checks two things:
 //!
 //! 1. the post-emit meaning re-validation (`hir_meaning_diverged`) holds;
-//! 2. the multiset of string literals, comment lines, and annotation heads
-//!    survives — constructs the HIR cannot carry (a named hole or top-level
-//!    statements lowering drops) are invisible to the meaning fingerprint,
-//!    so their strings and comments are the witness.
+//! 2. the multiset of program-section string literals, comment lines, and locale-neutral annotation
+//!    counts survives — constructs the HIR cannot carry (a named hole or top-level statements
+//!    lowering drops) are invisible to the meaning fingerprint, so their strings and comments are
+//!    the witness.
 //!
 //! Files that cannot analyze (the negative exempla) are skipped: `format`
 //! refuses error documents by design. Known gaps are listed with their cause
@@ -33,7 +33,10 @@ const KNOWN_MEANING_GAPS: &[(&str, &str)] = &[];
 
 /// Files the structure check refuses (`CODEGEN006` / `ast_construct_dropped`): HIR keeps no
 /// representation for the construct, so a re-emit would silently delete it.
-const EXPECTED_STRUCTURE_REFUSALS: &[(&str, &str)] = &[];
+const EXPECTED_STRUCTURE_REFUSALS: &[(&str, &str)] = &[(
+    "behavior/probandum-suite/probandum-suite-holding-only-an-empty-nested-suite-is-accepted/main.fab",
+    "empty suites lower to no HIR item; re-emission must fail closed rather than drop one",
+)];
 
 /// Witness losses (strings, comments, annotation heads) the meaning fingerprint cannot see.
 /// The public profile omits several workspace-only surfaces; preserve the audited exact set
@@ -217,17 +220,43 @@ fn frontmatter_locale(source: &str) -> String {
 }
 
 fn strip_frontmatter(source: &str) -> &str {
-    if let Some((_, program)) = source.split_once("\n+++ faber\n") {
-        return program;
+    let first_line = source.lines().next().unwrap_or("");
+    if !first_line.starts_with("+++") {
+        // Raw Faber may precede later stream sections. Its program is the prefix.
+        if let Some(offset) = source
+            .match_indices("\n+++")
+            .map(|(offset, _)| offset)
+            .next()
+        {
+            return &source[..offset];
+        }
+        return source;
     }
-    source
-        .strip_prefix("+++\n")
-        .and_then(|rest| rest.split_once("\n+++\n").map(|(_, body)| body))
-        .unwrap_or(source)
+
+    let mut offset = 0;
+    let mut content_start = 0;
+    let mut in_program = false;
+    let mut legacy_header = false;
+    for line in source.split_inclusive('\n') {
+        let marker = line.trim_end_matches(['\r', '\n']);
+        if marker.starts_with("+++") {
+            if in_program {
+                return &source[content_start..offset];
+            }
+            if marker == "+++ faber" || (marker == "+++" && legacy_header) {
+                in_program = true;
+                content_start = offset + line.len();
+            } else if offset == 0 {
+                legacy_header = marker == "+++" || marker == "+++ toml";
+            }
+        }
+        offset += line.len();
+    }
+    if in_program { &source[content_start..] } else { "" }
 }
 
-/// Multiset of witnesses the meaning fingerprint cannot see: `"…"`/`«…»`
-/// literals, `#` comment lines (trimmed), and `@ name` annotation heads.
+/// Multiset of witnesses the meaning fingerprint cannot see: string literal
+/// contents, `#` comment lines (trimmed), and annotation count (locale-neutral).
 fn string_literals(source: &str) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     let chars: Vec<char> = strip_frontmatter(source).chars().collect();
@@ -249,12 +278,10 @@ fn string_literals(source: &str) -> BTreeMap<String, usize> {
                 while j < chars.len() && chars[j] == ' ' {
                     j += 1;
                 }
-                let start = j;
                 while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_') {
                     j += 1;
                 }
-                let head: String = chars[start..j].iter().collect();
-                *counts.entry(format!("annotation:{head}")).or_insert(0) += 1;
+                *counts.entry("annotation".to_owned()).or_insert(0) += 1;
                 i = j;
             }
             '"' | '«' => {
@@ -310,15 +337,15 @@ fn survey_corpus() -> Survey {
     let config = config.with_locale_pack_loader(loader);
     for path in files {
         let source = fs::read_to_string(&path).expect("read corpus file");
-        let locale = frontmatter_locale(&source);
-        let pack = cached_pack(&locale, &packs).unwrap_or_else(|err| panic!("{locale} pack should load: {err}"));
-        let session = Session::new(config.clone());
-        let result = reemit_faber(&session, &pack, path.to_str().expect("utf-8 path"), &source);
         let key = path
             .strip_prefix(&root)
             .expect("corpus-relative path")
             .to_string_lossy()
             .replace('\\', "/");
+        let locale = frontmatter_locale(&source);
+        let pack = cached_pack(&locale, &packs).unwrap_or_else(|err| panic!("{locale} pack should load: {err}"));
+        let session = Session::new(config.clone());
+        let result = reemit_faber(&session, &pack, path.to_str().expect("utf-8 path"), &source);
         if !result.success() {
             if result
                 .diagnostics

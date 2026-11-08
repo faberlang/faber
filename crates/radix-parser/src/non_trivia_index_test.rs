@@ -1,5 +1,4 @@
 use super::*;
-use radix_lexer::lex;
 
 fn linear_peek_at(tokens: &[Token], start_pos: usize, offset: usize) -> &Token {
     let mut pos = start_pos;
@@ -24,7 +23,7 @@ fn peek_at_matches_linear_trivia_skip() {
         "incipit {\n    sit numerus x ← a ⇐ 2\n}",
     ];
     for src in sources {
-        let result = lex(src);
+        let result = crate::test_support::lex_source_la(src);
         let tokens = result.tokens;
         let mut parser = Parser::new(tokens.clone(), result.interner, ParseOptions::default());
         loop {

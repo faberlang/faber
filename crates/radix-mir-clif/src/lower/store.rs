@@ -250,6 +250,13 @@ impl FunctionLower<'_, '_> {
             return Ok(());
         }
         if rep == Rep::Opt
+            && slot_rep == Rep::Record
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(target, Type::Struct(_))
+        {
+            return self.valor_struct_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
             && slot_rep == Rep::Map
             && matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
