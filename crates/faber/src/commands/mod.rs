@@ -21,29 +21,29 @@
 mod abi;
 mod archive;
 mod check_air;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
 mod check_air_test;
 mod check_library;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_library_test.rs"]
 mod check_library_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
 mod corpus;
 mod cost;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "cost_test.rs"]
 mod cost_test;
 mod doc;
 mod doctor;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
@@ -81,7 +81,7 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
 mod locale_lanes_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
@@ -93,7 +93,7 @@ mod regex_literal_format_test;
 mod run;
 #[cfg(feature = "runner")]
 mod run_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
 mod source;
@@ -105,7 +105,7 @@ pub(crate) mod targets;
 mod test;
 #[cfg(feature = "runner")]
 mod test_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "test_stats_test.rs"]
 mod test_stats_test;
 #[cfg(all(test, feature = "hir-faber"))]
