@@ -52,5 +52,6 @@ CFL decision; the printed lines equal the reference's.
 | `src/solver.fab` | the declared solver kernels (bodiless, `@ unstable`) |
 | `src/main.fab` | the corpus-size run |
 | `smoke/` | the suite case: the same run over the template base, stdout from the reference |
+| `probe/` | kernel probes: the kinematics clock dump (compared by `reference/kinematics_probe.py`) and the GAPS probes |
 | `reference/global_reference.py` | independent binary64 reference for the golden |
 | `prep/convert.sh` | GDAL mosaic of the 288 ETOPO 2022 15" tiles into one raw f32 grid |

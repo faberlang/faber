@@ -29,14 +29,6 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
 @ public
 kernel update<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [4]> weights, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> kind, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> area, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> base_h, tensor<f64, [R, C]> base_qx, tensor<f64, [R, C]> base_qy, tensor<f64, [R, C]> base_qz, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> cur_qx, tensor<f64, [R, C]> cur_qy, tensor<f64, [R, C]> cur_qz, mut tensor<f64, [R, C]> out_h, mut tensor<f64, [R, C]> out_qx, mut tensor<f64, [R, C]> out_qy, mut tensor<f64, [R, C]> out_qz) → void
 
-# The frame kinematics of the step into the clock: flip angle and rate, the
-# frame rotation at step start and end (CLK_OM_*) and its rate of change
-# (CLK_AL_*). One lane. A2's `advance` (its frame half) in f64, with the
-# flip axis from prm[PRM_AXIS ..].
-@ unstable { ratio = "frame kinematics: port from A2 advance" }
-@ public
-kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void
-
 # Centrifugal potential: the effective bed of each cell, its static bed plus
 # the flip part of the centrifugal potential over g at its unit centre (A2's
 # `potential`). Writes a new effective-bed plane; sills move by the same

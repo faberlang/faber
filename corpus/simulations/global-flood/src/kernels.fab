@@ -62,13 +62,14 @@
 #  * CFL: dt = min(DT_MAX, CFL / max over cells of speed * inv_ds), the max
 #    a `reduce via max` written into the clock; no host read between steps.
 #
-# IMPLEMENTED HERE: init_state, cell_rate + wave_speed, advance (time and dt), the
-# diagnostics (product, plane_sum, check_tables). DECLARED, NOT WRITTEN:
-# flux_x, flux_y, update, kinematics, potential, in solver.fab (`@ unstable`,
-# bodiless; their signatures are the contract). They live in their own module
-# because a bodiless kernel in a module the run imports fails the package's
-# device analysis (PKG001 nucleum_fragment_effect, no span); move each into
-# this module as it is written.
+# IMPLEMENTED HERE: init_state, cell_rate + wave_speed, advance (time and dt),
+# kinematics (the frame half of A2's advance), the diagnostics (product,
+# plane_sum, check_tables). DECLARED, NOT WRITTEN: flux_x, flux_y, update,
+# potential, in solver.fab (`@ unstable`, bodiless; their signatures are the
+# contract). They live in their own module because a bodiless kernel in a
+# module the run imports fails the package's device analysis (PKG001
+# nucleum_fragment_effect, no span); move each into this module as it is
+# written.
 
 import from "./params" params
 
@@ -117,12 +118,159 @@ kernel wave_speed<size R, size C>(tensor<f64, [R, C]> rate, mut tensor<f64, [32]
 
 # Advance the clock one step: time by the previous dt, then the new dt from
 # the rate the previous step wrote. One lane. The frame kinematics for the
-# step are `kinematics`, called right after this.
+# step are `kinematics`, called right after this. All slots are read before
+# the first store (GF11).
 @ public
 kernel advance(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
-    clock[params.CLK_T] ← clock[params.CLK_T] + clock[params.CLK_DT]
+    let f64 t ← clock[params.CLK_T]
+    let f64 dt ← clock[params.CLK_DT]
     let f64 rate ← clock[params.CLK_RATE].maximum(0.000000000001)
-    clock[params.CLK_DT] ← prm[params.PRM_DT_MAX].minimum(prm[params.PRM_CFL] / rate)
+    let f64 dt_max ← prm[params.PRM_DT_MAX]
+    let f64 cfl ← prm[params.PRM_CFL]
+    clock[params.CLK_T] ← t + dt
+    clock[params.CLK_DT_PREV] ← dt
+    clock[params.CLK_DT] ← dt_max.minimum(cfl / rate)
+}
+
+# --- Frame kinematics -------------------------------------------------------------------
+#
+# GF11 (GAPS.md): on the native CPU engine a kernel without a lane loop may
+# neither call `.sin()` / `.cos()` (direct: the device decomposition fails,
+# `ScalarMath(Sin) has no kernel plan`) nor read a slot of a mut tensor after
+# storing to that tensor in the same body (silently wrong values; see the
+# kinematics probe). So every kernel here reads all its slots into locals
+# before the first store, and all trig is the series below, as `sphere.atan`
+# already works around the missing norma:math inverses (GF9). Lane-looped
+# kernels (everything per-cell) keep `.sin()` / `.cos()`: there both engines
+# agree bit for bit (probe/sincos.fab).
+
+const f64 KIN_PI = 3.141592653589793
+
+const f64 KIN_HALF_PI = 1.5707963267948966
+
+# sin on [0, pi/2]: odd Taylor in t = y^2 to y^25; the first dropped term is
+# below 1e-21 relative there. Pure +, -, *, / arithmetic, identical bits on
+# every engine.
+kernel sin_series(f64 y) → f64 {
+    let f64 t ← y * y
+    let f64 s12 ← 1.0 / 15511210043330985984000000.0
+    let f64 s11 ← 1.0 / 25852016738884976640000.0 - t * s12
+    let f64 s10 ← 1.0 / 51090942171709440000.0 - t * s11
+    let f64 s9 ← 1.0 / 121645100408832000.0 - t * s10
+    let f64 s8 ← 1.0 / 355687428096000.0 - t * s9
+    let f64 s7 ← 1.0 / 1307674368000.0 - t * s8
+    let f64 s6 ← 1.0 / 6227020800.0 - t * s7
+    let f64 s5 ← 1.0 / 39916800.0 - t * s6
+    let f64 s4 ← 1.0 / 362880.0 - t * s5
+    let f64 s3 ← 1.0 / 5040.0 - t * s4
+    let f64 s2 ← 1.0 / 120.0 - t * s3
+    let f64 s1 ← 1.0 / 6.0 - t * s2
+    let f64 s0 ← 1.0 - t * s1
+    return y * s0
+}
+
+# sin to binary64, one fold at pi and one at pi/2 (valid for |x| ≤ 2pi with
+# x not within rounding of a multiple of pi; the callers here pass flip
+# phases in (0, pi) and frame angles in [-2pi/5, 0] shifted by pi/2).
+kernel sin64(f64 x) → f64 {
+    mut f64 s ← 1.0
+    mut f64 a ← x.abs()
+    if a ≻ KIN_PI {
+        a ← a - KIN_PI
+        s ← -s
+    }
+    if a ≻ KIN_HALF_PI {
+        a ← KIN_PI - a
+    }
+    let f64 r ← sin_series(a)
+    if x ≺ 0.0 then return -r * s
+    return r * s
+}
+
+# cos to binary64, as the shifted sine.
+kernel cos64(f64 x) → f64 {
+    return sin64(KIN_HALF_PI - x)
+}
+
+# theta'(t) = k sin^(2p)(pi s / T) on 0 < s < T (A2 flip_rate, f64).
+kernel flip_rate(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
+    let f64 s ← t - start
+    if s ≤ 0.0 or s ≥ duration then return 0.0
+    return k * sin64(KIN_PI * s / duration).power(2.0 * power)
+}
+
+# theta''(t), the derivative of flip_rate (A2 flip_accel, f64).
+kernel flip_accel(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
+    let f64 s ← t - start
+    if s ≤ 0.0 or s ≥ duration then return 0.0
+    let f64 x ← KIN_PI * s / duration
+    let f64 p ← 2.0 * power
+    return k * p * sin64(x).power(p - 1.0) * cos64(x) * KIN_PI / duration
+}
+
+# Component k (0, 1, 2) of the spin axis in crust coordinates: the crust has
+# turned away from the spin axis +z by theta about the flip axis (A2
+# spin_axis, Rodrigues on v = (0, 0, 1), angle -theta, so a x v = (ay, -ax, 0)
+# and a.v = az).
+kernel spin_axis_part(f64 k, f64 ax, f64 ay, f64 az, f64 theta) → f64 {
+    let f64 c ← cos64(-theta)
+    let f64 s ← sin64(-theta)
+    if k ≡ 0.0 then return ay * s + ax * az * (1.0 - c)
+    if k ≡ 1.0 then return -ax * s + ay * az * (1.0 - c)
+    return c + az * az * (1.0 - c)
+}
+
+# The frame half of A2's `advance`, in f64 scalar code: integrate theta over
+# the step just finished (trapezoid of the stored rate and the rate at the new
+# time), store the rate, then write the frame rotation (spin + flip) and its
+# rate of change at the start and end of the coming step, for the Euler force
+# (`update`) and the centrifugal potential (`potential`). One lane; `advance`
+# has already moved CLK_T and set CLK_DT, and CLK_DT_PREV holds the dt theta
+# integrates over. Every slot is read before the first store (GF11).
+@ public
+kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
+    let f64 t ← clock[params.CLK_T]
+    let f64 dt ← clock[params.CLK_DT]
+    let f64 dt_prev ← clock[params.CLK_DT_PREV]
+    let f64 theta_old ← clock[params.CLK_THETA]
+    let f64 theta_rate_old ← clock[params.CLK_THETA_RATE]
+    let f64 start ← prm[params.PRM_FLIP_START]
+    let f64 duration ← prm[params.PRM_FLIP_DURATION]
+    let f64 power ← prm[params.PRM_FLIP_POWER]
+    let f64 k ← prm[params.PRM_FLIP_K]
+    let f64 ax ← prm[params.PRM_AXIS]
+    let f64 ay ← prm[params.PRM_AXIS + 1]
+    let f64 az ← prm[params.PRM_AXIS + 2]
+    let f64 om0 ← prm[params.PRM_OMEGA0]
+    let f64 rate ← flip_rate(start, duration, power, k, t)
+    let f64 theta ← theta_old + 0.5 * dt_prev * (theta_rate_old + rate)
+    let f64 rate_end ← flip_rate(start, duration, power, k, t + dt)
+    let f64 theta_end ← theta + 0.5 * dt * (rate + rate_end)
+    # Spin axis in crust coordinates at the step's start and end.
+    let f64 sx ← spin_axis_part(0.0, ax, ay, az, theta)
+    let f64 sy ← spin_axis_part(1.0, ax, ay, az, theta)
+    let f64 sz ← spin_axis_part(2.0, ax, ay, az, theta)
+    let f64 ex ← spin_axis_part(0.0, ax, ay, az, theta_end)
+    let f64 ey ← spin_axis_part(1.0, ax, ay, az, theta_end)
+    let f64 ez ← spin_axis_part(2.0, ax, ay, az, theta_end)
+    # frame_omega = spin_axis * omega0 + axis * rate; frame_accel = axis *
+    # theta'' + (spin_axis x axis) (rate * omega0) (A2, components opened).
+    let f64 accel ← flip_accel(start, duration, power, k, t)
+    let f64 accel_end ← flip_accel(start, duration, power, k, t + dt)
+    clock[params.CLK_THETA] ← theta
+    clock[params.CLK_THETA_RATE] ← rate
+    clock[params.CLK_OM_START] ← sx * om0 + ax * rate
+    clock[params.CLK_OM_START + 1] ← sy * om0 + ay * rate
+    clock[params.CLK_OM_START + 2] ← sz * om0 + az * rate
+    clock[params.CLK_OM_END] ← ex * om0 + ax * rate_end
+    clock[params.CLK_OM_END + 1] ← ey * om0 + ay * rate_end
+    clock[params.CLK_OM_END + 2] ← ez * om0 + az * rate_end
+    clock[params.CLK_AL_START] ← ax * accel + (sy * az - sz * ay) * (rate * om0)
+    clock[params.CLK_AL_START + 1] ← ay * accel + (sz * ax - sx * az) * (rate * om0)
+    clock[params.CLK_AL_START + 2] ← az * accel + (sx * ay - sy * ax) * (rate * om0)
+    clock[params.CLK_AL_END] ← ax * accel_end + (ey * az - ez * ay) * (rate_end * om0)
+    clock[params.CLK_AL_END + 1] ← ay * accel_end + (ez * ax - ex * az) * (rate_end * om0)
+    clock[params.CLK_AL_END + 2] ← az * accel_end + (ex * ay - ey * ax) * (rate_end * om0)
 }
 
 # --- Diagnostics ------------------------------------------------------------------------

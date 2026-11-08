@@ -158,6 +158,11 @@ const i32 CLK_AL_START = 11
 @ public
 const i32 CLK_AL_END = 14
 
+# The dt the step just consumed (advance stashes it before setting the new
+# CLK_DT; kinematics integrates theta over it, as A2's advance did in one body).
+@ public
+const i32 CLK_DT_PREV = 17
+
 # --- Stats block (f64, host-read diagnostics) ---------------------------------------
 
 @ public

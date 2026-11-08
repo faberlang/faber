@@ -1,0 +1,62 @@
+# Kinematics probe for the global-flood simulation: the frame half of the
+# clock (theta, theta_rate, CLK_OM_*, CLK_AL_*) after advance + kinematics at
+# five times across the corpus-size flip, printed at full f64 precision.
+#
+# `reference/kinematics_probe.py` evaluates the donor formulas (A2's advance,
+# frame half) independently in binary64 and compares these lines to 1e-12
+# relative. The flip runs t in (0, 5400) s; the clock starts at rest
+# (rate 0, so every dt is the DT_MAX cap 60 s), step 1 consumes dt 0, and the
+# probe times are steps 9, 27, 45, 63, 81 (t = 480, 1560, 2640, 3720, 4800).
+#
+#   faber run corpus/simulations/global-flood/probe [--device cpu|reference]
+
+import from "norma:process" process
+
+import from "§gf/params" params
+import from "§gf/kernels" kernels
+
+main {
+    let tensor<f64, [32]> prm ← params.parameter_block(params.CORPUS_N, params.flip_profile()) ↦ tensor<f64, [32]>
+    mut list<f64> clock_list ← []
+    for range 0 ‥ params.CLOCK_SIZE let k {
+        clock_list.append(0.0)
+    }
+    mut tensor<f64, [32]> clock ← clock_list ↦ tensor<f64, [32]>
+
+    let list<f64> pm ← prm.flatten()
+    print "kin,profile-power,§"(pm[params.PRM_FLIP_POWER ↦ int])
+    print "kin,profile-k,§"(pm[params.PRM_FLIP_K ↦ int])
+    print "kin,profile-ax,§"(pm[params.PRM_AXIS ↦ int])
+    print "kin,profile-ay,§"(pm[(params.PRM_AXIS ↦ int) + 1])
+    print "kin,profile-az,§"(pm[(params.PRM_AXIS ↦ int) + 2])
+
+    for range 1 ‥ 82 let k {
+        do device {
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+        }
+        catch err {
+            print "kin,fail"
+            process.exit_process(1)
+        }
+        if k ≡ 9 or k ≡ 27 or k ≡ 45 or k ≡ 63 or k ≡ 81 {
+            let list<f64> ck ← clock.flatten()
+            print "kin,t,§"(ck[params.CLK_T ↦ int])
+            print "kin,dt,§"(ck[params.CLK_DT ↦ int])
+            print "kin,theta,§"(ck[params.CLK_THETA ↦ int])
+            print "kin,theta-rate,§"(ck[params.CLK_THETA_RATE ↦ int])
+            print "kin,om-start-x,§"(ck[params.CLK_OM_START ↦ int])
+            print "kin,om-start-y,§"(ck[(params.CLK_OM_START ↦ int) + 1])
+            print "kin,om-start-z,§"(ck[(params.CLK_OM_START ↦ int) + 2])
+            print "kin,om-end-x,§"(ck[params.CLK_OM_END ↦ int])
+            print "kin,om-end-y,§"(ck[(params.CLK_OM_END ↦ int) + 1])
+            print "kin,om-end-z,§"(ck[(params.CLK_OM_END ↦ int) + 2])
+            print "kin,al-start-x,§"(ck[params.CLK_AL_START ↦ int])
+            print "kin,al-start-y,§"(ck[(params.CLK_AL_START ↦ int) + 1])
+            print "kin,al-start-z,§"(ck[(params.CLK_AL_START ↦ int) + 2])
+            print "kin,al-end-x,§"(ck[params.CLK_AL_END ↦ int])
+            print "kin,al-end-y,§"(ck[(params.CLK_AL_END ↦ int) + 1])
+            print "kin,al-end-z,§"(ck[(params.CLK_AL_END ↦ int) + 2])
+        }
+    }
+}
