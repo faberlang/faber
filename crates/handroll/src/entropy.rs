@@ -213,8 +213,8 @@ fn degraded_seed() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     // Fold the 128-bit count into 64 bits: low half ⊕ high half.
-    let nanos_lo = nanos as u64;
-    let nanos_hi = (nanos >> 64) as u64;
+    let nanos_lo = u64::try_from(nanos & u128::from(u64::MAX)).expect("masked to u64");
+    let nanos_hi = u64::try_from(nanos >> 64).expect("shifted to u64");
     let local = 0_u64;
     let stack = std::ptr::addr_of!(local) as usize as u64;
     nanos_lo ^ nanos_hi ^ stack ^ u64::from(std::process::id()).rotate_left(17)

@@ -1071,22 +1071,18 @@ impl Lowerer<'_> {
     /// Accepts a literal directly or through a literal/parenthesized `size`
     /// lift. Other forms diagnose and return zero, which is indistinguishable
     /// from a valid zero extent without consulting diagnostics. Literal `u64`
-    /// values are cast to host `usize` without a range or allocation-size check.
+    /// values must fit the host `usize` range; failure diagnoses and returns zero.
     fn construct_literal_extent(
         &mut self,
         dim: &radix_syntax::FiguraExpr,
         span: radix_lexer::Span,
     ) -> usize {
         match dim {
-            radix_syntax::FiguraExpr::Literal(value) => {
-                // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
-                *value as usize
-            }
+            radix_syntax::FiguraExpr::Literal(value) => usize::try_from(*value)
+                .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
             radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
-                radix_syntax::LiftExtent::Literal(value) => {
-                    // cast: BLOCKED — u64 literals are not bounded to the host usize range here.
-                    *value as usize
-                }
+                radix_syntax::LiftExtent::Literal(value) => usize::try_from(*value)
+                    .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
                 radix_syntax::LiftExtent::Paren(term) => self.construct_literal_extent(term, span),
                 _ => self.construct_literal_extent_refusal(span),
             },
@@ -1907,13 +1903,17 @@ impl Lowerer<'_> {
         // hole and solves from the shape the same way; an explicit `_ { … }`
         // hole (form `LONG`) is unmarked and keeps failing closed without an
         // expected type.
-        let record_defaults_from_shape =
-            matches!(verte.ty.kind, radix_syntax::TypeExprKind::FieldListHole)
-                || (matches!(verte.ty.kind, radix_syntax::TypeExprKind::Infer)
-                    && verte.ty.form == radix_syntax::TypeFormLevel::BARE_LITERAL);
+        let explicit_record_hole =
+            matches!(verte.ty.kind, radix_syntax::TypeExprKind::FieldListHole);
+        let record_defaults_from_shape = explicit_record_hole
+            || (matches!(verte.ty.kind, radix_syntax::TypeExprKind::Infer)
+                && verte.ty.form == radix_syntax::TypeFormLevel::BARE_LITERAL);
         if record_defaults_from_shape && let crate::Type::Infer(var) = self.types.get(target) {
             let var = *var;
             self.types.mark_default_record_hole(var);
+            if explicit_record_hole {
+                self.types.mark_default_empty_record_hole(var);
+            }
         }
         // WHY: `{} ∷ Genus` is the same value as `Genus {}` (constructor =
         // type + shape; the bare literal takes the ascribed cell type), so the
