@@ -685,7 +685,7 @@ impl<'a> Lowerer<'a> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: radix_hir::HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
