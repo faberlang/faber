@@ -2331,3 +2331,65 @@ fn format_write_counts_refused_files() {
         "the formattable file is still written"
     );
 }
+
+#[test]
+fn format_check_resolves_a_package_files_import_templates() {
+    // A file inside a package formats with the manifest [paths] import
+    // templates: the isolated per-file analysis must not reject `§name/…`
+    // imports that the package check route resolves. Regression: format
+    // refused every template-form import with SEM006 because its session
+    // carried no template map.
+    let dir = tempfile::tempdir().expect("create scratch");
+    let package = dir.path().join("templated");
+    fs::create_dir_all(package.join("modules")).expect("create modules dir");
+    fs::create_dir_all(package.join("src")).expect("create src dir");
+    fs::write(
+        package.join("faber.toml"),
+        concat!(
+            "[package]\n",
+            "name = \"templated\"\n",
+            "version = \"0.1.0\"\n",
+            "edition = \"2026\"\n",
+            "\n",
+            "[paths]\n",
+            "source = \"src\"\n",
+            "entry = \"main.fab\"\n",
+            "\n",
+            "[paths.templates]\n",
+            "tmpl = \"modules\"\n",
+            "\n",
+            "[build]\n",
+            "kind = \"bin\"\n",
+            "\n",
+            "[locale]\n",
+            "locale = \"en\"\n",
+        ),
+    )
+    .expect("write manifest");
+    fs::write(
+        package.join("modules").join("dep.fab"),
+        "@ public\nfn value() → int {\n    return 7\n}\n",
+    )
+    .expect("write provider");
+    let main = package.join("src").join("main.fab");
+    fs::write(
+        &main,
+        "import from \"§tmpl/dep\" dep\n\nmain {\n    print dep.value()\n}\n",
+    )
+    .expect("write consumer");
+
+    let output = run_faber_capture(
+        &["format", "--check", main.to_str().expect("utf8 path")],
+        None,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "format --check must accept a package file's template imports: {stderr}"
+    );
+    assert!(
+        !stderr.contains("SEM006"),
+        "template-form imports must resolve from the manifest [paths]: {stderr}"
+    );
+}
