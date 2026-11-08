@@ -11,11 +11,10 @@ license = "MIT OR Apache-2.0"
 # runner-free.
 radix = { path = "../radix", default-features = false }
 # Stable runner issue identities used by the verdict classifier.
-radix-mir-runner = { path = "../radix-mir-runner", optional = true }
 
 [features]
 default = []
-runner = ["radix/runner", "dep:radix-mir-runner"]
+runner = ["radix/runner"]
 
 [lints]
 workspace = true
