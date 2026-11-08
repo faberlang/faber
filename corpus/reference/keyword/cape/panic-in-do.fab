@@ -9,6 +9,10 @@ syntax = "do { … panic e } catch name { … }"
 related = ["cape", "mori", "fac"]
 locale = "en"
 
+[case.expect]
+exit_nonzero = true
+stderr_contains = "abort: x"
+
 +++ faber
 # =============================================================================
 # cape — A panic at the end of a do body is fatal and the catch cannot run.
