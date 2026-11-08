@@ -312,12 +312,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod
         ) && !width.is_float()
             && !width.is_decimal();
-        // Range-based typing can erase the `wrapping<u64>` result type. Keep addition,
-        // subtraction and multiplication in the same unsigned ring when an operand is still a
-        // modular u64; otherwise a full-width result can overflow the runner's bounded carrier
-        // before the destination store gets to apply its wrapping policy.
+        // Range-based typing can erase the `wrapping<u64>` result type. Keep addition and
+        // multiplication in the same unsigned ring when an operand is still a modular u64;
+        // otherwise a full-width result can overflow the runner's bounded carrier before the
+        // destination store gets to apply its wrapping policy. Subtraction remains exact until a
+        // wrapping destination store, so standalone underflow continues to trap.
         if modular.is_none()
-            && matches!(op, MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul)
+            && matches!(op, MirBinOp::Add | MirBinOp::Mul)
             && modular_probe
             && let Some(NumericWidth::U64) = self
                 .operand_modular_word_width(lhs)

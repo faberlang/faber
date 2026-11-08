@@ -446,22 +446,22 @@ pub(super) fn decode_fast_block(
                     {
                         break 'decoded false;
                     }
-                    // The modular-origin probes: statically resolvable here. Multiplication and
-                    // division/remainder always need the generic ladder for modular operands;
-                    // u64 addition/subtraction do too because their exact sum can exceed the
-                    // runner's bounded carrier before the wrapping store.
+                    // Multiplication always needs the generic ladder for modular operands;
+                    // u64 addition does too because its exact sum can exceed the bounded carrier
+                    // before a wrapping store. Subtraction remains exact until its result is
+                    // stored, preserving range traps for standalone expressions.
                     let operand_modular_width = |operand: &MirOperand| {
                         operand_ladder(operand).and_then(|ty| facts.modular(types, ty))
                     };
                     let has_modular_origin = operand_modular_width(lhs).is_some()
                         || operand_modular_width(rhs).is_some();
-                    let u64_add_sub_origin = matches!(op, MirBinOp::Add | MirBinOp::Sub)
+                    let u64_add_origin = op == MirBinOp::Add
                         && [lhs, rhs].into_iter().any(|operand| {
                             operand_modular_width(operand) == Some(NumericWidth::U64)
                         });
                     if (matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
                         && has_modular_origin
-                        || u64_add_sub_origin)
+                        || u64_add_origin)
                         && width.is_none_or(|width| !width.is_float())
                     {
                         break 'decoded false;
