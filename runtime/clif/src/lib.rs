@@ -2909,13 +2909,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_range(
     interval: *const List,
 ) -> *const u8 {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let text = text_str(unsafe { text_bytes(text) });
     let chars: Vec<char> = text.chars().collect();
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, chars.len()) {
         Some((start, end)) => {
-            let window: String = chars[start..end].iter().collect();
+            let window: String = chars[start..end].iter().step_by(stride).collect();
             text_new(arena, window.as_bytes())
         }
         None => exact_trap(&trap_text::text_window_outside(start, end, chars.len())),
@@ -2935,11 +2936,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let items = &unsafe { list_ref(list) }.items;
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, items.len()) {
-        Some((start, end)) => list_new_from(arena, &items[start..end]),
+        Some((start, end)) => {
+            let selected: Vec<_> = items[start..end].iter().step_by(stride).copied().collect();
+            list_new_from(arena, &selected)
+        }
         None => exact_trap(&trap_text::list_window_outside(start, end, items.len())),
     }
 }

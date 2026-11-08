@@ -44,6 +44,39 @@ fn stepped_interval_query_and_materialization_honor_stride() {
 }
 
 #[test]
+fn stepped_list_and_text_windows_honor_interval_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 6), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 10),
+            (TAG_INT, 20),
+            (TAG_INT, 30),
+            (TAG_INT, 40),
+            (TAG_INT, 50),
+            (TAG_INT, 60),
+        ],
+    );
+    let window = unsafe { __faber_clif_v1_list_range(arena, list, interval) };
+    assert_eq!(
+        unsafe { list_ref(window) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 30), (TAG_INT, 50)]
+    );
+
+    let text_interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 11), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let text = text_new(arena, "hello world".as_bytes());
+    let window = unsafe { __faber_clif_v1_text_range(arena, text, text_interval) };
+    assert_eq!(unsafe { text_str(text_bytes(window)) }, "hlowrd");
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);
