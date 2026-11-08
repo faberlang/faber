@@ -1602,14 +1602,15 @@ pub mod device {
         ret: Some(I64),
     };
     /// Evaluate serialized shape-check obligations against tagged call arguments:
-    /// (descriptor bytes, byte length, argument list) -> zero when every relation holds.
-    /// A nonzero return is a shape mismatch and terminates the run with the interpreter's
-    /// shape-mismatch failure; malformed descriptors are an embedder contract violation.
-    /// The descriptor encoding is [`encode_shape_check`].
+    /// (descriptor bytes, byte length, argument list) -> null when every relation holds, or a
+    /// text-handle carrying the recoverable mismatch when an obligation fails. Lowering routes
+    /// that error through a following failable call's error edge, preserving `do`/`catch`.
+    /// Malformed descriptors are an embedder contract violation. The descriptor encoding is
+    /// [`encode_shape_check`].
     pub const TENSOR_SHAPE_CHECK: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_shape_check",
         params: &[Ptr, I64, Ptr],
-        ret: Some(I32),
+        ret: Some(I64),
     };
     /// Read a tensor's extents: (handle) -> a fresh list of `TAG_INT` cells, one per axis in
     /// axis order, as the interpreter's `shape()` read produces.

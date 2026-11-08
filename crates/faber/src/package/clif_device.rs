@@ -378,10 +378,11 @@ fn run_clif_jit_on_device_with(
                 ) {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                if !package_prep && !has_host_tensors(validated) {
+                let host_tensors = has_host_tensors(validated);
+                if !package_prep && !host_tensors {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                if has_host_tensors(validated) {
+                if host_tensors {
                     return Ok(run_bound_host_tensors(
                         &input_path,
                         validated,
@@ -1674,7 +1675,7 @@ unsafe extern "C" fn tensor_shape_check(
     descriptor: *const u8,
     length: i64,
     arguments: *mut List,
-) -> i32 {
+) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let length = usize::try_from(length).unwrap_or(0);
@@ -1696,7 +1697,7 @@ unsafe extern "C" fn tensor_shape_check(
             if let Err(error) =
                 recoverable_shape_expression_value(&binding.witness, &arguments, Span::default())
             {
-                trap(arena, &error.message);
+                return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
             }
         }
         for relation in &check.relations {
@@ -1706,7 +1707,9 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             let right = match recoverable_shape_expression_value(
                 &relation.right,
@@ -1714,17 +1717,17 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             if left != right {
-                trap(
-                    arena,
-                    &format!("tensor runtime shape mismatch: {left} != {right}"),
-                );
+                let message = format!("tensor runtime shape mismatch: {left} != {right}");
+                return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
             }
         }
-    });
-    0
+        0
+    })
 }
 
 /// Evaluate one shape extent against the tagged call arguments and return it as `f64`.

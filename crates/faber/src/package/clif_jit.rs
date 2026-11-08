@@ -150,14 +150,10 @@ pub fn cmd_run_clif_jit(
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
-    // Kernel packages take the device-session bridge route: the host half
-    // JIT-compiles against the bridge symbols and kernels dispatch through the
-    // same CPU session the interpreted device route drives. Preparation runs
-    // exactly like the interpreter's device route (arguments bound, script
-    // inputs resolved to their package), and only a unit that actually declares
-    // a compute-stage function claims the route; anything else falls through
-    // to the generic kernel-free JIT compile unchanged. Claimed failures are
-    // final on this explicit target.
+    // Kernel packages use the device-session bridge route. Kernel-free tensor programs use the
+    // host tensor bridge without device admission; prepared CLI-only units use the same package
+    // binding path, while other kernel-free inputs fall through to generic JIT compilation.
+    // Claimed failures are final on this explicit target.
     if try_kernel_route(
         KernelEntry::Explicit {
             analysis,

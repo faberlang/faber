@@ -2373,12 +2373,9 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, extent, Rep::Float)
     }
 
-    /// Evaluate one serialized shape-check obligation set against the call's operands.
-    ///
-    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
-    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
-    /// the lowering itself never sees a failure path, exactly like the interpreter's own
-    /// fatal shape-mismatch error.
+    /// Evaluate one serialized shape-check obligation set against the call's operands. A failing
+    /// check returns a text handle that a following `TryCall` routes to its error edge; if the
+    /// check is not immediately guarding a failable call, the lowering keeps the fatal behavior.
     pub(super) fn tensor_shape_check(
         &mut self,
         check: &MirShapeCheck,
@@ -2386,7 +2383,10 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let bytes = crate::abi::encode_shape_check(check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
-        self.shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?;
+        let error = self
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?
+            .ok_or_else(|| Decline::new("tensor shape check result"))?;
+        self.pending_shape_error = Some(error);
         Ok(())
     }
 }
