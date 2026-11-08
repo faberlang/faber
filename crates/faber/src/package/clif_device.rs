@@ -1061,6 +1061,15 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::Runner
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
     }
+    // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
+    // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    if let (Some(reporter), Some(dispatcher)) =
+        (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+        && let Ok(dispatcher) = dispatcher.try_borrow()
+    {
+        let receipt = dispatcher.receipt();
+        emit_jit_device_stats(reporter, &receipt, error.exit_status());
+    }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
         .with_arg("code", error.issue.clone())

@@ -66,7 +66,10 @@ fn assert_structured_missing_path(stderr: &str, relative: &str, artifact: &str) 
         path.display()
     );
     assert!(
-        stderr.contains(&format!("cannot read {artifact}")) && stderr.contains("resolved against"),
+        stderr.contains(&format!(
+            "cannot read {artifact} resolved against '{}'",
+            cwd.display()
+        )),
         "structured missing path must name artifact `{artifact}` and resolution base, got:\n{stderr}"
     );
     assert!(
@@ -999,7 +1002,7 @@ fn run_reader_locale_missing_package_path_surfaces_missing_path_error() {
         !stderr.contains("--locale th-TH requires a package path or .fab entry file"),
         "missing package path should reach the underlying filesystem error, got:\n{stderr}"
     );
-    assert_structured_missing_path(&stderr, "missing-package", "manifest at");
+    assert_structured_missing_path(&stderr, "missing-package", "file");
 }
 
 #[test]
@@ -4177,14 +4180,20 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
         artifact["device"]["runtime"]["launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
-    let launches: Vec<_> = artifact["device"]["entries"]
-        .as_array()
-        .expect("per-entry launch rows")
-        .iter()
-        .filter(|entry| entry["entry"] == "k0")
-        .collect();
-    assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
-    assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the
+    // session launch count above but intentionally leave those timing rows empty.
+    if artifact["device"]["timed_launches"].as_u64().unwrap_or(0) == 0 {
+        assert_eq!(artifact["device"]["entries"], serde_json::json!([]), "{artifact}");
+    } else {
+        let launches: Vec<_> = artifact["device"]["entries"]
+            .as_array()
+            .expect("per-entry launch rows")
+            .iter()
+            .filter(|entry| entry["entry"] == "k0")
+            .collect();
+        assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
+        assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    }
 }
 
 /// The corpus/product device tensor fragments must print exactly what their

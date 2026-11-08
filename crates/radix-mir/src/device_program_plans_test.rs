@@ -28,7 +28,7 @@ use crate::{
     MirValidationContext, MirValue, MirValueId, MirValueKind,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{IndexExpr, NumericWidth, Primitive, RuntimeExtentId, Type, TypeTable};
 
 fn test_span() -> Span {
     Span::default()
@@ -2547,6 +2547,81 @@ fn layer_norm_affine_emission_signature_binds_the_affine_peers() {
         "the output binds after both affine peers"
     );
     assert_eq!(signature.output.source_local, Some(MirLocalId(3)));
+}
+
+#[test]
+fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
+    let mut types = TypeTable::new();
+    let mut function = layer_norm_affine_function(&mut types);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let rows = types.intern_index(IndexExpr::Runtime(
+        RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 0,
+        },
+    ));
+    let columns = types.intern_index(IndexExpr::Runtime(
+        RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 1,
+        },
+    ));
+    let input_shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
+    let input = MirType::semantic(types.intern(Type::Tensor(f32_ty, input_shape)));
+    let affine_shape = types.intern_index(IndexExpr::Runtime(
+        RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 1,
+        },
+    ));
+    let affine = MirType::semantic(types.intern(Type::Tensor(f32_ty, affine_shape)));
+
+    for param in &mut function.params {
+        param.ty = if param.local == MirLocalId(0) {
+            input
+        } else {
+            affine
+        };
+    }
+    for local in &mut function.locals {
+        local.ty = if local.id == MirLocalId(0) || local.id == MirLocalId(3) {
+            input
+        } else {
+            affine
+        };
+    }
+    function.return_ty = input;
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("layer-norm fixture begins with its runtime call");
+    };
+    call.return_ty = input;
+
+    let validation = MirValidationContext::new(&types);
+    let signature = transformer_subchain_signature_for_emission(
+        &function,
+        MirCollectionOp::TensorLayerNorm,
+        &validation,
+        &[MirLocalId(3)],
+    )
+    .expect("runtime affine layer-norm signature resolves");
+    let mut bindings = vec![signature.input.binding, signature.output.binding];
+    bindings.extend(signature.extra_inputs.iter().map(|resource| resource.binding));
+    bindings.extend(signature.extra_outputs.iter().map(|resource| resource.binding));
+    let binding_count = bindings.len();
+    bindings.sort_unstable();
+    bindings.dedup();
+    assert_eq!(bindings.len(), binding_count, "resource bindings must be unique");
+    let extent_bindings: Vec<_> = signature
+        .extra_inputs
+        .iter()
+        .filter(|resource| matches!(resource.kind, MirKernelResourceKind::TensorAxisExtent { .. }))
+        .map(|resource| resource.binding)
+        .collect();
+    assert_eq!(extent_bindings, [4, 5]);
+    assert_eq!(signature.output.binding, 3);
 }
 
 #[test]

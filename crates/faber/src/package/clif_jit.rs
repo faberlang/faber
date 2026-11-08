@@ -259,7 +259,11 @@ pub struct KernelRouting<'a> {
     #[cfg(feature = "device-runtime")]
     pub stats_reporter: Option<
         std::rc::Rc<
-            dyn Fn(crate::package::mir::DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>),
+            dyn Fn(
+                crate::package::mir::DeviceRunReceipt,
+                Option<radix_mir_runner::RunnerStats>,
+                i32,
+            ),
         >,
     >,
 }

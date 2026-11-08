@@ -497,6 +497,7 @@ fn default_engine_route(
                         dyn Fn(
                             package::mir::DeviceRunReceipt,
                             Option<radix_mir_runner::RunnerStats>,
+                            i32,
                         ),
                     >
             })

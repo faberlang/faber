@@ -1656,8 +1656,8 @@ fn finish_subchain_emission_signature(
     bound: &[MirLocalId],
     source: Option<&MirFunction>,
 ) -> Result<(), PlanMappingError> {
-    // Count storage operands, not axis metadata, when locating the data-flow tail.
-    // Existing extent-resource bindings are retained; only the output binding is moved below.
+    // Count data-flow operands and non-axis channels, but not tensor-axis metadata,
+    // when locating the data-flow tail.
     let operand_inputs = signature
         .extra_inputs
         .iter()
@@ -1711,6 +1711,15 @@ fn finish_subchain_emission_signature(
             output,
         ));
         next_binding = next_binding.saturating_add(1);
+    }
+    // Runtime-axis resources were attached to the recipe's initial input/output slots, before
+    // data-flow peers were appended. Move the tensor-axis channels after the final storage
+    // bindings so an affine peer cannot collide with an input extent or moved output.
+    for resource in &mut signature.extra_inputs {
+        if matches!(resource.kind, MirKernelResourceKind::TensorAxisExtent { .. }) {
+            resource.binding = next_binding;
+            next_binding = next_binding.saturating_add(1);
+        }
     }
     Ok(())
 }

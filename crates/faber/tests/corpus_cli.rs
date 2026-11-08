@@ -893,6 +893,7 @@ version = "0.0.0"
 edition = "2024"
 
 [[bin]]
+name = "native-probe"
 path = "main.rs"
 
 [dependencies]
