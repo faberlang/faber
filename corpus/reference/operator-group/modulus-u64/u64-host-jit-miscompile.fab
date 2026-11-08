@@ -2,6 +2,7 @@
 locale = "en"
 term = "modulus<u64>"
 kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "nucleum_sugar", "param_list", "parameter", "itera_stmt", "filum_clause", "incipit_stmt"]
 category = "arithmetic"
 summary = "Wrapping u64 host arithmetic retains its bit pattern through device-route kernel dispatch."
 syntax = "wrapping<u64> state; state ← state + gamma; splitmix64"
