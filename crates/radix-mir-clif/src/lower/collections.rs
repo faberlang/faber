@@ -364,7 +364,7 @@ impl FunctionLower<'_, '_> {
                 let rep = rep_of(self.state.input.types, element_ty)?;
                 // A decimal sum runs exact past the i64 carrier on the interpreter;
                 // the bridge's i64 sum would wrap, so it stays declined by name.
-                if Self::element_is_decimal(&self.state.input.types, element) {
+                if Self::element_is_decimal(self.state.input.types, element) {
                     return Err(Decline::new("decimal tensor sum"));
                 }
                 let kind = dense_kind_code(self.state.input.types, element)
@@ -2000,7 +2000,7 @@ impl FunctionLower<'_, '_> {
     /// element stays declined because the flat-list exchange moves decimal handles while the
     /// tensor moves raw carriers.
     pub(super) fn flat_kind(&self, element: TypeId, what: &'static str) -> Lowered<i64> {
-        if Self::element_is_decimal(&self.state.input.types, element) {
+        if Self::element_is_decimal(self.state.input.types, element) {
             return Err(Decline::new(format!("decimal {what} element")));
         }
         match dense_kind_code(self.state.input.types, element) {
@@ -2048,7 +2048,7 @@ impl FunctionLower<'_, '_> {
         element_id: TypeId,
         what: &str,
     ) -> Lowered<(Value, Value)> {
-        if Self::element_is_decimal(&self.state.input.types, element_id) {
+        if Self::element_is_decimal(self.state.input.types, element_id) {
             let raw = self.decimal_cell_raw(value, what)?;
             let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
             return Ok((tag, raw));

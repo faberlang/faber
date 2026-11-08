@@ -851,7 +851,7 @@ impl<'a> ClifCapability<'a> {
                 if conversion.store.is_none()
                     && matches!(
                         self.resolve_alias(conversion.source_ty.semantic_id()),
-                        source @ _
+                        source
                             if matches!(
                                 self.types.get(source),
                                 Type::Primitive(Primitive::Json | Primitive::Valor)
@@ -877,21 +877,6 @@ impl<'a> ClifCapability<'a> {
                         self.types
                             .get(self.resolve_alias(conversion.target_ty.semantic_id())),
                         Type::Primitive(Primitive::Valor)
-                    )
-        );
-        let open_struct = matches!(
-            intrinsic,
-            MirIntrinsic::Convert(conversion)
-                if conversion.store.is_none()
-                    && matches!(
-                        self.types
-                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
-                    )
-                    && matches!(
-                        self.types
-                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Struct(_)
                     )
         );
         // `value ↦ list<value>` copies the document's list; the runner's element extraction
@@ -978,7 +963,6 @@ impl<'a> ClifCapability<'a> {
             || open_struct
             || open_list
             || open_bytes
-            || open_struct
             || struct_as_json
     }
 
