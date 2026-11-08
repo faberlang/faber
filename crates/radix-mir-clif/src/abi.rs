@@ -1674,6 +1674,19 @@ pub mod device {
         params: &[I64, I64, Ptr],
         ret: Some(Ptr),
     };
+    /// Route one failable call to a device function through the embedder's kernel dispatcher,
+    /// completing the launch and taking a recoverable kernel fault at the call (the plain
+    /// handled-block contract; an omnia region queues instead and is not admitted here):
+    /// (function ordinal, mutable-argument mask, argument list) -> result list. The argument
+    /// list and the mutable/return result cells follow [`DEVICE_CALL`]. The list then carries
+    /// one `TAG_INT` status cell (zero ok, nonzero faulted) and one error cell: a `TAG_TEXT`
+    /// fault text when faulted, otherwise the null tag. A dispatcher failure (an unsupported
+    /// or fatal-fault launch) terminates the run with its device error, as [`DEVICE_CALL`] does.
+    pub const DEVICE_TRY_CALL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_try_call",
+        params: &[I64, I64, Ptr],
+        ret: Some(Ptr),
+    };
     /// The process argument vector as one fresh list of text cells: () -> list handle.
     /// The device embedder serves it from the run's captured program arguments.
     pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
@@ -1761,6 +1774,7 @@ pub mod device {
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
             DEVICE_CALL.name,
+            DEVICE_TRY_CALL.name,
         ]
         .contains(&symbol.name)
     }

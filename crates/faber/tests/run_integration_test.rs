@@ -4169,7 +4169,7 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
             .expect("stats file is JSON");
     assert_eq!(artifact["run"]["exit"], 70, "{artifact}");
     assert_eq!(
-        artifact["device"]["runtime"]["launch_count"], 1,
+        artifact["device"]["runtime"]["gpu_launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
     let launches: Vec<_> = artifact["device"]["entries"]

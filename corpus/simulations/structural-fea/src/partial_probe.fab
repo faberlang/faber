@@ -30,17 +30,16 @@ fn run_probe() → void ⇥ string {
     let list<f32> displacement_values ← prepare.probe_values(physical, padded)
     let tensor<f32, [size padded]> u ← displacement_values ↦ tensor<f32, [size padded]>
     let tensor<f32, [size q_count]> sample_domain ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
-    let tensor<f32, [6]> component_domain ← partial_prepare.component_domain()
     mut tensor<f32, [size q_count, 6]> strain ← prepare.zero_values(6 * q_count) ↦ tensor<f32, [size q_count, 6]>
     mut tensor<f32, [size q_count, 6]> stress ← prepare.zero_values(6 * q_count) ↦ tensor<f32, [size q_count, 6]>
     mut tensor<f32, [size padded]> raw ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
     mut tensor<f32, [size padded]> projected ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
     mut tensor<f32, [size q_count]> von_mises ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
     mut tensor<f32, [size q_count]> energy ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
-    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
+    partial.partial_samples(sample_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
     partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut raw)
     partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 1, mut projected)
-    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 1, mut strain, mut stress)
+    partial.partial_samples(sample_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 1, mut strain, mut stress)
     partial.partial_recover(strain, stress, physical_samples, material[3], mut von_mises, mut energy)
     for range 0 ‥ 216 let i {
         let int axis ← i % 3
