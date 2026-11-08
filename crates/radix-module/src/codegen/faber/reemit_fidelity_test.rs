@@ -1086,6 +1086,7 @@ fn unstable_availability_projects_through_en_pack() {
     assert!(code.contains("@ unstable {"), "nondum must surface-project under en:\n{code}");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn bare_annotation_markers_stay_bare() {
     // Empty annotation braces canonicalize to the bare marker. Both the bare

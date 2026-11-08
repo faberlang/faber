@@ -2390,8 +2390,7 @@ fn contract_roles_survive_fhir_round_trip() {
 fn declaration_store_shape_pins_survive_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
 
-    let mut pinned = 0;
-    for (name, fixture) in [
+    let fixtures = [
         ("equality-whole", "reference/operator-group/tensor/equality-whole.fab"),
         ("shape-bounded", "reference/type/tensor-shape-bounded/shape-bounded.fab"),
         (
@@ -2402,8 +2401,10 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
             "runtime-shape-boundary",
             "reference/type/tensor-runtime-shape/runtime-shape-boundary.fab",
         ),
-    ] {
-        let path = format!("{}/../../corpus/{fixture}", env!("CARGO_MANIFEST_DIR"));
+    ];
+    let mut pinned = 0;
+    for (name, relative_path) in fixtures {
+        let path = format!("{}/../../corpus/{relative_path}", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).expect("tensor fixture");
         let session = Session::new(Config::default().with_dev_locale_root());
         let direct = analyze_source(&session, &path, &source, AnalyzeRequest::default()).expect("fixture analyzes");
