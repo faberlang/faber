@@ -15,11 +15,12 @@ category = "simulation"
 import from "§schelling/sim" sim
 
 main {
-    sim.run(8, 42, 3, 20)
+    sim.run(2, 8, 0, 0, 3, 42, 20)
 }
 
 +++ text stdout
-params,8,64,57,8,3.0,8.0,42
+params,2,8,64,57,8,0,42
+memory,64,3644,3
 init,15
 round,0,15
 round,1,3
@@ -27,10 +28,11 @@ round,2,0
 stop,3,0
 metrics_like,308.0,410.0,0.751219512195122,19.0
 metrics_pairs,46,204
-metrics_moves,18,18,16
+metrics_moves,18,18,16,1.2
 metrics_blocks,3,13
 metrics_casc,1.3846153846153846,3.0,5
 block_max,28
+boardhash,164376802
 board,[0, 2, 1, 0, 2, 2, 2, 0]
 board,[2, 1, 1, 1, 1, 2, 0, 2]
 board,[2, 2, 1, 1, 1, 1, 1, 2]

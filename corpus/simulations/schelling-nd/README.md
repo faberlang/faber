@@ -41,6 +41,23 @@ same source runs unchanged when the table describes 3..6 dimensions.
   from satisfied to unsatisfied, that occupant inherits the mover's
   cascade id. The log records every move (destination, cascade id).
 
+## Stage 2: dimension sweep
+
+`SCIENTIFIC_MODEL.md` holds the d = 2..6 Moore sweep (calibrated to a
+15% initial unhappy share), the equal-neighbour-count controls (2D
+radius-4 vs 4D Moore, 2D radius-13 vs 6D Moore) and the von Neumann
+family, with verdicts on the briefing's predictions. Headline: holding
+the initial share fixed drives the threshold to 48% at 6D, moves per
+initially-unhappy agent grow 1.28 → 3.8, about half the population
+relocates by d ≥ 4 - and the controls show the neighbour count, not the
+dimension, is what drives cascade growth.
+
+Usage (d, side, seed, mode, radius, num, cap; num 0 = calibrate):
+
+```sh
+target/release/faber run corpus/simulations/schelling-nd --device metal -- 4 16 71 0 0 0 40
+```
+
 ## Results (the known 2D check)
 
 L = 32, seeds 11/22, round cap 30, Metal route (all routes print the
@@ -65,8 +82,8 @@ model above (written from these rules, not from the Faber source). It
 prints the same transcript format and compares any run cell for cell:
 
 ```sh
-target/release/faber run corpus/simulations/schelling-nd --device <route> -- 8 42 3 20 > /tmp/t.txt
-python3 corpus/simulations/schelling-nd/reference/oracle.py cmp 8 42 3 20 /tmp/t.txt
+target/release/faber run corpus/simulations/schelling-nd --device <route> -- 2 8 42 0 0 3 20 > /tmp/t.txt
+python3 corpus/simulations/schelling-nd/reference/oracle.py cmp 2 8 42 0 0 3 20 /tmp/t.txt
 ```
 
 Verified: 12 configurations (L ∈ {8, 12} × rules {3, 4} × 6 seeds) on
@@ -99,6 +116,6 @@ the final stage of this work).
 
 ```sh
 cargo build --release -p faber
-target/release/faber run corpus/simulations/schelling-nd --device metal -- 32 11 3 30
-# operands: side, seed, rule (3|4), rounds cap
+target/release/faber run corpus/simulations/schelling-nd --device metal -- 2 32 11 0 0 3 30
+# operands: d, side, seed, mode (0 Moore / 1 vN / 2 2D square), radius, num (0 = calibrate), rounds cap
 ```

@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """Independent Schelling oracle for corpus/simulations/schelling-nd.
 
-Written from the model rules, not from the Faber code: one splitmix64
-stream on the host, placement by sorted draws, per-round visit and cell
-orders, first-satisfying-empty-cell-in-order moves, incremental integer
-counts, cascade inheritance, and the same metric formulas.
+Written from the model rules in README.md / SCIENTIFIC_MODEL.md, not from
+the Faber code: one host RNG (31-bit LCG, xorshift-mixed output),
+placement by sorted draws, per-round visit and cell orders, per-agent
+thresholds (fixed numerator or calibrated k / k+1 mix),
+first-satisfying-empty-cell-in-order moves, incremental integer counts,
+cascade inheritance, and the same metric formulas and transcript format.
 
 Modes:
-  python3 oracle.py run  <L> <seed> <rule> <cap>     print the transcript
-  python3 oracle.py cmp  <L> <seed> <rule> <cap> <faber-transcript-file>
-        compare against a Faber run's transcript, cell for cell
+  python3 oracle.py run  <d> <L> <seed> <mode> <radius> <num> <cap>
+  python3 oracle.py cmp  <d> <L> <seed> <mode> <radius> <num> <cap> <faber-transcript>
 """
 
 import sys
 import math
-
-MASK64 = (1 << 64) - 1
-
 
 MASK31 = (1 << 31) - 1
 
@@ -36,8 +34,6 @@ class Rng:
 
 
 def permuted_ranks(rng, n):
-    """Mirror of the Faber host helper: sort fresh draws as keys (stable,
-    ties by original index), then invert into a rank table."""
     kvs = [(rng.draw_key(), i) for i in range(n)]
     kvs.sort(key=lambda kv: kv[0])
     ranks = [0] * n
@@ -46,16 +42,63 @@ def permuted_ranks(rng, n):
     return ranks
 
 
-def simulate(L, seed, rule, cap):
-    C = L * L
+def build_offsets(d, mode, radius):
+    offs = []
+    if mode == 2:
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                if dy != 0 or dx != 0:
+                    offs.append((dy, dx))
+    else:
+        for code in range(3 ** d):
+            vec = []
+            rem = code
+            nonzero = 0
+            for _axis in range(d):
+                digit = rem % 3 - 1
+                rem //= 3
+                if digit != 0:
+                    nonzero += 1
+                vec.append(digit)
+            if nonzero == 0:
+                continue
+            if mode == 1 and nonzero != 1:
+                continue
+            offs.append(tuple(vec))
+    return offs
+
+
+def face_neighbor(cell, axis, step, L):
+    p = L ** axis
+    low = cell % p
+    mid = (cell // p) % L
+    high = cell // (p * L)
+    nmid = (mid + step + L) % L
+    return high * p * L + nmid * p + low
+
+
+def torus_chebyshev(a, b, L, d):
+    far = 0
+    for _axis in range(d):
+        ca, cb = a % L, b % L
+        a //= L
+        b //= L
+        delta = min(abs(ca - cb) % L, L - abs(ca - cb) % L)
+        far = max(far, delta)
+    return far
+
+
+def simulate(d, L, seed, mode, radius, num_in, cap):
+    C = L ** d
     A = C * 9 // 10
     col_a = A // 2
-    OFF = 8
-    num = 3.0 if rule == 3 else 4.0
-    den = 8.0
+    offs = build_offsets(d, mode, radius)
+    OFF = len(offs)
+    den = float(OFF)
 
     lines = []
-    lines.append("params,%d,%d,%d,%d,%s,%s,%d" % (L, C, A, OFF, repr(num), repr(den), seed))
+    lines.append("params,%d,%d,%d,%d,%d,%d,%d" % (d, L, C, A, OFF, mode, seed))
+    lines.append("memory,%d,%d,%d" % (C, C * OFF * 4 + A * 28, num_in))
 
     rng = Rng(seed)
     place = permuted_ranks(rng, C)
@@ -68,18 +111,23 @@ def simulate(L, seed, rule, cap):
             board[cell] = 1 if rank < col_a else 2
             pos[rank] = cell
             who[cell] = rank
-    thr = [num] * A
 
-    # Moore neighbourhood on the torus.
     nbr = []
-    for i in range(C):
-        y, x = divmod(i, L)
+    for cell in range(C):
+        coords = []
+        rem = cell
+        for _axis in range(d):
+            coords.append(rem % L)
+            rem //= L
         row = []
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                if dy == 0 and dx == 0:
-                    continue
-                row.append(((y + dy) % L) * L + ((x + dx) % L))
+        for vec in offs:
+            n = 0
+            base = 1
+            for axis in range(d):
+                nc = (coords[axis] + vec[axis]) % L
+                n += nc * base
+                base *= L
+            row.append(n)
         nbr.append(row)
 
     cnt_a = [0.0] * C
@@ -99,6 +147,44 @@ def simulate(L, seed, rule, cap):
         like = cnt_a[cell] if col == 1 else cnt_b[cell]
         return occ == 0.0 or like * den >= t * occ
 
+    # Thresholds: fixed numerator, or calibrated mix of k and k+1.
+    thr = [0.0] * A
+    calib = 1 if num_in <= 0 else 0
+    unhappy0 = 0
+    if calib:
+        # kk = largest numerator whose uniform share <= 15% (monotone).
+        kk = 0
+        share_k = 0.0
+        share_k1 = -1.0
+        for cand in range(1, OFF + 1):
+            cnt = 0
+            for i in range(C):
+                col = board[i]
+                if col != 0 and not satisfied(i, col, float(cand)):
+                    cnt += 1
+            share = cnt / A
+            if share <= 0.15:
+                kk = cand
+                share_k = share
+            elif share_k1 < 0.0:
+                share_k1 = share
+        q_mix = 0.0
+        if share_k1 > share_k:
+            q_mix = (0.15 - share_k) / (share_k1 - share_k)
+        num = float(kk)
+        scaled = int(q_mix * 10000.0)
+        for i in range(A):
+            key = rng.draw_key()
+            if key % 10000 < scaled:
+                thr[i] = float(kk + 1)
+            else:
+                thr[i] = float(kk)
+        lines.append("calib,%d,%d,%s,%s,%s" % (kk, kk + 1, repr(share_k), repr(share_k1), repr(q_mix)))
+    else:
+        num = float(num_in)
+        for i in range(A):
+            thr[i] = num
+
     sat_c = [1.0] * C
     cid_c = [-1.0] * C
     for cell in range(C):
@@ -110,8 +196,7 @@ def simulate(L, seed, rule, cap):
             else:
                 sat_c[cell] = 0.0
                 cid_c[cell] = float(cell)
-
-    unhappy0 = sum(1 for c in range(C) if who[c] is not None and sat_c[c] == 0.0)
+                unhappy0 += 1
     lines.append("init,%d" % unhappy0)
 
     ROWS = cap * A
@@ -140,8 +225,6 @@ def simulate(L, seed, rule, cap):
                 continue
             if satisfied(x, col, thr[agent]):
                 continue
-            # First satisfying empty cell in this round's order; ties (there
-            # are none: ranks are distinct) by least index.
             best = -1
             best_rank = None
             for y in range(C):
@@ -167,10 +250,9 @@ def simulate(L, seed, rule, cap):
                     cnt_a[n] += 1.0
                 else:
                     cnt_b[n] += 1.0
-            # cascade transfer then inheritance, then satisfaction updates
-            cid_c[t] = cid_c[x]
+            mcid = cid_c[x]
+            cid_c[t] = mcid
             cid_c[x] = -1.0
-            mcid = cid_c[t]
             touched = set(nbr[x]) | set(nbr[t]) | {t}
             for y in touched:
                 b = who[y]
@@ -209,19 +291,18 @@ def simulate(L, seed, rule, cap):
         like_sum += like
         occ_sum += occ
 
-    face = [(-1, 0), (1, 0), (0, -1), (0, 1)]
     unlike = 0
     face_pairs = 0
     for i in range(C):
         if board[i] == 0:
             continue
-        y, x = divmod(i, L)
-        for dy, dx in face:
-            n = ((y + dy) % L) * L + ((x + dx) % L)
-            if board[n] != 0:
-                face_pairs += 1
-                if board[i] != board[n]:
-                    unlike += 1
+        for axis in range(d):
+            for step in (1, -1):
+                n = face_neighbor(i, axis, step, L)
+                if board[n] != 0:
+                    face_pairs += 1
+                    if board[i] != board[n]:
+                        unlike += 1
 
     seen = [0] * C
     blocks = 0
@@ -236,12 +317,12 @@ def simulate(L, seed, rule, cap):
             while stack:
                 cell = stack.pop()
                 size += 1
-                y, x = divmod(cell, L)
-                for dy, dx in face:
-                    n = ((y + dy) % L) * L + ((x + dx) % L)
-                    if seen[n] == 0 and board[n] == board[cell]:
-                        seen[n] = 1
-                        stack.append(n)
+                for axis in range(d):
+                    for step in (1, -1):
+                        n = face_neighbor(cell, axis, step, L)
+                        if seen[n] == 0 and board[n] == board[cell]:
+                            seen[n] = 1
+                            stack.append(n)
             block_sum += size
             block_max = max(block_max, size)
 
@@ -261,11 +342,7 @@ def simulate(L, seed, rule, cap):
             cid = int(log_cid[k])
             if cid >= 0:
                 casc_count[cid] += 1
-                ry, rx = divmod(cid, L)
-                ty, tx = divmod(log_to[k], L)
-                dy = min(abs(ty - ry) % L, L - abs(ty - ry) % L)
-                dx = min(abs(tx - rx) % L, L - abs(tx - rx) % L)
-                spread_sum += max(dy, dx)
+                spread_sum += torus_chebyshev(log_to[k], cid, L, d)
     cascades = sum(1 for c in casc_count if c > 0)
     casc_sum = float(sum(casc_count))
     casc_max = max(casc_count) if casc_count else 0
@@ -274,21 +351,27 @@ def simulate(L, seed, rule, cap):
     mean_block = block_sum / blocks if blocks else float("nan")
     mean_casc = casc_sum / cascades if cascades else float("nan")
     mean_spread = spread_sum / cascades if cascades else float("nan")
+    moves_per_unhappy = total_moves / unhappy0 if unhappy0 else float("nan")
     lines.append("metrics_like,%s,%s,%s,%s" % (fmt(like_sum), fmt(occ_sum), fmt(like_share), fmt(mean_block)))
     lines.append("metrics_pairs,%d,%d" % (unlike, face_pairs))
-    lines.append("metrics_moves,%d,%d,%d" % (total_moves, logged_moves, ever_moved))
+    lines.append("metrics_moves,%d,%d,%d,%s" % (total_moves, logged_moves, ever_moved, fmt(moves_per_unhappy)))
     lines.append("metrics_blocks,%d,%d" % (blocks, cascades))
     lines.append("metrics_casc,%s,%s,%d" % (fmt(mean_casc), fmt(mean_spread), casc_max))
     lines.append("block_max,%d" % block_max)
 
-    for y in range(L):
-        row = [board[y * L + x] for x in range(L)]
-        lines.append("board," + str(row).replace(" ", ""))
+    h = 0
+    for i in range(C):
+        h = (h * 1000003 + board[i]) & MASK31
+    lines.append("boardhash,%d" % h)
+
+    if d == 2:
+        for y in range(L):
+            row = [board[y * L + x] for x in range(L)]
+            lines.append("board," + str(row).replace(" ", ""))
     return lines
 
 
 def fmt(v):
-    """Mirror Faber's f64 print form: shortest round-trip."""
     if math.isnan(v):
         return "NaN"
     return repr(float(v))
@@ -296,28 +379,24 @@ def fmt(v):
 
 def main():
     mode = sys.argv[1]
-    L, seed, rule, cap = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
-    lines = simulate(L, seed, rule, cap)
+    d, L, seed, nmode, radius, num_in, cap = (int(x) for x in sys.argv[2:9])
+    lines = simulate(d, L, seed, nmode, radius, num_in, cap)
     if mode == "run":
         print("\n".join(lines))
         return 0
-    path = sys.argv[6]
-    keep = ("params,", "init,", "round,", "stop,", "metrics_", "block_max,", "board,")
+    path = sys.argv[9]
+    keep = ("params,", "memory,", "calib,", "init,", "round,", "stop,", "metrics_", "block_max,", "boardhash,", "board,")
     faber = [ln.rstrip("\n").replace(" ", "") for ln in open(path) if ln.strip().startswith(keep)]
-    ours = [ln for ln in lines]
+    ours = [ln.replace(" ", "") for ln in lines]
     ok = True
     for i in range(max(len(faber), len(ours))):
         f = faber[i] if i < len(faber) else "<missing>"
         o = ours[i] if i < len(ours) else "<missing>"
-        f = f.replace(" ", "")
-        o = o.replace(" ", "")
-        if f != o:
-            # numeric fields may differ in float formatting; compare parsed
-            if not loose_eq(f, o):
-                print("DIVERGE line %d: faber=%r oracle=%r" % (i + 1, f, o))
-                ok = False
-                if i > 0 and i - 1 < len(faber) and faber[i - 1].startswith("round") and o.startswith("round"):
-                    break
+        if f != o and not loose_eq(f, o):
+            print("DIVERGE line %d: faber=%r oracle=%r" % (i + 1, f, o))
+            ok = False
+            if i > 0 and i - 1 < len(faber) and faber[i - 1].startswith("round") and o.startswith("round"):
+                break
     print("ORACLE", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
