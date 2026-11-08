@@ -372,7 +372,7 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
         &FxHashSet::from_iter([DefId(0)]),
     );
     assert!(errors.is_empty(), "{errors:?}");
-    assert!(direct_callees(&program.functions[0]).is_empty());
+    assert_eq!(direct_callees(&program.functions[0]), Vec::<radix_mir::MirCallee>::new());
     for original in host_originals {
         assert_eq!(program.functions.iter().find(|f| f.id == original.id), Some(&original));
     }
