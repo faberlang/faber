@@ -856,11 +856,10 @@ impl Parser {
         }
         if folded && self.peek_binary_operator().is_some() {
             let span = self.current_span();
-            return Err(ParseError::structured(
-                ParseErrorKind::ExpressionInvalid,
-                span,
-            )
-            .with_arg("issue", "conversio_before_binary_operator"));
+            return Err(
+                ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                    .with_arg("issue", "conversio_before_binary_operator"),
+            );
         }
         Ok(expr)
     }

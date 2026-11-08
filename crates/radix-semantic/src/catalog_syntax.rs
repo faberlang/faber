@@ -1230,9 +1230,9 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         "conversio_hint_tail_argument" => {
             Some("a convert hint does not follow the target in angle brackets".to_owned())
         }
-        "conversio_before_binary_operator" => {
-            Some("a conversion ends the expression, so an operator cannot follow it here".to_owned())
-        }
+        "conversio_before_binary_operator" => Some(
+            "a conversion ends the expression, so an operator cannot follow it here".to_owned(),
+        ),
         "conditional_nested" => {
             Some("a '✓ ✗' conditional cannot appear inside another '✓ ✗'".to_owned())
         }
