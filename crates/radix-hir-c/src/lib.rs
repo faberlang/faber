@@ -677,8 +677,11 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async || (!hir.entry_annotations.is_empty() && self.cli.is_none()) {
-            return Err(unsupported("async entry or entry annotations"));
+        if hir.entry_is_async {
+            return Err(unsupported("async entry"));
+        }
+        if !hir.entry_annotations.is_empty() && self.cli.is_none() {
+            return Err(unsupported("entry annotation"));
         }
         // Every imported function's C symbol is a file-scope name of this
         // unit: the `extern` prototype declares it. A local private function
