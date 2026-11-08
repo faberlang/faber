@@ -8412,7 +8412,10 @@ fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
     assert!(rust.contains(function), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(binding), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(greeting), "{locale} Rust output:\n{rust}");
-    assert!(rust.contains("faber::stdout::println(format_args!"), "{locale} Rust output:\n{rust}");
+    assert!(
+        rust.contains("faber::stdout::println(format_args!"),
+        "{locale} Rust output:\n{rust}"
+    );
 }
 
 #[test]

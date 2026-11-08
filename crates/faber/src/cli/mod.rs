@@ -1523,8 +1523,8 @@ mod policy_tests {
 
     #[test]
     fn plain_file_check_uses_package_resolver() {
-        let cli = Cli::try_parse_from(["faber", "check", "source.fab"])
-            .expect("parse plain-file check");
+        let cli =
+            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
         let command = cli.command.expect("check command");
         assert!(!command.installs_embedded_library_fallback());
     }
