@@ -1317,6 +1317,172 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Extract a valor map into a nominal record, seeding absent list/map/set fields.
+    ///
+    /// Present collection fields are accepted when their outer tag matches; collection elements
+    /// retain the source handle, just as a same-type collection conversion does. Missing fields
+    /// use declared conversion-site defaults first, then the value policy's empty collection
+    /// default. Other field kinds decline by name rather than receiving placeholder bits.
+    ///
+    /// # Errors
+    ///
+    /// Missing metadata, unsupported field carriers, or runtime-call failures decline emission.
+    /// A non-map source or incompatible/nonempty field takes the conversion's recovery or error
+    /// route when the generated program runs.
+    pub(super) fn valor_struct_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let def = self.struct_def(conversion.target_ty)?;
+        let meta = self.state.input.structs;
+        let order = meta
+            .order
+            .get(&def)
+            .ok_or_else(|| Decline::new("valor to genus fields"))?;
+        let name = meta
+            .names
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", def.0));
+        let name = self.text_literal(name.as_bytes())?;
+        let variant = self.builder.ins().iconst(types::I32, 0);
+        let record = self
+            .call_runtime(&abi::RECORD_NEW, &[name, variant])?
+            .ok_or_else(|| Decline::new("valor genus record result"))?;
+
+        // A wrong source tag still needs a valid map handle for the generated lookups. The
+        // separate tag flag sends that path through conversion failure after the record is built.
+        let zero_flag = self.builder.ins().iconst(types::I32, 0);
+        let empty_source = self
+            .call_runtime(&abi::MAP_NEW, &[zero_flag])?
+            .ok_or_else(|| Decline::new("valor source map result"))?;
+        let wanted_map = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
+        let is_map = self
+            .call_runtime(&abi::UNION_HAS_TAG, &[value, wanted_map])?
+            .ok_or_else(|| Decline::new("valor source tag result"))?;
+        let zero_i8 = self.builder.ins().iconst(types::I8, 0);
+        let mut failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let empty_source_bits = self.element_bits(empty_source, Rep::Map);
+        let map_bits = self
+            .call_runtime(&abi::OPT_BITS_OR, &[value, empty_source_bits])?
+            .ok_or_else(|| Decline::new("valor source payload result"))?;
+        let source_map = self.element_value(map_bits, Rep::Map);
+        let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+        let null = self.builder.ins().iconst(types::I64, 0);
+
+        for (position, field) in order.iter().enumerate() {
+            let field_ty = meta
+                .fields
+                .get(&def)
+                .and_then(|fields| fields.get(field))
+                .copied()
+                .ok_or_else(|| Decline::new("valor genus field type"))?;
+            let field_rep = rep_of(self.state.input.types, field_ty)?;
+            let (empty, wanted_tag) = match resolve(self.state.input.types, field_ty.semantic_id())
+            {
+                Type::Array(_) if field_rep == Rep::List => (
+                    self.call_runtime(&abi::LIST_NEW, &[])?
+                        .ok_or_else(|| Decline::new("valor empty list result"))?,
+                    abi::TAG_LIST,
+                ),
+                Type::Map(..) if field_rep == Rep::Map => {
+                    let flag = self.builder.ins().iconst(types::I32, 0);
+                    (
+                        self.call_runtime(&abi::MAP_NEW, &[flag])?
+                            .ok_or_else(|| Decline::new("valor empty map result"))?,
+                        abi::TAG_MAP,
+                    )
+                }
+                Type::Set(_) if field_rep == Rep::Set => {
+                    let flag = self.builder.ins().iconst(types::I32, 1);
+                    (
+                        self.call_runtime(&abi::MAP_NEW, &[flag])?
+                            .ok_or_else(|| Decline::new("valor empty set result"))?,
+                        abi::TAG_MAP,
+                    )
+                }
+                _ => {
+                    return Err(Decline::new(
+                        "runtime call Convert Runtime explicit Valor->Struct",
+                    ));
+                }
+            };
+            let field_default = conversion
+                .struct_defaults
+                .iter()
+                .find(|defaults| defaults.def_id == def)
+                .and_then(|defaults| defaults.fields.iter().find(|item| item.name == *field));
+            let default = if let Some(default) = field_default {
+                let (default, have) = self.scalar(&default.value)?;
+                self.coerce(default, have, field_rep)?
+            } else {
+                empty
+            };
+
+            let wire_key = meta
+                .json_keys
+                .get(&def)
+                .and_then(|keys| keys.get(field))
+                .cloned()
+                .unwrap_or_else(|| self.state.input.interner.resolve(*field).to_owned());
+            let key = self.text_literal(wire_key.as_bytes())?;
+            let key_bits = self.element_bits(key, Rep::Text);
+            let found = self
+                .call_runtime(&abi::MAP_HAS, &[source_map, text_tag, key_bits])?
+                .ok_or_else(|| Decline::new("valor genus field presence result"))?;
+            let field_value = self
+                .call_runtime(&abi::MAP_GET_OPEN, &[source_map, text_tag, key_bits])?
+                .ok_or_else(|| Decline::new("valor genus field result"))?;
+            let expected_tag = self.builder.ins().iconst(types::I32, wanted_tag);
+            let matching_tag = self
+                .call_runtime(&abi::UNION_HAS_TAG, &[field_value, expected_tag])?
+                .ok_or_else(|| Decline::new("valor genus field tag result"))?;
+            let field_bits = self
+                .call_runtime(&abi::OPT_BITS_OR, &[field_value, null])?
+                .ok_or_else(|| Decline::new("valor genus field payload result"))?;
+            let input_field = self.element_value(field_bits, field_rep);
+
+            // A wrong tag carries arbitrary bits, so keep the default there. A matching tag is
+            // already the collection representation; element policy is the same-type conversion.
+            let tag_matches = self
+                .builder
+                .ins()
+                .icmp(IntCC::NotEqual, matching_tag, zero_i8);
+            let present = self.builder.ins().icmp(IntCC::NotEqual, found, zero_i8);
+            let not_matching_tag = self.builder.ins().bnot(tag_matches);
+            let invalid_value = self.builder.ins().band(present, not_matching_tag);
+            failed = self.builder.ins().bor(failed, invalid_value);
+            let use_input = self.builder.ins().band(present, tag_matches);
+            let field_value = self.builder.ins().select(use_input, input_field, default);
+
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("valor genus field index"))?,
+            );
+            let field_name = self.state.input.interner.resolve(*field).as_bytes();
+            let field_name = self.text_literal(field_name)?;
+            let tag = self.cell_tag_value(field_rep, field_ty)?;
+            let bits = self.element_bits(field_value, field_rep);
+            self.call_runtime(&abi::RECORD_SET, &[record, position, field_name, tag, bits])?;
+        }
+        let converted = self.finish_conversion(
+            record,
+            Some((failed, Failure::Static("valor to genus conversion failed"))),
+            recovery,
+            Rep::Record,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
     /// absent box) as a conversion failure.
     ///
