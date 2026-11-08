@@ -26,14 +26,25 @@ binary64 Python solver
 ([`reference/flood_reference.py`](reference/flood_reference.py)) agrees
 with it to 1.8e-12 m per cell after 20 steps and generates the smoke
 case's stdout. Williamson case 2 (steady geostrophic flow, axis tilted 45
-degrees so it crosses seams and corners) converges at second order on the
-tilted spin: the day-5 normalized l2 height error is 4.2e-2 / 1.2e-2 /
-3.0e-3 at C16/C32/C64 (3.6x, 3.9x per halving) with the seam rows within
-1.5x of the interior everywhere -- the ghost-copy approximation is clean,
-and the Cartesian Coriolis (rotation about the cell normal, no metric
-term) holds the geostrophic balance to the same order. Still to build:
-the centrifugal potential, the ETOPO prep, scale, and CUDA. Compiler
-findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this build).
+degrees so it crosses seams and corners) converges at second order in
+height: the day-5 normalized l2 height error is 1.2e-2 / 3.1e-3 /
+7.9e-4 at C16/C32/C64 (3.9x, 3.9x per halving) with the seam rows within
+1.5x of the interior everywhere -- the ghost-copy approximation is
+clean. The height error was 3.5-3.8x larger with A2's minmod limiter;
+the slope limiter is monotonized central (van Leer) since 2026-11-08,
+amended with the reviewer's measurements (minmod's half-slope away from
+extrema; MC is exact on linear fields and TVD in the same regime, and
+every earlier oracle re-proved unchanged: flux identities 3.8e-16, rest
+1.3e-13 m/s with zero depth drift over 1000 steps, mass 2.5e-15, the
+20-step Python agreement 1.8e-12 m). The velocity error converges at
+first order (7.7e-2 / 3.4e-2 / 1.5e-2, 2.3x per halving): about half is the
+Coriolis rotation being applied once per step outside the RK stages (a
+0.13 rad turn at the probe's 900 s steps; the production 60 s step cap
+shrinks it about 15x -- moving the rotation inside the stages is the
+follow-up experiment), and half is spatial, cause not yet found. Still
+to build: the centrifugal potential, the ETOPO prep, scale, and CUDA.
+Compiler findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this
+build).
 
 ## Run
 

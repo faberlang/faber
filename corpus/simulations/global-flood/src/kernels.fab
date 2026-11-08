@@ -4,7 +4,11 @@
 # whole-sphere cubed-sphere grid (sphere.fab) with terrain on cell faces
 # (terrain.fab). The numerics are A2's: finite volumes, hydrostatic
 # reconstruction (Audusse et al. 2004) with the face bed taken from the face
-# sill, HLL fluxes, minmod MUSCL with first order beside dry cells, two-stage
+# sill, HLL fluxes, MUSCL with monotonized-central slopes (amended from
+# A2's minmod 2026-11-08 with the reviewer's measurements: minmod's half-slope
+# away from extrema cost 5x height error on Williamson 2; MC is exact on
+# linear fields, TVD in the same regime) and first order beside dry cells,
+# two-stage
 # SSP Runge-Kutta, Manning friction, Coriolis and the Euler force of the
 # turning frame, and a centrifugal-potential bed update every
 # POTENTIAL_EVERY steps. A2 has no open edges here: the sphere is closed.
@@ -286,6 +290,16 @@ kernel minmod(f64 a, f64 b) → f64 {
     return a.abs() ≺ b.abs() ✓ a ✗ b
 }
 
+# The monotonized-central (MC, van Leer) slope limiter: the central
+# difference (dl + dr) / 2 clipped to at most twice each one-sided
+# difference. Exact on linear fields like minmod and TVD in the same
+# regime, but it keeps the full second-order slope away from extrema,
+# where minmod returns the half-slope (measured 2026-11-08: the
+# Williamson-2 day-5 height error drops about 5x at C16 and C32).
+kernel mc(f64 dl, f64 dr) → f64 {
+    return minmod(minmod(2.0 * dl, 2.0 * dr), 0.5 * (dl + dr))
+}
+
 # HLL wave speeds normal to a face (A2 hll). A dry side gets the two-sided
 # rarefaction speeds.
 kernel hll_sl(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
@@ -391,20 +405,20 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             let f64 ubz ← hb ≺ h_dry ✓ 0.0 ✗ zb[[i, j]] / hb
             let f64 ucz ← hc ≺ h_dry ✓ 0.0 ✗ zc[[i, j]] / hc
             let f64 udz ← hd ≺ h_dry ✓ 0.0 ✗ zd[[i, j]] / hd
-            # MUSCL slopes, first order beside dry cells (A2 recon): the left
-            # cell's east face over (a, b, c), the right cell's west face over
-            # (b, c, d).
+            # MUSCL slopes (MC limiter), first order beside dry cells (A2
+            # recon): the left cell's east face over (a, b, c), the right
+            # cell's west face over (b, c, d).
             mut f64 sh_l ← 0.0
             mut f64 se_l ← 0.0
             mut f64 sux_l ← 0.0
             mut f64 suy_l ← 0.0
             mut f64 suz_l ← 0.0
             if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
-                sh_l ← minmod(hb - ha, hc - hb)
-                se_l ← minmod(eb - ea, ec - eb)
-                sux_l ← minmod(ubx - uax, ucx - ubx)
-                suy_l ← minmod(uby - uay, ucy - uby)
-                suz_l ← minmod(ubz - uaz, ucz - ubz)
+                sh_l ← mc(hb - ha, hc - hb)
+                se_l ← mc(eb - ea, ec - eb)
+                sux_l ← mc(ubx - uax, ucx - ubx)
+                suy_l ← mc(uby - uay, ucy - uby)
+                suz_l ← mc(ubz - uaz, ucz - ubz)
             }
             mut f64 sh_r ← 0.0
             mut f64 se_r ← 0.0
@@ -412,11 +426,11 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 suy_r ← 0.0
             mut f64 suz_r ← 0.0
             if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
-                sh_r ← minmod(hc - hb, hd - hc)
-                se_r ← minmod(ec - eb, ed - ec)
-                sux_r ← minmod(ucx - ubx, udx - ucx)
-                suy_r ← minmod(ucy - uby, udy - ucy)
-                suz_r ← minmod(ucz - ubz, udz - ucz)
+                sh_r ← mc(hc - hb, hd - hc)
+                se_r ← mc(ec - eb, ed - ec)
+                sux_r ← mc(ucx - ubx, udx - ucx)
+                suy_r ← mc(ucy - uby, udy - ucy)
+                suz_r ← mc(ucz - ubz, udz - ucz)
             }
             let f64 hl ← hb + 0.5 * sh_l
             let f64 zl ← eb + 0.5 * se_l - hl
@@ -545,11 +559,11 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 suy_l ← 0.0
             mut f64 suz_l ← 0.0
             if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
-                sh_l ← minmod(hb - ha, hc - hb)
-                se_l ← minmod(eb - ea, ec - eb)
-                sux_l ← minmod(ubx - uax, ucx - ubx)
-                suy_l ← minmod(uby - uay, ucy - uby)
-                suz_l ← minmod(ubz - uaz, ucz - ubz)
+                sh_l ← mc(hb - ha, hc - hb)
+                se_l ← mc(eb - ea, ec - eb)
+                sux_l ← mc(ubx - uax, ucx - ubx)
+                suy_l ← mc(uby - uay, ucy - uby)
+                suz_l ← mc(ubz - uaz, ucz - ubz)
             }
             mut f64 sh_r ← 0.0
             mut f64 se_r ← 0.0
@@ -557,11 +571,11 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 suy_r ← 0.0
             mut f64 suz_r ← 0.0
             if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
-                sh_r ← minmod(hc - hb, hd - hc)
-                se_r ← minmod(ec - eb, ed - ec)
-                sux_r ← minmod(ucx - ubx, udx - ucx)
-                suy_r ← minmod(ucy - uby, udy - ucy)
-                suz_r ← minmod(ucz - ubz, udz - ucz)
+                sh_r ← mc(hc - hb, hd - hc)
+                se_r ← mc(ec - eb, ed - ec)
+                sux_r ← mc(ucx - ubx, udx - ucx)
+                suy_r ← mc(ucy - uby, udy - ucy)
+                suz_r ← mc(ucz - ubz, udz - ucz)
             }
             let f64 hl ← hb + 0.5 * sh_l
             let f64 zl ← eb + 0.5 * se_l - hl
@@ -644,8 +658,8 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 sx ← 0.0
         mut f64 se ← 0.0
         if hW ≻ h_dry and h0 ≻ h_dry and hE ≻ h_dry {
-            sx ← minmod(h0 - hW, hE - h0)
-            se ← minmod(h0 + bed[[sr, sc]] - (hW + bed[[sr, nW_col[[i, j]]]]), hE + bed[[sr, nE_col[[i, j]]]] - (h0 + bed[[sr, sc]]))
+            sx ← mc(h0 - hW, hE - h0)
+            se ← mc(h0 + bed[[sr, sc]] - (hW + bed[[sr, nW_col[[i, j]]]]), hE + bed[[sr, nE_col[[i, j]]]] - (h0 + bed[[sr, sc]]))
         }
         let f64 hfw ← h0 - 0.5 * sx
         let f64 hfe ← h0 + 0.5 * sx
@@ -742,8 +756,8 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 sy ← 0.0
         mut f64 se ← 0.0
         if hS ≻ h_dry and h0 ≻ h_dry and hN ≻ h_dry {
-            sy ← minmod(h0 - hS, hN - h0)
-            se ← minmod(h0 + bed[[sr, sc]] - (hS + bed[[nS_row[[i, j]], sc]]), hN + bed[[nN_row[[i, j]], sc]] - (h0 + bed[[sr, sc]]))
+            sy ← mc(h0 - hS, hN - h0)
+            se ← mc(h0 + bed[[sr, sc]] - (hS + bed[[nS_row[[i, j]], sc]]), hN + bed[[nN_row[[i, j]], sc]] - (h0 + bed[[sr, sc]]))
         }
         let f64 hfs ← h0 - 0.5 * sy
         let f64 hfn ← h0 + 0.5 * sy

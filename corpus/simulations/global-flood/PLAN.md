@@ -71,8 +71,13 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    f64 scalar code in `kernels.fab`. Done when the clock's theta, rate and
    the CLK_OM_*/CLK_AL_* slots match an independent Python evaluation of the
    donor formulas at 5 times across the flip to 1e-12 relative.
-2. **flux_x, flux_y.** HLL, minmod MUSCL in index space (first order beside
-   dry cells), hydrostatic reconstruction with z* = sill, open fraction and
+2. **flux_x, flux_y.** HLL, MUSCL in index space (first order beside
+   dry cells) with the monotonized-central (van Leer) slope limiter —
+   amended from A2's minmod on 2026-11-08 reviewer measurements after unit 6:
+   minmod's half-slope away from extrema cost about 5x height error on
+   Williamson 2; MC is exact on linear fields and TVD in the same regime,
+   and this unit's oracles re-proved unchanged — hydrostatic reconstruction
+   with z* = sill, open fraction and
    wall part as in CONTRACT. Done when, on the aquaplanet at rest and on a
    synthetic bed with ridges and gaps at rest, every momentum flux equals the
    pressure term it must cancel (residual below 1e-9 of the pressure) and

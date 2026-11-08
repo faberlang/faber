@@ -5,7 +5,8 @@
 This is the solver reference (work unit 5 of PLAN.md): an independent
 binary64 implementation of the whole scheme -- the equiangular gnomonic
 cubed sphere, the panel layout with two ghost rings, the ghost and seam
-tables, the face fluxes (minmod MUSCL in index space, first order beside
+tables, the face fluxes (MUSCL with monotonized-central slopes in index space,
+first order beside
 dry cells, hydrostatic reconstruction at the face sill, HLL, open and wall
 parts), the symmetric seam means, the two-stage SSP-RK2 update with the
 Euler force, stage-2 friction and Coriolis, radial removal and the dry
@@ -306,6 +307,13 @@ def minmod(a, b):
     return a if abs(a) < abs(b) else b
 
 
+def mc(dl, dr):
+    # Monotonized-central (van Leer) limiter: the central difference clipped
+    # to at most twice each one-sided difference (amended from A2's minmod
+    # 2026-11-08 with the reviewer's Williamson-2 measurements).
+    return minmod(minmod(2.0 * dl, 2.0 * dr), 0.5 * (dl + dr))
+
+
 def hll_sl(g, hl, unl, hr, unr):
     cl, cr = math.sqrt(g * hl), math.sqrt(g * hr)
     s = min(unl - cl, unr - cr)
@@ -432,16 +440,16 @@ class Solver:
 
             ua, ub, uc, ud = vel(a), vel(b), vel(c), vel(d)
             if at(h, a) > H_DRY and at(h, b) > H_DRY and at(h, c) > H_DRY:
-                sh_l = minmod(at(h, b) - at(h, a), at(h, c) - at(h, b))
-                se_l = minmod(eb - ea, ec - eb)
-                su_l = tuple(minmod(ub[k] - ua[k], uc[k] - ub[k]) for k in range(3))
+                sh_l = mc(at(h, b) - at(h, a), at(h, c) - at(h, b))
+                se_l = mc(eb - ea, ec - eb)
+                su_l = tuple(mc(ub[k] - ua[k], uc[k] - ub[k]) for k in range(3))
             else:
                 sh_l = se_l = 0.0
                 su_l = (0.0, 0.0, 0.0)
             if at(h, b) > H_DRY and at(h, c) > H_DRY and at(h, d) > H_DRY:
-                sh_r = minmod(at(h, c) - at(h, b), at(h, d) - at(h, c))
-                se_r = minmod(ec - eb, ed - ec)
-                su_r = tuple(minmod(uc[k] - ub[k], ud[k] - uc[k]) for k in range(3))
+                sh_r = mc(at(h, c) - at(h, b), at(h, d) - at(h, c))
+                se_r = mc(ec - eb, ed - ec)
+                su_r = tuple(mc(uc[k] - ub[k], ud[k] - uc[k]) for k in range(3))
             else:
                 sh_r = se_r = 0.0
                 su_r = (0.0, 0.0, 0.0)
@@ -510,10 +518,10 @@ class Solver:
                 wet_x = hW > H_DRY and h0 > H_DRY and hE > H_DRY
                 wet_y = hS > H_DRY and h0 > H_DRY and hN > H_DRY
                 e0 = h0 + self.bed[r][c]
-                sx = minmod(h0 - hW, hE - h0) if wet_x else 0.0
-                se_x = minmod(e0 - (hW + self.bed[r][c - 1]), (hE + self.bed[r][c + 1]) - e0) if wet_x else 0.0
-                sy = minmod(h0 - hS, hN - h0) if wet_y else 0.0
-                se_y = minmod(e0 - (hS + self.bed[r - 1][c]), (hN + self.bed[r + 1][c]) - e0) if wet_y else 0.0
+                sx = mc(h0 - hW, hE - h0) if wet_x else 0.0
+                se_x = mc(e0 - (hW + self.bed[r][c - 1]), (hE + self.bed[r][c + 1]) - e0) if wet_x else 0.0
+                sy = mc(h0 - hS, hN - h0) if wet_y else 0.0
+                se_y = mc(e0 - (hS + self.bed[r - 1][c]), (hN + self.bed[r + 1][c]) - e0) if wet_y else 0.0
                 hfw, hfe = h0 - 0.5 * sx, h0 + 0.5 * sx
                 hfs, hfn = h0 - 0.5 * sy, h0 + 0.5 * sy
                 # faces: west (r,c) right side, east (r,c+1) left side,

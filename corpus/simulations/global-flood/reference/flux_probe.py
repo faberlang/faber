@@ -17,7 +17,7 @@ bed-slope source will rely on):
         fq_k + pl * n_k == 1/2 g h_Lface^2 * length * n_k
     and the same for the right cell with pr, each to 1e-9 relative;
   * the reconstructed face depths this checker computes from the dumped h
-    and bed planes (its own minmod MUSCL, first order beside dry cells)
+    and bed planes (its own MC-limited MUSCL, first order beside dry cells)
     reproduce the kernel's, in the sense that the identities hold against
     them.
 
@@ -36,6 +36,12 @@ def minmod(a, b):
     if a * b <= 0.0:
         return 0.0
     return a if abs(a) < abs(b) else b
+
+
+def mc(dl, dr):
+    # The solver's limiter (monotonized central; amended from minmod
+    # 2026-11-08 -- see kernels.fab).
+    return minmod(minmod(2.0 * dl, 2.0 * dr), 0.5 * (dl + dr))
 
 
 def load(path):
@@ -65,12 +71,12 @@ def face_values(h, bed, r, c, step_r, step_c):
     ea, eb, ec, ed = ha + ba, hb + bb, hc + bc_, hd + bd
     sh_l = se_l = 0.0
     if ha > H_DRY and hb > H_DRY and hc > H_DRY:
-        sh_l = minmod(hb - ha, hc - hb)
-        se_l = minmod(eb - ea, ec - eb)
+        sh_l = mc(hb - ha, hc - hb)
+        se_l = mc(eb - ea, ec - eb)
     sh_r = se_r = 0.0
     if hb > H_DRY and hc > H_DRY and hd > H_DRY:
-        sh_r = minmod(hc - hb, hd - hc)
-        se_r = minmod(ec - eb, ed - ec)
+        sh_r = mc(hc - hb, hd - hc)
+        se_r = mc(ec - eb, ed - ec)
     hl = hb + 0.5 * sh_l
     zl = eb + 0.5 * se_l - hl
     hr = hc - 0.5 * sh_r
