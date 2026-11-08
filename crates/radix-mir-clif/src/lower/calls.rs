@@ -169,8 +169,17 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
+            if !matches!(
+                rep,
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record
+            ) {
                 return Err(Decline::new("device call argument representation"));
+            }
+            // A by-value struct (genus) parameter crosses as one record cell; the bridge
+            // rebuilds the struct value from the run route's field metadata. Its mutable
+            // form would need record write-back, which the bridge does not marshal.
+            if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));

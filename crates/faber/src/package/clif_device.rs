@@ -33,7 +33,9 @@ use faber_rt_clif::{Arena, List};
 use radix::module::Diagnostic;
 use radix::module::lexer::Span;
 use radix::program::mir::DeviceSelection;
-use radix_mir::{MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation};
+use radix_mir::{
+    MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirType,
+};
 use radix_mir_clif::abi::{self, device};
 use radix_mir_runner::dense::DenseKind;
 use radix_mir_runner::kernel_dispatch::KernelDispatcher;
@@ -633,6 +635,18 @@ fn run_bound_clif_jit_on_device(
     let partitions = shape.partitions.get();
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
+    // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
+    // the JIT host reports the same entries and timed/untimed counters.
+    let mut admitted = admitted;
+    if matches!(
+        &route,
+        Route::Default {
+            stats_reporter: Some(_),
+            ..
+        }
+    ) {
+        admitted.arm_gpu_timing(true);
+    }
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(|diagnostics| {
         BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
@@ -662,7 +676,7 @@ fn run_bound_clif_jit_on_device(
     let mut symbols = faber_rt_clif::runtime_symbols();
     symbols.extend(bridge_symbols());
     let device_route = radix_mir_clif::capability::DeviceRoute {
-        dispatch_targets: targets,
+        dispatch_targets: targets.clone(),
     };
     let program = match emit(validated, interner, &symbols, &device_route) {
         Ok(program) => program,
@@ -695,6 +709,7 @@ fn run_bound_clif_jit_on_device(
         Route::Explicit { .. } => None,
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
+    let genus = genus_cell_specs(validated, &targets);
     install(
         Rc::clone(&dispatcher.dispatcher),
         args.to_vec(),
@@ -702,6 +717,7 @@ fn run_bound_clif_jit_on_device(
         input.to_path_buf(),
         route.rendering().clone(),
         stats_reporter,
+        genus,
     );
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
@@ -1026,8 +1042,93 @@ struct BridgeState {
     /// The `(expected, actual)` element counts of the latest flat list that did not fill its
     /// tensor shape, read back by generated code to word the conversion failure.
     flat_failure: Option<(usize, usize)>,
+    /// By-value struct (genus) parameters of dispatch targets, keyed by function id and non-lane
+    /// parameter position; a `None` slot is a non-struct parameter. A `TAG_STRUCT` cell with no
+    /// spec (or a spec the run route could not build) traps naming the bridge.
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
     /// Optional receipt reporter for the completed JIT-host device session.
     stats_reporter: Option<JitStatsReporter>,
+}
+
+/// One dispatch target's by-value struct parameter: its definition and declaration-ordered
+/// fields with the ABI cell tag each field carries, so the bridge can rebuild the runner struct
+/// value from a runtime record handle.
+struct GenusCellSpec {
+    /// The struct definition the rebuilt value names.
+    def: radix::module::hir::DefId,
+    /// Declaration-ordered `(field, cell tag)` pairs; only scalar field kinds are carried.
+    fields: Vec<(radix::module::lexer::Symbol, i32)>,
+}
+
+/// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
+/// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
+fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
+    use radix_types::{NumericWidth, Primitive, Type};
+    let tag = match table.get(ty.semantic_id()) {
+        Type::Alias(_, _) => return None,
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => abi::TAG_FLOAT,
+        Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
+        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            abi::TAG_INT
+        }
+        Type::Primitive(Primitive::Bivalens) => abi::TAG_BOOL,
+        Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
+        _ => return None,
+    };
+    Some(tag as i32)
+}
+
+/// Collect the by-value struct parameters of every dispatch target. A struct whose fields are
+/// not all scalar cells is omitted (no spec), which the bridge reports by name if a call
+/// actually marshals it.
+fn genus_cell_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
+    use radix_mir::MirParamMode;
+    use radix_types::Type;
+    let context = validated.validation();
+    let table = context.types.as_table();
+    let mut specs = std::collections::BTreeMap::new();
+    for function in validated.program().functions.iter() {
+        if !targets.contains(&function.id) {
+            continue;
+        }
+        let params = function
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::Lane)
+            .collect::<Vec<_>>();
+        let mut row = Vec::with_capacity(params.len());
+        let mut any = false;
+        for param in &params {
+            let spec = match table.get(param.ty.semantic_id()) {
+                Type::Struct(def) => {
+                    let order = context.struct_field_order.get(def);
+                    let fields = context.struct_fields.get(def);
+                    order.zip(fields).and_then(|(order, fields)| {
+                        let fields = order
+                            .iter()
+                            .map(|&name| {
+                                let ty = fields.get(&name).copied()?;
+                                let tag = genus_field_tag(ty, table)?;
+                                Some((name, tag))
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        Some(GenusCellSpec { def: *def, fields })
+                    })
+                }
+                _ => None,
+            };
+            any |= spec.is_some();
+            row.push(spec);
+        }
+        if any {
+            specs.insert(function.id.0, row);
+        }
+    }
+    specs
 }
 
 thread_local! {
@@ -1043,6 +1144,7 @@ pub(crate) fn install(
     input: PathBuf,
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
 ) {
     install_bridge(
         Some(dispatcher),
@@ -1051,12 +1153,21 @@ pub(crate) fn install(
         input,
         rendering,
         stats_reporter,
+        genus,
     );
 }
 
 /// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
 fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
-    install_bridge(None, args, false, input, rendering, None);
+    install_bridge(
+        None,
+        args,
+        false,
+        input,
+        rendering,
+        None,
+        Default::default(),
+    );
 }
 
 fn install_bridge(
@@ -1066,6 +1177,7 @@ fn install_bridge(
     input: PathBuf,
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
 ) {
     BRIDGE.with(|bridge| {
         *bridge.borrow_mut() = Some(BridgeState {
@@ -1077,6 +1189,7 @@ fn install_bridge(
             input,
             rendering,
             flat_failure: None,
+            genus,
             stats_reporter,
         });
     });
@@ -1087,12 +1200,20 @@ fn install_bridge(
 pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         (device::TENSOR_CREATE.name, tensor_create as *const u8),
+        (
+            device::TENSOR_CREATE_LANES.name,
+            tensor_create_lanes as *const u8,
+        ),
         (device::TENSOR_EMPTY.name, tensor_empty as *const u8),
         (
             device::TENSOR_FROM_BYTES.name,
             tensor_from_bytes as *const u8,
         ),
         (device::TENSOR_FROM_FLAT.name, tensor_from_flat as *const u8),
+        (
+            device::TENSOR_FROM_FLAT_LANES.name,
+            tensor_from_flat_lanes as *const u8,
+        ),
         (
             device::TENSOR_FLAT_FAILURE.name,
             tensor_flat_failure as *const u8,
@@ -1210,6 +1331,51 @@ unsafe fn list_cells(arena: &Arena, list: *mut List) -> Vec<(i32, i64)> {
             (tag, bits)
         })
         .collect()
+}
+
+/// Rebuild one runner struct value from a runtime record handle: every field cell is read by
+/// its declaration position and re-typed with the spec's tag, mirroring how the generator
+/// stored the record. The struct definition names the value; field names come from the run
+/// route's interner, matching the dispatcher's layout lookup.
+fn genus_struct_value(arena: &Arena, spec: &GenusCellSpec, record_bits: i64) -> Value {
+    let record = record_bits as *mut faber_rt_clif::Record;
+    let mut fields = handroll::FxHashMap::default();
+    for (position, (name, tag)) in spec.fields.iter().enumerate() {
+        // SAFETY: the generator emitted a live record handle in this cell.
+        let bits = unsafe {
+            faber_rt_clif::__faber_clif_v1_record_get(
+                arena as *const Arena,
+                record,
+                position as i64,
+            )
+        };
+        let value = match *tag {
+            t if t == abi::TAG_INT as i32 => Value::Int(bits),
+            t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
+                Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
+            }
+            t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
+            t if t == abi::TAG_TEXT as i32 => {
+                Value::Str(radix_mir_runner::value::Text::new(read_text_cell(bits)))
+            }
+            _ => trap(arena, "device bridge genus field tag"),
+        };
+        fields.insert(*name, value);
+    }
+    Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
+}
+
+/// Read one `[length][bytes]`-headed text cell as an owned string.
+///
+/// # Safety-free variant of the runtime's own reader: the handle layout is the ABI contract
+/// documented on `TEXT_FROM_BITS` and every emitter text literal.
+fn read_text_cell(bits: i64) -> String {
+    let bytes = bits as *const u8;
+    // SAFETY: the emitter stored a length word then the payload, both readable for the run.
+    let len = unsafe { std::ptr::read_unaligned::<u64>(bytes as *const u64) } as usize;
+    // SAFETY: `len` payload bytes follow the header.
+    let slice = unsafe { std::slice::from_raw_parts(bytes.add(8), len) };
+    String::from_utf8_lossy(slice).into_owned()
 }
 
 /// Decode one tagged cell into a runner value; a tensor cell needs the registry.
@@ -1467,6 +1633,114 @@ unsafe extern "C" fn tensor_from_flat(
     })
 }
 
+/// Create a vector-element tensor by repeating one fill vector, the bridge's vector-lane
+/// `TensorCreate`.
+///
+/// The fill list carries one tagged scalar cell per lane; every logical cell becomes an
+/// independent `Value::Vector` of those lanes, so the storage is the interpreter's boxed
+/// construction and kernel binding encodes lanes on upload. The lane count must match the fill
+/// list length.
+///
+/// # Safety
+///
+/// `fill` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_create_lanes(
+    arena: *const Arena,
+    fill: *mut List,
+    shape: *mut List,
+    lane_kind: i64,
+    lanes: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let _lane_kind = kind_from_code(arena, lane_kind);
+    let lanes = usize::try_from(lanes).unwrap_or_else(|_| trap(arena, "tensor lanes underflow"));
+    let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
+    // SAFETY: caller holds the fill list live for the call.
+    let lane_cells = unsafe { list_cells(arena, fill) };
+    if lane_cells.len() != lanes {
+        trap(arena, "tensor create lane count");
+    }
+    with_bridge(arena, move |state| {
+        collect_if_due(state, &[]);
+        let fill = Value::Vector(std::rc::Rc::new(std::cell::RefCell::new(
+            lane_cells
+                .iter()
+                .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+                .collect::<Vec<Value>>(),
+        )));
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
+        match tensor_value_kind(vec![fill; count], None, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor create result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Build a vector-element tensor from a flat list of lane lists, the bridge's vector-lane
+/// `TensorFromFlat`.
+///
+/// Each cell of `flat` is a `TAG_LIST` handle of exactly `lanes` scalar cells and becomes one
+/// `Value::Vector` element. A count mismatch against the shape records the counts and returns
+/// the zero handle for `tensor_flat_failure`, exactly as the scalar symbol does.
+///
+/// # Safety
+///
+/// `flat` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_from_flat_lanes(
+    arena: *const Arena,
+    flat: *mut List,
+    shape: *mut List,
+    lane_kind: i64,
+    lanes: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let _lane_kind = kind_from_code(arena, lane_kind);
+    let lanes = usize::try_from(lanes).unwrap_or_else(|_| trap(arena, "tensor lanes underflow"));
+    let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
+    // SAFETY: caller holds the flat list live for the call.
+    let cells = unsafe { list_cells(arena, flat) };
+    with_bridge(arena, move |state| {
+        collect_if_due(state, &[]);
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
+        if cells.len() != count {
+            state.flat_failure = Some((count, cells.len()));
+            return 0;
+        }
+        let mut data = Vec::with_capacity(cells.len());
+        for (index, &(tag, bits)) in cells.iter().enumerate() {
+            if tag != abi::TAG_LIST as i32 {
+                trap(arena, "tensor from flat lane cell");
+            }
+            // SAFETY: the generator emitted a live lane-list handle in this cell.
+            let lane_cells = unsafe { list_cells(arena, bits as *mut List) };
+            if lane_cells.len() != lanes {
+                trap(
+                    arena,
+                    &format!("tensor from flat lane count at element {index}"),
+                );
+            }
+            data.push(Value::Vector(std::rc::Rc::new(std::cell::RefCell::new(
+                lane_cells
+                    .iter()
+                    .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+                    .collect::<Vec<Value>>(),
+            ))));
+        }
+        match tensor_value_kind(data, None, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor from flat result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
 /// A tensor's element count: the product of its extents, one for rank zero.
 unsafe extern "C" fn tensor_length(arena: *const Arena, handle: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
@@ -1499,7 +1773,9 @@ unsafe extern "C" fn tensor_flat_failure(arena: *const Arena) -> i64 {
     })
 }
 
-/// Copy a tensor's logical cells into a fresh list tagged for its element type.
+/// Copy a tensor's logical cells into a fresh list tagged for its element type. A `TAG_LIST`
+/// tag selects vector elements: each boxed vector becomes one lane-list cell, with every lane
+/// tagged by its own runtime carrier.
 ///
 /// # Safety
 ///
@@ -1519,6 +1795,20 @@ unsafe extern "C" fn tensor_flatten(arena: *const Arena, handle: i64, tag: i32) 
         drop(borrow);
         let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for value in &values {
+            if let Value::Vector(lanes) = value {
+                if tag != abi::TAG_LIST as i32 {
+                    trap(arena, "tensor flatten vector cell tag");
+                }
+                let lane_list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+                for lane in lanes.borrow().iter() {
+                    let (lane_tag, bits) = value_cell(arena, state, lane);
+                    // SAFETY: fresh live lane-list handle.
+                    unsafe { push_cell(arena, lane_list, lane_tag, bits) };
+                }
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, list, tag, lane_list as i64) };
+                continue;
+            }
             let (_, bits) = value_cell(arena, state, value);
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, list, tag, bits) };
@@ -1975,10 +2265,21 @@ unsafe extern "C" fn device_call(
             .map(|(_, bits)| *bits)
             .collect::<Vec<_>>();
         collect_if_due(state, &named);
+        let genus_row = state.genus.get(&function.0);
         let mut values = cells
             .into_iter()
-            .map(|(tag, bits)| cell_value(arena, state, tag, bits))
-            .collect::<Vec<_>>();
+            .enumerate()
+            .map(|(index, (tag, bits))| {
+                if tag == abi::TAG_STRUCT as i32 {
+                    let spec = genus_row
+                        .and_then(|row| row.get(index))
+                        .and_then(|slot| slot.as_ref())
+                        .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
+                    return genus_struct_value(arena, spec, bits);
+                }
+                cell_value(arena, state, tag, bits)
+            })
+            .collect::<Vec<Value>>();
         let Some(dispatcher) = state.dispatcher.as_ref() else {
             trap(arena, "kernel dispatch without a device session");
         };
