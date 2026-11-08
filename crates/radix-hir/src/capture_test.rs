@@ -30,19 +30,20 @@ fn expression(id: u32, kind: HirExpressionKind) -> HirExpression {
 fn block_with_closure_body(locals: &[DefId], body: HirExpression) -> HirBlock {
     let mut statements = Vec::new();
     for (ordinal, def_id) in locals.iter().enumerate() {
+        let ordinal = u32::try_from(ordinal).unwrap_or(u32::MAX);
         let local = HirLocal {
             def_id: *def_id,
-            name: Symbol(u32::try_from(ordinal).expect("fixture local index fits in u32")),
+            name: Symbol(ordinal),
             ty: None,
             init: None,
             mutable: true,
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size: HirLocal::size_flags(false, false),
+            size: crate::HirLocalSize::default(),
         };
         statements.push(HirStatement {
-            id: HirId(10 + u32::try_from(ordinal).expect("fixture local index fits in u32")),
+            id: HirId(10_u32.saturating_add(ordinal)),
             kind: HirStatementKind::Local(local),
             span: Span::default(),
         });

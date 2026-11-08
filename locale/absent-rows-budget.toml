@@ -27,10 +27,16 @@
 # 2026-11-06: -2 for zh-Hans, which now translates SEM006.import_unknown_template
 # (message + help).
 
+# 2026-11-08: +2 each (all six packs) for the new
+# PARSE030.conversio_before_binary_operator row (message + help), the named
+# diagnostic for a binary operator after a conversion fold. The `la` and `en`
+# packs carry it; the others render the producer's English message until they
+# translate the row.
+
 [budget]
-ar = 818
-hi = 871
-"th-TH" = 871
-vi = 744
-"zh-Hans" = 877
-"zh-Hant" = 879
+ar = 820
+hi = 873
+"th-TH" = 873
+vi = 746
+"zh-Hans" = 879
+"zh-Hant" = 881

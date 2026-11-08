@@ -841,13 +841,52 @@ impl Parser {
     ///
     /// Deferring `↦` until after `parse_range` lets it apply to the whole interval
     /// rather than only the high bound. Chained conversions keep their order.
+    ///
+    /// The fold sits above the range tier, so a binary operator after a
+    /// conversion has no tier left to bind it: `x ↦ float / y` would otherwise
+    /// die downstream as `call_arguments_end` or a bare `expected_expression`.
+    /// Refuse here by name, with the parenthesized spelling.
     fn parse_range_with_conversion(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_range()?;
         let start = expr.span;
+        let mut folded = false;
         while self.check_keyword(TokenKind::Conversio) {
             expr = self.parse_conversion_postfix(expr, start)?;
+            folded = true;
+        }
+        if folded && self.peek_binary_operator().is_some() {
+            let span = self.current_span();
+            return Err(
+                ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                    .with_arg("issue", "conversio_before_binary_operator"),
+            );
         }
         Ok(expr)
+    }
+
+    /// The operator token of a tier already closed inside the range bound
+    /// (multiplicative and additive), which therefore cannot bind after the
+    /// fold. Comparison, bitwise, and shift tiers sit above this fold and
+    /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
+    /// another conversion is the fold's own continuation.
+    fn peek_binary_operator(&self) -> Option<()> {
+        if self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio) {
+            return None;
+        }
+        match self.peek().kind {
+            TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Obelus
+            | TokenKind::Percent
+            | TokenKind::MiddleDot
+            | TokenKind::Cross
+            | TokenKind::CircledTimes
+            | TokenKind::CircledDot
+            | TokenKind::CircledDivide
+            | TokenKind::Plus
+            | TokenKind::Minus => Some(()),
+            _ => None,
+        }
     }
 
     /// Parse an additive range bound without allowing its own postfix conversion.

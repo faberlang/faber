@@ -482,7 +482,7 @@ def inter_encode_mb(buf, pos, frame_num, mb_index, qp, source, reference,
     pos = put_ue(buf, pos, 0)
     pos = put_se(buf, pos, dx * 4)
     pos = put_se(buf, pos, dy * 4)
-    pos = put_ue(buf, pos, 19)
+    pos = put_ue(buf, pos, 12)  # CBP 47: all luma plus chroma DC and AC
     pos = put_se(buf, pos, 0)
     for i in range(384):
         recon_mb[i] = 128
@@ -522,29 +522,65 @@ def inter_encode_mb(buf, pos, frame_num, mb_index, qp, source, reference,
                 pred = prediction[srow + x]
                 v = pred + scratch16[16 + y * 4 + x]
                 recon_mb[srow + x] = clamp_byte(v)
+    # Chroma residual: both planes' DC blocks, then each plane's four AC
+    # blocks. One macroblock is one slice, so the 2x2 chroma AC array's own
+    # neighbours carry the nC context: block 0 none, block 1 block 0 (left),
+    # block 2 block 0 (top), block 3 the average of blocks 1 and 2.
+    qcv = chroma_qp(qp)
     for plane in range(2):
         src_base = 256 if plane == 0 else 320
+        poff = 64 + plane * 60
         for by in range(2):
             for bx in range(2):
+                block = by * 2 + bx
                 total = 0
                 for y in range(4):
                     srow = src_base + (by * 4 + y) * 8 + bx * 4
                     for x in range(4):
-                        total += source[srow + x] - prediction[srow + x]
-                scratch16[by * 2 + bx] = total
-        chroma_dc_quant(scratch16[0:4], qp, scratch16[16:20])
+                        scratch16[48 + y * 4 + x] = source[srow + x] - prediction[srow + x]
+                for k in range(16):
+                    total += scratch16[48 + k]
+                scratch16[32 + block] = total
+                forward4(scratch16[48:64], scratch16[16:32])
+                quantize4(scratch16[16:32], qcv, scratch16[16:32])
+                for i in range(15):
+                    scratch16[poff + block * 15 + i] = scratch16[16 + ZIGZAG_F[i + 1]]
+        chroma_dc_quant(scratch16[32:36], qp, scratch16[16:20])
+        for k in range(4):
+            scratch16[40 + plane * 4 + k] = 0
         for k in range(4):
             scratch16[k] = scratch16[16 + k]
         pos, _ = cavlc_write(buf, pos, scratch16[0:4], -1, 4)
         chroma_dc_inverse(scratch16[0:4], qp, scratch16[16:20])
+        for k in range(4):
+            scratch16[40 + plane * 4 + k] = scratch16[16 + k]
+    for plane in range(2):
+        src_base = 256 if plane == 0 else 320
+        poff = 64 + plane * 60
+        t0 = cavlc_write(buf, pos, scratch16[poff:poff + 15], 0, 15)
+        pos = t0[0]
+        t0c = t0[1]
+        t1 = cavlc_write(buf, pos, scratch16[poff + 15:poff + 30], t0c, 15)
+        pos = t1[0]
+        t1c = t1[1]
+        t2 = cavlc_write(buf, pos, scratch16[poff + 30:poff + 45], t0c, 15)
+        pos = t2[0]
+        t2c = t2[1]
+        pos, _ = cavlc_write(buf, pos, scratch16[poff + 45:poff + 60], (t1c + t2c + 1) // 2, 15)
         for by in range(2):
             for bx in range(2):
                 block = by * 2 + bx
+                for i in range(16):
+                    scratch16[184 + i] = 0
+                for i in range(15):
+                    scratch16[184 + ZIGZAG_F[i + 1]] = scratch16[poff + block * 15 + i]
+                dequantize4(scratch16[184:200], qcv, scratch16[200:216])
+                scratch16[200] = scratch16[40 + plane * 4 + block]
+                inverse4(scratch16[200:216], scratch16[200:216])
                 for y in range(4):
                     srow = src_base + (by * 4 + y) * 8 + bx * 4
                     for x in range(4):
-                        pred = prediction[srow + x]
-                        v = pred + ((scratch16[16 + block] + 32) >> 6)
+                        v = prediction[srow + x] + scratch16[200 + y * 4 + x]
                         recon_mb[srow + x] = clamp_byte(v)
     pos = trailing(buf, pos)
     return pos, dx, dy
@@ -569,7 +605,7 @@ def intra_slice(buf, pos, mb_index, qp, source, recon_mb, counts, scratch32):
     for _ in range(16):
         pos = put_bit(buf, pos, 1)
     pos = put_ue(buf, pos, 0)
-    pos = put_ue(buf, pos, 1)
+    pos = put_ue(buf, pos, 0)  # CBP 47: all luma plus chroma DC and AC
     pos = put_se(buf, pos, 0)
     for i in range(384):
         recon_mb[i] = 128
@@ -629,28 +665,62 @@ def intra_slice(buf, pos, mb_index, qp, source, recon_mb, counts, scratch32):
             for x in range(4):
                 v = pred + scratch32[16 + y * 4 + x]
                 recon_mb[srow + x] = clamp_byte(v)
-    # chroma DC: sums over the four 4x4 blocks of each 8x8 plane
+    # Chroma residual: both planes' DC blocks, then each plane's four AC
+    # blocks (the same 2x2-array nC context as the inter path).
+    qcv = chroma_qp(qp)
     for plane in range(2):
         base = 256 if plane == 0 else 320
+        poff = 64 + plane * 60
         for by in range(2):
             for bx in range(2):
+                block = by * 2 + bx
                 total = 0
                 for y in range(4):
                     srow = base + (by * 4 + y) * 8 + bx * 4
                     for x in range(4):
-                        total += source[srow + x] - 128
-                scratch32[by * 2 + bx] = total
-        chroma_dc_quant(scratch32[0:4], qp, scratch32[16:20])
+                        scratch32[48 + y * 4 + x] = source[srow + x] - 128
+                for k in range(16):
+                    total += scratch32[48 + k]
+                scratch32[32 + block] = total
+                forward4(scratch32[48:64], scratch32[16:32])
+                quantize4(scratch32[16:32], qcv, scratch32[16:32])
+                for i in range(15):
+                    scratch32[poff + block * 15 + i] = scratch32[16 + ZIGZAG_F[i + 1]]
+        chroma_dc_quant(scratch32[32:36], qp, scratch32[16:20])
         for k in range(4):
             scratch32[k] = scratch32[16 + k]
         pos, _ = cavlc_write(buf, pos, scratch32[0:4], -1, 4)
         chroma_dc_inverse(scratch32[0:4], qp, scratch32[16:20])
-        for dy in range(8):
-            for dx in range(8):
-                p = base + dy * 8 + dx
-                block = dy // 4 * 2 + dx // 4
-                v = 128 + ((scratch32[16 + block] + 32) >> 6)
-                recon_mb[p] = clamp_byte(v)
+        for k in range(4):
+            scratch32[40 + plane * 4 + k] = scratch32[16 + k]
+    for plane in range(2):
+        base = 256 if plane == 0 else 320
+        poff = 64 + plane * 60
+        t0 = cavlc_write(buf, pos, scratch32[poff:poff + 15], 0, 15)
+        pos = t0[0]
+        t0c = t0[1]
+        t1 = cavlc_write(buf, pos, scratch32[poff + 15:poff + 30], t0c, 15)
+        pos = t1[0]
+        t1c = t1[1]
+        t2 = cavlc_write(buf, pos, scratch32[poff + 30:poff + 45], t0c, 15)
+        pos = t2[0]
+        t2c = t2[1]
+        pos, _ = cavlc_write(buf, pos, scratch32[poff + 45:poff + 60], (t1c + t2c + 1) // 2, 15)
+        for by in range(2):
+            for bx in range(2):
+                block = by * 2 + bx
+                for i in range(16):
+                    scratch32[184 + i] = 0
+                for i in range(15):
+                    scratch32[184 + ZIGZAG_F[i + 1]] = scratch32[poff + block * 15 + i]
+                dequantize4(scratch32[184:200], qcv, scratch32[200:216])
+                scratch32[200] = scratch32[40 + plane * 4 + block]
+                inverse4(scratch32[200:216], scratch32[200:216])
+                for y in range(4):
+                    srow = base + (by * 4 + y) * 8 + bx * 4
+                    for x in range(4):
+                        v = 128 + scratch32[200 + y * 4 + x]
+                        recon_mb[srow + x] = clamp_byte(v)
     return trailing(buf, pos)
 
 
@@ -726,7 +796,7 @@ def encode_frames_numba(clip, width, height, count, qp,
     prediction = np.empty(384, dtype=np.int64)
     recon_mb = np.empty(384, dtype=np.uint8)
     counts = np.empty(16, dtype=np.int64)
-    scratch = np.empty(64, dtype=np.int64)
+    scratch = np.empty(256, dtype=np.int64)
     rbsp = np.empty(1 << 18, dtype=np.uint8)
     for frame in range(count):
         lo = frame * frame_size

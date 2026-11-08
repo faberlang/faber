@@ -42,7 +42,7 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 531 | 577 | 92% |
+| llvm-text | 534 | 577 | 93% |
 | wasm-text | 450 | 577 | 78% |
 | wasm | 448 | 577 | 78% |
 | metal-text | 5 | 577 | 1% |
@@ -309,7 +309,7 @@ pages of the documentation site.
 | <a id="operandus"></a>`operandus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="optio"></a>`optio` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="optiones"></a>`optiones` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
-| <a id="ordo"></a>`ordo` | ◐ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="ordo"></a>`ordo` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="per"></a>`per` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="perge"></a>`perge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="postpara"></a>`postpara` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |

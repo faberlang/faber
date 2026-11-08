@@ -81,7 +81,7 @@ impl FunctionBuilder<'_> {
                 )?;
             } else if let Some(site) = &local.await_store {
                 self.lower_await_store(init, MirPlace::local(id), mir_ty, site.clone(), span)?;
-            } else if local.size_decl && !local.size_static {
+            } else if local.size == radix_hir::HirLocalSize::Runtime {
                 // A runtime `let size` is a lift store: evaluate its source once, check the
                 // scalar witness for non-negativity, then store.
                 let value = self.lower_expr_value(init)?;

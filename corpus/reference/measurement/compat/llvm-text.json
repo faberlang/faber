@@ -5,7 +5,7 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 531,
+    "capable": 534,
     "analyzable": 577
   },
   "terms": [
@@ -654,7 +654,7 @@
     {
       "term": "ordo",
       "rule": "keyword",
-      "capable": 2,
+      "capable": 3,
       "analyzable": 3
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 38,
+      "capable": 40,
       "analyzable": 45
     },
     {
