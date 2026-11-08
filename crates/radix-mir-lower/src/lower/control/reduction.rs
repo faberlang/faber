@@ -78,7 +78,7 @@ impl FunctionBuilder<'_> {
         }
         if op == Op::Sum
             && group.is_none()
-            && (self.is_host_kernel_lowering() || self.is_device_lowering())
+            && body.is_some()
             && matches!(
                 self.normalized_type(expr.ty?),
                 Type::Primitive(Primitive::Fractus)
@@ -86,19 +86,17 @@ impl FunctionBuilder<'_> {
                     | Type::PolicyFloat(_, _)
             )
         {
-            // Exact float sums use the runtime reduction recipe where a host-kernel or device
-            // reduction consumer exists. Ordinary host functions use the portable sequential
-            // fold below; the declared recipe is not an ABI for those targets. Integer sums also
-            // keep the ordinary fold because the runtime recipe is float-only for narrow types.
-            let form = if self.is_device_lowering() {
-                MirFilumForm::Declared
-            } else {
-                MirFilumForm::Nested
-            };
+            // An explicit float-term body is a declared reduction recipe even
+            // in an ordinary host function. A bodyless host sum remains the
+            // portable sequential fold below; integer sums also keep that fold.
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,
-                    form,
+                    form: if self.is_host_kernel_lowering() {
+                        MirFilumForm::Nested
+                    } else {
+                        MirFilumForm::Declared
+                    },
                     source,
                     group: None,
                     coordinates,

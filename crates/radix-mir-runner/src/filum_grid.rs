@@ -30,7 +30,10 @@
 use super::runtime::FloatSum;
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::{MirBinOp, MirConstant, MirFilumForm, MirFilumReduceOp, MirOperand, MirReduceOp};
+use radix_mir::{
+    MirBinOp, MirConstant, MirFilumForm, MirFilumReduceOp, MirLocalId, MirOperand, MirPlace,
+    MirReduceOp,
+};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
@@ -116,8 +119,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         } else {
             None
         };
-        // Function terms use ordinary runner invocation. A nonempty inline body would need
-        // binder/frame handling and must not be approximated as an element-only term.
+        // Function terms use ordinary runner invocation; flat term bodies reuse the current frame
+        // with their binder/result slots and scratch temporaries restored after each element.
+        let inline_term = op.term_captures.is_none() && !op.term_body.is_empty();
         let term = match op.term_captures {
             Some(count) => {
                 let start = 1 + rank + usize::from(has_identity);
@@ -135,12 +139,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 Some((captures, *function))
             }
             None if op.term_body.is_empty() => None,
-            None => {
-                return Err(RunnerError::unsupported(
-                    span,
-                    "intrinsic FilumReduce(grid, flat term body)",
-                ));
-            }
+            None => None,
         };
         let round_f32 = matches!(
             self.types.get(op.term_ty.semantic_id()),
@@ -199,6 +198,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 RunnerError::internal(span, "filum grid reduce reads outside its source")
             })?;
             let value = match &term {
+                None if inline_term => {
+                    self.eval_filum_inline_term(op, &element, &coordinate, span)?
+                }
                 None => element,
                 Some((captures, function)) => {
                     let mut arguments = captures.clone();
@@ -283,6 +285,70 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         folded
             .or(identity)
             .ok_or_else(|| RunnerError::internal(span, "empty filum grid reduce has no identity"))
+    }
+
+    /// Evaluate a flat inline term body in the current frame, restoring its scratch slots afterward.
+    ///
+    /// The captured statements reuse the enclosing function's local and temporary IDs. Bind the
+    /// element and coordinates for one iteration, execute the statements, read the result local,
+    /// then restore all slots even when evaluation fails.
+    fn eval_filum_inline_term(
+        &mut self,
+        op: &MirFilumReduceOp,
+        element: &Value,
+        coordinates: &[usize],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let Some(frame) = self.frames.last() else {
+            return Err(RunnerError::internal(
+                span,
+                "filum inline term has no active frame",
+            ));
+        };
+        let saved_locals = frame.locals.clone();
+        let saved_temps = frame.temps.clone();
+        let result = (|| {
+            self.write_filum_local(op.term_binder, element.clone(), span)?;
+            if coordinates.len() != op.coordinates.len() {
+                return Err(RunnerError::internal(span, "filum inline coordinate arity"));
+            }
+            for (binding, coordinate) in op.coordinates.iter().zip(coordinates) {
+                let coordinate = i64::try_from(*coordinate)
+                    .map_err(|_| RunnerError::internal(span, "filum inline coordinate overflow"))?;
+                self.write_filum_local(binding.local, Value::Int(coordinate), span)?;
+            }
+            for statement in &op.term_body {
+                if matches!(
+                    self.execute_statement_inner(statement, false, false)?,
+                    super::StatementOutcome::FrameReturned
+                ) {
+                    return Err(RunnerError::unsupported(
+                        statement.span,
+                        "control transfer in inline FilumReduce term body",
+                    ));
+                }
+            }
+            self.eval_operand(&MirOperand::Place(MirPlace::local(op.term_result)), span)
+        })();
+        if let Some(frame) = self.frames.last_mut() {
+            frame.locals = saved_locals;
+            frame.temps = saved_temps;
+        }
+        result
+    }
+
+    /// Write one binder/result local in the active frame.
+    fn write_filum_local(
+        &mut self,
+        local: MirLocalId,
+        value: Value,
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        let frame = self
+            .frames
+            .last_mut()
+            .ok_or_else(|| RunnerError::internal(span, "filum inline term has no active frame"))?;
+        super::write_slot(&mut frame.locals, local.0 as usize, value, span, "local")
     }
 
     /// Fold sum/count into zero-initialized buckets, evaluating term then key helpers per element.

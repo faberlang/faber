@@ -465,6 +465,11 @@ pub struct MirLoweringOptions {
     /// `Omit` serves targets unable to represent i64 edge constants. Sized integer walks use their
     /// own representable edges regardless of this option; unbounded `inf` walks need no guard.
     pub range_guard_i64_edges: RangeGuardI64Edges,
+    /// Lower AIR-lane kernel declarations as host-callable functions.
+    ///
+    /// Used by backends whose host lane executes AIR tensor operations through a runtime. Other
+    /// kernels retain device roles and go through the ordinary device-form lowering path.
+    pub air_lanes_as_host: bool,
 }
 
 /// Whether the default `numerus` (i64) range walk carries the carrier-edge
@@ -585,6 +590,7 @@ pub fn lower_analyzed_unit(
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;
+    let air_lanes_as_host = options.air_lanes_as_host;
     let mut lowerer = MirLowerer {
         unit,
         types: &types,
@@ -644,6 +650,7 @@ pub fn lower_analyzed_unit(
                 &monomorphizations,
                 &device_function_metadata,
                 &generic_templates,
+                air_lanes_as_host,
             )?;
         } else if infer_kernel_helpers {
             kernel_eligibility_rejections.extend(kernel_eligibility::register_reference_candidates(
@@ -776,10 +783,14 @@ fn apply_device_form_lowering(
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
     generic_templates: &[MirFunction],
+    air_lanes_as_host: bool,
 ) -> Result<(), Vec<MirError>> {
     // Composition needs all device roles, including private helpers; public entry selection is
-    // separate.
-    let roles = radix_mir::device_roles_from_hir(unit.hir);
+    // separate. AIR functions on a host-runtime lane remain ordinary host-callable functions.
+    let mut roles = radix_mir::device_roles_from_hir(unit.hir);
+    if air_lanes_as_host {
+        roles.retain(|source, _| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+    }
     // `⇇` on a device function lowers as the output-buffer store the recipes already write; the
     // host keeps the storage-preserving copy. Host kernel lowering keeps the host copy for every
     // function.
@@ -793,11 +804,14 @@ fn apply_device_form_lowering(
     }
     // Keep public launch entries as symbols even when called internally; prune composed private
     // helpers.
-    let launch_entries = radix_mir::device_entry_roles_from_hir(unit.hir, interner)
+    let mut launch_entries = radix_mir::device_entry_roles_from_hir(unit.hir, interner)
         .into_iter()
         .filter(|(_, role)| *role == radix_mir::MirDeviceRole::Kernel)
         .map(|(source, _)| source)
         .collect::<FxHashSet<_>>();
+    if air_lanes_as_host {
+        launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+    }
     let layouts = MirLayoutTable::from_types(types);
     let summaries =
         radix_semantic::passes::fragment_definition::check(unit.hir, unit.resolver, types, interner).summaries;
@@ -1822,7 +1836,13 @@ impl<'a> MirLowerer<'a> {
             reason = "MirFunctionId is u32 by design; lowered function count is bounded by u32::MAX"
         )]
         let parent_function_id = MirFunctionId(self.functions.len() as u32);
-        let device_role = device_role_for_function(function);
+        let device_role = if self.options.air_lanes_as_host
+            && self.unit.radix_lanes.lane_for(def_id) == Some(radix_semantic::RadixLane::Air)
+        {
+            None
+        } else {
+            device_role_for_function(function)
+        };
         let CallableLoweringParts {
             params,
             locals,
