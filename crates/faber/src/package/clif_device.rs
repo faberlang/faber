@@ -1026,6 +1026,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::FRAME_LEAVE.name, frame_leave as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
+        (device::DEVICE_TRY_CALL.name, device_try_call as *const u8),
         (device::DEVICE_FINISH.name, device_finish as *const u8),
         (device::ENTRY_ARGS.name, entry_args as *const u8),
     ]
@@ -1916,6 +1917,114 @@ unsafe extern "C" fn device_call(
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, results, tag, bits) };
         }
+        results
+    })
+}
+
+/// Route one failable call through the kernel dispatcher, completing the launch and taking a
+/// recoverable kernel fault at the call (the plain handled-block contract: a `⇥` kernel call
+/// waits at the call).
+///
+/// The result list carries the [`device_call`] cells, then a status cell (`TAG_INT`, zero ok
+/// or one faulted) and an error cell: the fault text as a `TAG_TEXT` payload when faulted,
+/// otherwise a zero `TAG_INT` placeholder the ok path never reads. A dispatcher failure
+/// (an unsupported or fatal-fault launch) terminates the run, as [`device_call`] does.
+///
+/// # Safety
+///
+/// `arguments` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn device_try_call(
+    arena: *const Arena,
+    function: i64,
+    mutable_mask: i64,
+    arguments: *mut List,
+) -> *mut List {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let function = MirFunctionId(u32::try_from(function).unwrap_or(u32::MAX));
+    with_bridge(arena, |state| {
+        // SAFETY: caller holds the list live for the call.
+        let cells = unsafe { list_cells(arena, arguments) };
+        let named = cells
+            .iter()
+            .filter(|(tag, _)| *tag == abi::TAG_TENSOR as i32)
+            .map(|(_, bits)| *bits)
+            .collect::<Vec<_>>();
+        collect_if_due(state, &named);
+        let mut values = cells
+            .into_iter()
+            .map(|(tag, bits)| cell_value(arena, state, tag, bits))
+            .collect::<Vec<_>>();
+        let Some(dispatcher) = state.dispatcher.clone() else {
+            trap(arena, "kernel dispatch without a device session");
+        };
+        let dispatched = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| dispatcher.dispatch(function, &mut values, Span::default()));
+        let result = match dispatched {
+            Ok(result) => result,
+            Err(error) => fail_run(arena, state, &error),
+        };
+        // A fresh runtime list from the live run arena.
+        let results = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+        for (index, value) in values.iter().enumerate() {
+            if mutable_mask >> index & 1 == 1 {
+                let (tag, bits) = value_cell(arena, state, value);
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, results, tag, bits) };
+            }
+        }
+        if let Some(result) = result {
+            let (tag, bits) = value_cell(arena, state, &result);
+            // SAFETY: fresh live list handle.
+            unsafe { push_cell(arena, results, tag, bits) };
+        }
+        // Complete queued work (deferred producers, fused reductions), then take the
+        // first recoverable fault at the call; a fault surfaced by the flush that is
+        // fatal came back as the flush error above.
+        let flushed = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| KernelDispatcher::flush(&mut *dispatcher));
+        if let Err(error) = flushed {
+            fail_run(arena, state, &error);
+        }
+        let fault = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| KernelDispatcher::deliver_faults(&mut *dispatcher))
+            .ok()
+            .flatten();
+        let (status_tag, status_bits, error_tag, error_bits) = match fault {
+            Some(fault) => (
+                abi::TAG_INT as i32,
+                1,
+                abi::TAG_TEXT as i32,
+                text_cell(fault.text.as_bytes()),
+            ),
+            None => (abi::TAG_INT as i32, 0, abi::TAG_INT as i32, 0),
+        };
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, results, status_tag, status_bits) };
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, results, error_tag, error_bits) };
         results
     })
 }
