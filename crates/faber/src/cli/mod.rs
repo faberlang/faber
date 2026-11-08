@@ -1519,9 +1519,13 @@ mod policy_tests {
 
     #[test]
     fn plain_file_check_installs_embedded_library_fallback() {
-        let cli =
-            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
-        let command = cli.command.expect("check command");
-        assert!(command.installs_embedded_library_fallback());
+        let parsed = Cli::try_parse_from(["faber", "check", "source.fab"]);
+        assert!(parsed.is_ok(), "parse plain-file check");
+        if let Ok(cli) = parsed {
+            assert!(cli.command.is_some(), "check command");
+            if let Some(command) = cli.command {
+                assert!(command.installs_embedded_library_fallback());
+            }
+        }
     }
 }

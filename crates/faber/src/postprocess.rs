@@ -631,8 +631,8 @@ fn run_formatter(cmd: &str, args: &[&str], input: &str) -> Result<String, String
         if let Err(err) = write_result {
             // The child may still be running after closing stdin (or may be blocked writing
             // output). Stop and reap it before returning the pipe error.
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(format!("failed to write to {cmd} stdin: {err}"));
         }
     }
