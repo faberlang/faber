@@ -135,21 +135,21 @@ pub(crate) fn doctor_report_for(
 /// `name` comes from the known inventory or a validated directory segment, not a full specifier.
 fn library_row(library_home: Option<&Path>, name: &str) -> DoctorLibraryRow {
     let identity = specifier_identity(name).as_key();
-    let Some(home) = library_home else {
-        return DoctorLibraryRow {
-            name: name.to_owned(),
-            identity,
-            availability: LibraryAvailability::NotFound.as_key(),
-            root: None,
-        };
-    };
-    let provider_repo = home.join(name);
-    let availability = library_availability(&provider_repo);
-    let root = match library_root_rule(&provider_repo) {
-        Some(LibraryRootRule::FaberToml) => interface_root_for_faber_checkout(&provider_repo),
-        Some(LibraryRootRule::SrcFallback) => Some(provider_repo.join("src")),
-        None => None,
-    };
+    let provider_repo = library_home.map(|home| home.join(name));
+    let availability = provider_repo
+        .as_deref()
+        .map(library_availability)
+        .unwrap_or(LibraryAvailability::NotFound);
+    let root =
+        provider_repo
+            .as_deref()
+            .and_then(|provider_repo| match library_root_rule(provider_repo) {
+                Some(LibraryRootRule::FaberToml) => {
+                    interface_root_for_faber_checkout(provider_repo)
+                }
+                Some(LibraryRootRule::SrcFallback) => Some(provider_repo.join("src")),
+                None => None,
+            });
     DoctorLibraryRow {
         name: name.to_owned(),
         identity,
