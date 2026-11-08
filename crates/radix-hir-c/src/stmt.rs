@@ -1784,6 +1784,12 @@ impl Emitter<'_> {
         kind: HirScribeKind,
         args: &[HirExpression],
     ) -> Result<(), CodegenError> {
+        if args.iter().any(|arg| {
+            arg.ty
+                .is_some_and(|ty| crate::ty::instans_precision(self.types, ty).is_some())
+        }) {
+            return Err(unsupported("printing an instant"));
+        }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
             operands.push(self.expr(arg)?);

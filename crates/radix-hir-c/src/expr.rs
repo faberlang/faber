@@ -2242,6 +2242,19 @@ impl Emitter<'_> {
         if op == HirBinOp::Coalesce {
             return self.coalesce(left, right);
         }
+        let left_instans = left
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let right_instans = right
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        if left_instans.is_some() || right_instans.is_some() {
+            let (Some(left_precision), Some(right_precision)) = (left_instans, right_instans)
+            else {
+                return Err(unsupported("comparison of an instant with a non-instant"));
+            };
+            return self.instans_binary(op, left, right, left_precision, right_precision);
+        }
         // `x ∈ a‥b` / `x ∈ a…b`: range membership, before the range value is
         // evaluated as an expression.
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
@@ -2331,6 +2344,43 @@ impl Emitter<'_> {
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
         }
+    }
+
+    /// Compare instant epoch-nanosecond carriers at the coarser declared precision.
+    ///
+    /// The runtime comparison uses floor buckets, so pre-epoch instants follow the same
+    /// Euclidean truncation rule as the shared instant contract. Both operands are sequenced
+    /// before the helper call, preserving ordinary expression effects.
+    fn instans_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        left_precision: u8,
+        right_precision: u8,
+    ) -> Result<Operand, CodegenError> {
+        let glyph = match op {
+            HirBinOp::Lt => "<",
+            HirBinOp::Gt => ">",
+            HirBinOp::LtEq => "<=",
+            HirBinOp::GtEq => ">=",
+            HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
+            HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
+            other => return Err(unsupported(binary_name(other))),
+        };
+        let mut operands = [self.expr(left)?, self.expr(right)?];
+        if operands.iter().any(|operand| operand.value != Value::Int) {
+            return Err(unsupported("comparison of non-instant carriers"));
+        }
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        self.support.need_ints();
+        let text = format!(
+            "(faber_instans_compare({}, {left_precision}, {}, {right_precision}) {glyph} 0)",
+            l.text, r.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
     }
 
     /// Emit width-preserving raw-bits logic, shifts, and unsigned comparisons.

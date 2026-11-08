@@ -356,6 +356,9 @@ impl Emitter<'_> {
         let mut fields = Vec::with_capacity(genus.fields.len());
         let mut consts = Vec::new();
         for field in &genus.fields {
+            if crate::ty::instans_precision(self.types, field.ty).is_some() {
+                return Err(unsupported("time instant type"));
+            }
             if field
                 .annotations
                 .iter()
