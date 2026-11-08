@@ -173,6 +173,51 @@ fn an_unbounded_list_read_keeps_its_check() {
 }
 
 #[test]
+fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
+    let source = list_fn(
+        "lista<numerus> s, numerus limit, numerus x",
+        "    sit numerus c ← x ⤒ 0\n    si c ≺ limit {\n        si limit ≺ s.longitudo() { n ← s[c] }\n    }",
+    );
+    assert_eq!(proofs(&source), vec![true]);
+}
+
+#[test]
+fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
+    let source = list_fn(
+        "lista<numerus> s, numerus limit, numerus x",
+        "    sit numerus c ← x ⤒ 0\n    si c ≤ limit {\n        si limit ≤ s.longitudo() { n ← s[c] }\n    }",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+}
+
+#[test]
+fn mutating_the_list_breaks_an_upper_bound_chain() {
+    let source = list_fn(
+        "varia lista<numerus> s, numerus limit, numerus x",
+        "    sit numerus c ← x ⤒ 0\n    si c ≺ limit et limit ≺ s.longitudo() {\n        s.appende(1)\n        n ← s[c]\n    }",
+    );
+    assert_eq!(proofs(&source), vec![false]);
+}
+
+#[test]
+fn a_flat_stencil_without_a_length_relation_keeps_every_check() {
+    let source = r"
+functio sweep(numerus n, lista<f64> src, varia lista<f64> dst) → vacuum {
+    itera ab 1‥n - 1 sit r {
+        sit numerus row ← r * n
+        itera ab 1‥n - 1 sit c {
+            sit numerus at ← row + c
+            sit f64 u ← src[at]
+            sit f64 lap ← src[at - n] + src[at + n] + src[at - 1] + src[at + 1] - 4.0 * u
+            dst[at] ← u
+        }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![false; 6]);
+}
+
+#[test]
 fn a_guard_without_a_lower_bound_is_not_a_proof() {
     // `x ≺ len` bounds the top only: a negative `x` would still fault.
     let source = list_fn(
