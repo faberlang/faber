@@ -751,6 +751,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
     let dir = temp_dir("kernel-engine-stats");
@@ -1342,7 +1343,7 @@ fn device_mode_command_probe() {
     crate::commands::dispatch(cli.command.expect("probe command"));
 }
 
-#[cfg(feature = "mir-fmir")]
+#[cfg(all(feature = "device", feature = "mir-fmir"))]
 #[test]
 fn device_mode_source_commands_reject_required_helpers_before_execution() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1407,6 +1408,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
     // TestTempDir owns this scratch tree and removes it on every exit path.
 }
 
+#[cfg(feature = "device")]
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1523,6 +1525,7 @@ mod default_engine_fallback_tests {
         );
     }
 
+    #[cfg(feature = "hir-rust")]
     #[test]
     fn a_sibling_import_the_package_preparation_cannot_resolve_is_left_to_the_interpreter() {
         // The JIT prepares a lone file with sibling imports like the interpreter's package route;

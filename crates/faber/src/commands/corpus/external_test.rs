@@ -58,6 +58,7 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
     }
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     let suite = tempfile::tempdir().expect("suite directory");
