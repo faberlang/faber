@@ -2220,6 +2220,18 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         match op {
+            MirCollectionOp::TensorCopyInto => {
+                let [destination, source] = args else {
+                    return Err(Decline::new("tensor copy-into arity"));
+                };
+                let (destination, destination_rep) = self.scalar(destination)?;
+                let (source, source_rep) = self.scalar(source)?;
+                if destination_rep != Rep::Tensor || source_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor copy-into operands"));
+                }
+                self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
+                Ok(())
+            }
             MirCollectionOp::TensorShape => {
                 let ([receiver], Some(destination)) = (args, destination) else {
                     return Err(Decline::new("tensor shape shape"));

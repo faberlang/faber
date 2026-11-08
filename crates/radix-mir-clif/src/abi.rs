@@ -1611,6 +1611,14 @@ pub mod device {
         params: &[I64, Ptr, I32, I64],
         ret: None,
     };
+    /// Copy one tensor into another's existing storage: (destination, source) -> void.
+    /// The bridge snapshots source values before writing, preserves destination identity, and
+    /// routes each write through tensor residency so a subsequent device call uploads them.
+    pub const TENSOR_COPY_INTO: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_copy_into",
+        params: &[I64, I64],
+        ret: None,
+    };
     /// Sum a dense tensor's logical elements and return scalar carrier bits. The element-kind
     /// code preserves the result carrier for empty tensors; floating results are binary64 bits.
     pub const TENSOR_SUM: RuntimeSymbol = RuntimeSymbol {

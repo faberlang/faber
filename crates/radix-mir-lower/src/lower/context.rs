@@ -1469,24 +1469,20 @@ fn imported_method_call_signature(types: &TypeTable, signature: &radix_types::Fu
 
 /// Wrap semantic types into a validation signature without allocating types or layouts.
 ///
-/// Iterator order is call order, including a receiver if the caller prepends one.
-/// Empty parameters are valid; `error_ty == None` means no alternate exit. This
-/// helper does not check type IDs or preserve default expressions/access modes.
+/// Iterator order is call order, including a receiver if the caller prepends one. The semantic
+/// access wrapper must remain available for external ABI declarations; local MIR signatures are
+/// later aligned to their payload types, with access intent held in `MirParamMode`.
+/// Empty parameters are valid; `error_ty == None` means no alternate exit. This helper does not
+/// preserve default expressions.
 fn function_signature(
-    types: &TypeTable,
+    _types: &TypeTable,
     params: impl Iterator<Item = HirParamSignatureProxy>,
     return_ty: TypeId,
     error_ty: Option<TypeId>,
 ) -> MirFunctionSignature {
     MirFunctionSignature {
         params: params
-            .map(|param| {
-                let ty = match types.get(param.ty) {
-                    Type::Ref(_, inner) => *inner,
-                    _ => param.ty,
-                };
-                MirParamSignature { ty: MirType::semantic(ty), optional: param.optional }
-            })
+            .map(|param| MirParamSignature { ty: MirType::semantic(param.ty), optional: param.optional })
             .collect(),
         return_ty: MirType::semantic(return_ty),
         error_ty: error_ty.map(MirType::semantic),

@@ -164,6 +164,15 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
                 vacuum,
             ),
             runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCopyInto),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
                 MirIntrinsic::Collection(MirCollectionOp::Sum),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(2))),
@@ -194,6 +203,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
         crate::abi::device::TENSOR_GET.name,
         crate::abi::device::TENSOR_GET_OPT.name,
         crate::abi::device::TENSOR_SET.name,
+        crate::abi::device::TENSOR_COPY_INTO.name,
         crate::abi::device::TENSOR_SUM.name,
     ] {
         assert!(

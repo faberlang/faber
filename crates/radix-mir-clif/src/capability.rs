@@ -1342,6 +1342,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
