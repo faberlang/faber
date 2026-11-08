@@ -2393,7 +2393,10 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
     let fixtures = [
         ("equality-whole", "reference/operator-group/tensor/equality-whole.fab"),
         ("shape-bounded", "reference/type/tensor-shape-bounded/shape-bounded.fab"),
-        ("runtime-extent-use", "reference/type/tensor-runtime-extent-loop/runtime-extent-use.fab"),
+        (
+            "runtime-extent-use",
+            "reference/type/tensor-runtime-extent-loop/runtime-extent-use.fab",
+        ),
         (
             "runtime-shape-boundary",
             "reference/type/tensor-runtime-shape/runtime-shape-boundary.fab",
