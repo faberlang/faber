@@ -1,0 +1,38 @@
+//! G-S3-7: a binary operator of a closed tier after a conversion fold.
+//!
+//! Contract: the `↦` fold sits above the range tier, so a multiplicative or
+//! additive operator after a conversion (`x ↦ fractus / 2.0`) cannot bind and
+//! is refused by name (`PARSE030.conversio_before_binary_operator`) with the
+//! parenthesized spelling as help, never as a bare `expected_expression` or a
+//! call-arguments error. Tiers above the fold stay legal: comparisons
+//! (`(x ↦ int) ≻ 0`), shifts, and bitwise operators consume their operators
+//! after a conversion without a diagnostic. Sources use the `la` reader pack
+//! like the other parser tests (`fractus`, `int` are that pack's spellings);
+//! an en source behaves identically for its own type spellings.
+
+use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
+
+#[test]
+fn multiplicative_after_conversion_is_refused_by_name() {
+    for source in [
+        "sit _ n ← s ↦ fractus / 2.0",
+        "sit _ n ← s ↦ fractus * 2.0",
+        "sit _ n ← s ↦ fractus ÷ 2.0",
+        "sit _ n ← s ↦ fractus + 2.0",
+        "sit _ n ← s ↦ fractus - 2.0",
+    ] {
+        assert_parse_error_issue_la(source, "conversio_before_binary_operator");
+    }
+}
+
+#[test]
+fn parenthesized_conversion_takes_the_operator() {
+    parse_ok_la("sit _ n ← (s ↦ fractus) / 2.0");
+    parse_ok_la("sit _ n ← (s ↦ fractus) + 2.0");
+}
+
+#[test]
+fn comparison_after_conversion_stays_legal() {
+    parse_ok_la("sit _ b ← (s ↦ int) ≻ 0");
+    parse_ok_la("sit _ b ← (s ↦ int) ≡ 0");
+}
