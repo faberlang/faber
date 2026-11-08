@@ -491,6 +491,31 @@ pub const LIST_GET: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: Some(I64),
 };
+/// Current payload address of one `f64` cell: (list, zero-based index) -> non-null pointer.
+/// A negative or out-of-range index traps with the ordinary list-index failure; a cell with
+/// another tag traps rather than exposing its payload as float bits. The address is valid only
+/// until the next operation that can grow the list; callers reacquire it for every access.
+pub const LIST_F64_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_f64_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Current payload address of one signed `i64` cell: (list, zero-based index) -> non-null pointer.
+/// Bounds and tag failures trap as for [`LIST_F64_CELL`]. Reacquire the address for every access;
+/// list growth can replace the backing allocation.
+pub const LIST_I64_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_i64_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Current payload address of one bool cell: (list, zero-based index) -> non-null pointer.
+/// Bounds and tag failures trap as for [`LIST_F64_CELL`]. Reacquire the address for every access;
+/// list growth can replace the backing allocation.
+pub const LIST_BOOL_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_bool_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
 /// Overwrite an element in place: (list, zero-based index, tag, bits).
 /// A negative or out-of-range index traps; this operation never grows the list.
 pub const LIST_SET: RuntimeSymbol = RuntimeSymbol {
@@ -1913,6 +1938,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_EXTEND,
     LIST_LEN,
     LIST_GET,
+    LIST_F64_CELL,
+    LIST_I64_CELL,
+    LIST_BOOL_CELL,
     LIST_TAG,
     LIST_SET,
     LIST_CONTAINS,

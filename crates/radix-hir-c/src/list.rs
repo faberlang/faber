@@ -25,7 +25,7 @@
 
 use crate::Emitter;
 use crate::error::unsupported;
-use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
+use crate::expr::{AT_OUT_OF_RANGE, Narrow, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
@@ -348,6 +348,8 @@ impl Emitter<'_> {
     /// The caller must provide a list of `elem` and an integer index; this function does not
     /// recheck those classes. Their text is not yet evaluated: `sequence` binds it when needed
     /// to preserve order. Returns the element's read form with both input effect flags carried.
+    /// Pure ordinary-integer reads may join narrow arithmetic; effectful inputs never do because
+    /// an arithmetic overflow fallback re-evaluates the expression.
     ///
     /// # Errors
     /// Propagates temporary-binding or element-family spelling errors.
@@ -375,7 +377,11 @@ impl Emitter<'_> {
         } else {
             text
         };
-        Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+        let mut operand = Operand::new(text.clone(), Value::from(elem.ty())).with_effect(effect);
+        if elem == Elem::Int && !effect {
+            operand.narrow = Some(Narrow::leaf(&text));
+        }
+        Ok(operand)
     }
 
     /// Emit the list window `xs[start ‥ end]` / `xs[start … end]` with an
