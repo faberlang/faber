@@ -1517,19 +1517,5 @@ pub struct ModelInspectArgs {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn plain_file_check_installs_embedded_library_fallback() {
-        let parsed = Cli::try_parse_from(["faber", "check", "source.fab"]);
-        assert!(parsed.is_ok(), "parse plain-file check");
-        if let Ok(cli) = parsed {
-            assert!(cli.command.is_some(), "check command");
-            if let Some(command) = cli.command {
-                assert!(command.installs_embedded_library_fallback());
-            }
-        }
-    }
-}
+#[path = "policy_test.rs"]
+mod policy_tests;

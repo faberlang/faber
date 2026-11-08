@@ -119,18 +119,26 @@ fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
     let (stdout, stderr, ok) = run_faber(&["targets"]);
     assert!(ok, "faber targets failed:\n{stderr}");
 
-    // The target table reports which device/compiled routes `faber run` can launch; the default
-    // route is covered separately by the JIT engine tests.
+    // The target table reports the device routes and emitted-host adapters `faber run` can launch;
+    // the default CLIF route is covered separately by the JIT engine tests.
     let runnable: Vec<&str> = stdout
         .lines()
         .filter(|line| line.contains(" run=yes "))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     assert!(
-        runnable
-            .iter()
-            .all(|name| ["metal-text", "llvm-text", "ts", "go", "llvm-host"].contains(name)),
-        "only the device routes may report run=yes, got {runnable:?}:\n{stdout}"
+        runnable.iter().all(|name| [
+            "metal-text",
+            "llvm-text",
+            "ts",
+            "go",
+            "python",
+            "c",
+            "swift",
+            "llvm-host",
+        ]
+        .contains(name)),
+        "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
     );
 
     for name in ["fmir-text", "fmir", "fhir", "rust"] {
@@ -1248,7 +1256,7 @@ fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
         !stderr.contains("--locale th-TH requires a package path or .fab entry file"),
         "missing package path should reach the underlying filesystem error, got:\n{stderr}"
     );
-    assert_structured_missing_path(&stderr, "missing-package", "file");
+    assert_structured_missing_path(&stderr, "missing-package", "manifest at");
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1261,7 +1269,7 @@ fn check_missing_directory_surfaces_structured_missing_path() {
         stdout.is_empty(),
         "missing directory check should not write stdout: {stdout}"
     );
-    assert_structured_missing_path(&stderr, "no-such-dir", "file");
+    assert_structured_missing_path(&stderr, "no-such-dir", "manifest at");
 }
 
 #[test]
@@ -3621,7 +3629,7 @@ fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
     let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
-    for file in ["src/main.fab", "src/main.proba"] {
+    for file in ["src/main.fab", "src/main_test.fab"] {
         fs::copy(source.join(file), package.join(file)).expect("copy source");
     }
     let manifest = fs::read_to_string(source.join("faber.toml")).expect("read manifest");
@@ -3908,7 +3916,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 }
 
 /// The same fatal fault inside the checked region `do device { } catch`: the
@@ -3941,7 +3949,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
@@ -4079,7 +4087,7 @@ fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
     let lane_detail = if device == "cpu" {
-        "lane [0, 0, 0]"
+        "lane 0"
     } else {
         "(lane 0)"
     };
@@ -4172,14 +4180,24 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
         artifact["device"]["runtime"]["launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
-    let launches: Vec<_> = artifact["device"]["entries"]
-        .as_array()
-        .expect("per-entry launch rows")
-        .iter()
-        .filter(|entry| entry["entry"] == "k0")
-        .collect();
-    assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
-    assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the
+    // session launch count above but intentionally leave those timing rows empty.
+    if artifact["device"]["timed_launches"].as_u64().unwrap_or(0) == 0 {
+        assert_eq!(
+            artifact["device"]["entries"],
+            serde_json::json!([]),
+            "{artifact}"
+        );
+    } else {
+        let launches: Vec<_> = artifact["device"]["entries"]
+            .as_array()
+            .expect("per-entry launch rows")
+            .iter()
+            .filter(|entry| entry["entry"] == "k0")
+            .collect();
+        assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
+        assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    }
 }
 
 /// The corpus/product device tensor fragments must print exactly what their

@@ -660,7 +660,9 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
     }
-    let package_shaped = args.package || package::should_treat_as_package_from_args(&args.input);
+    let package_shaped = args.package
+        || package::should_treat_as_package_from_args(&args.input)
+        || verify_input_is_package_shaped(&args.input, args.package);
     if args.lower && !package_shaped {
         eprintln!("error: `check --lower` needs a file or package path, not stdin");
         exit_status::exit_usage();
