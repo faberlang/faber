@@ -277,8 +277,6 @@ impl<'a> IndexUnifier<'a> {
                 Ok(self.types.intern_index(IndexExpr::Tuple(unified)))
             }
             (IndexExpr::Literal(la), IndexExpr::Literal(lb)) if la == lb => Ok(a),
-            // The literal-mismatch arms sit after the guard above: a preceding
-            // unguarded literal pair would shadow it.
             (IndexExpr::Tuple(_) | IndexExpr::Literal(_), IndexExpr::Literal(_))
             | (IndexExpr::Literal(_), IndexExpr::Tuple(_)) => Err(IndexUnifyError::Mismatch),
             (IndexExpr::Param(pa), IndexExpr::Param(pb)) if pa == pb => Ok(a),
@@ -290,7 +288,7 @@ impl<'a> IndexUnifier<'a> {
     /// Address a trailing-aligned axis, synthesizing leading ones as needed.
     /// Internal callers provide `pos < rank` and `rank >= dims.len()`.
     fn padded_dim(&mut self, dims: &[IndexId], rank: usize, pos: usize) -> IndexId {
-        let pad = rank.saturating_sub(dims.len());
+        let pad = rank - dims.len();
         if pos < pad {
             self.literal_one()
         } else {

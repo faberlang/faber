@@ -1643,7 +1643,7 @@ fn rust_output_uses_debug_format_for_collection_write() {
 
     assert!(result.success());
     let output = super::rust_output(result);
-    assert!(output.code.contains("println!(\"{l_names:?}\");"));
+    assert!(output.code.contains("format_args!(\"{l_names:?}\")"));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1782,7 +1782,7 @@ fn rust_output_uses_format_macro_for_format() {
 
     assert!(result.success());
     let output = super::rust_output(result);
-    assert!(output.code.contains("println!(\"valor: {l_value}\");"));
+    assert!(output.code.contains("format_args!(\"valor: {l_value}\")"));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1801,7 +1801,7 @@ fn rust_output_uses_zero_based_numbered_format_placeholders() {
     assert!(
         output
             .code
-            .contains("println!(\"ordo: {l_second}, {l_first}\");")
+            .contains("format_args!(\"ordo: {l_second}, {l_first}\")")
     );
 }
 
@@ -1817,7 +1817,7 @@ fn rust_output_uses_string_literal_format_application() {
 
     assert!(result.success());
     let output = super::rust_output(result);
-    assert!(output.code.contains("println!(\"valor: {l_value}\");"));
+    assert!(output.code.contains("format_args!(\"valor: {l_value}\")"));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1836,7 +1836,7 @@ fn rust_output_uses_numbered_string_literal_format_application() {
     assert!(
         output
             .code
-            .contains("println!(\"ordo: {l_second}, {l_first}\");")
+            .contains("format_args!(\"ordo: {l_second}, {l_first}\")")
     );
 }
 

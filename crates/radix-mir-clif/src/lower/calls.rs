@@ -352,6 +352,26 @@ impl FunctionLower<'_, '_> {
             TryTarget::Indirect(..) => None,
         };
         let returns = self.call_arguments(&by_address, args, &param_reps, direct, &mut values)?;
+        let error_target = self.block(error_block)?;
+        let call_block = self.builder.create_block();
+        if let Some(shape_error) = self.pending_shape_error.take() {
+            let error_branch = self.builder.create_block();
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, shape_error, zero);
+            self.builder
+                .ins()
+                .brif(failed, error_branch, &[], call_block, &[]);
+
+            self.builder.switch_to_block(error_branch);
+            let (variable, slot_rep) = self.place_slot(error_place)?;
+            let error = self.coerce(shape_error, Rep::Text, error_rep)?;
+            let error = self.coerce(error, error_rep, slot_rep)?;
+            self.builder.def_var(variable, error);
+            self.builder.ins().jump(error_target, &[]);
+        } else {
+            self.builder.ins().jump(call_block, &[]);
+        }
+        self.builder.switch_to_block(call_block);
         self.publish_tensors();
         let call = match target {
             TryTarget::Direct(id, _) => {
@@ -374,7 +394,6 @@ impl FunctionLower<'_, '_> {
             .last()
             .ok_or_else(|| Decline::new("failable call payload"))?;
         let ok_target = self.block(ok_block)?;
-        let error_target = self.block(error_block)?;
         let failed = self.builder.create_block();
         let succeeded = self.builder.create_block();
         self.builder.ins().brif(status, failed, &[], succeeded, &[]);

@@ -256,7 +256,7 @@ fn device_function_range_control_flow_promotes_recipe_temps() {
         decompose_kernel_function(&function, &validation).expect("temp-backed recipes expand");
     assert_eq!(decomposition.subchains.len(), 5);
     let expanded = decomposition.source_function(&function);
-    assert!(expanded.temps.is_empty());
+    assert_eq!(expanded.temps.len(), 0);
     for statement in &expanded.blocks[0].statements {
         assert!(crate::read_analysis::statement_destination(statement).is_some());
     }

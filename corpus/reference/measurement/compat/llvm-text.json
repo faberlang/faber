@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 503,
-    "analyzable": 574
+    "capable": 529,
+    "analyzable": 577
   },
   "terms": [
     {
@@ -72,7 +72,7 @@
     {
       "term": "ad",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 2,
       "analyzable": 7
     },
     {
@@ -138,7 +138,7 @@
     {
       "term": "cede",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -156,7 +156,7 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 4,
+      "capable": 6,
       "analyzable": 7
     },
     {
@@ -174,7 +174,7 @@
     {
       "term": "cursor",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -288,7 +288,7 @@
     {
       "term": "fient",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -324,7 +324,7 @@
     {
       "term": "fiunt",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 2
     },
     {
@@ -354,8 +354,8 @@
     {
       "term": "functio",
       "rule": "keyword",
-      "capable": 16,
-      "analyzable": 16
+      "capable": 17,
+      "analyzable": 17
     },
     {
       "term": "futura",
@@ -374,6 +374,12 @@
       "rule": "keyword",
       "capable": 21,
       "analyzable": 25
+    },
+    {
+      "term": "gregatim",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "guillemet",
@@ -432,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 11,
-      "analyzable": 14
+      "capable": 12,
+      "analyzable": 15
     },
     {
       "term": "in",
@@ -468,7 +474,7 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 25,
+      "capable": 26,
       "analyzable": 26
     },
     {
@@ -480,7 +486,7 @@
     {
       "term": "lege",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 2,
       "analyzable": 2
     },
     {
@@ -870,7 +876,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 9,
+      "capable": 10,
       "analyzable": 11
     },
     {
@@ -912,7 +918,7 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 23,
+      "capable": 24,
       "analyzable": 27
     },
     {
@@ -1092,13 +1098,13 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 34,
+      "capable": 38,
       "analyzable": 45
     },
     {
       "term": "⇇",
       "rule": "operator",
-      "capable": 1,
+      "capable": 5,
       "analyzable": 5
     },
     {
@@ -1152,7 +1158,7 @@
     {
       "term": "∴",
       "rule": "operator-group",
-      "capable": 1,
+      "capable": 3,
       "analyzable": 4
     },
     {

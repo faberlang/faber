@@ -306,14 +306,26 @@ fn matrix_sugar_constructor_is_rejected() {
 // Inline comment lex diagnostic bridge
 // =============================================================================
 
-const BRACE_INLINE_FIXTURE: &str = "functio f() → vacuum { sit numerus x ← 1  # inline }\n";
+const BRACE_INLINE_FIXTURE: &str = "functio f() → vacuum { sit numerus x ← 1 + # inline\n  2 }\n";
 
 #[test]
 fn parser_bridge_normalizes_inline_comment_as_lex_diagnostic() {
     let parse_result = parse(lex_with_locale_pack(BRACE_INLINE_FIXTURE, &la_pack()));
     assert!(!parse_result.success());
 
-    let diagnostic = Diagnostic::from_parse_error("inline.fab", BRACE_INLINE_FIXTURE, &parse_result.errors[0]);
+    let error = parse_result
+        .errors
+        .iter()
+        .find(|error| {
+            matches!(
+                error.error_kind,
+                Some(radix_diagnostics::PhaseErrorKind::Lex(
+                    crate::lexer::LexErrorKind::InlineComment
+                ))
+            )
+        })
+        .expect("unclaimed inline comment error");
+    let diagnostic = Diagnostic::from_parse_error("inline.fab", BRACE_INLINE_FIXTURE, error);
 
     assert_eq!(diagnostic.phase, crate::diagnostics::DiagnosticPhase::Lex);
     assert_eq!(diagnostic.code, Some("LEX007"));

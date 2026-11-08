@@ -1087,9 +1087,10 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// This is a routing decision, not an inventory of implemented package artifact builders.
 ///
 /// Cranelift uses the package-MIR object route when the file declares a non-kernel, non-`norma:`
-/// import: an entry-only object cannot link sibling definitions. The probe reads existing source
-/// with the default reader pack and suppresses read/parse failures; it is not full locale-aware
-/// import resolution. C keeps its single-file emit/refusal route here; only the build predicate
+/// import: an entry-only object cannot link sibling definitions. The probe uses the file's
+/// frontmatter locale or the supplied locale and lexes once, scanning only top-level import
+/// source strings; read and lexical failures return false. It does not perform import resolution.
+/// C keeps its single-file emit/refusal route here; only the build predicate
 /// widens it for linking.
 ///
 /// Relative paths are interpreted against the current directory, not normalized here. Neither a

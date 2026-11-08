@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 501,
-    "analyzable": 574
+    "capable": 503,
+    "analyzable": 577
   },
   "terms": [
     {
@@ -355,7 +355,7 @@
       "term": "functio",
       "rule": "keyword",
       "capable": 15,
-      "analyzable": 16
+      "analyzable": 17
     },
     {
       "term": "futura",
@@ -374,6 +374,12 @@
       "rule": "keyword",
       "capable": 25,
       "analyzable": 25
+    },
+    {
+      "term": "gregatim",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "guillemet",
@@ -432,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 9,
-      "analyzable": 14
+      "capable": 10,
+      "analyzable": 15
     },
     {
       "term": "in",

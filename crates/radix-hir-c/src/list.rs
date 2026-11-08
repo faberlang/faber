@@ -32,7 +32,7 @@ use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
-use radix_lexer::octeti_literal::decode_octeti_hex;
+use radix_lexer::octeti_literal::decode_hex_bytes;
 use radix_types::{BitsWidth, MirCollectionOp};
 use std::fmt::Write as _;
 
@@ -125,7 +125,7 @@ impl Emitter<'_> {
     pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
         let raw = self.names.resolve_symbol(symbol);
-        let bytes = decode_octeti_hex(raw).map_err(|err| CodegenError {
+        let bytes = decode_hex_bytes(raw).map_err(|err| CodegenError {
             message: format!("byte-buffer literal failed codegen validation: {err:?}"),
             args: Vec::new(),
         })?;

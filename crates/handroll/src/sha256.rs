@@ -260,7 +260,11 @@ pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let capacity = bytes
+        .len()
+        .checked_mul(2)
+        .expect("hex output capacity overflows usize");
+    let mut out = String::with_capacity(capacity);
     for &byte in bytes {
         out.push(HEX_DIGITS[(byte >> 4) as usize] as char);
         out.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);

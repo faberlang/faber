@@ -556,7 +556,8 @@ pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashS
 /// Each visited node expands once per query; duplicate edges can still add stack entries.
 fn reaches(edges: &FxHashMap<DefId, Vec<DefId>>, from: DefId, target: DefId) -> bool {
     let mut seen = FxHashSet::default();
-    let mut stack: Vec<DefId> = edges.get(&from).cloned().unwrap_or_default();
+    let mut stack = Vec::new();
+    stack.extend(edges.get(&from).into_iter().flatten().copied());
     while let Some(next) = stack.pop() {
         if next == target {
             return true;
