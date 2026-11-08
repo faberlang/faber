@@ -343,9 +343,9 @@ pub fn missing_package_path_diagnostic(path: &Path) -> Box<Diagnostic> {
     let error = std::io::Error::from_raw_os_error(2);
     Box::new(
         crate::package_diagnostic_error(format!(
-            "cannot read manifest at '{}' resolved against '{}': {error}",
-            path.display(),
-            base.display()
+            "cannot read manifest at resolved against '{}' (path '{}'): {error}",
+            base.display(),
+            path.display()
         ))
         .with_phase(radix::module::diagnostics::DiagnosticPhase::Io)
         .with_file(path.display().to_string())
@@ -463,7 +463,14 @@ pub fn absolutize_path(path: &Path) -> std::path::PathBuf {
 /// manifest diagnostic when a present manifest cannot be read or validated.
 pub fn discover_package(input: &Path) -> Result<PackageSpec, Box<Diagnostic>> {
     let path = absolutize_path(input);
-    let spec = radix::program::discovery::discover_package_with_base(&path, &resolution_base())?;
+    let spec =
+        match radix::program::discovery::discover_package_with_base(&path, &resolution_base()) {
+            Ok(spec) => spec,
+            Err(diagnostic) if diagnostic.issue() == Some("package_path_missing") => {
+                return Err(missing_package_path_diagnostic(&path));
+            }
+            Err(diagnostic) => return Err(diagnostic),
+        };
     if spec.manifest_backed {
         let manifest_path = spec.package_root.join(MANIFEST_FILE);
         if manifest_path.exists() {

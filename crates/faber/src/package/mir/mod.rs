@@ -1151,6 +1151,7 @@ pub(crate) fn session_dispatcher(
                 diagnostics
             },
         )?;
+    eprintln!("DEBUG omitted {omitted:?}");
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {

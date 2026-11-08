@@ -204,7 +204,7 @@ pub(super) fn run_default_kernel_package(
     }
 }
 
-type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>)>;
+type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
@@ -496,9 +496,17 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         "engine: runner (clif-jit declined: {})",
         crate::engine_route::one_line(&reason)
     );
-    crate::engine_route::note_host_interpreter(
-        &crate::engine_route::HostFallback::KernelHostDeclined(reason),
+    let fallback = crate::engine_route::HostFallback::KernelHostDeclined(reason);
+    let diagnostic = crate::engine_route::host_interpreter_diagnostic(
+        &fallback,
+        crate::engine_route::is_strict(),
     );
+    if diagnostic.issue().is_some() {
+        // Engine refusals must be returned to the command route instead of exiting here. Besides
+        // preserving the caller's normal diagnostic handling, this keeps the refusal testable.
+        return Err(vec![diagnostic]);
+    }
+    crate::engine_route::note_host_interpreter(&fallback);
     before_interpreter();
     eprintln!("{}", resume.receipt);
     eprintln!(
@@ -1266,6 +1274,15 @@ fn trap(arena: &Arena, message: &str) -> ! {
 fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::RunnerError) -> ! {
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
+    }
+    // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
+    // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    if let (Some(reporter), Some(dispatcher)) =
+        (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+        && let Ok(dispatcher) = dispatcher.try_borrow()
+    {
+        let receipt = dispatcher.receipt();
+        emit_jit_device_stats(reporter, &receipt, error.exit_status());
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
@@ -2480,22 +2497,27 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .ok()
                 .flatten()
         });
-        if let Some(fault) = leftover {
-            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
-        }
         if let Some(reporter) = state.stats_reporter.clone() {
             let receipt = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(&reporter, &receipt);
+            let exit = if leftover.is_some() { 70 } else { 0 };
+            emit_jit_device_stats(&reporter, &receipt, exit);
+        }
+        if let Some(fault) = leftover {
+            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(
+    reporter: &JitStatsReporter,
+    receipt: &super::device::DispatcherReceipt,
+    exit: i32,
+) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
@@ -2522,7 +2544,7 @@ fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::D
         gpu_timing,
         span_avoidable: Vec::new(),
     };
-    reporter(device_receipt, None);
+    reporter(device_receipt, None, exit);
 }
 
 /// The process argument vector as one fresh list of text cells.
