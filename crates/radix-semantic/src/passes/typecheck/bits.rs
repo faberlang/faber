@@ -51,7 +51,7 @@ const CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no
 /// This classifies representations only, not list lengths or runtime payload validity.
 /// Unsupported peers, such as text and policy-wrapped numbers, are excluded by
 /// `bits_conversion_peer` with `None` so that other conversion rules can consider them.
-enum BitsConversioPeer {
+enum BitsConversionPeer {
     /// A bits, integer, or binary floating-point representation of the same width.
     /// The conversion keeps the pattern and interprets it as the target representation.
     SameWidth,
@@ -329,14 +329,14 @@ impl TypeChecker<'_> {
     /// and ranged numeric types, which are not reduced to storage widths by this match.
     /// Does not bind inference variables or emit diagnostics, though resolving existing
     /// substitutions may path-compress them.
-    fn bits_conversion_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversioPeer> {
+    fn bits_conversion_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversionPeer> {
         use radix_types::NumericWidth as W;
         let other = self.numeric_expected_type(self.resolve_inferred_type(other));
         let same = |bits: u32| {
             if bits == width.bits() {
-                BitsConversioPeer::SameWidth
+                BitsConversionPeer::SameWidth
             } else {
-                BitsConversioPeer::OtherWidth
+                BitsConversionPeer::OtherWidth
             }
         };
         match self.types.get(other) {
@@ -349,7 +349,7 @@ impl TypeChecker<'_> {
                 Some(same(64))
             }
             Type::SizedNumeric(_, W::D64 | W::Inf) | Type::Primitive(Primitive::Numerus) => {
-                Some(BitsConversioPeer::Unsized)
+                Some(BitsConversionPeer::Unsized)
             }
             _ => None,
         }
@@ -521,13 +521,13 @@ impl TypeChecker<'_> {
         // Unrecognized representations belong to general conversion dispatch, not the
         // width-mismatch diagnostic shared by the fixed binary representations below.
         let issue = match self.bits_conversion_peer(width, other)? {
-            BitsConversioPeer::SameWidth if has_hint => BITS_VIA_CLAUSE_NOT_ALLOWED,
-            BitsConversioPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
-            BitsConversioPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
+            BitsConversionPeer::SameWidth if has_hint => BITS_VIA_CLAUSE_NOT_ALLOWED,
+            BitsConversionPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
+            BitsConversionPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
                 return Some(self.resolve_inferred_type(target));
             }
-            BitsConversioPeer::OtherWidth if lists => BITS_VIA_CLAUSE_REQUIRED,
-            BitsConversioPeer::OtherWidth | BitsConversioPeer::Unsized => {
+            BitsConversionPeer::OtherWidth if lists => BITS_VIA_CLAUSE_REQUIRED,
+            BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized => {
                 BITS_CONVERSION_WIDTH_MISMATCH
             }
         };

@@ -1045,7 +1045,7 @@ fn runtime_matmul_class_equals_the_literal_selection_per_shape() {
             MatMulClass::OneRow
         } else if literal.n == 1 {
             MatMulClass::Gemv
-        } else if simdgroup_matmul_admission(&literal).is_some() && literal.n % 4 == 0 {
+        } else if simdgroup_matmul_admission(&literal).is_some() && literal.n.is_multiple_of(4) {
             MatMulClass::Simdgroup
         } else {
             MatMulClass::Tiled
@@ -1136,7 +1136,7 @@ fn runtime_batched_matmul_geometry_refuses_a_batch_prefix_mismatch() {
 }
 
 /// A batched call always launches the batched Tiled body, even where the same
-/// extents would select OneRow unbatched (`m == 1`).
+/// extents would select `OneRow` unbatched (`m == 1`).
 #[test]
 fn runtime_batched_matmul_launch_plan_selects_the_tiled_class() {
     use crate::kernel_plan::{MatMulClass, MatMulDims};
@@ -1253,8 +1253,10 @@ fn grouped_scan_lane_limit_refuses_only_an_unaddressable_first_stage() {
         .expect("the acceptance fixture reduces rows to fit the lane range");
     assert_eq!(fixture_layout.blocks, 1023);
     assert!(
-        fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup)
-            <= u64::from(u32::MAX)
+        u32::try_from(
+            fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup),
+        )
+        .is_ok()
     );
 
     // One 256-lane block over 2^24 buckets requires exactly 2^32 lanes.
@@ -1320,7 +1322,7 @@ fn grouped_grid_reduce_with_many_buckets_shrinks_its_source_rows() {
         panic!("GridReduce remains a two-stage plan");
     };
     assert_eq!(stage1.grid, [1023 * 16_384, 1, 1]);
-    assert!(u64::from(stage1.grid[0]) * u64::from(stage1.block[0]) <= u64::from(u32::MAX));
+    assert!(u32::try_from(u64::from(stage1.grid[0]) * u64::from(stage1.block[0])).is_ok());
 }
 
 fn tree_reduction(partials: u64, workgroup_x: u32) -> KernelUnit {

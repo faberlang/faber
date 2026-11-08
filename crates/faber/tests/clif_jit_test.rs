@@ -100,6 +100,40 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
 }
 
 #[test]
+fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    for case in ["apud-rank3.fab", "apud-rank4.fab"] {
+        let source = root.join("corpus/reference/keyword/itera").join(case);
+        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+        assert_eq!(runner.status, Some(0), "{case}: runner: {runner:?}");
+        assert!(
+            !runner.stdout.is_empty(),
+            "{case}: runner output is the oracle"
+        );
+        assert_eq!(jit.status, Some(0), "{case}: clif-jit: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: clif-jit matches runner");
+    }
+}
+
+#[test]
+fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let source = root.join("corpus/reference/type/tensor-runtime-shape/runtime-shape-boundary.fab");
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "clif-jit matches runner");
+}
+
+#[test]
 fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(dir.path(), "hello", "main { print \"hello\" }\n");

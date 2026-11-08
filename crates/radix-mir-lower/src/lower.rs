@@ -2363,6 +2363,8 @@ struct ReductionFoldContext {
     group: Option<HirExpression>,
     group_dims: Vec<usize>,
     error_tensor: Option<MirOperand>,
+    /// Dynamically shaped grouped sum output; updates are scattered into this tensor at runtime.
+    dynamic_output: Option<MirOperand>,
     /// The term binder's local: the element a `First` fold stores when its predicate holds. Unused
     /// by every other operator.
     element: Option<MirLocalId>,

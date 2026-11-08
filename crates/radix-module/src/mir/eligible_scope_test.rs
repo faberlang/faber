@@ -414,6 +414,45 @@ struct TensorBodyFailureFixture {
     postlude_span: Span,
 }
 
+fn assert_clean_tensor_entry(unit: &AnalyzedModule, helper: DefId) {
+    use radix_mir::{MirFunctionOrigin, MirParamMode};
+
+    let lowered = lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .unwrap_or_else(|errors| panic!("clean tensor entry must lower before failure injection: {errors:?}"));
+    let host = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.source == Some(helper))
+        .expect("clean tensor helper host function");
+    let entry = lowered
+        .device_function_metadata
+        .iter()
+        .find(|(_, metadata)| {
+            metadata.origin == MirFunctionOrigin::InferredKernelEntry && metadata.identity.parent == host.id
+        })
+        .map(|(entry, _)| *entry)
+        .expect("clean tensor helper has an inferred kernel entry");
+    let device = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.id == entry)
+        .expect("clean tensor device function");
+    assert!(
+        device
+            .params
+            .iter()
+            .any(|param| param.mode == MirParamMode::Lane),
+        "clean tensor entry carries its kernel-coordinate lane"
+    );
+}
+
 /// Inject a device-only failure after analysis: inference normally rejects a
 /// lane-loop postlude before speculative body lowering can encounter it. Keep
 /// the positive proof to exercise lowering's defensive error-routing boundary,
@@ -454,22 +493,29 @@ main {{
     );
     let mut unit = analyze_prepared_program_name(&session, "eligible-tensor-body-failure.fab", &source)
         .unwrap_or_else(|errors| panic!("tensor fixture must analyze before fault injection: {errors:?}"));
-    let item = unit
+    let helper_item = unit
         .hir
         .items
-        .iter_mut()
+        .iter()
         .find(|item| {
             matches!(&item.kind, HirItemKind::Function(function) if unit.interner.resolve(function.name) == "tensor_copy")
         })
         .expect("tensor helper HIR");
-    let helper = item.def_id;
-    let helper_span = item.span;
+    let helper = helper_item.def_id;
+    let helper_span = helper_item.span;
     assert!(
         unit.kernel_eligibility
             .get(helper)
             .expect("tensor helper proof")
             .is_eligible()
     );
+    assert_clean_tensor_entry(&unit, helper);
+    let item = unit
+        .hir
+        .items
+        .iter_mut()
+        .find(|item| item.def_id == helper)
+        .expect("tensor helper HIR");
     let HirItemKind::Function(function) = &mut item.kind else {
         unreachable!("selected the tensor helper")
     };

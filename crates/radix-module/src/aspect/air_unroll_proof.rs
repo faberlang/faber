@@ -14,10 +14,9 @@
 //!
 //! `report` packages route facts, and `lean_checker` assembles/checks the generated source. Here,
 //! source declines return `None` without diagnostics and emitters return unchecked strings. There
-//! is no I/O, tool execution, or mutation of input arenas. Recognition allocates lane vectors;
-//! the tensor path currently materializes its vector before testing the lane budget, so that
-//! budget is not an allocation guard. Invalid arena IDs and an empty tensor tuple shape can
-//! panic; callers must not infer a total fail-closed validator from this optional result.
+//! is no I/O, tool execution, or mutation of input arenas. Recognition allocates lane vectors only
+//! after checking the standalone lane budget. Invalid arena IDs and an empty tensor tuple shape
+//! decline recognition; traversed alias chains must be acyclic.
 
 use crate::hir::{HirExpression, HirExpressionKind, HirIteraMode, HirLiteral, HirRangeKind, HirUnOp};
 use crate::semantic::passes::air_unroll::UNROLL_BUDGET;
@@ -69,9 +68,6 @@ pub struct UnrollRouteFacts {
 /// # Panics
 ///
 /// Out-of-bounds type/index IDs panic in arena lookup; traversed alias chains must be acyclic.
-/// Coordinate-free recognition of a tensor with an empty tuple shape currently indexes an empty
-/// dimension vector and panics. Tensor lane allocation precedes the budget check and can demand
-/// memory proportional to the full static count, even for a source that will later decline.
 #[must_use]
 pub fn unroll_route_facts(
     mode: HirIteraMode,
@@ -85,9 +81,13 @@ pub fn unroll_route_facts(
             within_budget(lanes.len()).then_some(UnrollRouteFacts { route: UnrollRoute::Ab, lanes })
         }
         HirIteraMode::Ex => {
-            let count = i64::try_from(static_lane_count(coordinates, source, types)?).ok()?;
-            let lanes: Vec<i64> = (0..count).collect();
-            within_budget(lanes.len()).then_some(UnrollRouteFacts { route: UnrollRoute::Ex, lanes })
+            let count = static_lane_count(coordinates, source, types)?;
+            within_budget(count).then_some(())?;
+            let lanes = (0..count)
+                .map(i64::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            Some(UnrollRouteFacts { route: UnrollRoute::Ex, lanes })
         }
         HirIteraMode::De => None,
     }
@@ -163,8 +163,8 @@ fn literal_i64(expr: &HirExpression) -> Option<i64> {
 /// The array branch ignores coordinate arity and requires literal length equal to capacity;
 /// it does not consult the pass's broader same-block immutable-length facts. Tensor coordinate
 /// rules are checked here and dimensions are multiplied with overflow checking. Aliases and
-/// one access marker are peeled by the type table. No budget or allocation bound is applied by
-/// this helper; missing/unsupported facts return `None`, not an inferred extent.
+/// one access marker are peeled by the type table. The caller applies the lane budget before
+/// allocating; missing/unsupported facts return `None`, not an inferred extent.
 fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTable) -> Option<usize> {
     let ty = source.ty?;
     let (_, ty) = types.peel_access_marker(ty);
@@ -194,7 +194,7 @@ fn static_lane_count(coordinates: usize, source: &HirExpression, types: &TypeTab
             if coordinates == 0 {
                 // Coordinate-free tensor recognition is limited to rank one; higher-rank
                 // coordinates must be explicit so the iteration order is unambiguous.
-                (dims.len() == 1).then_some(dims[0])
+                (dims.len() == 1).then(|| dims[0])
             } else {
                 // Coordinate arity must match rank. Only the flat row-major lane identity
                 // enters the proof model, not the tuple of per-axis coordinates.

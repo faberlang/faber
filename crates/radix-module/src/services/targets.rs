@@ -143,16 +143,14 @@ pub fn target_leaves(target: crate::codegen::Target) -> &'static [crate::codegen
 /// whether any of the named effects can execute on the current host.
 #[must_use]
 pub fn target_leaves_label(target: crate::codegen::Target) -> String {
-    let leaves = target_leaves(target);
-    if leaves.is_empty() {
-        "-".to_owned()
-    } else {
-        leaves
-            .iter()
-            .map(|leaf| leaf.as_str())
-            .collect::<Vec<_>>()
-            .join(",")
+    let mut label = String::new();
+    for leaf in target_leaves(target) {
+        if !label.is_empty() {
+            label.push(',');
+        }
+        label.push_str(leaf.as_str());
     }
+    if label.is_empty() { "-".to_owned() } else { label }
 }
 
 /// Return the canonical CLI spelling owned by [`crate::codegen::Target`].

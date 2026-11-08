@@ -19,6 +19,7 @@
 //! remains in `faber_cli::library`.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use faber_cli::library::{
@@ -134,21 +135,21 @@ pub(crate) fn doctor_report_for(
 /// `name` comes from the known inventory or a validated directory segment, not a full specifier.
 fn library_row(library_home: Option<&Path>, name: &str) -> DoctorLibraryRow {
     let identity = specifier_identity(name).as_key();
-    let Some(home) = library_home else {
-        return DoctorLibraryRow {
-            name: name.to_owned(),
-            identity,
-            availability: LibraryAvailability::NotFound.as_key(),
-            root: None,
-        };
-    };
-    let provider_repo = home.join(name);
-    let availability = library_availability(&provider_repo);
-    let root = match library_root_rule(&provider_repo) {
-        Some(LibraryRootRule::FaberToml) => interface_root_for_faber_checkout(&provider_repo),
-        Some(LibraryRootRule::SrcFallback) => Some(provider_repo.join("src")),
-        None => None,
-    };
+    let provider_repo = library_home.map(|home| home.join(name));
+    let availability = provider_repo
+        .as_deref()
+        .map(library_availability)
+        .unwrap_or(LibraryAvailability::NotFound);
+    let root =
+        provider_repo
+            .as_deref()
+            .and_then(|provider_repo| match library_root_rule(provider_repo) {
+                Some(LibraryRootRule::FaberToml) => {
+                    interface_root_for_faber_checkout(provider_repo)
+                }
+                Some(LibraryRootRule::SrcFallback) => Some(provider_repo.join("src")),
+                None => None,
+            });
     DoctorLibraryRow {
         name: name.to_owned(),
         identity,
@@ -173,24 +174,26 @@ fn interface_root_for_faber_checkout(provider_repo: &Path) -> Option<PathBuf> {
 /// path rechecks.
 pub(crate) fn render_doctor_report(report: &DoctorReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!("cwd={}\n", report.cwd.display()));
+    writeln!(out, "cwd={}", report.cwd.display()).unwrap();
     match report.library_home.as_ref() {
-        Some(path) => out.push_str(&format!("library_home={}\n", path.display())),
+        Some(path) => writeln!(out, "library_home={}", path.display()).unwrap(),
         None => out.push_str("library_home=\n"),
     }
     let source = report
         .library_home_source
         .map(LibraryHomeSource::as_key)
         .unwrap_or("unset");
-    out.push_str(&format!("library_home_source={source}\n"));
+    writeln!(out, "library_home_source={source}").unwrap();
     for row in &report.libraries {
-        out.push_str(&format!(
-            "library.{}.availability={}\n",
+        writeln!(
+            out,
+            "library.{}.availability={}",
             row.name, row.availability
-        ));
-        out.push_str(&format!("library.{}.identity={}\n", row.name, row.identity));
+        )
+        .unwrap();
+        writeln!(out, "library.{}.identity={}", row.name, row.identity).unwrap();
         if let Some(root) = row.root.as_ref() {
-            out.push_str(&format!("library.{}.root={}\n", row.name, root.display()));
+            writeln!(out, "library.{}.root={}", row.name, root.display()).unwrap();
         }
     }
     out

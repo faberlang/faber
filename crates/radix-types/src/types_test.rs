@@ -2301,14 +2301,14 @@ fn bits_types_are_not_assignable_to_or_from_numeric_types() {
         }
     }
     // The no-widening rule lives on the element: list<b8> is not list<u8>.
-    let lista_b8 = types.array(b8);
+    let bits8_list = types.array(b8);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let lista_u8 = types.array(u8);
-    assert!(!types.is_assignable(lista_b8, lista_u8));
-    assert!(!types.is_assignable(lista_u8, lista_b8));
+    let numeric_u8_list = types.array(u8);
+    assert!(!types.is_assignable(bits8_list, numeric_u8_list));
+    assert!(!types.is_assignable(numeric_u8_list, bits8_list));
     let b16 = types.bits(BitsWidth::B16);
-    let lista_b16 = types.array(b16);
-    assert!(!types.is_assignable(lista_b8, lista_b16));
+    let bits16_list = types.array(b16);
+    assert!(!types.is_assignable(bits8_list, bits16_list));
 }
 
 #[test]
@@ -2432,22 +2432,23 @@ fn ranged_array_constructor_normalizes_the_unbounded_and_capacity_edges() {
 #[test]
 fn ranged_integer_constructors_normalize_full_widths_and_find_the_base() {
     let mut types = TypeTable::new();
-    let full_trapping = types.ranged_int(IntPolicy::Trapping, NumericWidth::I8, -128, 127);
-    let full_wrapping = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U8, 0, 255);
-    let full_saturating = types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, 0, 255);
+    let signed_trapping_base = types.ranged_int(IntPolicy::Trapping, NumericWidth::I8, -128, 127);
+    let unsigned_wrapping_base = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U8, 0, 255);
+    let unsigned_saturating_base =
+        types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, 0, 255);
     assert!(matches!(
-        types.get(full_trapping),
+        types.get(signed_trapping_base),
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8)
     ));
     assert!(matches!(
-        types.get(full_wrapping),
+        types.get(unsigned_wrapping_base),
         Type::ModularWord(NumericWidth::U8)
     ));
     assert!(matches!(
-        types.get(full_saturating),
+        types.get(unsigned_saturating_base),
         Type::SaturatingWord(NumericWidth::U8)
     ));
-    assert_eq!(types.ranged_int_parts(full_trapping), None);
+    assert_eq!(types.ranged_int_parts(signed_trapping_base), None);
 
     let narrow = types.ranged_int(IntPolicy::Trapping, NumericWidth::I8, -5, 7);
     let alias = types.intern(Type::Alias(DefId(902), narrow));
@@ -2459,11 +2460,14 @@ fn ranged_integer_constructors_normalize_full_widths_and_find_the_base() {
         types.ranged_int_parts(alias),
         types.ranged_int_parts(narrow)
     );
-    assert_eq!(types.ranged_int_base_existing(narrow), full_trapping);
-    assert_eq!(types.ranged_int_base_existing(alias), full_trapping);
-    assert_eq!(types.ranged_int_base(narrow), full_trapping);
-    assert_eq!(types.ranged_int_base(alias), full_trapping);
-    assert_eq!(types.ranged_int_base_existing(full_trapping), full_trapping);
+    assert_eq!(types.ranged_int_base_existing(narrow), signed_trapping_base);
+    assert_eq!(types.ranged_int_base_existing(alias), signed_trapping_base);
+    assert_eq!(types.ranged_int_base(narrow), signed_trapping_base);
+    assert_eq!(types.ranged_int_base(alias), signed_trapping_base);
+    assert_eq!(
+        types.ranged_int_base_existing(signed_trapping_base),
+        signed_trapping_base
+    );
 
     let wrapped_narrow = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U8, 2, 20);
     let saturated_narrow = types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, 2, 20);

@@ -15,10 +15,10 @@
 //! by `filum_grid::combine`, not the general arithmetic/store-policy machinery. Helper execution
 //! and tensor reads use the normal runner paths, so failures and effects propagate without rollback.
 //! A two-pass blocked scan (local block scans, block-prefix fold, then offset application) uses the
-//! same fixed 1,024-lane block width as float grid products. Every operator and result type follows
-//! this order; binary32 operations round at each local prefix, block total, prefix, and offset add.
-//! Reverse traversal preserves output positions. This module performs no direct host I/O and does
-//! not implement a parallel algorithm.
+//! same fixed 1,024-lane block width as float grid products. Float sums instead use one exact
+//! accumulator per key and round each requested prefix once; other operators use the blocked order
+//! and round binary32 at each combination. Reverse traversal preserves output positions. This module
+//! performs no direct host I/O and does not implement a parallel algorithm.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
@@ -27,6 +27,7 @@ use radix_types::{NumericWidth, Primitive, Type};
 use std::collections::BTreeMap;
 
 use super::filum_grid::FLOAT_GRID_REDUCE_BLOCK_SIZE;
+use super::runtime::FloatSum;
 
 /// Captures evaluated once at scan entry, followed by a program-local helper function identity.
 type Helper = (Vec<Value>, MirFunctionId);
@@ -49,17 +50,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// including for exclusive prefixes. A failing key can therefore follow observable term
     /// effects. The caller must provide a live runner frame for helper invocation.
     ///
-    /// Every operation uses the declared blocked order: local block scans, a left-to-right fold of
-    /// block totals into exclusive offsets, then offset application. Binary32 operations round at
-    /// every combination. Integer and other float carriers retain their native precision.
+    /// Float sums compute each inclusive or exclusive prefix exactly and round at the declared
+    /// result width. Other operations use the canonical blocked order and scalar combiner; binary32
+    /// combinations round at each step. Integer and other float carriers retain native precision.
     ///
     /// # Errors
     ///
     /// Returns unsupported for exclusive min/max, internal errors for inconsistent descriptors,
     /// unsupported accumulator carriers or checked arithmetic overflow, and propagates operand,
     /// helper, source-read and result-construction failures. Out-of-domain keys use the tensor
-    /// invalid-index message. Binary32 sum/product combinations round at each combine; extrema seed
-    /// from their first term.
+    /// invalid-index message. Float sums round only at requested prefixes; other binary32
+    /// sum/product combinations round at each combine. Extrema seed from their first term.
     pub(crate) fn eval_scan(
         &mut self,
         op: &MirScanOp,
@@ -166,8 +167,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             terms.push((linear, key.clone(), value));
         }
-        let output = blocked_scan(op.op, op.total, terms, length, identity, float_width)
-            .ok_or_else(invalid)?;
+        let output = blocked_scan(
+            op.op,
+            op.total,
+            terms,
+            length,
+            identity.as_ref(),
+            float_width,
+        )
+        .ok_or_else(invalid)?;
         super::runtime::tensor_value_typed(
             self.types,
             output,
@@ -207,18 +215,36 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// Execute the canonical scan order on pre-evaluated terms in traversal order. Each block is
-/// scanned locally, block totals are folded into exclusive offsets from left to right, then each
-/// local result is combined with its offset. Binary32 operations round at every combination.
+/// Execute the canonical scan order on pre-evaluated terms in traversal order. Floating sums
+/// compute each inclusive or exclusive prefix exactly, then round at the declared width; other
+/// operators use the canonical blocked scan order and scalar combiner.
 fn blocked_scan(
     op: MirReduceOp,
     total: MirScanTotal,
     terms: Vec<(usize, Vec<i128>, Value)>,
     length: usize,
-    identity: Option<Value>,
+    identity: Option<&Value>,
     float_width: Option<NumericWidth>,
 ) -> Option<Vec<Value>> {
     let mut output = vec![Value::Nil; length];
+    if op == MirReduceOp::Sum
+        && let Some(width) = float_width
+    {
+        let mut sums: BTreeMap<Vec<i128>, FloatSum> = BTreeMap::new();
+        for (position, key, value) in terms {
+            let sum = sums.entry(key).or_default();
+            if total == MirScanTotal::Exclusive {
+                output[position] =
+                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
+            }
+            sum.add(&value)?;
+            if total == MirScanTotal::Inclusive {
+                output[position] =
+                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
+            }
+        }
+        return Some(output);
+    }
     let round_f32 = float_width == Some(NumericWidth::F32);
     let mut block_totals = Vec::with_capacity(terms.len().div_ceil(FLOAT_GRID_REDUCE_BLOCK_SIZE));
 
@@ -228,7 +254,7 @@ fn blocked_scan(
             let previous = states
                 .get(key.as_slice())
                 .cloned()
-                .or_else(|| identity.clone());
+                .or_else(|| identity.cloned());
             if total == MirScanTotal::Exclusive {
                 output[*position] = previous.clone()?;
             }
@@ -255,7 +281,7 @@ fn blocked_scan(
             if let Some(offset) = prefixes
                 .get(key.as_slice())
                 .cloned()
-                .or_else(|| identity.clone())
+                .or_else(|| identity.cloned())
             {
                 offsets.insert(key.clone(), offset);
             }
@@ -264,7 +290,7 @@ fn blocked_scan(
             let next = match prefixes
                 .get(key.as_slice())
                 .cloned()
-                .or_else(|| identity.clone())
+                .or_else(|| identity.cloned())
             {
                 Some(previous) => scan_combine(op, previous, block_total.clone(), round_f32)?,
                 None => block_total.clone(),

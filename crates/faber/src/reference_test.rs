@@ -35,6 +35,16 @@ fn files_without_explains_contribute_no_terms() {
 }
 
 #[test]
+fn repeated_contributing_source_path_is_rejected() {
+    let first = exemplum("ping", "explains = [\"ping\"]\n");
+    let second = exemplum("pong", "explains = [\"pong\"]\n");
+    let err =
+        ReferencePack::from_sources(&[("same.fab", &first), ("same.fab", &second)], LEGACY_NONE)
+            .expect_err("repeated path label");
+    assert!(err.message.contains("duplicate source path label"));
+}
+
+#[test]
 fn a_term_explained_by_two_files_is_rejected() {
     let first = exemplum("ping", "explains = [\"ping\"]\n");
     let second = exemplum("other", "explains = [\"ping\"]\n");

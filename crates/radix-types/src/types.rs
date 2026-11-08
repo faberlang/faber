@@ -134,13 +134,15 @@ pub struct TypeTable {
     /// setting a bit, so a module that never writes a `bN` marker has none.
     authored_bits: u8,
     /// Inferred holes left without a type slot by a bare `{ field = value }`
-    /// literal.
+    /// literal, which defaults to a record shaped by its fields.
     ///
     /// The parser marks the literal's `TypeFormLevel` so the checker can tell
-    /// it from an explicit `_ { … }` hole: the bare literal defaults to a
-    /// record shaped by its fields, the explicit hole does not. Transient
-    /// per-analysis fact; never serialized into a [`TypeTableSnapshot`].
+    /// it from an explicit `_ { … }` hole. Transient per-analysis fact; never
+    /// serialized into a [`TypeTableSnapshot`].
     default_record_holes: FxHashSet<u32>,
+    /// Explicit `record<*>` holes, for which an empty field list has an
+    /// unambiguous empty-record type. Bare `{}` remains context-dependent.
+    default_empty_record_holes: FxHashSet<u32>,
 
     /// Parent enum definition for each variant constructor [`DefId`].
     ///
@@ -280,6 +282,7 @@ impl TypeTable {
             first_modular_word: None,
             authored_bits: 0,
             default_record_holes: FxHashSet::default(),
+            default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),
             resolved_generic_calls: Vec::new(),
             ordering_contract: None,
@@ -478,6 +481,19 @@ impl TypeTable {
         matches!(self.get(ty), Type::Infer(var) if self.default_record_holes.contains(&var.0))
     }
 
+    /// Whether `ty` is an inference hole marked by an explicit `record<*>`
+    /// constructor, so its empty field list can infer the empty record type.
+    #[must_use]
+    pub fn is_default_empty_record_hole(&self, ty: TypeId) -> bool {
+        matches!(self.get(ty), Type::Infer(var) if self.default_empty_record_holes.contains(&var.0))
+    }
+
+    /// Mark `var` as an explicit `record<*>` inference hole. Its empty field
+    /// list uniquely determines the empty record type, unlike bare `{}`.
+    pub fn mark_default_empty_record_hole(&mut self, var: InferVar) {
+        self.default_empty_record_holes.insert(var.0);
+    }
+
     /// Number of interned types, including the seeded primitives.
     #[must_use]
     pub fn type_count(&self) -> usize {
@@ -574,6 +590,7 @@ impl TypeTable {
             first_modular_word,
             authored_bits,
             default_record_holes: FxHashSet::default(),
+            default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),
             resolved_generic_calls: Vec::new(),
             ordering_contract: None,

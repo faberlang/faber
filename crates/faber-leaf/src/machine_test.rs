@@ -155,7 +155,7 @@ fn fresh_snapshot_reports_memory() {
     assert_eq!(field(fields, "stale"), &Reply::Bool(false));
     assert_eq!(field(fields, "age_ms"), &Reply::Int(0));
     let cores = core_rows(&reply);
-    assert!(!cores.is_empty());
+    assert_ne!(cores.len(), 0);
     assert!(
         cores
             .iter()
@@ -390,7 +390,7 @@ fn collect_sees_own_process() {
         .iter()
         .find(|proc_row| proc_row.pid == own_pid)
         .expect("own process row");
-    assert!(!own_process.command.is_empty());
+    assert_ne!(own_process.command, "");
     assert!(own_process.mem_bytes > 0);
 }
 
@@ -411,8 +411,8 @@ fn fresh_snapshot_reports_processes() {
 
     let fresh_rows = proc_rows(&fresh);
     let replay_rows = proc_rows(&replay);
-    assert!(!fresh_rows.is_empty());
-    assert!(!replay_rows.is_empty());
+    assert_ne!(fresh_rows.len(), 0);
+    assert_ne!(replay_rows.len(), 0);
     assert!(fresh_rows.len() <= super::MAX_PROCS);
     assert!(replay_rows.len() <= super::MAX_PROCS);
     assert_eq!(
@@ -429,7 +429,7 @@ fn fresh_snapshot_reports_processes() {
 #[test]
 fn collect_reports_every_core() {
     let collected = super::collect().expect("host collection");
-    assert!(!collected.cores.is_empty());
+    assert_ne!(collected.cores.len(), 0);
     for (index, core) in collected.cores.iter().enumerate() {
         assert_eq!(core.name, format!("cpu{index}"));
         let busy_ticks =
@@ -457,7 +457,7 @@ fn fresh_snapshot_reports_per_core_cpu() {
     let first_rows = core_rows(&first);
     let second_rows = core_rows(&second);
     let replay_rows = core_rows(&replay);
-    assert!(!first_rows.is_empty());
+    assert_ne!(first_rows.len(), 0);
     assert_eq!(second_rows.len(), first_rows.len());
     assert_eq!(replay_rows.len(), first_rows.len());
     let names = |rows: &[(String, i64, i64)]| {

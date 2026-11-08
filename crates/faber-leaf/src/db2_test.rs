@@ -12,15 +12,12 @@ fn database(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!("faber-db2-{label}-{}.sqlite", std::process::id()))
 }
 
-fn invoke(route: &str, args: Vec<Arg>) -> Result<Reply, LeafError> {
-    serve(route, &args).expect("DB2 route")
+fn invoke(route: &str, args: &[Arg]) -> Result<Reply, LeafError> {
+    serve(route, args).expect("DB2 route")
 }
 
 fn open(path: &Path) -> i64 {
-    match invoke(
-        "db:open",
-        vec![Arg::Str(path.to_string_lossy().into_owned())],
-    ) {
+    match invoke("db:open", &[Arg::Str(path.to_string_lossy().into_owned())]) {
         Ok(Reply::Int(handle)) => handle,
         other => panic!("unexpected open reply: {other:?}"),
     }
@@ -33,7 +30,7 @@ fn empty() -> Arg {
 fn execute(connection: i64, sql: &str) -> Result<Reply, LeafError> {
     invoke(
         "db:execute",
-        vec![Arg::Int(connection), Arg::Str(sql.to_owned()), empty()],
+        &[Arg::Int(connection), Arg::Str(sql.to_owned()), empty()],
     )
 }
 
@@ -82,14 +79,14 @@ fn transaction_prepared_statement_commits_after_intervening_commands() {
     .unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2)".into()),
@@ -100,7 +97,7 @@ fn transaction_prepared_statement_commits_after_intervening_commands() {
     };
     let reply = invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(stmt),
@@ -112,7 +109,7 @@ fn transaction_prepared_statement_commits_after_intervening_commands() {
     assert!(
         invoke(
             "db:execute",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Str("INSERT INTO item VALUES (2, 8)".into()),
                 empty()
@@ -120,11 +117,11 @@ fn transaction_prepared_statement_commits_after_intervening_commands() {
         )
         .is_err()
     );
-    invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
     assert!(
         invoke(
             "db:prepared_execute",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(tx),
                 Arg::Int(stmt),
@@ -133,7 +130,7 @@ fn transaction_prepared_statement_commits_after_intervening_commands() {
         )
         .is_err()
     );
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -150,14 +147,14 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     .unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(insert) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO balance(id,amount) VALUES (?1,?2)".into()),
@@ -168,7 +165,7 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     };
     let Reply::Int(update) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("UPDATE balance SET amount = amount + ?1 WHERE id = ?2".into()),
@@ -179,7 +176,7 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     };
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(insert),
@@ -189,7 +186,7 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(update),
@@ -199,7 +196,7 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(insert),
@@ -209,7 +206,7 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(update),
@@ -222,8 +219,8 @@ fn transaction_keeps_two_prepared_statements_alive_and_interleaves_them() {
         0,
         "interleaved transaction statements stay prepared"
     );
-    invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -239,14 +236,14 @@ fn transaction_rollback_invalidates_children_and_is_idempotent_cleanup() {
     .unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Deferred".into())],
+        &[Arg::Int(connection), Arg::Str("Deferred".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2)".into()),
@@ -257,7 +254,7 @@ fn transaction_rollback_invalidates_children_and_is_idempotent_cleanup() {
     };
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(stmt),
@@ -265,26 +262,26 @@ fn transaction_rollback_invalidates_children_and_is_idempotent_cleanup() {
         ],
     )
     .unwrap();
-    invoke("db:rollback", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:rollback", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:tx_cleanup", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:rollback", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:rollback", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:tx_cleanup", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(tx), Arg::Int(stmt)],
+        &[Arg::Int(connection), Arg::Int(tx), Arg::Int(stmt)],
     )
     .unwrap();
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Str("SELECT COUNT(*) AS count FROM item".into()),
             empty(),
         ],
     )
     .unwrap();
-    let count = invoke("db:next", vec![Arg::Int(connection)]).unwrap();
+    let count = invoke("db:next", &[Arg::Int(connection)]).unwrap();
     assert_eq!(first_cell_int(&count), 0);
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -305,16 +302,14 @@ fn transaction_and_prepared_tokens_are_isolated_between_connections() {
         "CREATE TABLE item (id INTEGER PRIMARY KEY, value INTEGER)",
     )
     .unwrap();
-    let Reply::Int(tx) = invoke(
-        "db:begin",
-        vec![Arg::Int(first), Arg::Str("Deferred".into())],
-    )
-    .unwrap() else {
+    let Reply::Int(tx) =
+        invoke("db:begin", &[Arg::Int(first), Arg::Str("Deferred".into())]).unwrap()
+    else {
         panic!("begin")
     };
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(first),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item VALUES (?1, ?2)".into()),
@@ -323,16 +318,14 @@ fn transaction_and_prepared_tokens_are_isolated_between_connections() {
     .unwrap() else {
         panic!("prepare")
     };
-    let Reply::Int(tx_second) = invoke(
-        "db:begin",
-        vec![Arg::Int(second), Arg::Str("Deferred".into())],
-    )
-    .unwrap() else {
+    let Reply::Int(tx_second) =
+        invoke("db:begin", &[Arg::Int(second), Arg::Str("Deferred".into())]).unwrap()
+    else {
         panic!("second begin")
     };
     let Reply::Int(stmt_second) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(second),
             Arg::Int(tx_second),
             Arg::Str("INSERT INTO item VALUES (?1, ?2)".into()),
@@ -344,7 +337,7 @@ fn transaction_and_prepared_tokens_are_isolated_between_connections() {
     assert!(
         invoke(
             "db:prepared_execute",
-            vec![
+            &[
                 Arg::Int(second),
                 Arg::Int(tx),
                 Arg::Int(stmt),
@@ -356,7 +349,7 @@ fn transaction_and_prepared_tokens_are_isolated_between_connections() {
     assert!(
         invoke(
             "db:prepared_execute",
-            vec![
+            &[
                 Arg::Int(first),
                 Arg::Int(tx_second),
                 Arg::Int(stmt_second),
@@ -365,10 +358,10 @@ fn transaction_and_prepared_tokens_are_isolated_between_connections() {
         )
         .is_err()
     );
-    invoke("db:rollback", vec![Arg::Int(first), Arg::Int(tx)]).unwrap();
-    invoke("db:rollback", vec![Arg::Int(second), Arg::Int(tx_second)]).unwrap();
-    invoke("db:close", vec![Arg::Int(first)]).unwrap();
-    invoke("db:close", vec![Arg::Int(second)]).unwrap();
+    invoke("db:rollback", &[Arg::Int(first), Arg::Int(tx)]).unwrap();
+    invoke("db:rollback", &[Arg::Int(second), Arg::Int(tx_second)]).unwrap();
+    invoke("db:close", &[Arg::Int(first)]).unwrap();
+    invoke("db:close", &[Arg::Int(second)]).unwrap();
     cleanup(&first_path);
     cleanup(&second_path);
 }
@@ -392,7 +385,7 @@ fn connection_prepared_statement_retains_one_sqlite_statement_and_blocks_begin()
     .unwrap();
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2)".into()),
@@ -404,7 +397,7 @@ fn connection_prepared_statement_retains_one_sqlite_statement_and_blocks_begin()
     for id in 1..=3 {
         invoke(
             "db:prepared_execute",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(0),
                 Arg::Int(stmt),
@@ -426,29 +419,29 @@ fn connection_prepared_statement_retains_one_sqlite_statement_and_blocks_begin()
     assert!(
         invoke(
             "db:begin",
-            vec![Arg::Int(connection), Arg::Str("Deferred".into())]
+            &[Arg::Int(connection), Arg::Str("Deferred".into())]
         )
         .is_err()
     );
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(stmt)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(stmt)],
     )
     .unwrap();
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(stmt)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(stmt)],
     )
     .unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Deferred".into())],
+        &[Arg::Int(connection), Arg::Str("Deferred".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
-    invoke("db:rollback", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:rollback", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -465,7 +458,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     .unwrap();
     let Reply::Int(insert) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Str("INSERT INTO balance(id,amount) VALUES (?1,?2)".into()),
@@ -476,7 +469,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     };
     let Reply::Int(update) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Str("UPDATE balance SET amount = amount + ?1 WHERE id = ?2".into()),
@@ -487,7 +480,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     };
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Int(insert),
@@ -497,7 +490,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Int(update),
@@ -507,7 +500,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Int(insert),
@@ -517,7 +510,7 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     .unwrap();
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Int(update),
@@ -532,15 +525,15 @@ fn connection_keeps_two_prepared_statements_and_interleaves_them() {
     );
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(insert)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(insert)],
     )
     .unwrap();
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(update)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(update)],
     )
     .unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -556,14 +549,14 @@ fn prepared_returning_id_uses_selected_integer_including_zero_and_negative() {
     .unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str(
@@ -576,7 +569,7 @@ fn prepared_returning_id_uses_selected_integer_including_zero_and_negative() {
     };
     let zero = invoke(
         "db:prepared_returning_id",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(stmt),
@@ -587,7 +580,7 @@ fn prepared_returning_id_uses_selected_integer_including_zero_and_negative() {
     assert_eq!(map_int(&zero, "returned_id"), 0);
     let negative = invoke(
         "db:prepared_returning_id",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(stmt),
@@ -598,11 +591,11 @@ fn prepared_returning_id_uses_selected_integer_including_zero_and_negative() {
     assert_eq!(map_int(&negative, "returned_id"), -7);
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(tx), Arg::Int(stmt)],
+        &[Arg::Int(connection), Arg::Int(tx), Arg::Int(stmt)],
     )
     .unwrap();
-    invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -618,7 +611,7 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     .unwrap();
     let Reply::Int(connection_stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2)".into()),
@@ -630,7 +623,7 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     assert!(
         invoke(
             "db:prepared_returning_id",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(0),
                 Arg::Int(connection_stmt),
@@ -641,20 +634,20 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     );
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(connection_stmt)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(connection_stmt)],
     )
     .unwrap();
 
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(tx_stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2) RETURNING value".into()),
@@ -666,7 +659,7 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     assert!(
         invoke(
             "db:prepared_returning_id",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(tx),
                 Arg::Int(tx_stmt),
@@ -677,17 +670,17 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     );
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Str("SELECT COUNT(*) AS count FROM item".into()),
             empty(),
         ],
     )
     .unwrap();
-    let count = invoke("db:next", vec![Arg::Int(connection)]).unwrap();
+    let count = invoke("db:next", &[Arg::Int(connection)]).unwrap();
     assert_eq!(first_cell_int(&count), 0);
     assert_eq!(
-        invoke("db:next", vec![Arg::Int(connection)]).unwrap(),
+        invoke("db:next", &[Arg::Int(connection)]).unwrap(),
         Reply::Map(vec![
             ("done".into(), Reply::Bool(true)),
             ("row".into(), Reply::Nil)
@@ -701,14 +694,14 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     .unwrap();
     let Reply::Int(update_tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("update begin")
     };
     let Reply::Int(update_stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(update_tx),
             Arg::Str("UPDATE item SET value = ?1 WHERE id = ?2 RETURNING id".into()),
@@ -720,7 +713,7 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     assert!(
         invoke(
             "db:prepared_returning_id",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(update_tx),
                 Arg::Int(update_stmt),
@@ -731,16 +724,16 @@ fn returning_id_rejects_connection_scope_and_rolls_back_invalid_transaction_resu
     );
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Str("SELECT value = 'original' AS unchanged FROM item WHERE id = 1".into()),
             empty(),
         ],
     )
     .unwrap();
-    let unchanged = invoke("db:next", vec![Arg::Int(connection)]).unwrap();
+    let unchanged = invoke("db:next", &[Arg::Int(connection)]).unwrap();
     assert_eq!(first_cell_int(&unchanged), 1);
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -765,7 +758,7 @@ fn user_sql_cannot_bypass_owned_transaction_boundaries() {
 
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
@@ -773,7 +766,7 @@ fn user_sql_cannot_bypass_owned_transaction_boundaries() {
     assert!(
         invoke(
             "db:prepare",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(tx),
                 Arg::Str("\n /* whitespace and comment */ COMMIT".into()),
@@ -783,7 +776,7 @@ fn user_sql_cannot_bypass_owned_transaction_boundaries() {
     );
     let Reply::Int(stmt) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item(id,value) VALUES (?1,?2)".into()),
@@ -794,7 +787,7 @@ fn user_sql_cannot_bypass_owned_transaction_boundaries() {
     };
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(stmt),
@@ -802,21 +795,21 @@ fn user_sql_cannot_bypass_owned_transaction_boundaries() {
         ],
     )
     .unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
 
     let reopened = open(&path);
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(reopened),
             Arg::Str("SELECT COUNT(*) AS count FROM item".into()),
             empty(),
         ],
     )
     .unwrap();
-    let count = invoke("db:next", vec![Arg::Int(reopened)]).unwrap();
+    let count = invoke("db:next", &[Arg::Int(reopened)]).unwrap();
     assert_eq!(first_cell_int(&count), 0);
-    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    invoke("db:close", &[Arg::Int(reopened)]).unwrap();
     cleanup(&path);
 }
 
@@ -828,14 +821,14 @@ fn returning_id_reports_zero_affected_rows_for_an_empty_insert() {
     execute(connection, "CREATE TABLE item (id INTEGER PRIMARY KEY)").unwrap();
     let Reply::Int(tx) = invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str("Immediate".into())],
+        &[Arg::Int(connection), Arg::Str("Immediate".into())],
     )
     .unwrap() else {
         panic!("begin")
     };
     let Reply::Int(statement) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Str("INSERT INTO item SELECT 1 WHERE 0 RETURNING id".into()),
@@ -846,7 +839,7 @@ fn returning_id_reports_zero_affected_rows_for_an_empty_insert() {
     };
     let result = invoke(
         "db:prepared_returning_id",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(tx),
             Arg::Int(statement),
@@ -861,8 +854,8 @@ fn returning_id_reports_zero_affected_rows_for_an_empty_insert() {
             ("returned_id".into(), Reply::Nil)
         ])
     );
-    invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
@@ -875,7 +868,7 @@ fn ordinary_execute_rejects_returning_before_any_mutation() {
     assert!(execute(connection, "INSERT INTO item VALUES (1) RETURNING id").is_err());
     let Reply::Int(statement) = invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(0),
             Arg::Str("INSERT INTO item VALUES (1) RETURNING id".into()),
@@ -887,7 +880,7 @@ fn ordinary_execute_rejects_returning_before_any_mutation() {
     assert!(
         invoke(
             "db:prepared_execute",
-            vec![
+            &[
                 Arg::Int(connection),
                 Arg::Int(0),
                 Arg::Int(statement),
@@ -898,12 +891,12 @@ fn ordinary_execute_rejects_returning_before_any_mutation() {
     );
     invoke(
         "db:prepared_close",
-        vec![Arg::Int(connection), Arg::Int(0), Arg::Int(statement)],
+        &[Arg::Int(connection), Arg::Int(0), Arg::Int(statement)],
     )
     .unwrap();
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Str("SELECT COUNT(*) AS count FROM item".into()),
             empty(),
@@ -911,17 +904,17 @@ fn ordinary_execute_rejects_returning_before_any_mutation() {
     )
     .unwrap();
     assert_eq!(
-        first_cell_int(&invoke("db:next", vec![Arg::Int(connection)]).unwrap()),
+        first_cell_int(&invoke("db:next", &[Arg::Int(connection)]).unwrap()),
         0
     );
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     cleanup(&path);
 }
 
 fn begin(connection: i64, mode: &str) -> i64 {
     match invoke(
         "db:begin",
-        vec![Arg::Int(connection), Arg::Str(mode.to_owned())],
+        &[Arg::Int(connection), Arg::Str(mode.to_owned())],
     ) {
         Ok(Reply::Int(token)) => token,
         other => panic!("unexpected begin reply: {other:?}"),
@@ -931,7 +924,7 @@ fn begin(connection: i64, mode: &str) -> i64 {
 fn prepare_statement(connection: i64, owner: i64, sql: &str) -> i64 {
     match invoke(
         "db:prepare",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(owner),
             Arg::Str(sql.to_owned()),
@@ -950,7 +943,7 @@ fn prepared_execute(
 ) -> Result<Reply, LeafError> {
     invoke(
         "db:prepared_execute",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Int(owner),
             Arg::Int(statement),
@@ -962,14 +955,14 @@ fn prepared_execute(
 fn item_count(connection: i64) -> i64 {
     invoke(
         "db:query",
-        vec![
+        &[
             Arg::Int(connection),
             Arg::Str("SELECT COUNT(*) AS count FROM item".to_owned()),
             empty(),
         ],
     )
     .unwrap();
-    first_cell_int(&invoke("db:next", vec![Arg::Int(connection)]).unwrap())
+    first_cell_int(&invoke("db:next", &[Arg::Int(connection)]).unwrap())
 }
 
 #[test]
@@ -1003,16 +996,16 @@ fn engine_rollback_ends_the_transaction_token_before_the_next_statement() {
         "a rolled-back transaction token must refuse further statements: {after:?}"
     );
     // The dead token cleans up idempotently and refuses to commit.
-    invoke("db:tx_cleanup", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap();
+    invoke("db:tx_cleanup", &[Arg::Int(connection), Arg::Int(tx)]).unwrap();
     assert!(
-        invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).is_err(),
+        invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).is_err(),
         "a rolled-back transaction token must refuse to commit"
     );
     assert_eq!(item_count(connection), 1);
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     let reopened = open(&path);
     assert_eq!(item_count(reopened), 1);
-    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    invoke("db:close", &[Arg::Int(reopened)]).unwrap();
     cleanup(&path);
 }
 
@@ -1029,7 +1022,7 @@ fn a_failed_commit_keeps_the_session_and_its_handle_alive() {
         prepared_execute(connection, tx, stmt, vec![Arg::Int(1)]).is_err(),
         "the conflicting insert fails"
     );
-    let failed = invoke("db:commit", vec![Arg::Int(connection), Arg::Int(tx)]).unwrap_err();
+    let failed = invoke("db:commit", &[Arg::Int(connection), Arg::Int(tx)]).unwrap_err();
     assert_eq!(
         failed.database_fault().map(|fault| fault.kind.as_str()),
         Some("Closed"),
@@ -1038,10 +1031,10 @@ fn a_failed_commit_keeps_the_session_and_its_handle_alive() {
     // The failed commit must not kill the session owner or strand its
     // registry entry: the connection keeps working and close stays valid.
     execute(connection, "INSERT INTO item VALUES (3)").unwrap();
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     let reopened = open(&path);
     assert_eq!(item_count(reopened), 2);
-    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    invoke("db:close", &[Arg::Int(reopened)]).unwrap();
     cleanup(&path);
 }
 
@@ -1090,9 +1083,9 @@ fn a_cancelled_session_runs_no_queued_commit() {
         .expect("the queued commit is answered exactly once");
     let error = result.expect_err("a cancelled session must not run its queued commit");
     assert_eq!(error.kind().variant_name(), "Cancelled");
-    invoke("db:close", vec![Arg::Int(connection)]).unwrap();
+    invoke("db:close", &[Arg::Int(connection)]).unwrap();
     let reopened = open(&path);
     assert_eq!(item_count(reopened), 1);
-    invoke("db:close", vec![Arg::Int(reopened)]).unwrap();
+    invoke("db:close", &[Arg::Int(reopened)]).unwrap();
     cleanup(&path);
 }

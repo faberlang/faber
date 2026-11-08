@@ -490,7 +490,7 @@ fn boundary_abi_version_is_carried() {
         .expect("empty partition derives");
     assert!(!partition.has_device());
     assert_eq!(partition.call_abi_version, HOST_CALL_ABI_VERSION);
-    assert!(partition.boundary_calls.is_empty());
+    assert_eq!(partition.boundary_calls.len(), 0);
 }
 
 // ── NGAB1-U4: batch compatible call shapes ────────────────────────────────

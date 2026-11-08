@@ -1027,9 +1027,10 @@ fn shape_placeholders(values: Vec<Option<u64>>) -> (Vec<u64>, Vec<u32>) {
     let dims = values
         .into_iter()
         .enumerate()
-        .map(|(axis, value)| match value {
-            Some(value) => value,
-            None => {
+        .map(|(axis, value)| {
+            if let Some(value) = value {
+                value
+            } else {
                 if let Ok(axis) = u32::try_from(axis) {
                     runtime_axes.push(axis);
                 }

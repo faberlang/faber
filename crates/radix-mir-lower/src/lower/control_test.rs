@@ -695,8 +695,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: HirLocal::size_flags(false, false),
         };
         let declaration = HirStatement { id: HirId(914), kind: HirStatementKind::Local(local), span: Span::default() };
         let exit = HirStatement { id: HirId(915), kind: exit_kind, span: Span::default() };
@@ -832,8 +831,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: HirLocal::size_flags(false, false),
     };
     let payload = HirExpression {
         id: HirId(944),

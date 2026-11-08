@@ -606,9 +606,9 @@ fn cleanup_temp_dir(path: &std::path::Path) {
 /// message names the command so a missing tool explains itself. Commands use ambient tool
 /// lookup/configuration with literal argv and no shell. Stdin is closed after the write so
 /// tools that wait for EOF can finish; successful stdout uses lossy UTF-8 decoding. There is
-/// no timeout or output-size limit, and early pipe failures return before explicitly waiting.
-/// Input is written synchronously before stdout/stderr are drained; this is not a streaming
-/// protocol and does not provide a general guarantee against pipe backpressure.
+/// no timeout or output-size limit, and input is written synchronously before stdout/stderr are
+/// drained, so this is not a streaming protocol and does not provide a general guarantee against
+/// pipe backpressure. If writing stdin fails, the child is killed and reaped before returning.
 fn run_formatter(cmd: &str, args: &[&str], input: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -626,9 +626,15 @@ fn run_formatter(cmd: &str, args: &[&str], input: &str) -> Result<String, String
             .stdin
             .take()
             .ok_or_else(|| "failed to open stdin".to_string())?;
-        stdin
-            .write_all(input.as_bytes())
-            .map_err(|e| format!("failed to write to {cmd} stdin: {e}"))?;
+        let write_result = stdin.write_all(input.as_bytes());
+        drop(stdin);
+        if let Err(err) = write_result {
+            // The child may still be running after closing stdin (or may be blocked writing
+            // output). Stop and reap it before returning the pipe error.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("failed to write to {cmd} stdin: {err}"));
+        }
     }
 
     let output = child

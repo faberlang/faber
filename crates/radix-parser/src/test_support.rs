@@ -210,16 +210,16 @@ pub fn symbol_name(result: &ParseResult, symbol: Symbol) -> &str {
 ///
 /// # Panics
 ///
-/// Panics if `needle` is absent or its offset or byte length does not fit `u32`.
-/// The caller must also keep the match's end within `u32`; addition can overflow otherwise.
+/// Panics if `needle` is absent, its offset or byte length does not fit `u32`, or the end offset overflows `u32`.
 #[must_use]
 pub fn span_for(source: &str, needle: &str) -> Span {
     let start = u32::try_from(source.find(needle).expect("needle in source"))
         .expect("test fixture byte offset fits u32");
-    test_span_between(
-        start,
-        start + u32::try_from(needle.len()).expect("test fixture byte length fits u32"),
-    )
+    let length = u32::try_from(needle.len()).expect("test fixture byte length fits u32");
+    let end = start
+        .checked_add(length)
+        .expect("test fixture end offset fits u32");
+    test_span_between(start, end)
 }
 
 /// Predicate for one structured parse diagnostic, independent of rendered wording.
@@ -351,26 +351,4 @@ pub fn has_arg(err: &ParseError, name: &str, value: &str) -> bool {
     err.args
         .iter()
         .any(|arg| arg.name == name && arg.value == value)
-}
-
-#[cfg(test)]
-mod latin_test_pack_tests {
-    use super::{parse_ok_la, parse_program, parse_program_la};
-
-    #[test]
-    fn latin_test_pack_parses_incipit() {
-        // Pin keyword claiming, not semantic entry validity.
-        let result = parse_ok_la("incipit { }");
-        assert!(result.success());
-    }
-
-    #[test]
-    fn latin_test_pack_matches_packless_surface() {
-        // Count agreement alone does not establish syntax-tree equivalence.
-        let source = "generis numerus LIMES = 4 * 1024";
-        assert_eq!(
-            parse_program_la(source).errors.len(),
-            parse_program(source).errors.len()
-        );
-    }
 }

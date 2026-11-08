@@ -1,7 +1,7 @@
 +++ toml
 term = "⌊x⌉"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt", "rounding_expr"]
 category = "arithmetic"
 canonical = true
 summary = "Rounding glyphs: floor, ceiling, and nearest with ties to the even neighbour."

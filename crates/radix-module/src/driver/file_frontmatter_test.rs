@@ -127,6 +127,15 @@ fn slice_accessor_returns_none_for_non_string_value() {
 }
 
 #[test]
+fn probanda_first_tag_skips_non_strings_and_preserves_empty_strings() {
+    let parsed = parse_file_frontmatter("[probanda]\ntags = [42, \"first\", \"second\"]").expect("parse");
+    assert_eq!(parsed.probanda_first_tag().as_deref(), Some("first"));
+
+    let parsed = parse_file_frontmatter("[probanda]\ntags = [42, \"\"]").expect("parse");
+    assert_eq!(parsed.probanda_first_tag().as_deref(), Some(""));
+}
+
+#[test]
 fn package_name_accessor_returns_none_for_empty_table() {
     let parsed = parse_file_frontmatter("[package]").expect("parse");
     assert_eq!(parsed.package_name(), None);

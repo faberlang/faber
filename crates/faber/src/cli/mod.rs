@@ -324,6 +324,11 @@ pub enum Command {
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
 
+    /// Replace legacy `fac all` modifiers with the reader locale's `batch` spelling (span-based;
+    /// report-only unless `--write` is given)
+    #[command(name = "fac-batch-codemod")]
+    FacBatchCodemod(FacBatchCodemodArgs),
+
     /// Insert `mut` before every unmarked class field (span-based, every
     /// other byte unchanged; report-only unless `--write`
     /// is given)
@@ -605,6 +610,27 @@ pub struct ConvertArgs {
     /// either way.
     #[arg(long)]
     pub normalize_kernel_heads: bool,
+}
+
+/// Span-based fac modifier rewrite request; the reader locale controls the replacement spelling.
+/// Report mode is the default and writes no source files.
+#[derive(clap::Args, Debug)]
+pub struct FacBatchCodemodArgs {
+    /// Files or directories to codemod (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Print rewritten source instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Rewrite changed files in place (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
 }
 
 /// Span-based field-modifier rewrite request; no HIR re-emission is implied.

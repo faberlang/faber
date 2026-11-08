@@ -194,10 +194,12 @@ pub fn lattice_pair_counts(types: &mut TypeTable) -> (usize, usize, usize) {
     // Keep both directions and identities: an unordered-pair count would hide asymmetric
     // conversion rules, while excluding identities would change the admission denominator.
     for from in SPECS {
+        let from_id = element_type_id(types, from);
         for to in SPECS {
-            if conversion_allowed(types, from, to) {
+            let to_id = element_type_id(types, to);
+            if numeric_width::tensor_element_conversio_allowed(types, from_id, to_id) {
                 allowed += 1;
-                if needs_convert_elements(types, from, to) {
+                if !types.equals(from_id, to_id) {
                     emits_convert += 1;
                 }
             } else {
