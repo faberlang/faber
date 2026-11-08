@@ -109,8 +109,19 @@ counter (the only scheduled sync). The initial counts pass and the
 per-move mask/argmin passes are lane-parallel board sweeps (stage 3
 material); the sequential visit order is the model's own.
 
-Perf notes live in `performance/PATTERNS.md` (updated with receipts in
-the final stage of this work).
+Perf notes live in `performance/PATTERNS.md` (P16 and A12 cite this
+simulation); the timing receipts are under `receipts/`:
+
+| workload | reference | cpu 1t | cpu 4t (best) | metal |
+| --- | ---: | ---: | ---: | ---: |
+| 2D, 57121 cells, ~9.8k moves | oracle only | 395 s | 279 s | **14 s** |
+| 3D, 54872 cells, ~19k moves | oracle only | - | 375 s | **18 s** |
+
+Strict engine on every timed run; transcripts identical across routes
+and threads (the 3a contract). The CPU device is launch-bound (16 small
+lane launches per visit; A12); Metal pipelines them and holds the whole
+state resident with one scheduled readback per round (103 submits /
+100 waits per run).
 
 ## Usage
 
