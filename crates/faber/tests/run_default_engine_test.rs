@@ -1788,3 +1788,57 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         "{refusal:?}"
     );
 }
+
+/// A generic kernel whose body writes with `⇇` and lives in another module of the package is
+/// instantiated from its template at package level. The template takes the device form in its own
+/// unit, so the `⇇` is the output-buffer store the matmul recipe writes rather than a host copy
+/// that no device recipe accepts, and the imported GEMV runs on Metal like a local one.
+#[test]
+fn an_imported_generic_glyph_kernel_runs_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let package = dir.path();
+    fs::create_dir_all(package.join("src")).expect("source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src/ops.fab"),
+        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw · gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
+    )
+    .expect("module");
+    fs::write(
+        package.join("src/main.fab"),
+        "import from \"./ops\" ops\n\nmain {\n    mut tensor<f32, [6, 5]> w ← tf32[6, 5] {}\n    mut tensor<f32, [5]> x ← tf32[5] {}\n    mut tensor<f32, [6]> y ← tf32[6] {}\n    ops.fill2(mut w)\n    ops.fill1(mut x)\n    ops.gemv(w, x, mut y)\n    for range 0 ‥ 6 let i {\n        print y[[i]] * 32.0\n    }\n}\n",
+    )
+    .expect("entry");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
+    assert_eq!(
+        reference.stdout, b"10.0\n-19.0\n40.0\n-44.0\n-18.0\n41.0\n",
+        "{reference:?}"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(package),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
+}
