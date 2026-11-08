@@ -5,7 +5,7 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 445,
+    "capable": 450,
     "analyzable": 577
   },
   "terms": [
@@ -372,7 +372,7 @@
     {
       "term": "genus",
       "rule": "keyword",
-      "capable": 21,
+      "capable": 22,
       "analyzable": 25
     },
     {
@@ -510,7 +510,7 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 16,
+      "capable": 19,
       "analyzable": 25
     },
     {
@@ -876,7 +876,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 6,
+      "capable": 7,
       "analyzable": 11
     },
     {
