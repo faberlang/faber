@@ -1903,3 +1903,57 @@ fn a_kernel_calling_glyph_kernels_runs_on_metal() {
     );
     assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");
 }
+
+/// A kernel loop with a positive literal step needs no run-time step check, so it lowers with
+/// no panic path and runs on the device; the checker models its binder with the unit-step
+/// bounds, since a stepped range visits a subset of them.
+#[test]
+fn a_kernel_range_with_a_literal_step_runs_on_metal() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn from_lane(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range p ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn from_zero(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [96]> x ← tf32[96] {}
+    mut tensor<f32, [8]> a ← tf32[8] {}
+    mut tensor<f32, [8]> b ← tf32[8] {}
+    fill(mut x, 0.5)
+    from_lane(x, mut a)
+    from_zero(x, mut b)
+    print a[[0]]
+    print a[[7]]
+    print b[[3]]
+}
+"#,
+        "kernel_range_literal_step",
+    );
+}

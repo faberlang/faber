@@ -64,6 +64,7 @@ impl FunctionBuilder<'_> {
                     index,
                     end_local,
                     step_local,
+                    StrideFacts::of(range.start, range.end, step),
                     stride_settling_exit,
                     bivalens,
                     index_ty,
@@ -311,6 +312,7 @@ impl FunctionBuilder<'_> {
                         start_local,
                         bound,
                         step_local,
+                        StrideFacts::of(start, end, step),
                         stride_settling_exit,
                         bivalens,
                         index_ty,
@@ -554,55 +556,77 @@ impl FunctionBuilder<'_> {
     /// Validate a positive explicit stride, negating it once for descending bounds.
     /// Emit a runtime panic for zero/negative strides. All locals use `index_ty`;
     /// normal paths jump to the preallocated `exit` block, not a new loop body.
+    ///
+    /// `facts` drops the parts already proven at compile time: a positive literal
+    /// step needs no positivity check (and so no panic path, which a device lane
+    /// kernel cannot carry), and literal bounds fix the direction.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_range_stride(
         &mut self,
         start: MirLocalId,
         end: MirLocalId,
         step: MirLocalId,
+        facts: StrideFacts,
         exit: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
         span: Span,
     ) {
-        let positive = self.binary_temp(
-            MirBinOp::Gt,
-            MirOperand::Place(MirPlace::local(step)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            span,
-        );
-        let direction_id = self.fresh_block(span);
-        let trap_id = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: positive, then_block: direction_id, else_block: trap_id },
-            span,
-        );
+        if !facts.positive_step {
+            let positive = self.binary_temp(
+                MirBinOp::Gt,
+                MirOperand::Place(MirPlace::local(step)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                bivalens,
+                span,
+            );
+            let direction_id = self.fresh_block(span);
+            let trap_id = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: positive, then_block: direction_id, else_block: trap_id },
+                span,
+            );
 
-        self.switch_to(trap_id);
-        let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_range_step_not_positive));
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
-        self.append_stmt(MirStatement {
-            kind: MirStatementKind::RuntimeCall {
-                destination: None,
-                call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
-            },
-            span,
-        });
-        self.terminate_current(MirTerminatorKind::Unreachable, span);
+            self.switch_to(trap_id);
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_range_step_not_positive));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
+                },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            self.switch_to(direction_id);
+        }
 
-        self.switch_to(direction_id);
-        let ascends = self.binary_temp(
-            MirBinOp::LtEq,
-            MirOperand::Place(MirPlace::local(start)),
-            MirOperand::Place(MirPlace::local(end)),
-            bivalens,
-            span,
-        );
-        let descend_id = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: ascends, then_block: exit, else_block: descend_id },
-            span,
-        );
+        let descend_id = match facts.ascends {
+            Some(true) => {
+                self.terminate_current(MirTerminatorKind::Goto(exit), span);
+                return;
+            }
+            Some(false) => {
+                let descend_id = self.fresh_block(span);
+                self.terminate_current(MirTerminatorKind::Goto(descend_id), span);
+                descend_id
+            }
+            None => {
+                let ascends = self.binary_temp(
+                    MirBinOp::LtEq,
+                    MirOperand::Place(MirPlace::local(start)),
+                    MirOperand::Place(MirPlace::local(end)),
+                    bivalens,
+                    span,
+                );
+                let descend_id = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: ascends, then_block: exit, else_block: descend_id },
+                    span,
+                );
+                descend_id
+            }
+        };
 
         self.switch_to(descend_id);
         let negated = self.assign_temp(
@@ -843,5 +867,28 @@ impl FunctionBuilder<'_> {
         self.assign(MirPlace::local(brink), reduced, index_ty, span);
         self.terminate_current(MirTerminatorKind::Goto(continuation), span);
         RangeGuardParts { sign, brink }
+    }
+}
+
+/// Compile-time facts about an explicit range stride, read from the range's own
+/// expressions: whether the step is a positive literal, and the direction when
+/// both bounds are literals.
+#[derive(Clone, Copy)]
+pub(super) struct StrideFacts {
+    positive_step: bool,
+    ascends: Option<bool>,
+}
+
+impl StrideFacts {
+    fn of(start: &HirExpression, end: &HirExpression, step: &HirExpression) -> Self {
+        let positive_step = radix_semantic::passes::const_int_value(step).is_some_and(|step| step > 0);
+        let ascends = match (
+            radix_semantic::passes::const_int_value(start),
+            radix_semantic::passes::const_int_value(end),
+        ) {
+            (Some(start), Some(end)) => Some(start <= end),
+            _ => None,
+        };
+        Self { positive_step, ascends }
     }
 }
