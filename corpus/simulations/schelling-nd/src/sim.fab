@@ -1,0 +1,484 @@
+# The simulation driver: shared by the CLI entry (main.fab) and the corpus
+# smoke package. Prints the transcript that the Python oracle mirrors.
+
+import from "./kernels" kernels
+
+class Rng {
+    mut i64 st
+}
+
+fn draw_key(mut Rng r) → i64 {
+    let i64 a ← 1103515245
+    let i64 c ← 12345
+    let i64 mask31 ← 2147483647
+    r.st ← r.st * a + c ∧ mask31
+    mut i64 h ← r.st ⊻ r.st ⇒ 15
+    h ← h * 668265261 ∧ mask31
+    h ← h ⊻ h ⇒ 13
+    return h
+}
+
+class KV {
+    let i64 k
+    let i32 v
+}
+
+class VR {
+    let i32 cell
+    let f32 rank
+}
+
+# A seeded permutation of 0 ‥ n: sort fresh draws as keys (stable), then
+# invert into a rank table. The visit order (agents) and the cell
+# preference order (cells) both come from this.
+fn permuted_ranks(mut Rng r, int n) → list<i32> {
+    mut list<KV> kvs ← []
+    for range 0 ‥ n let i {
+        kvs.append(KV { k = draw_key(mut r), v = i ↦ i32 ⊥ 0 })
+    }
+    let list<KV> sorted ← sort via asc from kvs let kv {
+        return kv.k
+    }
+    mut list<VR> vr ← []
+    for from sorted at [i] let kv {
+        vr.append(VR { cell = kv.v, rank = i ↦ f32 })
+    }
+    let list<VR> by_cell ← sort via asc from vr let q {
+        return q.cell
+    }
+    mut list<i32> ranks ← []
+    for from by_cell let q {
+        ranks.append(q.rank ↦ i32 via Floor ⊥ 0)
+    }
+    return ranks
+}
+
+@ public
+fn run(int L, int seed_in, int rule, int cap) → void ⇥ string {
+    # --- Board geometry ------------------------------------------------------
+    let int C ← L * L
+    let int A ← C * 9 / 10
+    let int col_a ← A / 2
+    let int OFF ← 8
+    let f32 num ← rule ≡ 3 ✓ 3.0 ✗ 4.0
+    let f32 den ← 8.0
+    let size SC ← C
+    let size SA ← A
+    let size SOFF ← OFF
+    let int ROWS ← cap * A
+    let size SR ← ROWS
+
+    print "params,§,§,§,§,§,§,§"(L, C, A, OFF, num, den, seed_in)
+
+    # --- Host splitmix64 and the placement permutation -----------------------
+    mut Rng rng ← Rng { st = seed_in ∧ 2147483647 }
+    let list<i32> place ← permuted_ranks(mut rng, C)
+    # place[y] = rank of cell y; the k-th agent (0-based) sits at the cell
+    # whose rank is k.
+    mut list<i32> board_list ← []
+    mut list<i32> pos_list ← []
+    mut list<i32> who_list ← []
+    for range 0 ‥ C let i {
+        board_list.append(0)
+        who_list.append(2147483647)
+    }
+    for range 0 ‥ A let i {
+        pos_list.append(0)
+    }
+    for from place at [cell] let rank {
+        if rank ≺ A {
+            {
+                if rank ≺ col_a {
+                    {
+                        board_list[cell] ← 1
+                    }
+                }
+                else {
+                    board_list[cell] ← 2
+                }
+                pos_list[rank] ← cell
+                who_list[cell] ← rank
+            }
+        }
+    }
+    mut list<f32> thr_list ← []
+    for range 0 ‥ A let i {
+        thr_list.append(num)
+    }
+
+    # --- Neighbour table: 2D Moore on the torus -------------------------------
+    mut list<i32> nbr_list ← []
+    for range 0 ‥ C let i {
+        let int y ← i / L
+        let int x ← i % L
+        for range -1 ‥ 2 let dy {
+            for range -1 ‥ 2 let dx {
+                if not (dy ≡ 0 and dx ≡ 0) {
+                    {
+                        let int ny ← (y + dy + L) % L
+                        let int nx ← (x + dx + L) % L
+                        nbr_list.append(ny * L + nx)
+                    }
+                }
+            }
+        }
+    }
+
+    # Face-neighbour offsets for the unlike-pair and block metrics.
+    let list<int> face_dy ← [0, 0, -1, 1]
+    let list<int> face_dx ← [-1, 1, 0, 0]
+
+    # --- Upload and initialize device state ----------------------------------
+    let tensor<i32, [size SC]> board ← board_list ↦ tensor<i32, [size SC]>
+    let tensor<i32, [size SC]> who0 ← who_list ↦ tensor<i32, [size SC]>
+    let tensor<i32, [size SA]> pos ← pos_list ↦ tensor<i32, [size SA]>
+    let tensor<f32, [size SA]> thr ← thr_list ↦ tensor<f32, [size SA]>
+    let tensor<i32, [size SC, size SOFF]> nbr ← nbr_list ↦ tensor<i32, [size SC, size SOFF]>
+
+    mut tensor<i32, [size SC]> boardm ← copy board
+    mut tensor<i32, [size SC]> whom ← copy who0
+    mut tensor<i32, [size SA]> posm ← copy pos
+    mut tensor<f32, [size SC]> cnt_a ← tensor<f32, [size SC]> {}
+    mut tensor<f32, [size SC]> cnt_b ← tensor<f32, [size SC]> {}
+    mut tensor<f32, [size SC]> sat_c ← tensor<f32, [size SC]> {}
+    mut tensor<f32, [size SC]> cid_c ← tensor<f32, [size SC]> {}
+    mut tensor<f32, [size SC]> prio ← tensor<f32, [size SC]> {}
+    mut tensor<i32, [3]> info_u ← tensor<i32, [3]> {}
+    mut tensor<f32, [1]> info_f ← tensor<f32, [1]> {}
+    mut tensor<i32, [1]> tgt ← tensor<i32, [1]> {}
+    mut tensor<f32, [1]> ctr ← tensor<f32, [1]> {}
+    mut list<i32> logto_init ← []
+    mut list<f32> logcid_init ← []
+    for range 0 ‥ A let i {
+        logto_init.append(-1)
+        logcid_init.append(-1.0)
+    }
+    mut list<i32> all_log_to ← []
+    mut list<f32> all_log_cid ← []
+    for range 0 ‥ ROWS let i {
+        all_log_to.append(-1)
+        all_log_cid.append(-1.0)
+    }
+
+    do device {
+        kernels.init_counts(boardm, nbr, mut cnt_a, mut cnt_b)
+    }
+    catch err {
+        print err
+    }
+
+    # Initial satisfaction and cascade roots, computed on the host from the
+    # readback counts (one scheduled readback at initialization).
+    let list<f32> ca0 ← cnt_a.flatten()
+    let list<f32> cb0 ← cnt_b.flatten()
+    mut list<f32> sat_list ← []
+    mut list<f32> cid_list ← []
+    mut int unhappy0 ← 0
+    for range 0 ‥ C let i {
+        let f32 occ ← ca0[i] + cb0[i]
+        let i32 col ← board_list[i]
+        let f32 like ← col ≡ 1 ✓ ca0[i] ✗ cb0[i]
+        if col ≢ 0 {
+            {
+                let i32 b ← who_list[i]
+                let f32 fzero0 ← 0.0
+                if occ ≡ fzero0 or like * den ≥ thr_list[b] * occ {
+                    {
+                        sat_list.append(1.0)
+                        cid_list.append(-1.0)
+                    }
+                }
+                else {
+                    sat_list.append(0.0)
+                    cid_list.append(i ↦ f32)
+                    unhappy0 ← unhappy0 + 1
+                }
+            }
+        }
+        else {
+            sat_list.append(1.0)
+            cid_list.append(-1.0)
+        }
+    }
+    let tensor<f32, [size SC]> sat0 ← sat_list ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cid0 ← cid_list ↦ tensor<f32, [size SC]>
+    mut tensor<f32, [size SC]> sat_cm ← copy sat0
+    mut tensor<f32, [size SC]> cid_cm ← copy cid0
+    mut tensor<f32, [size SC]> cid_prev ← tensor<f32, [size SC]> {}
+    print "init,§"(unhappy0)
+
+    # --- Rounds ----------------------------------------------------------------
+    mut int rounds_run ← 0
+    mut int cap_hit ← 0
+    mut int total_moves ← 0
+    mut int keep_going ← 1
+    mut list<i32> row_visit ← []
+    for range 0 ‥ ROWS let i {
+        row_visit.append(0)
+    }
+    while keep_going ≡ 1 {
+        let int r ← rounds_run
+        let list<i32> visit_ranks ← permuted_ranks(mut rng, A)
+        mut list<i32> visit_list ← []
+        for range 0 ‥ A let i {
+            visit_list.append(0)
+        }
+        for from visit_ranks at [agent] let rank {
+            visit_list[rank] ← agent
+        }
+        let list<i32> order_ranks ← permuted_ranks(mut rng, C)
+        mut list<f32> order_list ← []
+        for from order_ranks let rk {
+            order_list.append(rk ↦ f32)
+        }
+        let list<f32> ctr_before ← ctr.flatten()
+        let f64 moves_before ← ctr_before[0] ↦ f64
+        let tensor<i32, [size SA]> visit ← visit_list ↦ tensor<i32, [size SA]>
+        let tensor<f32, [size SC]> order ← order_list ↦ tensor<f32, [size SC]>
+        let tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
+        let tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
+        for range 0 ‥ A let i {
+            row_visit[r * A + i] ← visit_list[i]
+        }
+
+        for range 0 ‥ A let k {
+            let u32 ku ← k ↦ u32 ⊥ 0
+            let i32 k32 ← k ↦ i32 ⊥ 0
+            let u32 row ← (r * A + k) ↦ u32 ⊥ 0
+            do device {
+                kernels.probe_u(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u)
+                kernels.probe_f(visit, posm, thr, ku, mut info_f)
+                kernels.mask_prio(den, boardm, cnt_a, cnt_b, order, info_u, info_f, mut prio)
+                kernels.argmin_pick(prio, mut tgt)
+                kernels.decide(prio, mut tgt)
+                kernels.apply_board(visit, posm, tgt, info_u, ku, mut boardm)
+                kernels.update_counts(nbr, tgt, info_u, boardm, mut cnt_a, mut cnt_b)
+                kernels.update_who(visit, posm, tgt, ku, mut whom)
+                kernels.snap_cid(cid_cm, mut cid_prev)
+                kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)
+                kernels.flip_cid(den, nbr, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, mut cid_cm)
+                kernels.update_sat(den, nbr, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, mut sat_cm)
+                kernels.write_log_to(tgt, k32, mut log_to)
+                kernels.write_log_cid(tgt, cid_cm, k32, mut log_cid)
+                kernels.update_pos(visit, tgt, ku, mut posm)
+                kernels.bump_ctr(tgt, mut ctr)
+            }
+            catch err {
+                print err
+            }
+        }
+
+        let list<i32> ltr ← log_to.flatten()
+        let list<f32> lcr ← log_cid.flatten()
+        for range 0 ‥ A let i {
+            all_log_to[r * A + i] ← ltr[i]
+            all_log_cid[r * A + i] ← lcr[i]
+        }
+        let list<f32> ctr_now ← ctr.flatten()
+        let f64 moves_now ← ctr_now[0] ↦ f64
+        let int moved_this_round ← (moves_now - moves_before) ↦ i32 via Floor ⊥ 0
+        total_moves ← total_moves + moved_this_round
+        print "round,§,§"(r, moved_this_round)
+        rounds_run ← rounds_run + 1
+        if moved_this_round ≡ 0 {
+            {
+                keep_going ← 0
+            }
+        }
+        elif rounds_run ≥ cap {
+            {
+                cap_hit ← 1
+                keep_going ← 0
+            }
+        }
+    }
+    print "stop,§,§"(rounds_run, cap_hit)
+
+    # --- Final readbacks and metrics (host, exact integer accounting) ---------
+    let list<i32> bf ← boardm.flatten()
+    let list<f32> caf ← cnt_a.flatten()
+    let list<f32> cbf ← cnt_b.flatten()
+    let list<i32> pf ← posm.flatten()
+    let list<i32> ltf ← all_log_to
+    let list<f32> lcf ← all_log_cid
+
+    mut f64 like_sum ← 0.0
+    mut f64 occ_sum ← 0.0
+    for range 0 ‥ A let a {
+        let int cell ← pf[a]
+        let f64 occ ← (caf[cell] + cbf[cell]) ↦ f64
+        let f64 like ← (bf[cell] ≡ 1 ✓ caf[cell] ✗ cbf[cell]) ↦ f64
+        like_sum ← like_sum + like
+        occ_sum ← occ_sum + occ
+    }
+
+    mut int unlike ← 0
+    mut int face_pairs ← 0
+    for range 0 ‥ C let i {
+        if bf[i] ≢ 0 {
+            {
+                let int y ← i / L
+                let int x ← i % L
+                for range 0 ‥ 4 let f {
+                    let int ny ← (y + face_dy[f] + L) % L
+                    let int nx ← (x + face_dx[f] + L) % L
+                    let int n ← ny * L + nx
+                    if bf[n] ≢ 0 {
+                        {
+                            face_pairs ← face_pairs + 1
+                            if bf[i] ≢ bf[n] {
+                                {
+                                    unlike ← unlike + 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    mut list<i32> seen ← []
+    for range 0 ‥ C let i {
+        seen.append(0)
+    }
+    mut list<i32> stack ← []
+    for range 0 ‥ C let i {
+        stack.append(0)
+    }
+    mut int blocks ← 0
+    mut f64 block_sum ← 0.0
+    mut int block_max ← 0
+    for range 0 ‥ C let start_cell {
+        if seen[start_cell] ≡ 0 and bf[start_cell] ≢ 0 {
+            {
+                blocks ← blocks + 1
+                mut int bsize ← 0
+                mut int top ← 0
+                stack[0] ← start_cell
+                top ← 1
+                seen[start_cell] ← 1
+                while top ≻ 0 {
+                    top ← top - 1
+                    let int cell ← stack[top]
+                    bsize ← bsize + 1
+                    let int y ← cell / L
+                    let int x ← cell % L
+                    for range 0 ‥ 4 let f {
+                        let int ny ← (y + face_dy[f] + L) % L
+                        let int nx ← (x + face_dx[f] + L) % L
+                        let int n ← ny * L + nx
+                        if seen[n] ≡ 0 and bf[n] ≡ bf[cell] {
+                            {
+                                seen[n] ← 1
+                                stack[top] ← n
+                                top ← top + 1
+                            }
+                        }
+                    }
+                }
+                block_sum ← block_sum + (bsize ↦ f64)
+                if bsize ≻ block_max {
+                    {
+                        block_max ← bsize
+                    }
+                }
+            }
+        }
+    }
+
+    mut list<i32> moved ← []
+    for range 0 ‥ A let i {
+        moved.append(0)
+    }
+    mut list<i32> casc_count ← []
+    for range 0 ‥ C let i {
+        casc_count.append(0)
+    }
+    mut int ever_moved ← 0
+    mut int logged_moves ← 0
+    mut f64 spread_sum ← 0.0
+    for range 0 ‥ ROWS let k {
+        if ltf[k] ≥ 0 {
+            {
+                logged_moves ← logged_moves + 1
+                let int agent ← row_visit[k]
+                if moved[agent] ≡ 0 {
+                    {
+                        moved[agent] ← 1
+                        ever_moved ← ever_moved + 1
+                    }
+                }
+                let int cid ← lcf[k] ↦ i32 via Floor ⊥ 0
+                if cid ≥ 0 {
+                    {
+                        casc_count[cid] ← casc_count[cid] + 1
+                        let int ry ← cid / L
+                        let int rx ← cid % L
+                        let int ty ← ltf[k] / L
+                        let int tx ← ltf[k] % L
+                        mut int dy ← (ty - ry) % L
+                        if dy ≺ 0 {
+                            {
+                                dy ← -dy
+                            }
+                        }
+                        if dy ≻ L - dy {
+                            {
+                                dy ← L - dy
+                            }
+                        }
+                        mut int dx ← (tx - rx) % L
+                        if dx ≺ 0 {
+                            {
+                                dx ← -dx
+                            }
+                        }
+                        if dx ≻ L - dx {
+                            {
+                                dx ← L - dx
+                            }
+                        }
+                        let int far ← dy ≥ dx ✓ dy ✗ dx
+                        spread_sum ← spread_sum + (far ↦ f64)
+                    }
+                }
+            }
+        }
+    }
+    mut int cascades ← 0
+    mut f64 casc_sum ← 0.0
+    mut int casc_max ← 0
+    for range 0 ‥ C let i {
+        if casc_count[i] ≻ 0 {
+            {
+                cascades ← cascades + 1
+                casc_sum ← casc_sum + (casc_count[i] ↦ f64)
+                if casc_count[i] ≻ casc_max {
+                    {
+                        casc_max ← casc_count[i]
+                    }
+                }
+            }
+        }
+    }
+
+    let f64 like_share ← like_sum / occ_sum
+    let f64 mean_block ← block_sum / (blocks ↦ f64)
+    let f64 mean_casc ← casc_sum / (cascades ↦ f64)
+    let f64 mean_spread ← spread_sum / (cascades ↦ f64)
+    print "metrics_like,§,§,§,§"(like_sum, occ_sum, like_share, mean_block)
+    print "metrics_pairs,§,§"(unlike, face_pairs)
+    print "metrics_moves,§,§,§"(total_moves, logged_moves, ever_moved)
+    print "metrics_blocks,§,§"(blocks, cascades)
+    print "metrics_casc,§,§,§"(mean_casc, mean_spread, casc_max)
+    print "block_max,§"(block_max)
+
+    for range 0 ‥ L let y {
+        mut list<i32> row ← []
+        for range 0 ‥ L let x {
+            row.append(bf[y * L + x])
+        }
+        print "board,§"(row)
+    }
+}

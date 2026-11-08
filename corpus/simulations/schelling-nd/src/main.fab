@@ -1,0 +1,12 @@
+# CLI entry: arguments into the shared driver.
+
+import from "./sim" sim
+
+@ cli { name = "schelling" }
+@ operand { type = int, binding = side }
+@ operand { type = int, binding = seed }
+@ operand { type = int, binding = rule }
+@ operand { type = int, binding = cap }
+main args args {
+    sim.run(args.side, args.seed, args.rule, args.cap)
+}

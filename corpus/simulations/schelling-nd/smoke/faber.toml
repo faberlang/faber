@@ -1,0 +1,17 @@
+[package]
+name = "schelling-nd-smoke"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+# The smoke drives the simulation package's own driver and kernels over the
+# manifest template base, so the corpus case and the route smokes execute
+# the same checked kernels as a plain `faber run`.
+[paths.templates]
+schelling = "../src"
+
+[locale]
+locale = "en"
