@@ -21,53 +21,53 @@
 mod abi;
 mod archive;
 mod check_air;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
 mod check_air_test;
 mod check_library;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_library_test.rs"]
 mod check_library_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
 mod corpus;
 mod cost;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "cost_test.rs"]
 mod cost_test;
 mod doc;
 mod doctor;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
 mod fac_batch_codemod;
 mod field_modifier_codemod;
 mod format;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_blank_lines_test.rs"]
 mod format_blank_lines_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_header_blank_lines_test.rs"]
 mod format_header_blank_lines_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_legacy_header_test.rs"]
 mod format_legacy_header_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_member_blank_lines_test.rs"]
 mod format_member_blank_lines_test;
 mod format_sections;
 /// Shared formatting fixtures and assertions, compiled only for binary tests.
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_test.rs"]
 pub(crate) mod format_test;
 /// Inspect the compile-time host kernel manifest without constructing an execution runtime.
@@ -77,19 +77,19 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
 mod locale_lanes_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
 mod perf;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
 #[cfg(feature = "runner")]
 mod run;
 #[cfg(feature = "runner")]
 mod run_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
 mod source;
@@ -101,13 +101,13 @@ pub(crate) mod targets;
 mod test;
 #[cfg(feature = "runner")]
 mod test_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "test_stats_test.rs"]
 mod test_stats_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "typed_zero_format_test.rs"]
 mod typed_zero_format_test;
 /// Release lookup, installation, version listing, and removal commands.

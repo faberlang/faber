@@ -1585,7 +1585,7 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runner", feature = "hir-faber"))]
 #[path = "run_test.rs"]
 mod tests;
 
