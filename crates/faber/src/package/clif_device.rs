@@ -629,6 +629,12 @@ fn run_bound_clif_jit_on_device(
     let partitions = shape.partitions.get();
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
+    // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
+    // the JIT host reports the same entries and timed/untimed counters.
+    let mut admitted = admitted;
+    if matches!(&route, Route::Default { stats_reporter: Some(_), .. }) {
+        admitted.arm_gpu_timing(true);
+    }
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(BoundFailure::Failed)?;
     let refuse =
