@@ -37,22 +37,46 @@ kernel glauert_induced(f32 vh, f32 v_air, f32 vc) → f32 {
 # The open-circuit-voltage segment lookup (the first segment with soc <= s1),
 # as a helper for the same reason as glauert_induced: its seek loop would
 # otherwise discard the phase index's range fact for the rest of the step.
+# The segments are unrolled with literal indexes: a literal read is proven, so
+# the lookup carries no per-lane bounds compare and no seek counter, and the
+# first matching segment computes the same interpolation the loop did.
 kernel ocv_cell(f32 sc, tensor<f32, [8]> ocv_soc, tensor<f32, [8]> ocv_volts) → f32 {
-    mut f32 cell ← ocv_volts[[7]]
-    mut i32 k ← 0
-    mut i32 seek ← 1
-    while k ≺ 7 and seek ≡ 1 {
-        let f32 s0 ← ocv_soc[[k]]
-        let f32 s1 ← ocv_soc[[k + 1]]
-        let f32 v0 ← ocv_volts[[k]]
-        let f32 v1 ← ocv_volts[[k + 1]]
-        if sc ≤ s1 {
-            cell ← v0 + (v1 - v0) * ((sc - s0) / (s1 - s0))
-            seek ← 0
-        }
-        k ← k + 1
+    if sc ≤ ocv_soc[[1]] {
+        let f32 v0 ← ocv_volts[[0]]
+        let f32 v1 ← ocv_volts[[1]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[0]]) / (ocv_soc[[1]] - ocv_soc[[0]]))
     }
-    return cell
+    if sc ≤ ocv_soc[[2]] {
+        let f32 v0 ← ocv_volts[[1]]
+        let f32 v1 ← ocv_volts[[2]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[1]]) / (ocv_soc[[2]] - ocv_soc[[1]]))
+    }
+    if sc ≤ ocv_soc[[3]] {
+        let f32 v0 ← ocv_volts[[2]]
+        let f32 v1 ← ocv_volts[[3]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[2]]) / (ocv_soc[[3]] - ocv_soc[[2]]))
+    }
+    if sc ≤ ocv_soc[[4]] {
+        let f32 v0 ← ocv_volts[[3]]
+        let f32 v1 ← ocv_volts[[4]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[3]]) / (ocv_soc[[4]] - ocv_soc[[3]]))
+    }
+    if sc ≤ ocv_soc[[5]] {
+        let f32 v0 ← ocv_volts[[4]]
+        let f32 v1 ← ocv_volts[[5]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[4]]) / (ocv_soc[[5]] - ocv_soc[[4]]))
+    }
+    if sc ≤ ocv_soc[[6]] {
+        let f32 v0 ← ocv_volts[[5]]
+        let f32 v1 ← ocv_volts[[6]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[5]]) / (ocv_soc[[6]] - ocv_soc[[5]]))
+    }
+    if sc ≤ ocv_soc[[7]] {
+        let f32 v0 ← ocv_volts[[6]]
+        let f32 v1 ← ocv_volts[[7]]
+        return v0 + (v1 - v0) * ((sc - ocv_soc[[6]]) / (ocv_soc[[7]] - ocv_soc[[6]]))
+    }
+    return ocv_volts[[7]]
 }
 
 @ public
@@ -230,31 +254,16 @@ kernel fly_scenarios<size N, size A>(tensor<f32, [N]> payload, tensor<f32, [N]> 
                     }
                 }
             }
-            # The loop-carried code is rebuilt from constants before it is stored: a store
-            # of the carried variable itself is a nucleum_trapping_store (GAPS.md).
-            mut i32 code ← 0
-            if err ≡ 1 {
-                code ← 1
-            }
-            if err ≡ 2 {
-                code ← 2
-            }
-            if err ≡ 3 {
-                code ← 3
-            }
-            if err ≡ 4 {
-                code ← 4
-            }
             if flight ≡ 0 {
                 n_ok ← err ≡ 0
-                out_err_nom[[i]] ← code
+                out_err_nom[[i]] ← err
                 s_take ← take
                 s_cur ← curmax
                 s_soc ← soc
             }
             else {
                 f_ok ← err ≡ 0
-                out_err_fail[[i]] ← code
+                out_err_fail[[i]] ← err
                 s_minf ← minf
             }
         }
