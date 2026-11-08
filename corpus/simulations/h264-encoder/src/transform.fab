@@ -125,6 +125,18 @@ fn zigzag4(list<int> block) → list<int> {
 # 4:2:0 chroma QP mapping, H.264 8.5.8. chroma_qp_index_offset is zero.
 const list<int> CHROMA_QP = [29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39]
 
+# A chroma AC scan (zig-zag, 15 coefficients, DC slot excluded) in natural
+# 4x4 order with a zero DC coefficient: the inverse-quantizer's input shape.
+@ public
+fn ac_scatter(list<int> ac) → list<int> {
+    assert ac.length() ≡ 15
+    mut list<int> out ← zeros(16)
+    for range 0 ‥ 15 let i {
+        out[ZIGZAG4[i + 1]] ← ac[i]
+    }
+    return out
+}
+
 @ public
 fn chroma_qp(int qp) → int {
     assert qp ≥ 0 and qp ≤ 51
