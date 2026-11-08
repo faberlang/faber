@@ -1123,6 +1123,15 @@ pub const DEC_TRAP_STORE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I64],
     ret: None,
 };
+/// The raw cell carrier of a decimal tensor cell: the `d64` store policy
+/// (half-even at scale 8, trapped outside the `i64` carrier) applied once
+/// before the bits cross to the device bridge, whose decimal cells are raw
+/// [`TAG_INT`] carriers (value, suffix pointer, suffix length).
+pub const DEC_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_cell",
+    params: &[Ptr, Ptr, I64],
+    ret: Some(I64),
+};
 /// Exact order of an integer and a float: -1, 0, 1, or 2 when unordered.
 pub const INT_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_int_float_compare",
@@ -2003,6 +2012,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,
+    DEC_CELL,
     INT_FLOAT_COMPARE,
     DEC_FROM_INT,
     DEC_FROM_FLOAT,
