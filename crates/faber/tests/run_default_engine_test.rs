@@ -1730,3 +1730,61 @@ main {
         "strict_jit_metal_matches_reference_mutable_class_field",
     );
 }
+
+/// A lane kernel whose tensors are all `mut` outputs takes its lane domain from the first one,
+/// as a one-`mut` in-place kernel does, so it dispatches on the device instead of failing ABI
+/// synthesis for want of a read-only input.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_lane_kernel_with_only_mut_tensors_runs_on_the_device() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("fill.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel fill<size C>(mut tensor<f32, [C, 4]> kc, mut tensor<f32, [C, 4]> vc) → void {\n    for from kc at [c, j] thread lane let old {\n        kc[[c, j]] ← ((c * 7 + j * 3) % 11 ↦ f32) * 0.0625\n        vc[[c, j]] ← ((c * 3 + j * 5) % 17 ↦ f32) * 0.0625\n    }\n}\n\nmain {\n    mut tensor<f32, [8, 4]> kc ← tensor<f32, [8, 4]> {}\n    mut tensor<f32, [8, 4]> vc ← tensor<f32, [8, 4]> {}\n    fill(mut kc, mut vc)\n    print kc[[1, 1]]\n    print vc[[7, 3]]\n}\n",
+    )
+    .expect("fixture");
+    let run = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(run.status, Some(0), "{run:?}");
+    // kc[1, 1] = (7 + 3) % 11 / 16; vc[7, 3] = (21 + 15) % 17 / 16.
+    assert_eq!(run.stdout, b"0.625\n0.125\n", "{run:?}");
+}
+
+/// When the device session declines a kernel the host calls, the strict refusal names the
+/// kernel and carries the session's reason, not an anonymous `shader function` gap.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_declined_kernel_is_named_in_the_strict_refusal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("declined.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
+    )
+    .expect("fixture");
+    let refusal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(refusal.status, Some(69), "{refusal:?}");
+    assert!(
+        refusal.stdout.is_empty(),
+        "the program never ran: {refusal:?}"
+    );
+    assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+    assert!(
+        refusal
+            .stderr
+            .contains("shader function `bad` was not admitted to the device"),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.stderr.contains("more than one output parameter"),
+        "{refusal:?}"
+    );
+}

@@ -67,6 +67,10 @@ pub struct DeviceRoute {
     /// kernels and admitted whole-call entries. Calls to them lower to
     /// [`crate::abi::device::DEVICE_CALL`]; their bodies are skipped.
     pub dispatch_targets: FxHashSet<MirFunctionId>,
+    /// Why a declared kernel is absent from `dispatch_targets`, by program function ID, as
+    /// the device session recorded it. A host call to such a kernel is refused with this
+    /// reason rather than an anonymous shader-function gap.
+    pub declined: FxHashMap<MirFunctionId, String>,
 }
 
 /// Internal classification of a diagnostic shape before assigning its public gap category.
@@ -275,6 +279,28 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
 }
 
 impl<'a> ClifCapability<'a> {
+    /// The gap shape for a reachable compute-shader function the host would have to lower.
+    ///
+    /// With a device route, the function is a kernel the session did not take as a
+    /// dispatch target: the shape names it and carries the session's reason when one was
+    /// recorded. Without a route, or without an interner to name it, the shape stays the
+    /// generic `shader function`.
+    fn shader_function_shape(&self, function: &MirFunction) -> String {
+        let Some(device) = self.device else {
+            return "shader function".to_owned();
+        };
+        let name = match (function.name, self.interner) {
+            (Some(name), Some(interner)) => format!(" `{}`", interner.resolve(name)),
+            _ => String::new(),
+        };
+        match device.declined.get(&function.id) {
+            Some(reason) => {
+                format!("shader function{name} was not admitted to the device: {reason}")
+            }
+            None => format!("shader function{name} was not admitted to the device"),
+        }
+    }
+
     /// Start with no gaps and no reachability filter; program-wide identities are filled later.
     /// `interner` names provider routes when supplied; `None` keeps the generic decline shape.
     /// `device` admits bridge-backed device shapes; `None` keeps them policy refusals.
@@ -1139,7 +1165,7 @@ impl MirVisitor for ClifCapability<'_> {
             self.record(Gap::Subset("failable generator function".to_owned()));
         }
         if function.shader_stage.is_some() {
-            self.record(Gap::Policy("shader function".to_owned()));
+            self.record(Gap::Policy(self.shader_function_shape(function)));
         }
         self.check_type(function.return_ty);
         if let Some(error_ty) = function.error_ty {

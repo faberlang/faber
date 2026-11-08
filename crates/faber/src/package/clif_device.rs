@@ -675,8 +675,15 @@ fn run_bound_clif_jit_on_device(
         .collect::<handroll::FxHashSet<_>>();
     let mut symbols = faber_rt_clif::runtime_symbols();
     symbols.extend(bridge_symbols());
+    let declined = dispatcher
+        .dispatcher
+        .borrow()
+        .declined()
+        .into_iter()
+        .collect::<handroll::FxHashMap<_, _>>();
     let device_route = radix_mir_clif::capability::DeviceRoute {
         dispatch_targets: targets.clone(),
+        declined,
     };
     let program = match emit(validated, interner, &symbols, &device_route) {
         Ok(program) => program,
