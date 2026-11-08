@@ -72,7 +72,7 @@ mod format_sections;
 pub(crate) mod format_test;
 /// CLI-spawning test helpers remain available to other tests when HIR emission is disabled.
 #[cfg(all(test, not(feature = "hir-faber")))]
-#[path = "format_test_support.rs"]
+#[path = "format_test_support_test.rs"]
 pub(crate) mod format_test;
 /// Inspect the compile-time host kernel manifest without constructing an execution runtime.
 pub mod host;
