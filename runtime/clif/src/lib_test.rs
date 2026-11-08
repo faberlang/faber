@@ -750,11 +750,13 @@ fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
         assert_eq!(text_str(text_bytes(at)), "c");
         let at = __faber_clif_v1_text_index(arena, multi, 2);
         assert_eq!(text_str(text_bytes(at)), "漢");
-        assert!(__faber_clif_v1_text_index_opt(arena, ascii, 3)
-            .as_ref()
-            .expect("in-range optional index")
-            .bits
-            != 0);
+        assert!(
+            __faber_clif_v1_text_index_opt(arena, ascii, 3)
+                .as_ref()
+                .expect("in-range optional index")
+                .bits
+                != 0
+        );
         assert!(__faber_clif_v1_text_index_opt(arena, ascii, 99).is_null());
     }
 }
