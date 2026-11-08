@@ -98,11 +98,8 @@ fn marker_lines(source: &str) -> Vec<(usize, usize, &str)> {
     let mut start = 0;
     for line in source.split_inclusive('\n') {
         let end = start + line.len();
-        let text = line
-            .strip_suffix('\n')
-            .unwrap_or(line)
-            .strip_suffix('\r')
-            .unwrap_or_else(|| line.strip_suffix('\n').unwrap_or(line));
+        let text = line.strip_suffix('\n').unwrap_or(line);
+        let text = text.strip_suffix('\r').unwrap_or(text);
         if text.starts_with("+++") {
             markers.push((start, end, text));
         }
@@ -128,13 +125,13 @@ fn section_rank(marker: &str) -> Option<u8> {
                 "stderr" => 2,
                 _ => return None,
             };
-            let valid_format = matches!(format, "text" | "json" | "jsonl")
-                && words.next().is_none()
-                || format == "base64"
+            let valid_format = (matches!(format, "text" | "json" | "jsonl")
+                && words.next().is_none())
+                || (format == "base64"
                     && words
                         .next()
                         .is_some_and(|digest| digest.starts_with("sha256:"))
-                    && words.next().is_none();
+                    && words.next().is_none());
             valid_format.then_some(3 + stream_rank)
         }
     }

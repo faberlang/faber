@@ -1329,24 +1329,29 @@ pub fn cmd_check_package(
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
     // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target = if let Some(target) = check_target {
-        Some(target)
-    } else {
-        let declared = match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        match declared {
-            Some(target) => {
-                let library = match super::manifest_declares_library(&input_path) {
-                    Ok(library) => library,
-                    Err(diag) => fail_with_diagnostic(&diag),
-                };
-                if library { None } else { Some(target) }
+    let refusal_target =
+        if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
+            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // an emitted artifact: the stepper is an execution target and has no codegen artifact.
+            None
+        } else if let Some(target) = check_target {
+            Some(target)
+        } else {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
             }
-            None => None,
-        }
-    };
+        };
     if let Some(target) = refusal_target
         && !super::target_gate::target_compiled_in(target)
     {

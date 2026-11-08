@@ -36,6 +36,29 @@ fn a_conditional_value_is_a_c_conditional() {
 }
 
 #[test]
+fn a_caught_conditional_arm_uses_its_local_channel() {
+    let code = emitted(
+        "fn classify(bool fail) → int {\n    if fail {\n        throw \"failure\"\n    }\n    catch err {\n        return 7\n    }\n    else then return 9\n}\nmain {\n    print classify(true), classify(false)\n}",
+    );
+    assert!(
+        code.contains("if (p_fail) {\n    {\n        faber_chan faber_c0"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_c0 = (faber_chan){true, (const void *)(\"failure\")};"),
+        "{code}"
+    );
+    assert!(
+        code.contains("if (faber_c0.set) {\n            const char *const l_err = (const char *)faber_c0.value;\n            return INT64_C(7);"),
+        "{code}"
+    );
+    assert!(
+        code.contains("} else {\n        return INT64_C(9);"),
+        "{code}"
+    );
+}
+
+#[test]
 fn an_elif_chain_is_written_flat() {
     let code = emitted(
         "main {\n    let int h ← 14\n    if h ≺ 6 {\n        print \"a\"\n    }\n    elif h ≺ 12 {\n        print \"b\"\n    }\n    else {\n        print \"c\"\n    }\n}",
@@ -139,6 +162,40 @@ fn a_deferred_binding_is_declared_unwritten() {
     let code = emitted("main {\n    let int pending\n    pending ← 7\n    print pending\n}");
     assert!(code.contains("int64_t l_pending;"), "{code}");
     assert!(code.contains("l_pending = INT64_C(7);"), "{code}");
+}
+
+#[test]
+fn de_iteration_binds_list_positions_instead_of_elements() {
+    let code = emitted(
+        "main {\n    let list<int, size 3> values ← [10, 20, 30]\n    for ref values let index {\n        print index, values[index]\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_list_i64 *const faber_t0 = l_values;"),
+        "{code}"
+    );
+    assert!(
+        code.contains("for (faber_i0 = 0; faber_i0 < faber_t0->len; faber_i0++)"),
+        "{code}"
+    );
+    assert!(code.contains("int64_t l_index = faber_i0;"), "{code}");
+    assert!(
+        code.contains("faber_list_i64_at(l_values, l_index)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn de_iteration_binds_map_keys_for_subsequent_lookup() {
+    let code = emitted(
+        "main {\n    let map<string, string> values ← { \"nomen\": \"Marcus\", \"urbs\": \"Roma\" }\n    for ref values let key {\n        print key, values[key]\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_map_text_text *const faber_t"),
+        "{code}"
+    );
+    assert!(code.contains("->keys->items[faber_i"), "{code}");
+    assert!(code.contains("map changed size during iteration"), "{code}");
+    assert!(code.contains("faber_map_text_text_get"), "{code}");
 }
 
 #[test]

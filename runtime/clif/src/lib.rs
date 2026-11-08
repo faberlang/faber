@@ -39,7 +39,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
 use std::hash::{Hash, Hasher};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -193,6 +193,24 @@ pub unsafe extern "C" fn __faber_clif_v1_main(
     incipit: Incipit,
 ) -> i32 {
     unsafe { run_program(capture_arguments(argument_count, argument_values), incipit) }
+}
+
+/// Build an arena-owned list of text cells from the arguments captured for this run.
+fn entry_argument_list(arena: *const Arena, values: &[String]) -> *mut List {
+    let items: Vec<_> = values
+        .iter()
+        .map(|value| (TAG_TEXT, text_new(arena, value.as_bytes()) as i64))
+        .collect();
+    list_new_from(arena, &items)
+}
+
+/// Return the program's captured arguments as a fresh list of text cells.
+///
+/// The list excludes the host executable name; each call returns a new list whose contents and
+/// text handles are owned by the current run arena.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_entry_args(arena: *const Arena) -> *mut List {
+    entry_argument_list(arena, arguments())
 }
 
 /// Install the program's output tokens: true, false, none, tuple.
@@ -371,6 +389,13 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 /// generated literals are baked in.
 fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
     arena.put_text(bytes)
+}
+
+/// Allocate a text value with the ABI's `[length][UTF-8 bytes]` representation.
+/// Embedders that synthesize typed Faber error values use this instead of treating a diagnostic
+/// string as a raw pointer.
+pub fn text_from_utf8(arena: &Arena, bytes: &[u8]) -> *const u8 {
+    text_new(arena, bytes)
 }
 
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -1573,6 +1598,37 @@ pub unsafe extern "C" fn __faber_clif_v1_print_text(
     handle: *const u8,
 ) {
     emit(stream, &text_str(unsafe { text_bytes(handle) }));
+}
+
+/// Read one stdin line, preserving a blank line and distinguishing it from EOF.
+///
+/// The runner removes trailing CR/LF terminators, and this host runtime mirrors that behavior.
+fn read_line_from(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    while line.ends_with('\n') || line.ends_with('\r') {
+        line.pop();
+    }
+    Ok(Some(line))
+}
+
+/// Read one line from standard input as an optional text value; EOF before any bytes is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Present {
+    let line = read_line_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
+        exit_trap(
+            &format!("stdin read failed: {error}"),
+            TrapKind::ProgramLogic,
+        )
+    });
+    line.map_or(std::ptr::null(), |line| {
+        arena.put(Present {
+            tag: TAG_TEXT,
+            bits: text_new(arena, line.as_bytes()) as i64,
+        })
+    })
 }
 
 /// Concatenate two texts into a new text.

@@ -1393,8 +1393,9 @@ pub enum HirIncDecOp {
 /// Presentation metadata for source `size` declarations.
 ///
 /// Keeping the flags together prevents declaration presentation details from
-/// obscuring the core local binding state. Serde flattens this record so the
-/// serialized `HirLocal` shape remains compatible with existing interfaces.
+/// obscuring the core local binding state. The nested record sits at the tail of
+/// `HirLocal`; postcard serializes it positionally without adding a wrapper.
+/// Serde `flatten` cannot be used here because postcard needs a known sequence length.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HirLocalSize {
     /// Source declared this binding with the `size` (la `magnitudo`) form.
@@ -1446,52 +1447,32 @@ pub struct HirLocal {
     /// result is assignable to the slot.
     pub await_store: Option<HirStoreSite>,
 
-    /// Presentation flags for source `size` declarations. Serialization emits
-    /// these as sibling fields so positional codecs can keep a known field
-    /// count while map codecs retain the historical flattened shape.
+    /// Presentation flags for source `size` declarations.
     pub size: HirLocalSize,
 }
 
-impl<'de> Deserialize<'de> for HirLocal {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        // These are independent HIR/wire flags rather than one state machine.
-        #[allow(clippy::struct_excessive_bools)]
-        #[derive(Deserialize)]
-        struct Wire {
-            def_id: DefId,
-            name: Symbol,
-            ty: Option<TypeId>,
-            init: Option<HirExpression>,
-            mutable: bool,
-            is_await: bool,
-            runtime_provided: bool,
-            #[serde(deserialize_with = "required_option")]
-            await_store: Option<HirStoreSite>,
-            #[serde(default)]
-            size_decl: bool,
-            #[serde(default)]
-            size_static: bool,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
-        Ok(Self {
-            def_id: wire.def_id,
-            name: wire.name,
-            ty: wire.ty,
-            init: wire.init,
-            mutable: wire.mutable,
-            is_await: wire.is_await,
-            runtime_provided: wire.runtime_provided,
-            await_store: wire.await_store,
-            size: HirLocalSize {
-                size_decl: wire.size_decl,
-                size_static: wire.size_static,
-            },
-        })
-    }
+/// Positional postcard representation and named-map representation of [`HirLocal`].
+///
+/// `serde(flatten)` routes serialization through an unknown-length map, which postcard cannot
+/// encode. Keeping these flags as direct fields in the serde representation preserves the
+/// historical flattened field order while supporting both positional postcard and named formats.
+#[derive(Deserialize)]
+#[serde(rename = "HirLocal")]
+#[allow(clippy::struct_excessive_bools)]
+struct HirLocalSerde {
+    def_id: DefId,
+    name: Symbol,
+    ty: Option<TypeId>,
+    init: Option<HirExpression>,
+    mutable: bool,
+    is_await: bool,
+    runtime_provided: bool,
+    #[serde(deserialize_with = "required_option")]
+    await_store: Option<HirStoreSite>,
+    #[serde(default)]
+    size_decl: bool,
+    #[serde(default)]
+    size_static: bool,
 }
 
 impl Serialize for HirLocal {
@@ -1513,6 +1494,29 @@ impl Serialize for HirLocal {
         state.serialize_field("size_decl", &self.size.size_decl)?;
         state.serialize_field("size_static", &self.size.size_static)?;
         state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for HirLocal {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = HirLocalSerde::deserialize(deserializer)?;
+        Ok(Self {
+            def_id: wire.def_id,
+            name: wire.name,
+            ty: wire.ty,
+            init: wire.init,
+            mutable: wire.mutable,
+            is_await: wire.is_await,
+            runtime_provided: wire.runtime_provided,
+            await_store: wire.await_store,
+            size: HirLocalSize {
+                size_decl: wire.size_decl,
+                size_static: wire.size_static,
+            },
+        })
     }
 }
 

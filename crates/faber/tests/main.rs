@@ -19,6 +19,7 @@ mod debug_cli_test;
 mod device_buffer_reuse;
 mod emit_fhir_integration_test;
 mod emit_integration_test;
+#[cfg(feature = "mir-wgsl")]
 mod emit_wgsl_bindings_test;
 mod exit_status_test;
 mod fhir_integration_test;
@@ -26,6 +27,7 @@ mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
 mod hygiene;
+#[cfg(feature = "device")]
 mod kernel_clusters;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
@@ -50,6 +52,7 @@ mod runtime_rowops_source;
 mod runtime_size_witness_test;
 mod rust_self_output_lane_test;
 mod target_gate_message_test;
+#[cfg(feature = "mir-wgsl")]
 mod target_matrix_table_test;
 mod trap_text_parity_test;
 mod ts_list_search_parity_test;

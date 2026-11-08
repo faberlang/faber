@@ -45,27 +45,25 @@ fn through_store(expr: &HirExpression) -> &HirExpression {
 /// Recognize a path plus nested literal additions/subtractions after store-wrapper peeling.
 /// `None` means an unsupported shape, not an unknown binding value. The resulting offset is
 /// used only to compare two reads of the same binding; it is not an interval on its own.
-/// Offsets use ordinary `i128` addition/subtraction, so they must remain representable.
+/// Offset accumulation uses checked `i128` arithmetic; overflow makes the shape unsupported.
 /// This recognizes syntax only; callers must establish checked integer operands and evaluate
 /// its result together with the independent range bounds, never as a standalone safety proof.
-///
-/// # Panics
-///
-/// With overflow checks enabled, panics when accumulated offsets overflow `i128`; otherwise
-/// they wrap. The arithmetic does not return `None` on overflow.
 fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
     let expr = through_store(expr);
     let literal = super::integer_range::const_int_value;
     match &expr.kind {
         HirExpressionKind::Path(def) => Some((*def, 0)),
         HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => match (literal(rhs), literal(lhs)) {
-            (Some(offset), _) => binding_offset(lhs).map(|(def, base)| (def, base + offset)),
-            (None, Some(offset)) => binding_offset(rhs).map(|(def, base)| (def, base + offset)),
+            (Some(offset), _) => binding_offset(lhs)
+                .and_then(|(def, base)| base.checked_add(offset).map(|sum| (def, sum))),
+            (None, Some(offset)) => binding_offset(rhs)
+                .and_then(|(def, base)| base.checked_add(offset).map(|sum| (def, sum))),
             (None, None) => None,
         },
         HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
             let offset = literal(rhs)?;
-            binding_offset(lhs).map(|(def, base)| (def, base - offset))
+            binding_offset(lhs)
+                .and_then(|(def, base)| base.checked_sub(offset).map(|diff| (def, diff)))
         }
         _ => None,
     }

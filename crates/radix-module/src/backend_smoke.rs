@@ -425,34 +425,29 @@ pub fn assert_emitted_rust_typechecks(code: &str, label: &str) {
 /// Builds emitted Rust as an executable via a mini-Cargo project and returns
 /// the binary path.
 ///
-/// Unlike the typecheck helpers this one **requires** its toolchain: `cargo`
-/// missing or the runtime crate unlocated is a panic, because a caller that
-/// asks for a runnable binary has no meaningful skip path.
+/// Requires Cargo because callers need a runnable binary; it cannot skip. A valid
+/// `FABER_RUST_RUNTIME_CRATE` override takes precedence. Otherwise this checkout's
+/// `runtime/rust` package is used.
 ///
-/// Supply complete binary-crate source and a filename-safe, collision-resistant
-/// label. Non-ASCII-alphanumeric label characters become underscores in the package
-/// and binary name; different labels can therefore select the same output path.
-/// The returned binary survives temporary-project cleanup in the shared target dir,
-/// but a later build with the same sanitized name can overwrite it. This call never
-/// runs the binary; Cargo may access the network while building dependencies.
+/// Supply complete binary-crate source and a filename-safe, collision-resistant label.
+/// Non-ASCII-alphanumeric label characters become underscores in the package and binary
+/// name; different labels can therefore select the same output path. The returned binary
+/// survives temporary-project cleanup in the shared target dir, but a later build with the
+/// same sanitized name can overwrite it. This call never runs the binary; Cargo may access
+/// the network while building dependencies.
 ///
 /// # Panics
 ///
-/// Panics when `cargo` is missing, `FABER_RUST_RUNTIME_CRATE` does not point
-/// at a directory containing its manifest, the build fails, or no binary appears.
-/// Managed-root/fixture I/O errors and process launch failures also panic.
+/// Panics when `cargo` is missing, runtime resolution or the build fails, or no binary
+/// appears. Managed-root/fixture I/O errors and process launch failures also panic.
 #[must_use]
 pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
     assert!(
         cargo_available(),
         "cargo not found on PATH; required for executable Rust smoke {label}"
     );
-    let runtime = crate::test_support::faber_runtime_crate_path().unwrap_or_else(|| {
-        panic!(
-            "{} must point at the runtime/rust package for executable Rust smoke {label}",
-            crate::test_support::FABER_RUNTIME_CRATE_ENV
-        )
-    });
+    let runtime =
+        crate::test_support::faber_runtime_crate_path().unwrap_or_else(|| crate::test_support::runtime_dir("rust"));
 
     // Temp project source is cleaned up when `dir` drops. Compiled artifacts
     // land in the shared smoke target dir so the returned binary path survives.

@@ -207,6 +207,11 @@ fn route_facts_decline_unknown_shapes() {
     source.ty = Some(tensor);
 
     assert!(unroll_route_facts(HirIteraMode::Ex, 0, &source, &types).is_none());
+
+    let empty_shape = types.intern_index(IndexExpr::Tuple(vec![]));
+    let empty_tensor = types.tensor_with_shape(numerus, empty_shape);
+    source.ty = Some(empty_tensor);
+    assert!(unroll_route_facts(HirIteraMode::Ex, 0, &source, &types).is_none());
 }
 
 #[test]

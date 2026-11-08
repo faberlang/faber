@@ -84,13 +84,13 @@ pub(super) fn package_mir_manifest(
     prepared: &PreparedPackageMir<'_>,
     package_root: &Path,
 ) -> String {
-    let entry = escape_manifest_value(&relative_or_display(package_root, &prepared.entry_path));
+    let entry = escape_toml_basic_string(&relative_or_display(package_root, &prepared.entry_path));
     let mut manifest = format!(
         "version = {PACKAGE_MIR_ARTIFACT_VERSION}\ntarget = \"{PACKAGE_MIR_TARGET_NAME}\"\nentry = \"{entry}\"\nentry_function = \"run_entry\"\n\n[runtime]\n"
     );
     for requirement in &prepared.runtime_requirements {
         manifest.push_str("requirement = \"");
-        manifest.push_str(&escape_manifest_value(requirement));
+        manifest.push_str(&escape_toml_basic_string(requirement));
         manifest.push_str("\"\n");
     }
     manifest.push_str("\n[sources]\n");
@@ -102,7 +102,7 @@ pub(super) fn package_mir_manifest(
     sources.sort();
     for source in sources {
         manifest.push_str("file = \"");
-        manifest.push_str(&escape_manifest_value(&source));
+        manifest.push_str(&escape_toml_basic_string(&source));
         manifest.push_str("\"\n");
     }
     manifest
@@ -129,11 +129,6 @@ pub fn relative_or_display(root: &Path, path: &Path) -> String {
 #[must_use]
 pub fn escape_toml_basic_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Keep manifest values and public path writers on the same limited escaping policy.
-pub(super) fn escape_manifest_value(value: &str) -> String {
-    escape_toml_basic_string(value)
 }
 
 /// Admit a source-backed artifact when its required line markers are present.

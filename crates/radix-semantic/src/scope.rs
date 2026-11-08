@@ -5670,12 +5670,16 @@ impl Resolver {
                     })
             })
             .collect::<Vec<_>>();
+        // Scope is not serialized, so finish the key with the optional owner identity and span.
         conversion_rows.sort_by_key(|row| {
             (
                 row.destination.0,
                 row.source.0,
                 row.builtin,
+                row.fn_def_id.is_some(),
                 row.fn_def_id.map_or(0, |def_id| def_id.0),
+                row.span.start,
+                row.span.end,
             )
         });
 

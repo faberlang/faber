@@ -9,12 +9,6 @@
         "phase": "emit",
         "diagnostic_contains": "@ radix lane \"air\" requires a MIR-backed target",
         "known_fail_why": "The case uses the AIR lane, which runs only on MIR-backed targets."
-      },
-      "runner": {
-        "outcome": "known-fail",
-        "phase": "run",
-        "diagnostic_contains": "TARGETLANE001:lane_requires_mir_backed_target",
-        "known_fail_why": "AIR-lane functions require analysis for a MIR-backed target, and this run analyzes the program for a source backend instead."
       }
     }
   },
@@ -28,12 +22,6 @@
         "phase": "emit",
         "diagnostic_contains": "@ radix lane \"air\" requires a MIR-backed target",
         "known_fail_why": "The case uses the AIR lane, which runs only on MIR-backed targets."
-      },
-      "runner": {
-        "outcome": "known-fail",
-        "phase": "run",
-        "diagnostic_contains": "TARGETLANE001:lane_requires_mir_backed_target",
-        "known_fail_why": "AIR-lane functions require analysis for a MIR-backed target, and this run analyzes the program for a source backend instead."
       }
     }
   },
@@ -47,12 +35,6 @@
         "phase": "emit",
         "diagnostic_contains": "requires a MIR-backed target; target 'rust' is currently HIR-direct",
         "known_fail_why": "The case uses the AIR lane, which runs only on MIR-backed targets."
-      },
-      "runner": {
-        "outcome": "known-fail",
-        "phase": "run",
-        "diagnostic_contains": "TARGETLANE001:lane_requires_mir_backed_target",
-        "known_fail_why": "AIR-lane functions require analysis for a MIR-backed target, and this run analyzes the program for a source backend instead."
       }
     }
   },
@@ -4748,15 +4730,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "return_outside_function"
-      }
-    }
-  },
-  "reference/reject/gradient/selected-gradient-reject.fab": {
-    "targets": {
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "gradient_expression_unsupported"
       }
     }
   },
