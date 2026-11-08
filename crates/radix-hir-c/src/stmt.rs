@@ -366,6 +366,16 @@ impl Emitter<'_> {
             } => self.si(out, cond, then_block, else_block.as_ref()),
             HirExpressionKind::Dum(cond, body) => self.dum(out, cond, body),
             HirExpressionKind::Itera {
+                mode: HirIteraMode::De,
+                filum: _,
+                binding,
+                binding_name,
+                iter,
+                body,
+                mutable,
+                ..
+            } => self.itera_de(out, (*binding, *binding_name), iter, body, *mutable),
+            HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
                 coordinates,
                 // A lane binder (`thread f` / `filum f`) is declared metadata,
@@ -819,6 +829,180 @@ impl Emitter<'_> {
             _ => return Err(unsupported("increment or decrement of a non-integer")),
         }
         Ok(())
+    }
+
+    /// Emit `de` over collection indices or map keys.
+    ///
+    /// A list-like source binds its integer index; a map binds the stored key. The
+    /// source is evaluated once, and map size changes are trapped just as they are
+    /// during value iteration. Collections without a C list/map carrier are refused
+    /// instead of being mistaken for ranges or value iteration.
+    fn itera_de(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        iter: &HirExpression,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let source = self.expr(iter)?;
+        match source.value {
+            Value::Map(key, value) => self.itera_de_map(
+                out,
+                (binding, binding_name),
+                &source,
+                key,
+                value,
+                body,
+                mutable,
+            ),
+            Value::List(elem) | Value::Set(elem) => {
+                self.itera_de_list(out, (binding, binding_name), &source, elem, body, mutable)
+            }
+            _ => Err(unsupported(
+                "de iteration over a value without a list or map carrier",
+            )),
+        }
+    }
+
+    /// Walk list-backed storage while binding each position, not its element.
+    fn itera_de_list(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        source: &Operand,
+        elem: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let list = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.need_class(Ty::List(elem));
+        self.need_class(Ty::Int);
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!(
+                "faber_list_{} *const {list} = {};",
+                self.elem_suffix(elem)?,
+                source.text
+            ),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {list}->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("{} = {index};", self.declare(Ty::Int, &name, mutable)?),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: Ty::Int,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        result
+    }
+
+    /// Walk map keys while guarding the held key-list length against mutation.
+    #[allow(clippy::too_many_arguments)]
+    fn itera_de_map(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        map: &Operand,
+        key: crate::ty::Elem,
+        value: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let source = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let class = key.ty();
+        self.need_class(Ty::Map(key, value));
+        self.need_class(class);
+        self.support.need(Helper::Trap);
+        let suffix = self.map_suffix(key, value)?;
+        let trap = crate::trap::c_trap_lit(
+            "map changed size during iteration",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("faber_map_{suffix} *const {source} = {};", map.text),
+        );
+        self.line(
+            out,
+            &format!("const int64_t {source}len = {source}->keys->len;"),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {source}->keys->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.line(
+            out,
+            &format!(
+                "{} = {source}->keys->items[{index}];",
+                self.declare(class, &name, mutable)?
+            ),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: class,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.depth -= 1;
+        self.line(out, "}");
+        result
     }
 
     /// Emit a single-source list walk, or delegate map iteration before list checks.
