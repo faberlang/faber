@@ -251,6 +251,74 @@ fn kernel_dispatch_error_keeps_the_dispatcher_issue_code() {
     assert_eq!(error.issue, "stub_device_lost");
 }
 
+#[test]
+fn execute_policy_supplies_lane_zero_for_a_direct_kernel_call() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let mut program = kernel_program(&mut types);
+    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
+    let tensor_shape = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let tensor = MirType::semantic(types.tensor_with_shape(scalar.semantic_id(), tensor_shape));
+    let span = Span::default();
+    for param in &mut program.functions[1].params[..3] {
+        param.ty = tensor;
+    }
+    for local in &mut program.functions[1].locals[..3] {
+        local.ty = tensor;
+    }
+    for local in &mut program.functions[0].locals[..3] {
+        local.ty = tensor;
+    }
+    program.functions[1].params.push(MirParam {
+        local: MirLocalId(6),
+        name: None,
+        ty: scalar,
+        mode: MirParamMode::Lane,
+        span,
+    });
+    program.functions[1].locals.push(MirLocal {
+        id: MirLocalId(6),
+        name: None,
+        ty: scalar,
+        mutable: false,
+        span,
+    });
+    program.functions[1].blocks.push(MirBlock {
+        id: MirBlockId(0),
+        statements: Vec::new(),
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(
+                6,
+            ))))),
+            span,
+        },
+        span,
+    });
+
+    let context = MirValidationContext::new(&types);
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.kernel_policy = RunnerKernelPolicy::Execute;
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let tensor_value = || {
+        Value::Tensor(Rc::new(RefCell::new(
+            crate::value::TensorValue::try_contiguous(vec![Value::Int(1)], vec![1])
+                .expect("one-element tensor"),
+        )))
+    };
+    let frame = runner.frames.last_mut().expect("caller frame");
+    frame.seed_local(MirLocalId(0), tensor_value());
+    frame.seed_local(MirLocalId(1), tensor_value());
+    frame.seed_local(MirLocalId(2), tensor_value());
+
+    assert!(matches!(
+        runner
+            .invoke_call(&MirCallee::Function(MirFunctionId(1)), &place_args(), span)
+            .expect("a direct sequential kernel call binds the lane input"),
+        CallOutcome::Ok(Value::Int(0))
+    ));
+}
+
 /// A lane-form kernel carries a `Lane` parameter no caller supplies. Under the
 /// `Refuse` policy (plain `faber run`, device `auto`) a call to it must be the
 /// named refusal, never the arity mismatch the missing lane argument implies.

@@ -162,8 +162,8 @@ pub fn classify_run_tier(validated: &ValidatedMir<'_>) -> Lowerability {
 /// Observe one entry execution while allowing compute-stage bodies to run sequentially.
 ///
 /// This selects [`RunnerKernelPolicy::Execute`], removing the default compute-stage refusal and
-/// interpreting those bodies like ordinary functions. It does not install a device dispatcher,
-/// seed device invocation coordinates, or prove parallel/device behavior. All other entry
+/// interpreting directly called tensor-only kernels at lane `[0, 0, 0]`. It does not install a
+/// device dispatcher, infer a grid, or prove parallel/device behavior. All other entry
 /// prerequisites, one-gap outcome mapping, limits, and host-effect caveats are those of
 /// [`classify_run_tier`]. A successful observation covers only the bodies and paths reached.
 #[must_use]
