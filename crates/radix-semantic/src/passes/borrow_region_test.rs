@@ -56,19 +56,30 @@ fn analyze_en_for_target(
     analyze_source_with_config(source, config)
 }
 
-const DEVICE_RANGE_ACCEPTANCE_CORPUS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/acceptance/device-function-range/src/main.fab"
-));
+const DEVICE_RANGE_ACCEPTANCE_SOURCE: &str = r#"@ public
+kernel advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x · w
+    for range 0 ‥ 3 let k {
+        acc ← acc · w
+    }
+    return acc.transpose()
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [2.0, 1.0, 0.0, 1.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> w ← wd ↦ tensor<f32, [2, 2]>
+    let _ y ← advance(x, w)
+    print y[[0, 0]] coalesce 0.0
+    print y[[0, 1]] coalesce 0.0
+    print y[[1, 0]] coalesce 0.0
+    print y[[1, 1]] coalesce 0.0
+}
+"#;
 
 fn device_range_acceptance_source() -> &'static str {
-    let (_, source) = DEVICE_RANGE_ACCEPTANCE_CORPUS
-        .split_once("+++ faber\n")
-        .expect("device range acceptance fixture has Faber source");
-    source
-        .split("\n+++ text stdout")
-        .next()
-        .expect("device range acceptance fixture has source before its oracle")
+    DEVICE_RANGE_ACCEPTANCE_SOURCE
 }
 
 #[test]
