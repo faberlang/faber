@@ -494,7 +494,7 @@ impl Lowerer<'_> {
                 is_await,
                 runtime_provided: false,
                 await_store: None,
-                size: Default::default(),
+                size: radix_hir::HirLocalSize::None,
             }),
             span,
         };
@@ -548,7 +548,7 @@ impl Lowerer<'_> {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size: Default::default(),
+                size: radix_hir::HirLocalSize::None,
             }),
             span,
         }
@@ -1001,7 +1001,7 @@ impl Lowerer<'_> {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size: Default::default(),
+                size: radix_hir::HirLocalSize::None,
             };
             out.push(HirStatement {
                 id: self.next_hir_id(),
@@ -1088,7 +1088,7 @@ impl Lowerer<'_> {
                     is_await: decl.is_await(),
                     runtime_provided: false,
                     await_store: None,
-                    size: Default::default(),
+                    size: radix_hir::HirLocalSize::None,
                 })
             }
             radix_syntax::BindingPattern::Wildcard(span) => {
@@ -1709,7 +1709,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: Default::default(),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },

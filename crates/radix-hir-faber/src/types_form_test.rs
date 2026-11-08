@@ -1228,7 +1228,7 @@ fn generate_local_hole_uses_authored_form_without_legacy_flags() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: Default::default(),
+        size: radix_hir::HirLocalSize::None,
     };
     let hir = HirModule {
         items: Vec::new(),

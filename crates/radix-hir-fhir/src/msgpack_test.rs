@@ -1468,7 +1468,7 @@ fn missing_store_contract_fields_are_not_silently_defaulted() {
                 is_await: false,
                 runtime_provided: false,
                 await_store: Some(store),
-                size: Default::default(),
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],

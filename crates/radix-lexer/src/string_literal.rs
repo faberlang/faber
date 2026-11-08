@@ -56,7 +56,7 @@ pub enum TextDelimiter {
 /// owned string. The input is neither stripped of delimiters nor normalized.
 #[must_use]
 pub fn decode_textus_literal(raw: &str) -> String {
-    decode_escapes(raw, false).expect("permissive decoding cannot reject Unicode escapes")
+    decode_escapes(raw, false).unwrap_or_else(|_| raw.to_owned())
 }
 
 /// Decode delimiter-free literal contents, rejecting malformed Unicode escapes.

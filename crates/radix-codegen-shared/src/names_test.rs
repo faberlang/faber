@@ -86,7 +86,7 @@ fn local_stmt(def: u32, name: Symbol) -> HirStatement {
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size: Default::default(),
+            size: radix_hir::HirLocalSize::None,
         }),
         span: span(),
     }

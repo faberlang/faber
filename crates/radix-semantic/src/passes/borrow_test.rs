@@ -1718,7 +1718,7 @@ fn const_into_mut_sequential_use_program(types: &mut TypeTable) -> HirModule {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size: Default::default(),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },

@@ -449,7 +449,7 @@ impl TypeChecker<'_> {
                 mutable,
                 runtime_provided: false,
                 await_store: None,
-                size: Default::default(),
+                size: radix_hir::HirLocalSize::None,
                 is_await: false,
             }),
             span,
