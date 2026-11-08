@@ -63,13 +63,13 @@
 #    a `reduce via max` written into the clock; no host read between steps.
 #
 # IMPLEMENTED HERE: init_state, cell_rate + wave_speed, advance (time and dt),
-# kinematics (the frame half of A2's advance), the diagnostics (product,
-# plane_sum, check_tables). DECLARED, NOT WRITTEN: flux_x, flux_y, update,
-# potential, in solver.fab (`@ unstable`, bodiless; their signatures are the
-# contract). They live in their own module because a bodiless kernel in a
-# module the run imports fails the package's device analysis (PKG001
-# nucleum_fragment_effect, no span); move each into this module as it is
-# written.
+# kinematics (the frame half of A2's advance), flux_x and flux_y (the face
+# fluxes), the diagnostics (product, plane_sum, check_tables). DECLARED, NOT
+# WRITTEN: update, potential, in solver.fab (`@ unstable`, bodiless; their
+# signatures are the contract). They live in their own module because a
+# bodiless kernel in a module the run imports fails the package's device
+# analysis (PKG001 nucleum_fragment_effect, no span); move each into this
+# module as it is written.
 
 import from "./params" params
 
@@ -271,6 +271,347 @@ kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
     clock[params.CLK_AL_END] ← ax * accel_end + (ey * az - ez * ay) * (rate_end * om0)
     clock[params.CLK_AL_END + 1] ← ay * accel_end + (ez * ax - ex * az) * (rate_end * om0)
     clock[params.CLK_AL_END + 2] ← az * accel_end + (ex * ay - ey * ax) * (rate_end * om0)
+}
+
+# --- Face fluxes ------------------------------------------------------------------------
+
+# minmod limiter (A2).
+kernel minmod(f64 a, f64 b) → f64 {
+    if a * b ≤ 0.0 then return 0.0
+    return a.abs() ≺ b.abs() ✓ a ✗ b
+}
+
+# HLL wave speeds normal to a face (A2 hll). A dry side gets the two-sided
+# rarefaction speeds.
+kernel hll_sl(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
+    let f64 c_l ← (g * h_l).sqrt()
+    let f64 c_r ← (g * h_r).sqrt()
+    mut f64 s ← (un_l - c_l).minimum(un_r - c_r)
+    if h_l ≤ 0.0 {
+        s ← un_r - 2.0 * c_r
+    }
+    if h_r ≤ 0.0 {
+        s ← un_l - c_l
+    }
+    return s
+}
+
+kernel hll_sr(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
+    let f64 c_l ← (g * h_l).sqrt()
+    let f64 c_r ← (g * h_r).sqrt()
+    mut f64 s ← (un_l + c_l).maximum(un_r + c_r)
+    if h_l ≤ 0.0 {
+        s ← un_r + c_r
+    }
+    if h_r ≤ 0.0 {
+        s ← un_l + 2.0 * c_l
+    }
+    return s
+}
+
+# One component of the HLL combination: f_l, f_r the physical flux components
+# of the left and right state, u_l, u_r the state components (A2 hll's return:
+# upwind part, or the middle state).
+kernel hll_w(f64 f_l, f64 f_r, f64 u_l, f64 u_r, f64 s_l, f64 s_r) → f64 {
+    if s_l ≥ 0.0 then return f_l
+    if s_r ≤ 0.0 then return f_r
+    return (f_l * s_r - f_r * s_l + (u_r - u_l) * (s_l * s_r)) / (s_r - s_l)
+}
+
+# X-face fluxes (west faces; CONTRACT, "Fluxes"): per lane the x-face at
+# (i, j), between cells (i, j-1) [left] and (i, j) [right], normal along +a.
+# The row stencil runs (i, j-2) .. (i, j+1) through clamped shift views into
+# the ghost ring. The lane writes the six face planes already multiplied by
+# the open length (omega * len) for the fluxes and by their parts for pl/pr;
+# invalid faces (face_geometry wrote length 0 there) write zeros. Seam faces
+# (lc = 0 or N) are computed from this face's own ghosts; the update combines
+# the two sides through the mirror tables.
+@ public
+kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_x, tensor<f64, [R, C]> open_x, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    let f64 n ← prm[params.PRM_N]
+    let f64 p ← prm[params.PRM_P]
+    let f64 gg ← prm[params.PRM_G]
+    for from fm at [i, j] thread lane let old {
+        let f64 r ← i ↦ f64
+        let f64 cf ← j ↦ f64
+        let f64 fblk ← r / p - r / p % 1.0
+        let f64 lr ← r - fblk * p - gg
+        let f64 lc ← cf - gg
+        if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≤ n {
+            # The four stencil cells of the row: a = (i, j-2), b = (i, j-1)
+            # left, c = (i, j) right, d = (i, j+1).
+            let tensor<f64, [R, C]> h_a ← h.shift([0, -2]).edge<clamp>()
+            let tensor<f64, [R, C]> h_b ← h.shift([0, -1]).edge<clamp>()
+            let tensor<f64, [R, C]> h_d ← h.shift([0, 1]).edge<clamp>()
+            let tensor<f64, [R, C]> z_a ← bed.shift([0, -2]).edge<clamp>()
+            let tensor<f64, [R, C]> z_b ← bed.shift([0, -1]).edge<clamp>()
+            let tensor<f64, [R, C]> z_c ← bed.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> z_d ← bed.shift([0, 1]).edge<clamp>()
+            let tensor<f64, [R, C]> xa ← qx.shift([0, -2]).edge<clamp>()
+            let tensor<f64, [R, C]> xb ← qx.shift([0, -1]).edge<clamp>()
+            let tensor<f64, [R, C]> xc ← qx.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> xd ← qx.shift([0, 1]).edge<clamp>()
+            let tensor<f64, [R, C]> ya ← qy.shift([0, -2]).edge<clamp>()
+            let tensor<f64, [R, C]> yb ← qy.shift([0, -1]).edge<clamp>()
+            let tensor<f64, [R, C]> yc ← qy.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> yd ← qy.shift([0, 1]).edge<clamp>()
+            let tensor<f64, [R, C]> za ← qz.shift([0, -2]).edge<clamp>()
+            let tensor<f64, [R, C]> zb ← qz.shift([0, -1]).edge<clamp>()
+            let tensor<f64, [R, C]> zc ← qz.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> zd ← qz.shift([0, 1]).edge<clamp>()
+            let f64 ha ← h_a[[i, j]]
+            let f64 hb ← h_b[[i, j]]
+            let f64 hc ← h[[i, j]]
+            let f64 hd ← h_d[[i, j]]
+            let f64 ba ← z_a[[i, j]]
+            let f64 bb ← z_b[[i, j]]
+            let f64 bc ← z_c[[i, j]]
+            let f64 bd ← z_d[[i, j]]
+            let f64 ea ← ha + ba
+            let f64 eb ← hb + bb
+            let f64 ec ← hc + bc
+            let f64 ed ← hd + bd
+            # Velocities: zero on dry cells (A2 vel).
+            let f64 uax ← ha ≺ h_dry ✓ 0.0 ✗ xa[[i, j]] / ha
+            let f64 ubx ← hb ≺ h_dry ✓ 0.0 ✗ xb[[i, j]] / hb
+            let f64 ucx ← hc ≺ h_dry ✓ 0.0 ✗ xc[[i, j]] / hc
+            let f64 udx ← hd ≺ h_dry ✓ 0.0 ✗ xd[[i, j]] / hd
+            let f64 uay ← ha ≺ h_dry ✓ 0.0 ✗ ya[[i, j]] / ha
+            let f64 uby ← hb ≺ h_dry ✓ 0.0 ✗ yb[[i, j]] / hb
+            let f64 ucy ← hc ≺ h_dry ✓ 0.0 ✗ yc[[i, j]] / hc
+            let f64 udy ← hd ≺ h_dry ✓ 0.0 ✗ yd[[i, j]] / hd
+            let f64 uaz ← ha ≺ h_dry ✓ 0.0 ✗ za[[i, j]] / ha
+            let f64 ubz ← hb ≺ h_dry ✓ 0.0 ✗ zb[[i, j]] / hb
+            let f64 ucz ← hc ≺ h_dry ✓ 0.0 ✗ zc[[i, j]] / hc
+            let f64 udz ← hd ≺ h_dry ✓ 0.0 ✗ zd[[i, j]] / hd
+            # MUSCL slopes, first order beside dry cells (A2 recon): the left
+            # cell's east face over (a, b, c), the right cell's west face over
+            # (b, c, d).
+            mut f64 sh_l ← 0.0
+            mut f64 se_l ← 0.0
+            mut f64 sux_l ← 0.0
+            mut f64 suy_l ← 0.0
+            mut f64 suz_l ← 0.0
+            if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
+                sh_l ← minmod(hb - ha, hc - hb)
+                se_l ← minmod(eb - ea, ec - eb)
+                sux_l ← minmod(ubx - uax, ucx - ubx)
+                suy_l ← minmod(uby - uay, ucy - uby)
+                suz_l ← minmod(ubz - uaz, ucz - ubz)
+            }
+            mut f64 sh_r ← 0.0
+            mut f64 se_r ← 0.0
+            mut f64 sux_r ← 0.0
+            mut f64 suy_r ← 0.0
+            mut f64 suz_r ← 0.0
+            if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
+                sh_r ← minmod(hc - hb, hd - hc)
+                se_r ← minmod(ec - eb, ed - ec)
+                sux_r ← minmod(ucx - ubx, udx - ucx)
+                suy_r ← minmod(ucy - uby, udy - ucy)
+                suz_r ← minmod(ucz - ubz, udz - ucz)
+            }
+            let f64 hl ← hb + 0.5 * sh_l
+            let f64 zl ← eb + 0.5 * se_l - hl
+            let f64 hr ← hc - 0.5 * sh_r
+            let f64 zr ← ec - 0.5 * se_r - hr
+            let f64 ulx ← ubx + 0.5 * sux_l
+            let f64 uly ← uby + 0.5 * suy_l
+            let f64 ulz ← ubz + 0.5 * suz_l
+            let f64 urx ← ucx - 0.5 * sux_r
+            let f64 ury ← ucy - 0.5 * suy_r
+            let f64 urz ← ucz - 0.5 * suz_r
+            # Face terrain and geometry; hydrostatic reconstruction at the sill.
+            let f64 zs ← sill_x[[i, j]]
+            let f64 om ← open_x[[i, j]]
+            let f64 ln ← x_len[[i, j]]
+            let f64 nvx ← xn_x[[i, j]]
+            let f64 nvy ← xn_y[[i, j]]
+            let f64 nvz ← xn_z[[i, j]]
+            let f64 hls ← (hl + zl - zs).maximum(0.0)
+            let f64 hrs ← (hr + zr - zs).maximum(0.0)
+            let f64 unl ← ulx * nvx + uly * nvy + ulz * nvz
+            let f64 unr ← urx * nvx + ury * nvy + urz * nvz
+            # HLL of (mass, 3-D momentum) along the face normal; the pressure
+            # corrections of both cells (open and wall parts).
+            mut f64 m ← 0.0
+            mut f64 ffx ← 0.0
+            mut f64 ffy ← 0.0
+            mut f64 ffz ← 0.0
+            if hls ≻ 0.0 or hrs ≻ 0.0 {
+                let f64 s_l ← hll_sl(g, hls, unl, hrs, unr)
+                let f64 s_r ← hll_sr(g, hls, unl, hrs, unr)
+                let f64 m_l ← hls * unl
+                let f64 m_r ← hrs * unr
+                let f64 px_l ← 0.5 * g * hls * hls
+                let f64 px_r ← 0.5 * g * hrs * hrs
+                m ← hll_w(m_l, m_r, hls, hrs, s_l, s_r)
+                ffx ← hll_w(m_l * ulx + px_l * nvx, m_r * urx + px_r * nvx, hls * ulx, hrs * urx, s_l, s_r)
+                ffy ← hll_w(m_l * uly + px_l * nvy, m_r * ury + px_r * nvy, hls * uly, hrs * ury, s_l, s_r)
+                ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
+            }
+            let f64 open_len ← om * ln
+            let f64 wall_len ← ln - open_len
+            fm[[i, j]] ← open_len * m
+            fqx[[i, j]] ← open_len * ffx
+            fqy[[i, j]] ← open_len * ffy
+            fqz[[i, j]] ← open_len * ffz
+            pl[[i, j]] ← open_len * 0.5 * g * (hl * hl - hls * hls) + wall_len * 0.5 * g * hl * hl
+            pr[[i, j]] ← open_len * 0.5 * g * (hr * hr - hrs * hrs) + wall_len * 0.5 * g * hr * hr
+        }
+        else {
+            fm[[i, j]] ← 0.0
+            fqx[[i, j]] ← 0.0
+            fqy[[i, j]] ← 0.0
+            fqz[[i, j]] ← 0.0
+            pl[[i, j]] ← 0.0
+            pr[[i, j]] ← 0.0
+        }
+    }
+}
+
+# Y-face fluxes (south faces): the same computation from column stencils, the
+# y-face at (i, j) between cells (i-1, j) [left] and (i, j) [right], normal
+# along +b.
+@ public
+kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_y, tensor<f64, [R, C]> open_y, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    let f64 n ← prm[params.PRM_N]
+    let f64 p ← prm[params.PRM_P]
+    let f64 gg ← prm[params.PRM_G]
+    for from fm at [i, j] thread lane let old {
+        let f64 r ← i ↦ f64
+        let f64 cf ← j ↦ f64
+        let f64 fblk ← r / p - r / p % 1.0
+        let f64 lr ← r - fblk * p - gg
+        let f64 lc ← cf - gg
+        if lc ≥ 0.0 and lc ≺ n and lr ≥ 0.0 and lr ≤ n {
+            # The four stencil cells of the column: a = (i-2, j), b = (i-1, j)
+            # left, c = (i, j) right, d = (i+1, j).
+            let tensor<f64, [R, C]> h_a ← h.shift([-2, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> h_b ← h.shift([-1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> h_d ← h.shift([1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> z_a ← bed.shift([-2, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> z_b ← bed.shift([-1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> z_c ← bed.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> z_d ← bed.shift([1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> xa ← qx.shift([-2, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> xb ← qx.shift([-1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> xc ← qx.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> xd ← qx.shift([1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> ya ← qy.shift([-2, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> yb ← qy.shift([-1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> yc ← qy.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> yd ← qy.shift([1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> za ← qz.shift([-2, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> zb ← qz.shift([-1, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> zc ← qz.shift([0, 0]).edge<clamp>()
+            let tensor<f64, [R, C]> zd ← qz.shift([1, 0]).edge<clamp>()
+            let f64 ha ← h_a[[i, j]]
+            let f64 hb ← h_b[[i, j]]
+            let f64 hc ← h[[i, j]]
+            let f64 hd ← h_d[[i, j]]
+            let f64 ba ← z_a[[i, j]]
+            let f64 bb ← z_b[[i, j]]
+            let f64 bc ← z_c[[i, j]]
+            let f64 bd ← z_d[[i, j]]
+            let f64 ea ← ha + ba
+            let f64 eb ← hb + bb
+            let f64 ec ← hc + bc
+            let f64 ed ← hd + bd
+            let f64 uax ← ha ≺ h_dry ✓ 0.0 ✗ xa[[i, j]] / ha
+            let f64 ubx ← hb ≺ h_dry ✓ 0.0 ✗ xb[[i, j]] / hb
+            let f64 ucx ← hc ≺ h_dry ✓ 0.0 ✗ xc[[i, j]] / hc
+            let f64 udx ← hd ≺ h_dry ✓ 0.0 ✗ xd[[i, j]] / hd
+            let f64 uay ← ha ≺ h_dry ✓ 0.0 ✗ ya[[i, j]] / ha
+            let f64 uby ← hb ≺ h_dry ✓ 0.0 ✗ yb[[i, j]] / hb
+            let f64 ucy ← hc ≺ h_dry ✓ 0.0 ✗ yc[[i, j]] / hc
+            let f64 udy ← hd ≺ h_dry ✓ 0.0 ✗ yd[[i, j]] / hd
+            let f64 uaz ← ha ≺ h_dry ✓ 0.0 ✗ za[[i, j]] / ha
+            let f64 ubz ← hb ≺ h_dry ✓ 0.0 ✗ zb[[i, j]] / hb
+            let f64 ucz ← hc ≺ h_dry ✓ 0.0 ✗ zc[[i, j]] / hc
+            let f64 udz ← hd ≺ h_dry ✓ 0.0 ✗ zd[[i, j]] / hd
+            mut f64 sh_l ← 0.0
+            mut f64 se_l ← 0.0
+            mut f64 sux_l ← 0.0
+            mut f64 suy_l ← 0.0
+            mut f64 suz_l ← 0.0
+            if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
+                sh_l ← minmod(hb - ha, hc - hb)
+                se_l ← minmod(eb - ea, ec - eb)
+                sux_l ← minmod(ubx - uax, ucx - ubx)
+                suy_l ← minmod(uby - uay, ucy - uby)
+                suz_l ← minmod(ubz - uaz, ucz - ubz)
+            }
+            mut f64 sh_r ← 0.0
+            mut f64 se_r ← 0.0
+            mut f64 sux_r ← 0.0
+            mut f64 suy_r ← 0.0
+            mut f64 suz_r ← 0.0
+            if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
+                sh_r ← minmod(hc - hb, hd - hc)
+                se_r ← minmod(ec - eb, ed - ec)
+                sux_r ← minmod(ucx - ubx, udx - ucx)
+                suy_r ← minmod(ucy - uby, udy - ucy)
+                suz_r ← minmod(ucz - ubz, udz - ucz)
+            }
+            let f64 hl ← hb + 0.5 * sh_l
+            let f64 zl ← eb + 0.5 * se_l - hl
+            let f64 hr ← hc - 0.5 * sh_r
+            let f64 zr ← ec - 0.5 * se_r - hr
+            let f64 ulx ← ubx + 0.5 * sux_l
+            let f64 uly ← uby + 0.5 * suy_l
+            let f64 ulz ← ubz + 0.5 * suz_l
+            let f64 urx ← ucx - 0.5 * sux_r
+            let f64 ury ← ucy - 0.5 * suy_r
+            let f64 urz ← ucz - 0.5 * suz_r
+            let f64 zs ← sill_y[[i, j]]
+            let f64 om ← open_y[[i, j]]
+            let f64 ln ← y_len[[i, j]]
+            let f64 nvx ← yn_x[[i, j]]
+            let f64 nvy ← yn_y[[i, j]]
+            let f64 nvz ← yn_z[[i, j]]
+            let f64 hls ← (hl + zl - zs).maximum(0.0)
+            let f64 hrs ← (hr + zr - zs).maximum(0.0)
+            let f64 unl ← ulx * nvx + uly * nvy + ulz * nvz
+            let f64 unr ← urx * nvx + ury * nvy + urz * nvz
+            mut f64 m ← 0.0
+            mut f64 ffx ← 0.0
+            mut f64 ffy ← 0.0
+            mut f64 ffz ← 0.0
+            if hls ≻ 0.0 or hrs ≻ 0.0 {
+                let f64 s_l ← hll_sl(g, hls, unl, hrs, unr)
+                let f64 s_r ← hll_sr(g, hls, unl, hrs, unr)
+                let f64 m_l ← hls * unl
+                let f64 m_r ← hrs * unr
+                let f64 px_l ← 0.5 * g * hls * hls
+                let f64 px_r ← 0.5 * g * hrs * hrs
+                m ← hll_w(m_l, m_r, hls, hrs, s_l, s_r)
+                ffx ← hll_w(m_l * ulx + px_l * nvx, m_r * urx + px_r * nvx, hls * ulx, hrs * urx, s_l, s_r)
+                ffy ← hll_w(m_l * uly + px_l * nvy, m_r * ury + px_r * nvy, hls * uly, hrs * ury, s_l, s_r)
+                ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
+            }
+            let f64 open_len ← om * ln
+            let f64 wall_len ← ln - open_len
+            fm[[i, j]] ← open_len * m
+            fqx[[i, j]] ← open_len * ffx
+            fqy[[i, j]] ← open_len * ffy
+            fqz[[i, j]] ← open_len * ffz
+            pl[[i, j]] ← open_len * 0.5 * g * (hl * hl - hls * hls) + wall_len * 0.5 * g * hl * hl
+            pr[[i, j]] ← open_len * 0.5 * g * (hr * hr - hrs * hrs) + wall_len * 0.5 * g * hr * hr
+        }
+        else {
+            fm[[i, j]] ← 0.0
+            fqx[[i, j]] ← 0.0
+            fqy[[i, j]] ← 0.0
+            fqz[[i, j]] ← 0.0
+            pl[[i, j]] ← 0.0
+            pr[[i, j]] ← 0.0
+        }
+    }
 }
 
 # --- Diagnostics ------------------------------------------------------------------------

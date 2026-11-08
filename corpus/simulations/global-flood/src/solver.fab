@@ -6,18 +6,6 @@
 # Write a kernel, move it into kernels.fab, and call it from the launch graph
 # (PLAN.md). The CONTRACT block at the top of kernels.fab governs every one.
 
-# Face fluxes for every x-face (west faces), from row stencils of the state
-# (two cells each side, ghosts included), the face geometry and the face
-# terrain. See CONTRACT, "Fluxes". `clock` carries dt and the frame state.
-@ unstable { ratio = "x-face fluxes: the build writes this" }
-@ public
-kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_x, tensor<f64, [R, C]> open_x, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void
-
-# The same for every y-face (south faces), from column stencils.
-@ unstable { ratio = "y-face fluxes: the build writes this" }
-@ public
-kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> bed, tensor<f64, [R, C]> sill_y, tensor<f64, [R, C]> open_y, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, mut tensor<f64, [R, C]> fm, mut tensor<f64, [R, C]> fqx, mut tensor<f64, [R, C]> fqy, mut tensor<f64, [R, C]> fqz, mut tensor<f64, [R, C]> pl, mut tensor<f64, [R, C]> pr) → void
-
 # One SSP-RK2 stage for every panel cell, ghosts included (CONTRACT, ghost
 # lanes): out = a0 * base + a1 * (cur + dt L(cur)), with (a0, a1) = (0, 1)
 # for stage 1 and (1/2, 1/2) for stage 2, read from `weights`. L sums the
