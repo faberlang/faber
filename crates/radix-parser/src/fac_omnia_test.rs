@@ -5,13 +5,13 @@
 //! the trailing `dum` condition (`fac omnia { … } cape err { … } dum cond`).
 
 use crate::parse;
-use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok};
+use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
 use radix_lexer::KeywordPack;
 use radix_syntax::{FacModifier, StmtKind};
 
 #[test]
 fn parses_fac_omnia_with_cape() {
-    let result = parse_ok("fac omnia { tacet } cape err { tacet }");
+    let result = parse_ok_la("fac omnia { tacet } cape err { tacet }");
     let program = result
         .program
         .as_ref()
@@ -28,7 +28,7 @@ fn parses_fac_omnia_with_cape() {
 
 #[test]
 fn parses_plain_fac_without_omnia() {
-    let result = parse_ok("fac { tacet }");
+    let result = parse_ok_la("fac { tacet }");
     let program = result
         .program
         .as_ref()
@@ -41,7 +41,7 @@ fn parses_plain_fac_without_omnia() {
 
 #[test]
 fn fac_omnia_dum_parses_with_marker_and_condition() {
-    let result = parse_ok("fac omnia { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac omnia { tacet } cape err { tacet } dum verum");
     let program = result
         .program
         .as_ref()
@@ -135,7 +135,7 @@ fn parses_batch_as_distinct_english_and_latin_fac_modifiers() {
     assert_eq!(fac.modifier, FacModifier::Batch);
     assert!(fac.catch.is_some());
 
-    let latin = parse_ok("fac gregatim { tacet } cape err { tacet }");
+    let latin = parse_ok_la("fac gregatim { tacet } cape err { tacet }");
     let program = latin.program.as_ref().expect("Latin program");
     let StmtKind::Fac(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
@@ -161,7 +161,7 @@ fn batch_is_an_ordinary_identifier_outside_the_fac_modifier_slot() {
         &EnFacOmniaPack,
     ));
     assert!(english.success(), "{:?}", english.errors);
-    assert!(parse_ok("sit numerus gregatim ← 1").program.is_some());
+    assert!(parse_ok_la("sit numerus gregatim ← 1").program.is_some());
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn english_batch_modifier_pairs_and_repetitions_are_parse020() {
 #[test]
 fn closure_fac_body_accepts_batch_modifier() {
     let result =
-        parse_ok("sit _ result ← texts.mappata(textus s → numerus ∴ fac gregatim { tacet })");
+        parse_ok_la("sit _ result ← texts.mappata(textus s → numerus ∴ fac gregatim { tacet })");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected closure variable");
@@ -206,7 +206,7 @@ fn closure_fac_body_accepts_batch_modifier() {
 
 #[test]
 fn parses_fac_machina_with_cape_and_dum() {
-    let result = parse_ok("fac machina { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac machina { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
@@ -217,7 +217,7 @@ fn parses_fac_machina_with_cape_and_dum() {
 
 #[test]
 fn machina_stays_an_ordinary_identifier_outside_the_fac_slot() {
-    let result = parse_ok("sit numerus machina ← 1");
+    let result = parse_ok_la("sit numerus machina ← 1");
     assert!(result.program.is_some());
 }
 
@@ -248,7 +248,7 @@ fn english_do_device_parses_as_machina() {
 
 #[test]
 fn fac_idonea_preserves_handler_and_trailing_condition() {
-    let result = parse_ok("fac idonea { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac idonea { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Fac(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
@@ -282,12 +282,12 @@ fn every_combined_or_repeated_fac_modifier_is_refused() {
 
 #[test]
 fn idonea_is_an_identifier_outside_the_modifier_slot() {
-    let result = parse_ok("sit numerus idonea ← 1");
+    let result = parse_ok_la("sit numerus idonea ← 1");
     assert!(result.program.is_some());
 }
 
 #[test]
 fn nested_modifiers_compose_without_stacking() {
-    let result = parse_ok("fac idonea { fac omnia { tacet } }");
+    let result = parse_ok_la("fac idonea { fac omnia { tacet } }");
     assert!(result.program.is_some());
 }

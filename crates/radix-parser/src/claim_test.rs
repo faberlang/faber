@@ -2,12 +2,11 @@
 //! syntax trivia carrier or reported with one structured invalid-placement
 //! diagnostic (never silently discarded, never a generic parse error).
 
-use crate::{ParseError, ParseErrorKind, parse};
+use crate::{ParseError, ParseErrorKind};
 use radix_lexer::TokenKind;
-use radix_lexer::lex;
 
 fn parse_source(source: &str) -> crate::ParseResult {
-    parse(lex(source))
+    crate::test_support::parse_program_la(source)
 }
 
 fn invalid_placement_count(result: &crate::ParseResult) -> usize {
@@ -136,7 +135,7 @@ fn assert_expression_block_comment_claimed(source: &str) {
     assert!(result.success(), "{:?}", result.errors);
 
     let claimed = crate::claim::claimed_comment_spans(result.program.as_ref().unwrap());
-    let lexed = lex(source);
+    let lexed = crate::test_support::lex_source_la(source);
     let comments: Vec<_> = lexed
         .tokens
         .iter()
@@ -264,7 +263,7 @@ functio f() → vacuum {
     assert_eq!(invalid_placement_count(&result), 1, "{:?}", result.errors);
 
     // Every LineComment token is represented exactly once.
-    let lexed = lex(source);
+    let lexed = crate::test_support::lex_source_la(source);
     let comment_tokens: Vec<_> = lexed
         .tokens
         .iter()

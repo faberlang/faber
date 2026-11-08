@@ -4,11 +4,11 @@
 //! and shift tiers), tighter than comparison. The right side must be a
 //! string literal; a computed spec is rejected in pass 1. `¶` does not chain.
 
-use crate::test_support::{parse_ok, parse_program};
+use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_syntax::{BinOp, Expr, ExprKind, Literal, StmtKind};
 
 fn initializer(source: &str) -> ExprKind {
-    let program = parse_ok(source).program.expect("program");
+    let program = parse_ok_la(source).program.expect("program");
     let StmtKind::Var(decl) = program.statements.into_iter().next().expect("stmt").kind else {
         panic!("expected a binding");
     };
@@ -17,7 +17,7 @@ fn initializer(source: &str) -> ExprKind {
 }
 
 fn issue_span(source: &str, issue: &str) -> u32 {
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -99,5 +99,5 @@ fn parenthesized_spec_is_rejected() {
 
 #[test]
 fn missing_spec_is_rejected() {
-    assert!(!parse_program("sit _ v ← x ¶").success());
+    assert!(!parse_program_la("sit _ v ← x ¶").success());
 }

@@ -1,4 +1,4 @@
-use crate::test_support::{parse_ok_la, parse_program, parse_program_la};
+use crate::test_support::{parse_ok_la, parse_program_la, parse_program_registry_direct};
 
 #[test]
 fn latin_test_pack_parses_incipit() {
@@ -8,11 +8,11 @@ fn latin_test_pack_parses_incipit() {
 }
 
 #[test]
-fn latin_test_pack_matches_packless_surface() {
-    // Count agreement alone does not establish syntax-tree equivalence.
+fn latin_test_pack_matches_registry_direct_surface() {
     let source = "generis numerus LIMES = 4 * 1024";
+    // Deliberately compare against pack-less registry-direct Latin lexing.
     assert_eq!(
         parse_program_la(source).errors.len(),
-        parse_program(source).errors.len()
+        parse_program_registry_direct(source).errors.len()
     );
 }

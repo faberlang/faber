@@ -1,3 +1,5 @@
+#![allow(clippy::assert_is_empty)]
+
 //! Tests for member-leading trivia on enum (`ordo`) and union (`discretio`)
 //! declarations.
 //!
@@ -11,12 +13,12 @@
 //! comment at the start of its own line. Block-end comments (before the
 //! closing `}`) remain invalid placement — out of scope for this unit.
 
-use crate::{ParseErrorKind, parse};
-use radix_lexer::lex;
+use crate::ParseErrorKind;
+use crate::test_support::parse_program_la;
 use radix_syntax::{CommentLine, StmtKind, Trivia};
 
 fn parse_source(source: &str) -> crate::ParseResult {
-    parse(lex(source))
+    parse_program_la(source)
 }
 
 fn comment_lines(trivia: &[Trivia]) -> Vec<&CommentLine> {
