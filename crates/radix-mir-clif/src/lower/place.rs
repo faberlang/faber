@@ -64,10 +64,10 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                if self.direct_f64_list_element(last, handle_rep, container_ty) {
+                if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
                     let cell = self
-                        .call_runtime(&abi::LIST_F64_CELL, &[handle, index])?
-                        .ok_or_else(|| Decline::new("list f64 cell result"))?;
+                        .call_runtime(cell_abi, &[handle, index])?
+                        .ok_or_else(|| Decline::new("typed list cell result"))?;
                     self.builder.ins().store(MemFlagsData::new(), bits, cell, 0);
                 } else {
                     self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;

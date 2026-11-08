@@ -500,6 +500,14 @@ pub const LIST_F64_CELL: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: Some(Ptr),
 };
+/// Current payload address of one signed `i64` cell: (list, zero-based index) -> non-null pointer.
+/// Bounds and tag failures trap as for [`LIST_F64_CELL`]. Reacquire the address for every access;
+/// list growth can replace the backing allocation.
+pub const LIST_I64_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_i64_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
 /// Overwrite an element in place: (list, zero-based index, tag, bits).
 /// A negative or out-of-range index traps; this operation never grows the list.
 pub const LIST_SET: RuntimeSymbol = RuntimeSymbol {
@@ -1909,6 +1917,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_LEN,
     LIST_GET,
     LIST_F64_CELL,
+    LIST_I64_CELL,
     LIST_TAG,
     LIST_SET,
     LIST_CONTAINS,

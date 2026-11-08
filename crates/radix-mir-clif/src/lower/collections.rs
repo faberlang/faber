@@ -2031,28 +2031,34 @@ impl FunctionLower<'_, '_> {
 }
 
 impl FunctionLower<'_, '_> {
-    /// Checker-proven scalar access to a flat `f64` list can use the current typed payload cell.
-    pub(super) fn direct_f64_list_element(
+    /// Checker-proven access to an exactly represented flat scalar list uses its current cell.
+    pub(super) fn direct_list_cell(
         &self,
         projection: &MirProjection,
         current_rep: Rep,
         ty: MirType,
-    ) -> bool {
+    ) -> Option<&'static RuntimeSymbol> {
         if current_rep != Rep::List || !matches!(projection, MirProjection::ProvenIndex(_)) {
-            return false;
+            return None;
         }
         let mut ty = ty.semantic_id();
         loop {
             match self.state.input.types.get(ty) {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
                 Type::Array(element) => {
-                    return matches!(
-                        resolve(self.state.input.types, *element),
+                    return match resolve(self.state.input.types, *element) {
                         Type::Primitive(Primitive::Fractus)
-                            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
-                    );
+                        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
+                            Some(&abi::LIST_F64_CELL)
+                        }
+                        Type::Primitive(Primitive::Numerus)
+                        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+                            Some(&abi::LIST_I64_CELL)
+                        }
+                        _ => None,
+                    };
                 }
-                _ => return false,
+                _ => return None,
             }
         }
     }
@@ -2129,10 +2135,10 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                if self.direct_f64_list_element(projection, current_rep, ty) {
+                if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
                     let cell = self
-                        .call_runtime(&abi::LIST_F64_CELL, &[current, index])?
-                        .ok_or_else(|| Decline::new("list f64 cell result"))?;
+                        .call_runtime(cell_abi, &[current, index])?
+                        .ok_or_else(|| Decline::new("typed list cell result"))?;
                     Some(
                         self.builder
                             .ins()

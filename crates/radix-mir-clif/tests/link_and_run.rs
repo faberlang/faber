@@ -600,11 +600,28 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     );
 }
 
-fn projected_f64_list_program(index: i64, proven: bool) -> (MirProgram, TypeTable) {
+fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgram, TypeTable) {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
-    let list = MirType::semantic(types.array(float.semantic_id()));
+    let element = MirType::semantic(types.primitive(if integer {
+        Primitive::Numerus
+    } else {
+        Primitive::Fractus
+    }));
+    let list = MirType::semantic(types.array(element.semantic_id()));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let (first, second, stored) = if integer {
+        (
+            MirConstant::Int(-7),
+            MirConstant::Int(11),
+            MirConstant::Int(-4),
+        )
+    } else {
+        (
+            MirConstant::Float(1.5),
+            MirConstant::Float(2.5),
+            MirConstant::Float(9.25),
+        )
+    };
     let projection = || {
         let index = MirOperand::Constant(MirConstant::Int(index));
         if proven {
@@ -619,7 +636,7 @@ fn projected_f64_list_program(index: i64, proven: bool) -> (MirProgram, TypeTabl
     };
     program.functions[1]
         .temps
-        .extend([temp(1, list), temp(2, float)]);
+        .extend([temp(1, list), temp(2, element)]);
     program.functions[1].blocks[0].statements.extend([
         statement(MirStatementKind::Construct {
             destination: MirPlace::temp(MirTempId(1)),
@@ -627,27 +644,27 @@ fn projected_f64_list_program(index: i64, proven: bool) -> (MirProgram, TypeTabl
                 kind: MirAggregateKind::Array,
                 ty: list,
                 fields: MirAggregateFields::Ordered(vec![
-                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
-                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(2.5))),
+                    MirAggregateItem::Operand(MirOperand::Constant(first)),
+                    MirAggregateItem::Operand(MirOperand::Constant(second)),
                 ]),
             },
         }),
         assign(
             MirPlace::temp(MirTempId(2)),
             10,
-            float,
+            element,
             MirValueKind::Operand(MirOperand::Place(cell())),
         ),
         assign(
             cell(),
             11,
-            float,
-            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.25))),
+            element,
+            MirValueKind::Operand(MirOperand::Constant(stored)),
         ),
         assign(
             MirPlace::temp(MirTempId(2)),
             12,
-            float,
+            element,
             MirValueKind::Operand(MirOperand::Place(cell())),
         ),
         nota(MirOperand::Temp(MirTempId(2)), vacuum),
@@ -657,7 +674,7 @@ fn projected_f64_list_program(index: i64, proven: bool) -> (MirProgram, TypeTabl
 
 #[test]
 fn proven_f64_list_reads_and_writes_link_and_run() {
-    let (program, types) = projected_f64_list_program(1, true);
+    let (program, types) = projected_list_program(1, true, false);
     let run = build_and_run("proven-f64-list", &program, &types, &mut Interner::new());
     assert!(
         run.status.success(),
@@ -672,28 +689,68 @@ fn proven_f64_list_reads_and_writes_link_and_run() {
 }
 
 #[test]
+fn proven_i64_list_reads_and_writes_link_and_run() {
+    let (program, types) = projected_list_program(1, true, true);
+    let run = build_and_run("proven-i64-list", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n-4\n"
+    );
+}
+
+#[test]
 fn list_index_controls_keep_native_bounds_traps() {
-    for (name, index, proven, message) in [
+    for (name, index, proven, integer, message) in [
         (
             "proven-f64-negative",
             -1,
             true,
+            false,
             "expected non-negative numerus index",
         ),
         (
             "proven-f64-out-of-range",
             2,
             true,
+            false,
             "array index out of bounds",
         ),
         (
             "ordinary-list-out-of-range",
             2,
             false,
+            false,
+            "array index out of bounds",
+        ),
+        (
+            "proven-i64-negative",
+            -1,
+            true,
+            true,
+            "expected non-negative numerus index",
+        ),
+        (
+            "proven-i64-out-of-range",
+            2,
+            true,
+            true,
+            "array index out of bounds",
+        ),
+        (
+            "ordinary-i64-out-of-range",
+            2,
+            false,
+            true,
             "array index out of bounds",
         ),
     ] {
-        let (program, types) = projected_f64_list_program(index, proven);
+        let (program, types) = projected_list_program(index, proven, integer);
         let run = build_and_run(name, &program, &types, &mut Interner::new());
         assert_eq!(run.status.code(), Some(70), "{name}");
         assert!(
