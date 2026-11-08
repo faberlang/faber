@@ -61,6 +61,17 @@ on a rank-1 tensor is only checked (`WARN033`). Every state field is a
 separate rank-1 tensor; the only rank-2 tensor (the neighbour table) is
 indexed exclusively at a lane's own coordinate.
 
+## 6b. Tensor extents follow size parameters; tensor RANK does not
+
+The stage-2 brief asked for the dimension as a compile-time size
+generic. Extents do: the whole package is `<size C, size A, size OFF>`
+kernels over runtime extents. Rank does not: a d-dimensional board
+cannot be `tensor<_, [L, L, ...]>` with d following a size parameter
+(rank is a literal in the type), so the board is flat `[C]` with a
+host-built neighbour table - the sanctioned fallback. Combined with
+gap 6 (no computed rank-2 indexes in kernels), the flat layout is also
+the only device-admissible one.
+
 ## 7. Sequential kernels: one mut buffer, and no scatter at runtime rows
 
 `sequential-kernel-one-buffer.fab`: a sequential kernel writing two mut
