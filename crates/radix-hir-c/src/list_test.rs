@@ -144,6 +144,22 @@ fn membership_is_the_list_family_contains() {
 }
 
 #[test]
+fn find_returns_the_first_matching_element_as_an_optional() {
+    let code = emitted(
+        "main {\n    let list<int> xs ← [3, 12, 7, 15]\n    print xs.find(int x ∴ x ≻ 10)\n    print xs.find(int x ∴ x ≻ 100)\n}",
+    );
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
+        "{code}"
+    );
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
+        "{code}"
+    );
+}
+
+#[test]
 fn a_higher_order_method_is_an_inlined_loop_over_a_closure() {
     let code = emitted(
         "main {\n    let list<int> xs ← [1, 2, 3] ∷ list<int>\n    print xs.filter(int x ∴ x % 2 ≡ 0)\n}",
