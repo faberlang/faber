@@ -933,14 +933,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             return Err("kernel body place projection".to_owned());
         }
         let key = self.slot_key(place)?;
-        let (variable, slot_carrier) = self
+        let (_, slot_carrier) = self
             .slots
             .get(&key)
             .copied()
             .ok_or("assignment to undeclared slot")?;
         let computed = self.lower_value_as(value, slot_carrier)?;
-        self.builder.def_var(variable, computed);
-        Ok(())
+        self.store_slot(place, computed, slot_carrier)
     }
 
     fn lower_value(&mut self, value: &MirValue) -> Result<Scalar, String> {
@@ -2741,8 +2740,39 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .copied()
             .ok_or("store to undeclared slot")?;
         let value = self.coerce(value, carrier, slot_carrier)?;
+        let ty = self.place_type(place)?;
+        let value = self.reduce_wrapping_store(value, ty);
         self.builder.def_var(variable, value);
         Ok(())
+    }
+
+    /// Apply a modular word's reduction when a scalar local or temporary is stored.
+    /// Kernel arithmetic uses the shared i64 carrier, so omitting this boundary leaves values
+    /// wider than their declared word and changes later conversions and decisions.
+    fn reduce_wrapping_store(&mut self, value: Value, ty: MirType) -> Value {
+        let mut id = ty.semantic_id();
+        while let SemanticType::Alias(_, inner) = self.types.get(id) {
+            id = *inner;
+        }
+        let SemanticType::ModularWord(width) = self.types.get(id) else {
+            return value;
+        };
+        let Some((lo, hi)) = width.integer_range() else {
+            return value;
+        };
+        let bits = (hi - lo + 1).trailing_zeros();
+        if bits == 64 {
+            return value;
+        }
+        let mask = self.builder.ins().iconst(types::I64, (1_i64 << bits) - 1);
+        let reduced = self.builder.ins().band(value, mask);
+        if width.is_signed_int() {
+            let shift = i64::from(64 - bits);
+            let raised = self.builder.ins().ishl_imm_u(reduced, shift);
+            self.builder.ins().sshr_imm_u(raised, shift)
+        } else {
+            reduced
+        }
     }
 
     /// Define a seeded builtin local when its carrier matches.
