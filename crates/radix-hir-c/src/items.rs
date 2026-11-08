@@ -32,8 +32,8 @@ use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
-    HirLiteral, HirModule, HirParamMode, HirStatementKind,
+    DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem,
+    HirItemKind, HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use radix_lexer::Symbol;
 use std::fmt::Write as _;
@@ -372,23 +372,23 @@ impl Emitter<'_> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_genus(item.def_id, genus)?;
                     order.push(item.def_id);
                 }
                 HirItemKind::Enum(declaration) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_enum(item.def_id, declaration)?;
                     order.push(item.def_id);
@@ -402,12 +402,12 @@ impl Emitter<'_> {
         // driver analyzed; on the CLI route they are ignorable like visibility.
         let cli_ignores_annotations = self.cli.is_some();
         for item in &hir.items {
-            if item
+            if let Some(annotation) = item
                 .annotations
                 .iter()
-                .any(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
+                .find(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
             {
-                return Err(unsupported("annotation"));
+                return Err(self.annotation_refusal(annotation));
             }
             match &item.kind {
                 // A test function is not part of the program: `faber run`
@@ -643,6 +643,15 @@ impl Emitter<'_> {
             },
         );
         Ok((declaration, initializer))
+    }
+
+    /// Return a construct-specific refusal for annotations whose semantics cannot be emitted.
+    fn annotation_refusal(&self, annotation: &HirAnnotation) -> CodegenError {
+        let construct = match self.names.resolve_symbol(annotation.family) {
+            "futura" | "future" => "futura annotation (async functions are not supported)",
+            _ => "annotation",
+        };
+        unsupported(construct)
     }
 
     /// Validate a function's implemented C call surface and record it by definition ID.

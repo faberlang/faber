@@ -102,3 +102,22 @@ fn module_level_const_axis_is_admitted() {
         ["6.0", "15.0"]
     );
 }
+
+#[test]
+fn runtime_shaped_sum_uses_each_callers_extents() {
+    assert_eq!(
+        ok_tf32(
+            r#"fn print_row_sums(tensor<f32, [_, _]> values) → void {
+    print values.sum(axis 1)
+}
+"#,
+            "    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
+    let tensor<f32, [2, 3]> first ← values ↦ tensor<f32, [2, 3]>\n\
+    print_row_sums(first)\n\
+    let list<f32> none ← []\n\
+    let tensor<f32, [0, 5]> empty ← none ↦ tensor<f32, [0, 5]>\n\
+    print_row_sums(empty)",
+        ),
+        ["[6.0, 15.0]", "[]"]
+    );
+}

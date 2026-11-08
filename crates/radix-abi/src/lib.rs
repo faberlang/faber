@@ -785,6 +785,10 @@ abi_enum_family! {
         ARRAY_OPTION_REMOVE_FIRST = 4,
         // Remove and return the last element.
         ARRAY_OPTION_REMOVE_LAST = 5,
+        // Return the optional index of the largest element (first index wins ties).
+        ARRAY_OPTION_ARG_MAX = 0x100,
+        // Return the optional index of the smallest element (first index wins ties).
+        ARRAY_OPTION_ARG_MIN = 0x101,
     }
 }
 

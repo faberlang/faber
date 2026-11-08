@@ -54,7 +54,8 @@ const ERROR_PARAM: &str = "T";
 /// # Panics
 ///
 /// In debug builds, panics if defining the enum fails or a variant name is already registered
-/// under the fresh parent. Failures emit no diagnostics and are not rolled back in release.
+/// under the fresh parent. A failed enum definition does not publish the builtin slot or define
+/// variants. Variant failures emit no diagnostics and are not rolled back in release.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     let name = interner.intern(TRAPPED_NAME);
     if resolver.lookup_type(name).is_some() {
@@ -62,7 +63,6 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
     }
 
     let def_id = resolver.fresh_builtin_def_id();
-    resolver.register_builtin_trapped_def_id(def_id);
     let defined = resolver.define(crate::Symbol {
         def_id,
         name,
@@ -71,7 +71,11 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
         mutable: false,
         span: Span::default(),
     });
-    debug_assert!(defined.is_ok(), "builtin trapped registers exactly once");
+    if defined.is_err() {
+        debug_assert!(defined.is_ok(), "builtin trapped registers exactly once");
+        return;
+    }
+    resolver.register_builtin_trapped_def_id(def_id);
     for variant in [RETURNED_VARIANT, THROWN_VARIANT] {
         let defined =
             resolver.define_builtin_variant(def_id, interner.intern(variant), Span::default());

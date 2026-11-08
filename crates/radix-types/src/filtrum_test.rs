@@ -298,10 +298,12 @@ fn float_values_compare_and_hash_by_canonical_bits() {
     assert!(seen.contains(&PredicateValue::Fractus(0.0)));
 
     // Every NaN payload collapses to one canonical form.
-    assert_eq!(
-        PredicateValue::Fractus(f64::NAN),
-        PredicateValue::Fractus(f64::NAN * 2.0)
-    );
+    let first_nan = PredicateValue::Fractus(f64::from_bits(0x7ff0_0000_0000_0001));
+    let second_nan = PredicateValue::Fractus(f64::from_bits(0xfff8_0000_0000_0042));
+    assert_eq!(first_nan, second_nan);
+    seen.clear();
+    seen.insert(first_nan);
+    assert!(seen.contains(&second_nan));
 
     assert_ne!(PredicateValue::Fractus(1.5), PredicateValue::Fractus(2.5));
 }

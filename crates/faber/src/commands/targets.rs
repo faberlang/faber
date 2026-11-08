@@ -54,16 +54,18 @@ fn faber_run_reaches(target: Target) -> bool {
     DeviceChoice::value_variants()
         .iter()
         .any(|choice| choice.run_target_spelling() == Some(name.as_str()))
-        || run_target_names().contains(&name)
+        || run_target_reaches(&name)
 }
 
-/// Primary `faber run --target` spellings in grammar order; clap aliases are not expanded.
-fn run_target_names() -> Vec<String> {
+/// Whether `faber run --target` accepts a primary spelling; clap aliases are not expanded.
+fn run_target_reaches(name: &str) -> bool {
     crate::cli::RunTarget::value_variants()
         .iter()
-        .filter_map(|target| target.to_possible_value())
-        .map(|value| value.get_name().to_owned())
-        .collect()
+        .any(|target| {
+            target
+                .to_possible_value()
+                .is_some_and(|value| value.get_name() == name)
+        })
 }
 
 /// One report row after product routing and feature policy have been applied.

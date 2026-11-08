@@ -419,6 +419,24 @@ fn marked_receiver_dispatch_peels_access_marker() {
 }
 
 #[test]
+fn nested_access_markers_are_consistent_for_special_dispatch() {
+    let mut types = radix_types::TypeTable::new();
+    let capacity = types.intern_index(IndexExpr::Literal(8));
+    let bounded_text = types.intern(Type::BoundedTextus { capacity });
+    let inner = types.reference(SemanticMutability::Mutable, bounded_text);
+    let nested = types.reference(SemanticMutability::Mutable, inner);
+
+    let append = lookup_method_for_type_id(nested, &types, "appende", 1)
+        .expect("bounded text fallback survives nested access markers");
+    assert_eq!(append.receiver, IntrinsicReceiver::Lista);
+
+    let modular = types.intern(Type::ModularWord(radix_types::NumericWidth::I8));
+    let inner = types.reference(SemanticMutability::Mutable, modular);
+    let nested_modular = types.reference(SemanticMutability::Mutable, inner);
+    assert!(lookup_method_for_type_id(nested_modular, &types, "absolutum", 0).is_none());
+}
+
+#[test]
 fn lookup_for_type_prefers_fractus_rows_before_shared_numeric() {
     let fractus = Type::Primitive(Primitive::Fractus);
     let entry =

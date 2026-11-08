@@ -1025,7 +1025,7 @@ fn static_length(
             Some(interner.resolve(*sym).len())
         }
         HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
-            radix_lexer::octeti_literal::decode_octeti_hex(interner.resolve(*sym))
+            radix_lexer::octeti_literal::decode_hex_bytes(interner.resolve(*sym))
                 .ok()
                 .map(|bytes| bytes.len())
         }
@@ -2083,8 +2083,7 @@ fn emit_unrolled_lanes(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: HirLocal::size_flags(false, false),
             };
             out.push(HirStatement {
                 id: ids.next_hir(),
@@ -2144,8 +2143,7 @@ fn emit_coordinate_bindings(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: HirLocal::size_flags(false, false),
             };
             out.push(HirStatement {
                 id: ids.next_hir(),
@@ -2282,8 +2280,7 @@ fn ssa_local(
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: HirLocal::size_flags(false, false),
         }),
         span,
     }

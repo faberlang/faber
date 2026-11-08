@@ -517,6 +517,7 @@ impl CCodegen<'_> {
             text_literal_index: FxHashMap::default(),
             closure_seq: 0,
             channels: Vec::new(),
+            channel_types: FxHashMap::default(),
             channel_handlers: FxHashSet::default(),
             imported_functions: self.imported_functions.clone(),
             module_bindings: self.module_bindings.clone(),
@@ -626,8 +627,10 @@ pub(crate) struct Emitter<'a> {
     text_literal_index: FxHashMap<String, usize>,
     /// How many synthesized closure names have been claimed.
     closure_seq: u32,
-    /// Error channel receiving a failure in the active `do`/`catch` body.
+    /// Error channels active in `do`/`catch` bodies and caught conditional arms.
     channels: Vec<String>,
+    /// The resolved payload class for each locally handled channel.
+    channel_types: FxHashMap<String, Option<Ty>>,
     /// Handler labels referenced by emitted throw/call propagation paths.
     channel_handlers: FxHashSet<String>,
     /// Namespace function facts for this unit's package imports, keyed by the
@@ -674,8 +677,11 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async || (!hir.entry_annotations.is_empty() && self.cli.is_none()) {
-            return Err(unsupported("async entry or entry annotations"));
+        if hir.entry_is_async {
+            return Err(unsupported("async entry"));
+        }
+        if !hir.entry_annotations.is_empty() && self.cli.is_none() {
+            return Err(unsupported("entry annotation"));
         }
         // Every imported function's C symbol is a file-scope name of this
         // unit: the `extern` prototype declares it. A local private function

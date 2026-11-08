@@ -2391,7 +2391,12 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
 pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
-    let mut args = vec!["check".to_owned(), "--lower".to_owned()];
+    let mut args = vec![
+        "check".to_owned(),
+        "--lower".to_owned(),
+        "--target".to_owned(),
+        "runner".to_owned(),
+    ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     args
@@ -2561,25 +2566,40 @@ pub(super) fn judge_reject_tokens(
     case: &Case,
     output: &Output,
 ) -> Option<(&'static str, Option<String>)> {
-    let tokens = &case.target.reject_tokens;
-    if tokens.is_empty() {
-        return None;
-    }
-    if output.status.success() {
-        return Some((
-            "fail",
-            Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
-        ));
-    }
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
+    judge_reject_diagnostics(
+        case,
+        output.status.success(),
+        &combined,
+        &String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+/// Judge a reject oracle against diagnostics already summarized by an in-process compiler path.
+fn judge_reject_diagnostics(
+    case: &Case,
+    succeeded: bool,
+    diagnostics: &str,
+    stderr: &str,
+) -> Option<(&'static str, Option<String>)> {
+    let tokens = &case.target.reject_tokens;
+    if tokens.is_empty() {
+        return None;
+    }
+    if succeeded {
+        return Some((
+            "fail",
+            Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
+        ));
+    }
     let missing: Vec<&str> = tokens
         .iter()
         .map(String::as_str)
-        .filter(|token| !combined.contains(*token))
+        .filter(|token| !diagnostics.contains(*token))
         .collect();
     if !missing.is_empty() {
         return Some((
@@ -2594,7 +2614,7 @@ pub(super) fn judge_reject_tokens(
         .expect
         .as_ref()
         .and_then(|expected| expected.stderr_contains.as_deref())
-        && !String::from_utf8_lossy(&output.stderr).contains(fragment)
+        && !stderr.contains(fragment)
     {
         return Some((
             "fail",

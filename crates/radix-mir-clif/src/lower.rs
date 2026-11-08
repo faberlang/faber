@@ -1010,6 +1010,8 @@ struct FunctionLower<'f, 'a> {
     /// Tensor values computed so far in the current block. A value is block-local and may be the
     /// only name of a tensor between its definition and its store, so it is published as well.
     block_tensors: Vec<Value>,
+    /// Error text returned by the latest shape obligation; consumed by an adjacent `TryCall`.
+    pending_shape_error: Option<Value>,
 }
 
 /// The shadow-stack frame through which generated code publishes the tensors it holds.
@@ -1089,6 +1091,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             tensor_slots: Vec::new(),
             roots: None,
             block_tensors: Vec::new(),
+            pending_shape_error: None,
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -1136,6 +1139,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(created);
             }
             self.block_tensors.clear();
+            self.pending_shape_error = None;
             if !reachable.contains(&block.id) {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
@@ -1226,6 +1230,11 @@ impl FunctionLower<'_, '_> {
 
     /// Projected call results use scratch slots; unsupported aggregates decline.
     fn statement(&mut self, statement: &MirStatement) -> Lowered<()> {
+        // A shape obligation is recoverable only when it immediately guards a failable call.
+        // Any intervening statement preserves the interpreter's fatal-check behavior.
+        if self.pending_shape_error.is_some() {
+            self.trap_pending_shape_error()?;
+        }
         match &statement.kind {
             MirStatementKind::Assign { place, value } => self.assign(place, value),
             MirStatementKind::Call {
@@ -1350,9 +1359,25 @@ impl FunctionLower<'_, '_> {
         Ok((computed, rep))
     }
 
+    /// Preserve the original fatal behavior when a shape check is not the precondition of a
+    /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
+    fn trap_pending_shape_error(&mut self) -> Lowered<()> {
+        if let Some(error) = self.pending_shape_error.take() {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
+            self.trap_if(failed, "tensor runtime shape check failed")?;
+        }
+        Ok(())
+    }
+
     /// Emit CFG exits/status tuples/writeback; generators return void. `ReturnThread` declines;
     /// unreachable traps.
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
+        if self.pending_shape_error.is_some()
+            && !matches!(terminator.kind, MirTerminatorKind::TryCall { .. })
+        {
+            self.trap_pending_shape_error()?;
+        }
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.generator => {
                 self.leave_tensor_roots()?;

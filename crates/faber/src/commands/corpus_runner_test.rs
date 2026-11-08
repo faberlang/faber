@@ -196,6 +196,8 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
         [
             "check",
             "--lower",
+            "--target",
+            "runner",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -377,7 +379,7 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
 fn runner_lower_standard_checks_then_lowers() {
     assert_eq!(
         runner_lower_args(&case(&[])),
-        ["check", "--lower", "/d/main.fab"]
+        ["check", "--lower", "--target", "runner", "/d/main.fab"]
     );
 }
 

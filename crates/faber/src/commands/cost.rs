@@ -38,6 +38,7 @@ use radix_mir::{
 use serde::Serialize;
 use serde::ser::Serializer;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -365,29 +366,27 @@ pub(crate) fn render_human(report: &CostReport) -> String {
                 .as_deref()
                 .map(strip_controls)
                 .unwrap_or_else(|| format!("fn={}", function.id));
-            out.push_str(&format!(
-                "  {label}: {}\n",
-                render_rollup_body(
-                    function.dominant.as_deref(),
-                    &function.histogram,
-                    function.foldable,
-                    function.uncosted,
-                    function.hot
-                )
-            ));
+            let body = render_rollup_body(
+                function.dominant.as_deref(),
+                &function.histogram,
+                function.foldable,
+                function.uncosted,
+                function.hot,
+            );
+            use std::fmt::Write as _;
+            use std::fmt::Write as _;
+            writeln!(out, "  {label}: {body}").unwrap();
         }
     }
     out.push('\n');
-    out.push_str(&format!(
-        "package: {}\n",
-        render_rollup_body(
-            report.package.dominant.as_deref(),
-            &report.package.histogram,
-            report.package.foldable,
-            report.package.uncosted,
-            report.package.hot
-        )
-    ));
+    let body = render_rollup_body(
+        report.package.dominant.as_deref(),
+        &report.package.histogram,
+        report.package.foldable,
+        report.package.uncosted,
+        report.package.hot,
+    );
+    writeln!(out, "package: {body}").unwrap();
     out
 }
 
@@ -677,16 +676,16 @@ fn render_site_line(site: &CostSiteJson) -> String {
         line.push(' ');
         line.push_str(&strip_controls(name));
     }
-    line.push_str(&format!(" fn={}", site.function));
+    write!(line, " fn={}", site.function).unwrap();
     if let Some(source) = site.source {
-        line.push_str(&format!(" def={source}"));
+        write!(line, " def={source}").unwrap();
     }
-    line.push_str(&format!(" span={}..{}", site.span.start, site.span.end));
+    write!(line, " span={}..{}", site.span.start, site.span.end).unwrap();
     if let Some(count) = site.element_count {
-        line.push_str(&format!(" n={count}"));
+        write!(line, " n={count}").unwrap();
     }
     if let Some(file) = site.file.as_deref() {
-        line.push_str(&format!(" file={}", strip_controls(file)));
+        write!(line, " file={}", strip_controls(file)).unwrap();
     }
     line
 }

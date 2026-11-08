@@ -3947,7 +3947,7 @@ fn absolute_of_sized_number_takes_a_range_typed_integer_result() {
         MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U32));
     let program =
         unary_scalar_collection_program(&mut types, MirCollectionOp::Absolute, receiver_ty, u32_ty);
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let float_ty = float_mty(&mut types);
     let program = unary_scalar_collection_program(
@@ -4698,7 +4698,7 @@ fn runtime_shape_call_program(
 fn runtime_shape_check_authorizes_only_adjacent_matching_call_axes() {
     let mut types = TypeTable::new();
     let program = runtime_shape_call_program(&mut types, true, 0, None, false);
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut types = TypeTable::new();
     let program = runtime_shape_call_program(&mut types, true, 0, None, true);
@@ -4823,7 +4823,7 @@ fn runtime_affine_call_and_return_require_the_matching_derived_witness() {
             offset: -1,
         },
     });
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut unguarded = program.clone();
     unguarded.functions[0].blocks[0].statements.remove(0);
@@ -4957,7 +4957,7 @@ fn runtime_shape_facts_preserve_two_axes_across_calls_and_returns() {
         },
     ];
 
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut missing_axis_fact = program.clone();
     let MirStatementKind::RuntimeCall { call, .. } =
@@ -5697,7 +5697,7 @@ fn applied_receiver_call_program(types: &mut TypeTable, base_def: DefId) -> MirP
 fn applied_receiver_of_the_same_class_satisfies_a_struct_self_parameter() {
     let mut types = TypeTable::new();
     let program = applied_receiver_call_program(&mut types, DefId(1));
-    assert!(validate(&program, &types).is_empty());
+    assert_eq!(validate(&program, &types).len(), 0);
 
     let mut types = TypeTable::new();
     let program = applied_receiver_call_program(&mut types, DefId(2));

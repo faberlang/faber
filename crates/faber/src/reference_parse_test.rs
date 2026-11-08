@@ -1,4 +1,5 @@
 use crate::reference_parse::entry_from_exempla;
+use radix::module::driver::split_frontmatter;
 
 #[test]
 fn missing_frontmatter_fails() {
@@ -23,8 +24,11 @@ functio ping() → textus {
     redde "pong"
 }
 "#;
+    let diagnostic = split_frontmatter(source).expect_err("unterminated frontmatter");
+    assert_eq!(diagnostic.issue(), "unterminated_legacy_header");
+
     let err = entry_from_exempla("bad.fab", source, "x").expect_err("unterminated");
-    assert!(err.message.contains("unterminated frontmatter"));
+    assert!(err.message.starts_with("bad.fab:"));
 }
 
 #[test]

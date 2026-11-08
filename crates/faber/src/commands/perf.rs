@@ -35,6 +35,7 @@ use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run
 use crate::cli::PerfArgs;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -887,8 +888,9 @@ fn render_table(results: &[ScenarioResult]) -> String {
     for result in results {
         let base = median(&result.baseline_samples);
         let mid = median(&result.samples);
-        table.push_str(&format!(
-            "| {}/{} | {:.6} | {:.6} | {:.6} | {:.3} | {} |\n",
+        writeln!(
+            table,
+            "| {}/{} | {:.6} | {:.6} | {:.6} | {:.3} | {} |",
             result.name,
             result.variant,
             mid,
@@ -896,7 +898,8 @@ fn render_table(results: &[ScenarioResult]) -> String {
             percentile(&result.samples, 0.9),
             mid / base,
             if result.passed { "PASS" } else { "FAIL" }
-        ));
+        )
+        .unwrap();
     }
     table
 }
@@ -956,7 +959,8 @@ fn host_load_average() -> Vec<f64> {
         // `getloadavg` is an observation only; an unavailable value is encoded as an empty list.
         let count = unsafe { libc::getloadavg(values.as_mut_ptr(), values.len() as libc::c_int) };
         if count > 0 {
-            return values[..count as usize].to_vec();
+            let count = usize::try_from(count).expect("positive load average count fits usize");
+            return values[..count].to_vec();
         }
     }
     Vec::new()

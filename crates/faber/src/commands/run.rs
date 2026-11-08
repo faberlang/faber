@@ -630,7 +630,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         .cluster
         .as_deref()
         .unwrap_or_else(|| fail("cluster topology is absent".into()));
-    let (config, pack) = script_package_config(
+    let (config, pack) = runner_package_config(
         path,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
@@ -734,7 +734,7 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
-        let (config, diagnostics_locale_pack) = match script_package_config(
+        let (config, diagnostics_locale_pack) = match runner_package_config(
             archive.package_input(),
             locale,
             diagnostics_locale,
@@ -869,7 +869,7 @@ fn interpret_path(
 
     if is_package_interpret_input_with_locale(path, locale) {
         let (config, diagnostics_locale_pack) =
-            match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+            match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -994,7 +994,7 @@ fn interpret_path(
     super::refuse_test_only_source(&path.display().to_string(), &source);
 
     let (config, diagnostics_locale_pack) =
-        match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+        match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -1142,9 +1142,9 @@ fn script_package_config(
     )
 }
 
-/// The interpreter-shaped analysis configuration shared by the script runner and the
-/// clif-jit device route: TypeScript target identity (analysis only, no emission), the
-/// requested reader and diagnostics locales, and the supplied admission mode.
+/// The TypeScript target identity configures analysis, not source emission; this configuration is
+/// also shared with the CLIF JIT route. It carries the requested reader and diagnostics locales
+/// and supplied admission mode.
 ///
 /// # Errors
 ///
@@ -1173,6 +1173,63 @@ fn analysis_config(
             diagnostics_locale_pack,
         )
     })
+}
+
+/// Build the MIR runner's interpreter analysis configuration for a source/package path.
+///
+/// Unlike `analysis_config`, which is also shared with the CLIF JIT route, this installs the
+/// MIR-stepper identity so MIR-only language lanes are admitted for reference execution.
+fn runner_analysis_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    package::config_with_locale(
+        radix::module::Target::MirStepper,
+        input,
+        locale,
+        diagnostics_locale,
+    )
+    .map(|(config, diagnostics_locale_pack)| {
+        (
+            config.with_device_mode(device_mode),
+            diagnostics_locale_pack,
+        )
+    })
+}
+
+/// Build runner configuration with package locales, development packs, and safe-kernel policy.
+fn runner_package_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+    safe: bool,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
+        |(config, diagnostics_locale_pack)| {
+            let config = config.with_dev_locale_root();
+            let config = if package::resolve_safe_kernels(safe, input) {
+                config.with_safe_kernels()
+            } else {
+                config
+            };
+            (config, diagnostics_locale_pack)
+        },
+    )
 }
 
 /// Probe the entry for an `@ cli` root using the script runner's declaration predicate.
@@ -1225,10 +1282,10 @@ fn package_prep_reason(
 ///
 /// True for a directory, a `faber.toml` filename (even if absent), or an existing file beneath a
 /// manifest. Also true for an existing `.fab` with a detected non-kernel, non-`norma:` import.
-/// The import probe uses the default reader and suppresses read/parse failures; detection under
-/// other reader locales is not verified here. `norma:` imports are linked by
-/// `script::run_with_session` even when this is false. This does not certify a valid program or
-/// classify archives; `interpret_path` handles archives first.
+/// The import probe lexes the top-level source once with the file's frontmatter locale, or the
+/// supplied CLI locale, and suppresses read/lex failures. It does not resolve imports or certify
+/// a valid program. `norma:` imports are linked by `script::run_with_session` even when this is
+/// false. This does not classify archives; `interpret_path` handles archives first.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
     is_package_interpret_input_with_locale(path, None)
 }

@@ -22,9 +22,8 @@
 //!
 //! `radix-intrinsics` owns catalog signatures; `crate::tensor_type_directed` extracts complete
 //! static tensor types; sibling `tensor_index` owns general shape constraints. Receiver
-//! reshape checking stays in `intrinsics`. Enclosing expression typing and finalization
-//! retain the result for subsequent semantic analyses and HIR consumers. No files are read,
-//! no target tools are launched, and no tensor values are allocated or executed here.
+//! reshape checking stays in `intrinsics`. Enclosing expression typing and finalization retain the
+//! result for subsequent semantic analyses and HIR consumers.
 
 use super::TypeChecker;
 use super::intrinsics::ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS;

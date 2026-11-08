@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn failed_probe_preserves_the_prepare_error_message() {
+    let connection = Connection::open_in_memory().expect("in-memory database");
+
+    let error = prepare(&connection, "SELECT FROM")
+        .expect_err("invalid SQL must fail during the boundary probe");
+    match error {
+        rusqlite::Error::SqliteFailure(_, Some(message)) => {
+            assert!(
+                message.contains("syntax error"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected a SQLite syntax error, got {other:?}"),
+    }
+}
+
 /// Refused multi-statement SQL must be detected without compiling the tail
 /// on the live connection: preparing `PRAGMA foreign_keys = OFF` applies
 /// the pragma, so the old tail compilation silently flipped connection

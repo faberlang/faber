@@ -583,7 +583,7 @@ fn hostile_chunk_case_server(side_body: &[u8]) -> String {
         .expect("write timeout");
     client.write_all(side_body).expect("write");
     let message = server.join().expect("server");
-    assert!(!message.is_empty());
+    assert_ne!(message, "");
     message
 }
 

@@ -37,7 +37,7 @@ fn pid_is_positive() {
 #[test]
 fn cwd_is_non_empty() {
     match serve("processus:sedes", &[]).expect("route").expect("cwd") {
-        Reply::Str(path) => assert!(!path.is_empty()),
+        Reply::Str(path) => assert_ne!(path, ""),
         other => panic!("unexpected {other:?}"),
     }
 }

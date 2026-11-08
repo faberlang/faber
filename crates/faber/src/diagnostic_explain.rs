@@ -69,14 +69,14 @@ impl DiagnosticExplanation {
     /// Copy the chosen row and its provenance before releasing the decoded pack.
     fn from_template(
         query: &str,
-        key: DiagnosticLookupKey,
+        key: &DiagnosticLookupKey,
         pack: &LocalePack,
         template: &DiagnosticTemplate,
     ) -> Self {
         Self {
             query: query.to_owned(),
-            code: key.code,
-            issue: key.issue,
+            code: key.code.clone(),
+            issue: key.issue.clone(),
             locale: pack.metadata.id.clone(),
             message: template.message.clone(),
             help: template.help.clone(),
@@ -156,10 +156,7 @@ fn resolve_diagnostic_row(
         None => code_template,
     };
     Some(DiagnosticExplanation::from_template(
-        query,
-        key.clone(),
-        pack,
-        selected,
+        query, key, pack, selected,
     ))
 }
 
@@ -170,13 +167,10 @@ fn resolve_diagnostic_row(
 /// with `str::lines`, so CRLF is normalized and trailing line terminators are not copied verbatim.
 /// Does not substitute arguments or wrap prose; returns a newline-terminated page.
 pub fn render_plain(explanation: &DiagnosticExplanation) -> String {
+    let lookup_key = explanation.lookup_key();
     let mut out = String::new();
-    header(&mut out, &explanation.lookup_key());
-    let name = format!(
-        "{} - diagnostic {}",
-        explanation.lookup_key(),
-        explanation.message
-    );
+    header(&mut out, &lookup_key);
+    let name = format!("{} - diagnostic {}", lookup_key, explanation.message);
     section(&mut out, "NAME", [name.as_str()]);
     section(&mut out, "KIND", ["diagnostic"]);
     section(&mut out, "READER LOCALE", [explanation.locale.as_str()]);
