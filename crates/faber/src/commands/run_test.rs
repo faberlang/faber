@@ -674,7 +674,7 @@ main {
     let counters = |artifact: &serde_json::Value| {
         let runtime = &artifact["device"]["runtime"];
         (
-            runtime["launch_count"].as_u64().expect("launch count"),
+            runtime["gpu_launch_count"].as_u64().expect("launch count"),
             runtime["command_submit_count"]
                 .as_u64()
                 .expect("submit count"),

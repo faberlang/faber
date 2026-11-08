@@ -101,7 +101,7 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
             .expect("device stats JSON");
     // A matching stdout alone must not certify a run that did no device work.
     assert_eq!(
-        stats["device"]["runtime"]["launch_count"].as_u64(),
+        stats["device"]["runtime"]["gpu_launch_count"].as_u64(),
         Some(
             u64::try_from(SHAPES.len() * METHODS.len() * FORMS.len())
                 .expect("launch count fits u64")
