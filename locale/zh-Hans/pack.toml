@@ -1222,6 +1222,10 @@ help = "检查导入路径"
 message = "未知 faber kernel module '{module}'；参见 faber host manifest"
 help = "检查导入路径"
 
+[diagnostics.SEM006.issues.import_unknown_template]
+message = "未知的导入模板"
+help = "使用已声明的导入模板"
+
 [diagnostics.SEM007]
 message = "循环依赖"
 help = "打破模块之间的循环"
