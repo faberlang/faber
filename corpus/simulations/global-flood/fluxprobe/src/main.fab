@@ -26,42 +26,37 @@ kernel ridge_w(f64 x, f64 y, f64 z) → f64 {
     return -3200.0 + 1800.0 * x * z + 1500.0 * y * y - 900.0 * x * x * x + 600.0 * y * z
 }
 
-# The synthetic ridged bed: a smooth polynomial of the cell's unit centre,
-# some cells above sea level (dry), sills the max of the two adjacent cell
-# beds (the classic hydrostatic-reconstruction face bed, a valid special
-# case of the sill), open fractions cycling 1.0 / 0.5 / 0.0 by position so
-# the wall parts are exercised. The bed formula is evaluated at the face's
-# two cells through shifted geometry reads: this kernel may not read the bed
-# plane it writes.
+# The synthetic ridged bed (cells only; ghosts are filled from the sources).
 @ public
-kernel ridge_bed<size R, size C>(tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> sill_y, mut tensor<f64, [R, C]> open_y) → void {
+kernel ridge_bed<size R, size C>(tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed) → void {
     for from bed at [i, j] thread lane let old {
-        let f64 r ← i ↦ f64
-        let f64 c ← j ↦ f64
-        let tensor<f64, [R, C]> nx_w ← nx.shift([0, -1]).edge<clamp>()
-        let tensor<f64, [R, C]> ny_w ← ny.shift([0, -1]).edge<clamp>()
-        let tensor<f64, [R, C]> nz_w ← nz.shift([0, -1]).edge<clamp>()
-        let tensor<f64, [R, C]> nx_n ← nx.shift([-1, 0]).edge<clamp>()
-        let tensor<f64, [R, C]> ny_n ← ny.shift([-1, 0]).edge<clamp>()
-        let tensor<f64, [R, C]> nz_n ← nz.shift([-1, 0]).edge<clamp>()
-        let f64 ww ← ridge_w(nx[[i, j]], ny[[i, j]], nz[[i, j]])
-        bed[[i, j]] ← ww
-        sill_x[[i, j]] ← ridge_w(nx_w[[i, j]], ny_w[[i, j]], nz_w[[i, j]]).maximum(ww)
-        sill_y[[i, j]] ← ridge_w(nx_n[[i, j]], ny_n[[i, j]], nz_n[[i, j]]).maximum(ww)
-        let f64 ph ← (r + c) % 3.0
-        mut f64 ox ← 0.0
-        mut f64 oy ← 0.0
-        if ph ≡ 0.0 {
-            ox ← 1.0
+        bed[[i, j]] ← ridge_w(nx[[i, j]], ny[[i, j]], nz[[i, j]])
+    }
+}
+
+# Face terrain from the FILLED bed plane, so both copies of a seam face read
+# the same two cell values (a ghost's bed is its source's bed, bit-copied):
+# sills the max of the adjacent cell beds (the classic face bed), open
+# fractions a smooth function of them, and a full wall where the sill is at
+# or above sea level. Both copies write bit-equal values.
+@ public
+kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> sill_y, mut tensor<f64, [R, C]> open_y) → void {
+    for from sill_x at [i, j] thread lane let old {
+        let tensor<f64, [R, C]> bw ← bed.shift([0, -1]).edge<clamp>()
+        let tensor<f64, [R, C]> bn ← bed.shift([-1, 0]).edge<clamp>()
+        let f64 sxl ← bw[[i, j]].maximum(bed[[i, j]])
+        let f64 syl ← bn[[i, j]].maximum(bed[[i, j]])
+        sill_x[[i, j]] ← sxl
+        sill_y[[i, j]] ← syl
+        let f64 mx ← 0.25 + 0.5 * ((bw[[i, j]] + bed[[i, j]]) / 8000.0) * ((bw[[i, j]] + bed[[i, j]]) / 8000.0)
+        let f64 my ← 0.25 + 0.5 * ((bn[[i, j]] + bed[[i, j]]) / 8000.0) * ((bn[[i, j]] + bed[[i, j]]) / 8000.0)
+        mut f64 ox ← mx
+        mut f64 oy ← my
+        if sxl ≥ 0.0 {
+            ox ← 0.0
         }
-        elif ph ≡ 1.0 {
-            ox ← 0.5
-        }
-        if ph ≡ 1.0 {
-            oy ← 1.0
-        }
-        elif ph ≡ 2.0 {
-            oy ← 0.5
+        if syl ≥ 0.0 {
+            oy ← 0.0
         }
         open_x[[i, j]] ← ox
         open_y[[i, j]] ← oy
@@ -150,9 +145,10 @@ main {
                 terrain.aquaplanet(prm, recipe, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
             }
             else {
-                ridge_bed(nx, ny, nz, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
+                ridge_bed(nx, ny, nz, mut bed_raw)
             }
             terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+        ridge_faces(bed, mut sill_x, mut open_x, mut sill_y, mut open_y)
             kernels.init_state(prm, bed, mut h, mut qx, mut qy, mut qz)
             terrain.fill_ghosts(src_row, src_col, h, mut hg)
             kernels.flux_x(prm, clock, hg, qx, qy, qz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)

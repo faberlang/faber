@@ -331,6 +331,34 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
     }
 }
 
+# --- Entry kernels: neighbour tables ---------------------------------------------------
+
+# The +/-1 panel coordinates the update reads at, as tables (GF12, GAPS.md):
+# the native CPU engine declines a tensor read at an arithmetic-derived index
+# ("shader function"), while a table-sourced index is native (fill_ghosts).
+# Per cell: the column of its source cell's east face and east neighbour,
+# the row of its north face and north neighbour, the column of its source
+# cell's west neighbour and the row of its south neighbour; the other
+# coordinate of each is the source cell's own (src_row / src_col). Corner
+# ghosts get their own position: kind 2 lanes never read through them.
+@ public
+kernel neighbour_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, mut tensor<i32, [R, C]> fe_col, mut tensor<i32, [R, C]> fn_row, mut tensor<i32, [R, C]> nW_col, mut tensor<i32, [R, C]> nE_col, mut tensor<i32, [R, C]> nS_row, mut tensor<i32, [R, C]> nN_row) → void {
+    let f64 cols ← prm[params.PRM_COLS] - 1.0
+    let f64 rows ← prm[params.PRM_ROWS] - 1.0
+    for from fe_col at [i, j] thread lane let old {
+        let f64 sc ← src_col[[i, j]] ↦ f64
+        let f64 sr ← src_row[[i, j]] ↦ f64
+        # Clamped at the panel edge: a corner ghost's source is itself, and
+        # its +/-1 would leave the panel; corner rhs values are never read.
+        fe_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via Floor ⊥ 0
+        fn_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via Floor ⊥ 0
+        nW_col[[i, j]] ← (sc - 1.0).maximum(0.0) ↦ i32 via Floor ⊥ 0
+        nE_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via Floor ⊥ 0
+        nS_row[[i, j]] ← (sr - 1.0).maximum(0.0) ↦ i32 via Floor ⊥ 0
+        nN_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via Floor ⊥ 0
+    }
+}
+
 # --- Entry kernels: seam tables ------------------------------------------------------
 
 # Per cell: the panel cell an update lane computes. Interior cells point at

@@ -64,12 +64,12 @@
 #
 # IMPLEMENTED HERE: init_state, cell_rate + wave_speed, advance (time and dt),
 # kinematics (the frame half of A2's advance), flux_x and flux_y (the face
-# fluxes), the diagnostics (product, plane_sum, check_tables). DECLARED, NOT
-# WRITTEN: update, potential, in solver.fab (`@ unstable`, bodiless; their
-# signatures are the contract). They live in their own module because a
-# bodiless kernel in a module the run imports fails the package's device
-# analysis (PKG001 nucleum_fragment_effect, no span); move each into this
-# module as it is written.
+# fluxes), update (the SSP-RK2 stage), the diagnostics (product, plane_sum,
+# check_tables). DECLARED, NOT WRITTEN: potential, in solver.fab (`@
+# unstable`, bodiless; its signature is the contract). It lives in its own
+# module because a bodiless kernel in a module the run imports fails the
+# package's device analysis (PKG001 nucleum_fragment_effect, no span); move
+# it into this module as it is written.
 
 import from "./params" params
 
@@ -610,6 +610,281 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             fqz[[i, j]] ← 0.0
             pl[[i, j]] ← 0.0
             pr[[i, j]] ← 0.0
+        }
+    }
+}
+
+# --- Stage update -----------------------------------------------------------------------
+
+# The x-direction part of L(cur) per cell (one piece of the SSP-RK2 stage
+# `combine` completes; see the stage contract below). Per lane, for its
+# source cell: the west and east x-face fluxes (seam faces through the
+# mirror tables, symmetric mean), the cells' pressure corrections, and the
+# x part of the bed-slope source (the cell's own MUSCL face depths -- the
+# same slope, with the same operations, that flux_x reconstructed the sides
+# with, so the well-balanced cancellation is exact for constant eta).
+# Written at the lane's own coordinate; corner lanes write values nobody
+# reads (combine copies their input). The kernel split is the GF13
+# workaround: the native engine binds at most 31 tensor buffers per kernel.
+@ public
+kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fe_col, tensor<i32, [R, C]> nW_col, tensor<i32, [R, C]> nE_col, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    for from mass at [i, j] thread lane let old {
+        let i32 sr ← src_row[[i, j]]
+        let i32 sc ← src_col[[i, j]]
+        let f64 h0 ← cur_h[[sr, sc]]
+        let f64 hW ← cur_h[[sr, nW_col[[i, j]]]]
+        let f64 hE ← cur_h[[sr, nE_col[[i, j]]]]
+        mut f64 sx ← 0.0
+        if hW ≻ h_dry and h0 ≻ h_dry and hE ≻ h_dry {
+            sx ← minmod(h0 - hW, hE - h0)
+        }
+        let f64 hfw ← h0 - 0.5 * sx
+        let f64 hfe ← h0 + 0.5 * sx
+        # The west face (at (sr, sc), cell on its right): flux, correction,
+        # geometry, seam mean.
+        let i32 wcode ← mx_code[[sr, sc]]
+        let i32 wmr ← mx_row[[sr, sc]]
+        let i32 wmc ← mx_col[[sr, sc]]
+        mut f64 fwm ← x_fm[[sr, sc]]
+        mut f64 fwx ← x_fqx[[sr, sc]]
+        mut f64 fwy ← x_fqy[[sr, sc]]
+        mut f64 fwz ← x_fqz[[sr, sc]]
+        if wcode ≢ 0 {
+            let f64 s ← wcode ≥ 3 ✓ -1.0 ✗ 1.0
+            if wcode ≡ 1 or wcode ≡ 3 {
+                fwm ← 0.5 * (fwm + s * x_fm[[wmr, wmc]])
+                fwx ← 0.5 * (fwx + s * x_fqx[[wmr, wmc]])
+                fwy ← 0.5 * (fwy + s * x_fqy[[wmr, wmc]])
+                fwz ← 0.5 * (fwz + s * x_fqz[[wmr, wmc]])
+            }
+            else {
+                fwm ← 0.5 * (fwm + s * y_fm[[wmr, wmc]])
+                fwx ← 0.5 * (fwx + s * y_fqx[[wmr, wmc]])
+                fwy ← 0.5 * (fwy + s * y_fqy[[wmr, wmc]])
+                fwz ← 0.5 * (fwz + s * y_fqz[[wmr, wmc]])
+            }
+        }
+        let f64 pw ← x_pr[[sr, sc]]
+        let f64 wnx ← xn_x[[sr, sc]]
+        let f64 wny ← xn_y[[sr, sc]]
+        let f64 wnz ← xn_z[[sr, sc]]
+        let f64 wl ← x_len[[sr, sc]]
+        # The east face (at (sr, fe_col), cell on its left).
+        let i32 ec ← fe_col[[i, j]]
+        let i32 ecode ← mx_code[[sr, ec]]
+        let i32 emr ← mx_row[[sr, ec]]
+        let i32 emc ← mx_col[[sr, ec]]
+        mut f64 fem ← x_fm[[sr, ec]]
+        mut f64 fex ← x_fqx[[sr, ec]]
+        mut f64 fey ← x_fqy[[sr, ec]]
+        mut f64 fez ← x_fqz[[sr, ec]]
+        if ecode ≢ 0 {
+            let f64 s ← ecode ≥ 3 ✓ -1.0 ✗ 1.0
+            if ecode ≡ 1 or ecode ≡ 3 {
+                fem ← 0.5 * (fem + s * x_fm[[emr, emc]])
+                fex ← 0.5 * (fex + s * x_fqx[[emr, emc]])
+                fey ← 0.5 * (fey + s * x_fqy[[emr, emc]])
+                fez ← 0.5 * (fez + s * x_fqz[[emr, emc]])
+            }
+            else {
+                fem ← 0.5 * (fem + s * y_fm[[emr, emc]])
+                fex ← 0.5 * (fex + s * y_fqx[[emr, emc]])
+                fey ← 0.5 * (fey + s * y_fqy[[emr, emc]])
+                fez ← 0.5 * (fez + s * y_fqz[[emr, emc]])
+            }
+        }
+        let f64 pe ← x_pl[[sr, ec]]
+        let f64 enx ← xn_x[[sr, ec]]
+        let f64 eny ← xn_y[[sr, ec]]
+        let f64 enz ← xn_z[[sr, ec]]
+        let f64 el ← x_len[[sr, ec]]
+        let f64 pgw ← 0.5 * g * hfw * hfw * wl
+        let f64 pge ← 0.5 * g * hfe * hfe * el
+        mass[[i, j]] ← fwm - fem
+        rx[[i, j]] ← fwx + pw * wnx - fex - pe * enx + pge * enx - pgw * wnx
+        ry[[i, j]] ← fwy + pw * wny - fey - pe * eny + pge * eny - pgw * wny
+        rz[[i, j]] ← fwz + pw * wnz - fez - pe * enz + pge * enz - pgw * wnz
+    }
+}
+
+# The y-direction part of L(cur): the same, from the south and north faces
+# and the y MUSCL slope.
+@ public
+kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fn_row, tensor<i32, [R, C]> nS_row, tensor<i32, [R, C]> nN_row, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    for from mass at [i, j] thread lane let old {
+        let i32 sr ← src_row[[i, j]]
+        let i32 sc ← src_col[[i, j]]
+        let f64 h0 ← cur_h[[sr, sc]]
+        let f64 hS ← cur_h[[nS_row[[i, j]], sc]]
+        let f64 hN ← cur_h[[nN_row[[i, j]], sc]]
+        mut f64 sy ← 0.0
+        if hS ≻ h_dry and h0 ≻ h_dry and hN ≻ h_dry {
+            sy ← minmod(h0 - hS, hN - h0)
+        }
+        let f64 hfs ← h0 - 0.5 * sy
+        let f64 hfn ← h0 + 0.5 * sy
+        # The south face (at (sr, sc), cell on its right).
+        let i32 scode ← my_code[[sr, sc]]
+        let i32 smr ← my_row[[sr, sc]]
+        let i32 smc ← my_col[[sr, sc]]
+        mut f64 fsm ← y_fm[[sr, sc]]
+        mut f64 fsx ← y_fqx[[sr, sc]]
+        mut f64 fsy ← y_fqy[[sr, sc]]
+        mut f64 fsz ← y_fqz[[sr, sc]]
+        if scode ≢ 0 {
+            let f64 s ← scode ≥ 3 ✓ -1.0 ✗ 1.0
+            if scode ≡ 1 or scode ≡ 3 {
+                fsm ← 0.5 * (fsm + s * x_fm[[smr, smc]])
+                fsx ← 0.5 * (fsx + s * x_fqx[[smr, smc]])
+                fsy ← 0.5 * (fsy + s * x_fqy[[smr, smc]])
+                fsz ← 0.5 * (fsz + s * x_fqz[[smr, smc]])
+            }
+            else {
+                fsm ← 0.5 * (fsm + s * y_fm[[smr, smc]])
+                fsx ← 0.5 * (fsx + s * y_fqx[[smr, smc]])
+                fsy ← 0.5 * (fsy + s * y_fqy[[smr, smc]])
+                fsz ← 0.5 * (fsz + s * y_fqz[[smr, smc]])
+            }
+        }
+        let f64 ps ← y_pr[[sr, sc]]
+        let f64 snx ← yn_x[[sr, sc]]
+        let f64 sny ← yn_y[[sr, sc]]
+        let f64 snz ← yn_z[[sr, sc]]
+        let f64 sl ← y_len[[sr, sc]]
+        # The north face (at (fn_row, sc), cell on its left).
+        let i32 nr ← fn_row[[i, j]]
+        let i32 ncode ← my_code[[nr, sc]]
+        let i32 nmr ← my_row[[nr, sc]]
+        let i32 nmc ← my_col[[nr, sc]]
+        mut f64 fnm ← y_fm[[nr, sc]]
+        mut f64 fnx ← y_fqx[[nr, sc]]
+        mut f64 fny ← y_fqy[[nr, sc]]
+        mut f64 fnz ← y_fqz[[nr, sc]]
+        if ncode ≢ 0 {
+            let f64 s ← ncode ≥ 3 ✓ -1.0 ✗ 1.0
+            if ncode ≡ 1 or ncode ≡ 3 {
+                fnm ← 0.5 * (fnm + s * x_fm[[nmr, nmc]])
+                fnx ← 0.5 * (fnx + s * x_fqx[[nmr, nmc]])
+                fny ← 0.5 * (fny + s * x_fqy[[nmr, nmc]])
+                fnz ← 0.5 * (fnz + s * x_fqz[[nmr, nmc]])
+            }
+            else {
+                fnm ← 0.5 * (fnm + s * y_fm[[nmr, nmc]])
+                fnx ← 0.5 * (fnx + s * y_fqx[[nmr, nmc]])
+                fny ← 0.5 * (fny + s * y_fqy[[nmr, nmc]])
+                fnz ← 0.5 * (fnz + s * y_fqz[[nmr, nmc]])
+            }
+        }
+        let f64 pn ← y_pl[[nr, sc]]
+        let f64 nnx ← yn_x[[nr, sc]]
+        let f64 nny ← yn_y[[nr, sc]]
+        let f64 nnz ← yn_z[[nr, sc]]
+        let f64 nl ← y_len[[nr, sc]]
+        let f64 pgs ← 0.5 * g * hfs * hfs * sl
+        let f64 pgn ← 0.5 * g * hfn * hfn * nl
+        mass[[i, j]] ← fsm - fnm
+        rx[[i, j]] ← fsx + ps * snx - fnx - pn * nnx + pgn * nnx - pgs * snx
+        ry[[i, j]] ← fsy + ps * sny - fny - pn * nny + pgn * nny - pgs * sny
+        rz[[i, j]] ← fsz + ps * snz - fnz - pn * nnz + pgn * nnz - pgs * snz
+    }
+}
+
+# The SSP-RK2 stage combination (the update proper): out = a0 * base +
+# a1 * (cur + dt L(cur)) with (a0, a1) from weights[0], weights[1];
+# weights[2] is 1 on stage 2. L is rhs_x + rhs_y plus the Euler force of the
+# turning frame, -R (alpha x n) on wet cells, alpha the frame angular
+# acceleration at the stage's half of the step. On stage 2, A2's `finish`:
+# Manning friction and Coriolis -- here the Cartesian-vector form, a
+# rotation of q about the cell centre n by 2 (Omega . n) dt (A2's
+# u tan(lat) / R is the metric term of the component form, replaced by the
+# Cartesian momentum plus the radial projection; the Williamson case 2 rung
+# measures the difference). Then the radial part of q is removed and dry
+# cells clipped (A2's clip_dry). Ghost lanes (kind 1) run for their source
+# cell and write at their own coordinate; corner ghosts (kind 2) copy their
+# input.
+@ public
+kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [4]> weights, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> kind, tensor<f64, [R, C]> area, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, tensor<f64, [R, C]> x_mass, tensor<f64, [R, C]> x_rx, tensor<f64, [R, C]> x_ry, tensor<f64, [R, C]> x_rz, tensor<f64, [R, C]> y_mass, tensor<f64, [R, C]> y_rx, tensor<f64, [R, C]> y_ry, tensor<f64, [R, C]> y_rz, tensor<f64, [R, C]> base_h, tensor<f64, [R, C]> base_qx, tensor<f64, [R, C]> base_qy, tensor<f64, [R, C]> base_qz, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> cur_qx, tensor<f64, [R, C]> cur_qy, tensor<f64, [R, C]> cur_qz, mut tensor<f64, [R, C]> out_h, mut tensor<f64, [R, C]> out_qx, mut tensor<f64, [R, C]> out_qy, mut tensor<f64, [R, C]> out_qz) → void {
+    let f64 dt ← clock[params.CLK_DT]
+    let f64 stage2 ← weights[2]
+    let f64 al_x ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START] ✗ clock[params.CLK_AL_END]
+    let f64 al_y ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START + 1] ✗ clock[params.CLK_AL_END + 1]
+    let f64 al_z ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START + 2] ✗ clock[params.CLK_AL_END + 2]
+    let f64 om_ex ← clock[params.CLK_OM_END]
+    let f64 om_ey ← clock[params.CLK_OM_END + 1]
+    let f64 om_ez ← clock[params.CLK_OM_END + 2]
+    let f64 h_dry ← prm[params.PRM_H_DRY]
+    let f64 manning ← prm[params.PRM_MANNING]
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 rad ← prm[params.PRM_RADIUS]
+    let f64 a0 ← weights[0]
+    let f64 a1 ← weights[1]
+    for from out_h at [i, j] thread lane let old {
+        let i32 sr ← src_row[[i, j]]
+        let i32 sc ← src_col[[i, j]]
+        if kind[[i, j]] ≡ 2 {
+            out_h[[i, j]] ← cur_h[[i, j]]
+            out_qx[[i, j]] ← cur_qx[[i, j]]
+            out_qy[[i, j]] ← cur_qy[[i, j]]
+            out_qz[[i, j]] ← cur_qz[[i, j]]
+        }
+        else {
+            let f64 h0 ← cur_h[[sr, sc]]
+            let f64 cell_area ← area[[sr, sc]]
+            let f64 cnx ← nx[[sr, sc]]
+            let f64 cny ← ny[[sr, sc]]
+            let f64 cnz ← nz[[sr, sc]]
+            # The Euler force on wet cells, -R (alpha x n), per area.
+            let f64 efx ← -rad * (al_y * cnz - al_z * cny)
+            let f64 efy ← -rad * (al_z * cnx - al_x * cnz)
+            let f64 efz ← -rad * (al_x * cny - al_y * cnx)
+            let f64 euler ← h0 ≥ h_dry ✓ h0 ✗ 0.0
+            mut f64 hn ← a0 * base_h[[sr, sc]] + a1 * (h0 + dt * (x_mass[[i, j]] + y_mass[[i, j]]) / cell_area)
+            let f64 r_x ← x_rx[[i, j]] + y_rx[[i, j]] + euler * efx * cell_area
+            let f64 r_y ← x_ry[[i, j]] + y_ry[[i, j]] + euler * efy * cell_area
+            let f64 r_z ← x_rz[[i, j]] + y_rz[[i, j]] + euler * efz * cell_area
+            mut f64 qxn ← a0 * base_qx[[sr, sc]] + a1 * (cur_qx[[sr, sc]] + dt * r_x / cell_area)
+            mut f64 qyn ← a0 * base_qy[[sr, sc]] + a1 * (cur_qy[[sr, sc]] + dt * r_y / cell_area)
+            mut f64 qzn ← a0 * base_qz[[sr, sc]] + a1 * (cur_qz[[sr, sc]] + dt * r_z / cell_area)
+            # Stage 2: Manning friction and Coriolis (A2 finish; the Coriolis
+            # rotation is the Cartesian form about the cell centre).
+            if stage2 ≡ 1.0 and hn ≥ h_dry {
+                let f64 vmag ← (qxn * qxn + qyn * qyn + qzn * qzn).sqrt() / hn
+                let f64 sf ← g * manning * manning * vmag / hn.power(4.0 ÷ 3.0)
+                let f64 damp ← 1.0 / (1.0 + dt * sf)
+                qxn ← qxn * damp
+                qyn ← qyn * damp
+                qzn ← qzn * damp
+                let f64 th ← 2.0 * (om_ex * cnx + om_ey * cny + om_ez * cnz) * dt
+                let f64 cth ← th.cos()
+                let f64 sth ← th.sin()
+                let f64 crx ← cny * qzn - cnz * qyn
+                let f64 cry ← cnz * qxn - cnx * qzn
+                let f64 crz ← cnx * qyn - cny * qxn
+                qxn ← qxn * cth - crx * sth
+                qyn ← qyn * cth - cry * sth
+                qzn ← qzn * cth - crz * sth
+            }
+            # Remove the radial part of q, then clip dry cells.
+            let f64 dd ← qxn * cnx + qyn * cny + qzn * cnz
+            qxn ← qxn - dd * cnx
+            qyn ← qyn - dd * cny
+            qzn ← qzn - dd * cnz
+            if hn ≺ 0.0 {
+                hn ← 0.0
+            }
+            if hn ≺ h_dry {
+                qxn ← 0.0
+                qyn ← 0.0
+                qzn ← 0.0
+            }
+            out_h[[i, j]] ← hn
+            out_qx[[i, j]] ← qxn
+            out_qy[[i, j]] ← qyn
+            out_qz[[i, j]] ← qzn
         }
     }
 }

@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+# GF12 probe: a lane reading a tensor at an arithmetic-derived index is
+# declined by the native engine ("shader function"); the reference device
+# runs it. Run on both devices to compare.
+@ public
+kernel k<size R, size C>(tensor<i32, [R, C]> tab, tensor<f64, [R, C]> a, mut tensor<f64, [R, C]> out) → void {
+    for from out at [i, j] thread lane let old {
+        let i32 sc_p1 ← ((j ↦ f64) + 1.0) ↦ i32 via Floor ⊥ 0
+        out[[i, j]] ← a[[i, sc_p1]]
+    }
+}
+
+main {
+    let size R ← 4
+    let size C ← 4
+    mut list<i32> tl ← []
+    mut list<f64> al ← []
+    for range 0 ‥ 16 let q {
+        tl.append(q % 4)
+        al.append((q ↦ f64) * 0.5)
+    }
+    let tensor<i32, [R, C]> t ← tl ↦ tensor<i32, [R, C]>
+    let tensor<f64, [R, C]> a ← al ↦ tensor<f64, [R, C]>
+    mut tensor<f64, [R, C]> o ← tensor<f64, [R, C]> {}
+    do device {
+        k(t, a, mut o)
+    }
+    catch err {
+        print "fail"
+    }
+    print o.flatten()[5]
+}
