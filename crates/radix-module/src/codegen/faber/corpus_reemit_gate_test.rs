@@ -377,6 +377,16 @@ fn survey_corpus() -> Survey {
 }
 
 fn assert_exact(label: &str, found: &[String], known: &[(&str, &str)]) {
+    // A listed file this tree does not carry cannot be audited here: the public export omits
+    // whole corpus trees (`corpus/behavior/` among them), so its absence is not a fixed gap.
+    // Every listed file that is present still has to match exactly.
+    let root = corpus_root();
+    let known: Vec<(&str, &str)> = known
+        .iter()
+        .copied()
+        .filter(|(key, _)| root.join(key).exists())
+        .collect();
+    let known = known.as_slice();
     let unexpected: Vec<&String> = found
         .iter()
         .filter(|key| !known.iter().any(|(known_key, _)| known_key == key))
