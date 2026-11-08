@@ -1152,7 +1152,7 @@ fn record_type_renders_the_surface_record_spelling_in_en() {
 }
 
 #[test]
-fn record_construction_emits_sorted_ratio_form_and_reparses() {
+fn record_construction_preserves_ratio_field_order_and_reparses() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let g = interner.intern("g");
@@ -1226,7 +1226,7 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert!(
         code.contains("ratio<g: f32, w: numerus> r ← ratio<g: f32, w: numerus> {"),
-        "ratio construction must emit the sorted typed constructor, got:\n{code}"
+        "ratio construction must emit the typed constructor, got:\n{code}"
     );
     assert!(
         code.contains("g = 1.0") && code.contains("w = 2"),
@@ -1235,8 +1235,8 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
     let g_at = code.find("g = 1.0").expect("g field");
     let w_at = code.find("w = 2").expect("w field");
     assert!(
-        g_at < w_at,
-        "construction fields must be sorted by label, got:\n{code}"
+        w_at < g_at,
+        "construction fields must preserve HIR/source order, got:\n{code}"
     );
 
     let parsed = radix_parser::parse(radix_lexer::lex(&code));
