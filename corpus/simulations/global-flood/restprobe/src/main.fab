@@ -103,7 +103,7 @@ kernel depth_drift<size R, size C>(tensor<f64, [R, C]> h, tensor<f64, [R, C]> h_
 # The parameter block with the flip gain zeroed (k = 0 disables the flip
 # forces while keeping every other slot); flip_on = 1 keeps the profile.
 fn prm_block(int flip_on) → tensor<f64, [32]> {
-    mut list<f64> block ← params.parameter_block(params.CORPUS_N, params.flip_profile())
+    mut list<f64> block ← params.parameter_block(params.CORPUS_N, params.flip_profile(params.FLIP_DURATION_HOURS))
     if flip_on ≡ 0 {
         block[params.PRM_FLIP_K ↦ int] ← 0.0
     }

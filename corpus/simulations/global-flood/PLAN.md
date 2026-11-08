@@ -100,6 +100,13 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    fails, report it with the numbers before changing the ghost scheme.
 7. **potential and the flip.** Port A2's centrifugal potential (cells and
    sills). Done when the C16 flip run agrees with the Python reference.
+   Done 2026-11-08: the flip part of the potential over g (the change from
+   the starting rotation), cells and sills through source-shifted reads,
+   refreshed every step after the kinematics (A2's POTENTIAL_EVERY 10
+   needs a device-visible step counter; 1 is also smoother), C16 20-step
+   agreement 9.1e-13 m. The flip duration became a run value with a 24 h
+   default (A2's 1.5 h peaked at ~12x Earth's spin and overwhelmed the
+   dry clip).
 8. **Prep in Faber** (`prep/`, its own package). Input: `prep/convert.sh`
    output (`etopo15s.f32`, 86400 x 43200, row 0 at 90 N, column 0 at 180 W,
    1/240 degree). Output: the prepared format in `terrain.fab`. bed = mean of

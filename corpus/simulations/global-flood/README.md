@@ -13,7 +13,7 @@ the hardware allows, and fix what is slow.
 
 ## Status
 
-In build (work units 1-6 of [`PLAN.md`](PLAN.md) done). The frame
+In build (work units 1-7 of [`PLAN.md`](PLAN.md) done). The frame
 kinematics, the face fluxes (HLL + MUSCL + sill hydrostatics), and the
 SSP-RK2 stage (`rhs_x`, `rhs_y`, `combine`) are written and proven: the
 kinematics matches the donor formulas to 1e-12 relative, the fluxes are
@@ -46,8 +46,20 @@ split above; the increment (R - I) q per-stage form was measured first
 order (1/2(I + R^2) carries a 1/2 A^2 dt^2 local error) and is recorded
 as a dead end. The remaining velocity error (5.6e-2 / 1.9e-2 / 5.8e-3,
 2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8%
--- converges below second order, and its cause is under investigation. Still
-to build: the centrifugal potential, the ETOPO prep, scale, and CUDA.
+-- converges below second order, and its cause is under investigation.
+The centrifugal potential (unit 7) moves the effective bed and sills by
+the flip part of the potential -- the change from the starting rotation,
+A2's form -- every step right after the kinematics (POTENTIAL_EVERY is 1
+here: A2's 10-step cadence needs a device-visible step counter); ghost
+lanes read their source's centre so seam faces stay consistent, and the
+C16 20-step flip oracle holds at 9.1e-13 m. The flip duration is a run
+value since 2026-11-08 (flip_profile takes it; the Python twin takes
+--flip-duration), defaulting to an end-to-end 24 h flip: A2's 1.5 h
+profile peaked at ~12x Earth's spin and drove the potential by hundreds
+of km per update, which the dry clip turned into gross mass error
+(+2.6e9 ppb at C8); at 24 h the peak rate is ~0.75x Earth's spin and
+the corpus run conserves mass to 0 ppb again. Still to build: the ETOPO
+prep, scale, and CUDA.
 Compiler findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this
 build).
 

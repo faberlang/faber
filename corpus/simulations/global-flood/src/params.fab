@@ -200,7 +200,11 @@ class FlipProfile {
     let float k
 }
 
-# Pole (-13.5, 32) as in A2. The corpus-size flip is A2's reduced profile.
+# Pole (-13.5, 32) as in A2. The flip duration is a run value (A2's own
+# 1.5 h profile was 16x faster than the crust can take: its peak rate ran
+# ~12x Earth's spin and the centrifugal potential swung by hundreds of km;
+# the default here is an end-to-end flip around 24 hours, peak rate about
+# 0.75x Earth's spin).
 const float POLE_LAT = -13.5
 
 const float POLE_LON = 32.0
@@ -208,15 +212,15 @@ const float POLE_LON = 32.0
 @ public
 const float FLIP_START_HOURS = 0.0
 
+# The default duration (hours); pass another value to flip_profile.
 @ public
-const float FLIP_DURATION_HOURS = 1.5
+const float FLIP_DURATION_HOURS = 24.0
 
+# A2's flip_profile, already binary64 on the host, with the duration as a
+# run value: the core stays duration / 3 (A2's 0.5 h of 1.5 h), so another
+# duration is a pure time stretch of the same shape.
 @ public
-const float FLIP_CORE_HOURS = 0.5
-
-# A2's flip_profile unchanged, already binary64 on the host.
-@ public
-fn flip_profile() → FlipProfile {
+fn flip_profile(float duration_hours) → FlipProfile {
     let float rad ← math.PI() / 180.0
     let float cos_lat ← math.cos(POLE_LAT * rad)
     let float pole_x ← cos_lat * math.cos(POLE_LON * rad)
@@ -228,8 +232,9 @@ fn flip_profile() → FlipProfile {
     # norma:math has no acos; for a latitude in [-90, 90], acos(sin(lat)) is
     # pi/2 - lat exactly.
     let float angle ← math.PI() ÷ 2.0 - POLE_LAT * rad
-    let float duration ← FLIP_DURATION_HOURS * 3600.0
-    let float delta ← (math.PI() * FLIP_CORE_HOURS * 3600.0 ÷ (2.0 * duration)).minimum(math.PI() ÷ 2.0 - 0.000001)
+    let float duration ← duration_hours * 3600.0
+    let float core ← duration_hours * 3600.0 ÷ 3.0
+    let float delta ← (math.PI() * core ÷ (2.0 * duration)).minimum(math.PI() ÷ 2.0 - 0.000001)
     let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000

@@ -5,12 +5,7 @@
 # module fails the package's device analysis (PKG001 nucleum_fragment_effect).
 # Write a kernel, move it into kernels.fab, and call it from the launch graph
 # (PLAN.md). The CONTRACT block at the top of kernels.fab governs every one.
-
-# Centrifugal potential: the effective bed of each cell, its static bed plus
-# the flip part of the centrifugal potential over g at its unit centre (A2's
-# `potential`). Writes a new effective-bed plane; sills move by the same
-# potential at the face midpoints (the build decides whether to keep a sill
-# offset plane or recompute it here).
-@ unstable { ratio = "centrifugal potential: port from A2 potential" }
-@ public
-kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [R, C]> bed_static, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed) → void
+#
+# Empty as of work unit 7: `potential` moved into kernels.fab (the flip part
+# of the centrifugal potential over g, cells and sills, source-shifted reads
+# for seam consistency).

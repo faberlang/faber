@@ -947,6 +947,54 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
     }
 }
 
+# The centrifugal potential (A2 `potential`, f64, work unit 7): the
+# effective bed moves by the flip part of the centrifugal potential over
+# g -- the CHANGE from the starting rotation (the no-flip bulge is absorbed
+# in the static bed, as the component-form equations absorb it in the
+# geoid; unit 6's Williamson rung proved that consistency):
+#   -1/2 R^2 (|om|^2 - (om.n)^2 - (|spin|^2 - (spin.n)^2)) / g
+# with om the frame's Omega at the step start and spin the rest spin
+# (PRM_SPIN) the crust has turned to by theta (Rodrigues, spin_axis_part).
+# Every lane reads its SOURCE cell's centre, so ghost cells follow their
+# sources bit-exactly and the seam faces stay consistent. The sills move
+# by the same cell term (A2 parity: A2 has no face potential; the
+# face-midpoint refinement is a later call).
+@ public
+kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<f64, [R, C]> bed_static, tensor<f64, [R, C]> sill_static_x, tensor<f64, [R, C]> sill_static_y, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> sill_y) → void {
+    let f64 th ← clock[params.CLK_THETA]
+    let f64 om_x ← clock[params.CLK_OM_START]
+    let f64 om_y ← clock[params.CLK_OM_START + 1]
+    let f64 om_z ← clock[params.CLK_OM_START + 2]
+    let f64 ax ← prm[params.PRM_AXIS]
+    let f64 ay ← prm[params.PRM_AXIS + 1]
+    let f64 az ← prm[params.PRM_AXIS + 2]
+    let f64 vx ← prm[params.PRM_SPIN]
+    let f64 vy ← prm[params.PRM_SPIN + 1]
+    let f64 vz ← prm[params.PRM_SPIN + 2]
+    let f64 om0 ← prm[params.PRM_OMEGA0]
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 rad ← prm[params.PRM_RADIUS]
+    let f64 sx ← spin_axis_part(0.0, ax, ay, az, vx, vy, vz, th) * om0
+    let f64 sy ← spin_axis_part(1.0, ax, ay, az, vx, vy, vz, th) * om0
+    let f64 sz ← spin_axis_part(2.0, ax, ay, az, vx, vy, vz, th) * om0
+    let f64 om2 ← om_x * om_x + om_y * om_y + om_z * om_z
+    let f64 sp2 ← sx * sx + sy * sy + sz * sz
+    let f64 c2 ← -0.5 * rad * rad
+    for from bed at [i, j] thread lane let old {
+        let i32 sr ← src_row[[i, j]]
+        let i32 sc ← src_col[[i, j]]
+        let f64 cx ← nx[[sr, sc]]
+        let f64 cy ← ny[[sr, sc]]
+        let f64 cz ← nz[[sr, sc]]
+        let f64 od ← om_x * cx + om_y * cy + om_z * cz
+        let f64 sd ← sx * cx + sy * cy + sz * cz
+        let f64 d ← c2 * (om2 - od * od - (sp2 - sd * sd)) / g
+        bed[[i, j]] ← bed_static[[i, j]] + d
+        sill_x[[i, j]] ← sill_static_x[[i, j]] + d
+        sill_y[[i, j]] ← sill_static_y[[i, j]] + d
+    }
+}
+
 # --- Diagnostics ------------------------------------------------------------------------
 
 # scratch = a * b per cell (for a weighted sum through plane_sum; see the

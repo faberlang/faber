@@ -47,9 +47,15 @@ FACES = [
 
 POLE_LAT = -13.5
 POLE_LON = 32.0
+# The flip duration is a run value (--flip-duration hours, default 24:
+# A2's 1.5 h peak rate ran ~12x Earth's spin and the centrifugal potential
+# swung by hundreds of km; 24 h peaks near 0.75x Earth's spin). The core
+# stays duration / 3 (A2's 0.5 h of 1.5 h): another duration is a pure
+# time stretch of the same profile shape.
 FLIP_START = 0.0
-FLIP_DURATION = 1.5 * 3600.0
-FLIP_CORE = 0.5 * 3600.0
+FLIP_DURATION = 24.0 * 3600.0
+FLIP_CORE = FLIP_DURATION / 3.0
+POTENTIAL_EVERY = 1
 
 
 # --- Small vector helpers -----------------------------------------------------------
@@ -351,9 +357,14 @@ class Solver:
         self.qy = [[0.0] * cols for _ in range(rows)]
         self.qz = [[0.0] * cols for _ in range(rows)]
         self.bed = [[-DEPTH] * cols for _ in range(rows)]
+        self.bed_static = [row[:] for row in self.bed]
         self.sill_x = [[-DEPTH] * cols for _ in range(rows)]
         self.open_x = [[1.0] * cols for _ in range(rows)]
         self.sill_y = [[-DEPTH] * cols for _ in range(rows)]
+        self.sill_static_x = [row[:] for row in self.sill_x]
+        self.sill_static_y = [row[:] for row in self.sill_y]
+        self.steps = 0
+        self.dump_bed = False
         self.open_y = [[1.0] * cols for _ in range(rows)]
         for r in range(rows):
             for c in range(cols):
@@ -596,6 +607,37 @@ class Solver:
                     outz[r][c] = cur[3][r][c]
         return (out, outx, outy, outz)
 
+    def update_potential(self):
+        """The centrifugal potential (work unit 7, A2 `potential`): the
+        effective bed and sills move by the CHANGE from the starting
+        rotation, -1/2 R^2 (|om|^2 - (om.n)^2 - (|spin|^2 - (spin.n)^2)) / g,
+        om the frame Omega at the step start, spin the rest spin the crust
+        has turned to by theta. Ghost cells copy their source's value."""
+        g = self.g
+        spin = scale(spin_axis(self.theta), OMEGA0)
+        om = self.om_s
+        om2 = dot(om, om)
+        sp2 = dot(spin, spin)
+        c2 = -0.5 * R_EARTH * R_EARTH
+        for r in range(g.rows):
+            for c in range(g.cols):
+                if g.kind[r][c] != 0:
+                    continue
+                n = (g.nx[r][c], g.ny[r][c], g.nz[r][c])
+                od = dot(om, n)
+                sd = dot(spin, n)
+                d = c2 * (om2 - od * od - (sp2 - sd * sd)) / G
+                self.bed[r][c] = self.bed_static[r][c] + d
+                self.sill_x[r][c] = self.sill_static_x[r][c] + d
+                self.sill_y[r][c] = self.sill_static_y[r][c] + d
+        for r in range(g.rows):
+            for c in range(g.cols):
+                if g.kind[r][c] == 1:
+                    sr, sc = g.src[r][c]
+                    self.bed[r][c] = self.bed[sr][sc]
+                    self.sill_x[r][c] = self.sill_x[sr][sc]
+                    self.sill_y[r][c] = self.sill_y[sr][sc]
+
     def rotate_half(self, state, om):
         """Strang half-rotation: the exact turn of q about each cell centre
         by half the full Coriolis turn, (Omega . n) dt (the rotation-mode combine in the Faber
@@ -633,13 +675,17 @@ class Solver:
     def step(self):
         # Strang splitting: half the Coriolis turn before the RK step and
         # half after it (the once-per-step rotation was first order in
-        # velocity; see the w2 rung).
+        # velocity; see the w2 rung). The centrifugal potential refreshes
+        # every POTENTIAL_EVERY steps, before the fluxes (PLAN's graph).
+        if self.steps % POTENTIAL_EVERY == 0:
+            self.update_potential()
         cur = (self.h, self.qx, self.qy, self.qz)
         pre = self.rotate_half(cur, self.om_s)
         mid = self.stage(pre, pre, (0.0, 1.0, 0.0))
         fin = self.stage(pre, mid, (0.5, 0.5, 1.0))
         out = self.rotate_half(fin, self.om_e)
         self.h, self.qx, self.qy, self.qz = out
+        self.steps += 1
         self.wave()
         self.advance()
         self.kinematics()
@@ -650,6 +696,8 @@ def main():
     steps = 100
     dump_after = None
     dump_path = None
+    dump_bed = False
+    flip_duration_hours = None
     args = sys.argv[1:]
     i = 0
     while i < len(args):
@@ -659,14 +707,26 @@ def main():
         elif args[i] == "--steps":
             steps = int(args[i + 1])
             i += 2
+        elif args[i] == "--dumpbed":
+            dump_bed = True
+            i += 1
+        elif args[i] == "--flip-duration":
+            flip_duration_hours = float(args[i + 1])
+            i += 2
         elif args[i] == "--dump":
             dump_after = int(args[i + 1])
             dump_path = args[i + 2]
             i += 3
         else:
             i += 1
+    global FLIP_DURATION, FLIP_CORE, AXIS, POWER, KAPPA
+    if flip_duration_hours is not None:
+        FLIP_DURATION = flip_duration_hours * 3600.0
+        FLIP_CORE = FLIP_DURATION / 3.0
+        AXIS, POWER, KAPPA = flip_profile()
     grid = Grid(n)
     solver = Solver(grid)
+    solver.dump_bed = dump_bed
     p = grid.p
 
     # The rung-0 lines, from the setup state.
@@ -693,6 +753,18 @@ def main():
                         lr, lc = grid.local(r, c)
                         if 0 <= lr < n and 0 <= lc < n:
                             f.write(f"{r},{c},{solver.h[r][c]!r}\n")
+                if solver.dump_bed:
+                    for r in range(grid.rows):
+                        for c in range(grid.cols):
+                            lr, lc = grid.local(r, c)
+                            if 0 <= lr < n and 0 <= lc < n:
+                                f.write(f"b,{r},{c},{solver.bed[r][c]!r}\n")
+                if solver.dump_bed:
+                    for r in range(grid.rows):
+                        for c in range(grid.cols):
+                            lr, lc = grid.local(r, c)
+                            if 0 <= lr < n and 0 <= lc < n:
+                                f.write(f"s,{r},{c},{solver.sill_x[r][c]!r}\n")
             dump_done = True
 
     total_mass = 0.0

@@ -53,7 +53,7 @@ const f64 W2_DAY5 = 432000.0
 # The parameter block with the flip off, friction off, the dt cap open, and
 # the spin axis tilted 45 degrees.
 fn w2_prm(int n, f64 cfl) → tensor<f64, [32]> {
-    mut list<f64> block ← params.parameter_block(n, params.flip_profile())
+    mut list<f64> block ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS))
     block[params.PRM_CFL ↦ int] ← cfl
     block[params.PRM_FLIP_K ↦ int] ← 0.0
     block[params.PRM_MANNING ↦ int] ← 0.0

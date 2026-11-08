@@ -8,9 +8,10 @@
 # built on the device, the state starts at rest, and the solve loop runs
 # two SSP-RK2 stages per step -- fluxes once per stage into the face
 # planes, rhs_x / rhs_y / combine for the stage, the CFL signal from the
-# finished step -- for STEPS steps (the corpus flip runs 5400 s at the
-# 60 s dt cap; 100 steps covers it). The centrifugal potential joins at
-# its work unit; until then the bed stays static. Every printed number is
+# finished step -- for STEPS steps (the default 24 h flip barely starts
+# in them: 100 steps cover 6000 s of its onset at the 60 s dt cap). The
+# centrifugal potential refreshes the effective bed and sills every step,
+# after the kinematics. Every printed number is
 # quantized and checked against the independent binary64 reference in
 # `reference/` on both devices.
 
@@ -28,7 +29,7 @@ main {
     let int p ← n + 2 * params.GHOST
     let size R ← 6 * p
     let size C ← p
-    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile()) ↦ tensor<f64, [32]>
+    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
 
     # --- Geometry and tables -------------------------------------------------
     mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
@@ -68,9 +69,12 @@ main {
     }
     let tensor<f64, [8]> recipe ← recipe_list ↦ tensor<f64, [8]>
     mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
 
@@ -144,15 +148,16 @@ main {
         sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
         sphere.seam_mirrors(prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
         sphere.neighbour_tables(prm, src_row, src_col, mut fe_col, mut fn_row, mut nW_col, mut nE_col, mut nS_row, mut nN_row)
-        terrain.aquaplanet(prm, recipe, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
-        terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+        terrain.aquaplanet(prm, recipe, mut bed_raw, mut sill_static_x, mut open_x, mut sill_static_y, mut open_y)
+        terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed_static)
         kernels.check_tables(prm, src_row, src_col, kind, mx_row, mx_col, mx_code, my_row, my_col, my_code, nx, ny, nz, area, x_len, y_len, mut ghost_ok, mut mirror_ok)
-        kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
+        kernels.init_state(prm, bed_static, mut ha, mut hax, mut hay, mut haz)
         terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
         kernels.cell_rate(prm, h_ref, hax, hay, haz, inv_ds, mut scratch)
         kernels.wave_speed(scratch, mut clock)
         kernels.advance(prm, mut clock)
         kernels.kinematics(prm, mut clock)
+        kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
         kernels.plane_sum(area, params.ST_AREA, mut stats)
         kernels.product(h_ref, area, mut scratch)
         kernels.plane_sum(scratch, params.ST_MASS, mut stats)
@@ -195,6 +200,11 @@ main {
             kernels.wave_speed(scratch, mut clock)
             kernels.advance(prm, mut clock)
             kernels.kinematics(prm, mut clock)
+            # The centrifugal potential, every step right after the
+            # kinematics: its theta is exactly the state the next
+            # iteration's stages see (POTENTIAL_EVERY is 1 here; A2's
+            # 10-step cadence needs a device-visible step counter).
+            kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
         }
         catch err {
             print "global-flood: kernel failure at step §"(step)
