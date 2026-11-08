@@ -13,13 +13,18 @@ the hardware allows, and fix what is slow.
 
 ## Status
 
-Skeleton. The grid, the geometry, the seam tables, the terrain format, the
-parameter and clock blocks, the CFL signal and the clock advance are written
-and checked; the solver kernels (`flux_x`, `flux_y`, `update`, `kinematics`,
-`potential`) are declared with their signatures in
-[`src/solver.fab`](src/solver.fab) and are the build's work.
-[`PLAN.md`](PLAN.md) is the build plan: settled decisions, compiler findings,
-work units in order, and the validation ladder.
+In build (work units 1-4 of [`PLAN.md`](PLAN.md) done). The frame
+kinematics, the face fluxes (HLL + MUSCL + sill hydrostatics), and the
+SSP-RK2 stage (`rhs_x`, `rhs_y`, `combine`) are written and proven: the
+kinematics matches the donor formulas to 1e-12 relative, the fluxes are
+well-balanced to rounding on the aquaplanet and a ridged bed, the lake at
+rest over ridges and gaps crossing seams holds to 1.4e-13 m/s for 1000
+steps, and a moving aquaplanet conserves water to 3.4e-15 relative. The
+corpus run solves the 100-step corpus flip on both devices, bit-identical.
+Still to build: the independent Python solver (the smoke's golden today is
+the run's own output), Williamson case 2, the centrifugal potential, the
+ETOP O prep, scale, and CUDA. Compiler findings live in
+[`GAPS.md`](GAPS.md) (GF11-GF14 found by this build).
 
 ## Run
 
@@ -37,9 +42,10 @@ python3 corpus/simulations/global-flood/reference/global_reference.py
 The default device is the multi-threaded CPU (`[device]` in `faber.toml`;
 half the cores unless `--threads N`). Metal and WGSL have no f64.
 
-Today's run is validation rung 0 on a C8 aquaplanet: total area against
-4 pi R^2, water volume, every edge ghost and seam face checked, and the first
-CFL decision; the printed lines equal the reference's.
+Today's run is the corpus-size C8 aquaplanet flip: 100 steps (6000 s) of
+the full launch graph, with the rung-0 validation lines (area, water
+volume, ghosts, seams, the first CFL decision) followed by the solve
+summary. The two devices print identical lines.
 
 ## Files
 
@@ -53,5 +59,7 @@ CFL decision; the printed lines equal the reference's.
 | `src/main.fab` | the corpus-size run |
 | `smoke/` | the suite case: the same run over the template base, stdout from the reference |
 | `probe/` | kernel probes: the kinematics clock dump (compared by `reference/kinematics_probe.py`) and the GAPS probes |
+| `fluxprobe/` | the well-balanced flux oracle (compared by `reference/flux_probe.py`) |
+| `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
 | `reference/global_reference.py` | independent binary64 reference for the golden |
 | `prep/convert.sh` | GDAL mosaic of the 288 ETOPO 2022 15" tiles into one raw f32 grid |
