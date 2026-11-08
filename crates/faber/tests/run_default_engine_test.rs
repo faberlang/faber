@@ -141,23 +141,20 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
-    // The plain route is the JIT lane, byte for byte.
+    // Both default and explicit clif-jit use the JIT route. The runner now accepts this AIR-only
+    // program too; route receipts distinguish its execution path from the JIT.
     assert_eq!(plain.status, jit.status);
+    assert!(plain.stderr.starts_with("engine: clif-jit\n"), "{plain:?}");
+    assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
     assert_eq!(plain.stdout, jit.stdout, "stdout");
     assert_eq!(plain.stderr, jit.stderr, "stderr");
-    // ... and not the runner, which refuses this program by name.
-    #[cfg(feature = "device-runtime")]
-    {
-        assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-        assert!(runner.stderr.contains("TARGETLANE001"));
-    }
-    #[cfg(not(feature = "device-runtime"))]
-    {
-        // In the public cut the runner can execute this AIR-only exemplar too;
-        // keep the cross-route result pinned without requiring its private decline.
-        assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
-        assert_eq!(runner.stdout, plain.stdout);
-    }
+    assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
+    assert_eq!(runner.stdout, plain.stdout);
+    assert!(
+        runner
+            .stderr
+            .starts_with("engine: runner (explicit reference)\n")
+    );
     assert_eq!(plain.stdout, b"42\n");
 }
 
@@ -289,7 +286,11 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&source),
+    );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
     assert_ne!(plain.status, Some(0), "{plain:?}");
@@ -1393,8 +1394,8 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
 }
 
-/// A kernel program whose host half the JIT declines (this fixture includes a host u64 conversion
-/// the JIT cannot lower) is refused before the host program runs. An explicit reference route
+/// A kernel program whose host half the JIT declines (this fixture's Sermo runtime call is not
+/// supported by the JIT) is refused before the host program runs. An explicit reference route
 /// still executes it quietly.
 #[cfg(feature = "device-runtime")]
 #[test]
@@ -1406,6 +1407,15 @@ fn a_declined_host_half_is_refused_unless_reference_was_requested() {
         &source,
         format!(
             r#"import from "norma:fs" fsys
+
+fn count_items(channel s) → int {{
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {{
+        print item.data
+        n ← n + 1
+    }}
+    return n
+}}
 
 @ kernel
 @ public
@@ -1423,9 +1433,14 @@ main {{
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
     poke(src, 0 ↦ i32, mut dst)
     print dst[[1]]
-    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
-    let u64 number ← raw ↦ u64 via Le
-    print number
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
     do {{
         fsys.write_file("{}", "written")
     }}
@@ -1440,7 +1455,7 @@ main {{
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert_eq!(oracle.stdout, b"3.0\n18446744073709551615\n", "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\nsalve\n1\nvale\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
     fs::remove_file(&written).expect("reset");
 

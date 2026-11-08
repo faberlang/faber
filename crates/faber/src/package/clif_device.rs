@@ -202,7 +202,7 @@ pub(super) fn run_default_kernel_package(
     }
 }
 
-type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>)>;
+type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
@@ -1986,22 +1986,27 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .ok()
                 .flatten()
         });
-        if let Some(fault) = leftover {
-            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
-        }
         if let Some(reporter) = state.stats_reporter.clone() {
             let receipt = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(&reporter, &receipt);
+            let exit = if leftover.is_some() { 70 } else { 0 };
+            emit_jit_device_stats(&reporter, &receipt, exit);
+        }
+        if let Some(fault) = leftover {
+            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(
+    reporter: &JitStatsReporter,
+    receipt: &super::device::DispatcherReceipt,
+    exit: i32,
+) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
@@ -2028,7 +2033,7 @@ fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::D
         gpu_timing,
         span_avoidable: Vec::new(),
     };
-    reporter(device_receipt, None);
+    reporter(device_receipt, None, exit);
 }
 
 /// The process argument vector as one fresh list of text cells.

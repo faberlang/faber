@@ -120,10 +120,14 @@ fn llvm_host_traps_and_exits_match_the_runner() {
             "{}: runner stdout",
             case.name
         );
+        let runner_stderr = runner
+            .stderr
+            .strip_prefix(b"engine: runner (explicit reference)\n")
+            .unwrap_or_else(|| panic!("runner route receipt missing: {runner:?}"));
         assert_eq!(
-            runner.stderr,
+            runner_stderr,
             case.stderr.as_bytes(),
-            "{}: runner stderr",
+            "{}: runner program stderr",
             case.name
         );
 
@@ -148,6 +152,11 @@ fn llvm_host_traps_and_exits_match_the_runner() {
             case.name
         );
         assert_eq!(native.stdout, runner.stdout, "{}: native stdout", case.name);
-        assert_eq!(native.stderr, runner.stderr, "{}: native stderr", case.name);
+        assert_eq!(
+            native.stderr,
+            case.stderr.as_bytes(),
+            "{}: native program stderr",
+            case.name
+        );
     }
 }
