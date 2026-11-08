@@ -362,6 +362,11 @@ impl FunctionLower<'_, '_> {
                 let element = self.tensor_element_type(receiver)?;
                 let element_ty = MirType::semantic(element);
                 let rep = rep_of(self.state.input.types, element_ty)?;
+                // A decimal sum runs exact past the i64 carrier on the interpreter;
+                // the bridge's i64 sum would wrap, so it stays declined by name.
+                if Self::element_is_decimal(&self.state.input.types, element) {
+                    return Err(Decline::new("decimal tensor sum"));
+                }
                 let kind = dense_kind_code(self.state.input.types, element)
                     .ok_or_else(|| Decline::new("tensor sum element"))?;
                 let kind = self.builder.ins().iconst(types::I64, kind);
@@ -1991,12 +1996,66 @@ impl FunctionLower<'_, '_> {
     }
 
     /// The dense kind code a flat list and a tensor of `element` exchange cells under, or a named
-    /// decline. A `u64` element can exceed the integer cell, so it stays declined.
+    /// decline. A `u64` element can exceed the integer cell, so it stays declined, and a `d64`
+    /// element stays declined because the flat-list exchange moves decimal handles while the
+    /// tensor moves raw carriers.
     pub(super) fn flat_kind(&self, element: TypeId, what: &'static str) -> Lowered<i64> {
+        if Self::element_is_decimal(&self.state.input.types, element) {
+            return Err(Decline::new(format!("decimal {what} element")));
+        }
         match dense_kind_code(self.state.input.types, element) {
             Some(kind) if kind != abi::device::DENSE_KIND_U64 => Ok(kind),
             _ => Err(Decline::new(format!("{what} element"))),
         }
+    }
+
+    /// Whether a tensor element is the stored decimal `d64`.
+    pub(super) fn element_is_decimal(table: &TypeTable, element: TypeId) -> bool {
+        matches!(
+            table.get(element),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+        )
+    }
+
+    /// The raw cell carrier of a decimal tensor cell: the `d64` store policy
+    /// (half-even at scale 8, trapped outside the `i64` carrier) applied before
+    /// the bits cross to the bridge, whose decimal cells are raw `TAG_INT`
+    /// carriers. The suffix names the cell store in the trap text.
+    pub(super) fn decimal_cell_raw(&mut self, value: Value, what: &str) -> Lowered<Value> {
+        let suffix = format!(" does not fit in `d64` ({what})");
+        let data = self.state.string_data(suffix.as_bytes())?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+        self.call_runtime(&abi::DEC_CELL, &[value, pointer, length])?
+            .ok_or_else(|| Decline::new("decimal tensor cell result"))
+    }
+
+    /// The (tag, bits) cells a tensor element of `element` crosses the bridge under.
+    /// Decimal cells carry their raw stored carrier under `TAG_INT`; every other
+    /// admitted element keeps its own tag and payload bits.
+    pub(super) fn tensor_cell(
+        &mut self,
+        value: Value,
+        rep: Rep,
+        element: MirType,
+        element_id: TypeId,
+        what: &str,
+    ) -> Lowered<(Value, Value)> {
+        if Self::element_is_decimal(&self.state.input.types, element_id) {
+            let raw = self.decimal_cell_raw(value, what)?;
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+            return Ok((tag, raw));
+        }
+        let tag = self.cell_tag_value(rep, element)?;
+        let bits = self.element_bits(value, rep);
+        Ok((tag, bits))
     }
 
     /// Copy the cells of a tensor operand into a fresh list of `element`, defining `destination`.
@@ -2179,8 +2238,8 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("tensor create element"))?;
                 let element_ty = MirType::semantic(*element);
                 let (fill, rep) = self.element_operand(fill, element_ty)?;
-                let tag = self.cell_tag_value(rep, element_ty)?;
-                let bits = self.element_bits(fill, rep);
+                let (tag, bits) =
+                    self.tensor_cell(fill, rep, element_ty, *element, "tensor fill")?;
                 let (shape, shape_rep) = self.scalar(shape)?;
                 if shape_rep != Rep::List {
                     return Err(Decline::new("tensor create shape operand"));
@@ -2221,7 +2280,13 @@ impl FunctionLower<'_, '_> {
                 let bits = self
                     .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?
                     .expect("tensor get returns bits");
-                let value = self.element_value(bits, rep);
+                // A decimal cell crosses as its raw stored carrier; rebuild the
+                // decimal handle around it.
+                let value = if rep == Rep::Dec {
+                    self.decimal_operand(bits, Rep::Int, true)?
+                } else {
+                    self.element_value(bits, rep)
+                };
                 self.define_result(destination, Some(value), rep)
             }
             MirCollectionOp::TensorSet => {
@@ -2235,8 +2300,8 @@ impl FunctionLower<'_, '_> {
                 let element = self.tensor_element_type(receiver)?;
                 let element_ty = MirType::semantic(element);
                 let (value, rep) = self.element_operand(value, element_ty)?;
-                let tag = self.cell_tag_value(rep, element_ty)?;
-                let bits = self.element_bits(value, rep);
+                let (tag, bits) =
+                    self.tensor_cell(value, rep, element_ty, element, "tensor cell store")?;
                 let (index, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::List {
                     return Err(Decline::new("tensor set index operand"));

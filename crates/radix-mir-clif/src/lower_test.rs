@@ -6,7 +6,7 @@ use crate::lower::{ProgramInput, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{BitsWidth, Primitive, Type, TypeTable};
+use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -1240,4 +1240,152 @@ fn optional_parameter_function_value_declines() {
     let error = emit_with_optional_parameter(&program, &mut types)
         .expect_err("optional boxes are inferred from direct calls, not function values");
     assert_eq!(error.shape, "function value with an optional parameter");
+}
+
+#[test]
+fn decimal_tensor_cells_lower_through_the_raw_carrier() {
+    // A stored d64 cell is its i64 mantissa: the element set applies the d64
+    // store policy through DEC_CELL and the read rebuilds the decimal handle
+    // through DEC_STORED around the raw carrier the bridge exchanges.
+    let mut types = TypeTable::new();
+    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
+    let index_list = MirType::semantic(types.array(integer_id));
+    let element = MirType::semantic(decimal_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(0))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("decimal tensor operations lower");
+    for symbol in [
+        crate::abi::DEC_CELL.name,
+        crate::abi::DEC_STORED.name,
+        crate::abi::device::TENSOR_CREATE.name,
+        crate::abi::device::TENSOR_GET.name,
+        crate::abi::device::TENSOR_SET.name,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "missing {symbol}"
+        );
+    }
+}
+
+#[test]
+fn decimal_tensor_sum_stays_declined_by_name() {
+    // The bridge sums i64 carriers with wrapping adds; the interpreter sums
+    // decimals exactly past that carrier, so the JIT declines by name instead
+    // of quietly diverging.
+    let mut types = TypeTable::new();
+    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
+    let index_list = MirType::semantic(types.array(integer_id));
+    let element = MirType::semantic(decimal_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(0))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let error = lower_program(&input).expect_err("a decimal tensor sum declines");
+    assert_eq!(error.shape, "decimal tensor sum");
 }

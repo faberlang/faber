@@ -510,7 +510,11 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
 /// Dense backing-kind code for a tensor element, or `None` when the element has no dense
 /// carrier. Mirrors the runner's dense-kind derivation (aliases peel; booleans, floats by
 /// width, and the integer widths with a dense cell participate; everything else does not)
-/// over the wire codes documented in [`crate::abi::device`].
+/// over the wire codes documented in [`crate::abi::device`], with one deliberate
+/// divergence: a `d64` element participates under the signed-64 kind, because a stored
+/// decimal cell is its `i64` mantissa (the same identification the device transport
+/// makes) and the element read/write sites apply the decimal store policy and rebuild
+/// the decimal handle around the raw carrier.
 pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     use crate::abi::device as device_abi;
     match table.get(element) {
@@ -527,7 +531,9 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => {
             Some(device_abi::DENSE_KIND_I32)
         }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+        // A stored `d64` cell is its `i64` mantissa: the same kind, with the
+        // decimal store policy and handle rebuild living at the cell sites.
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::D64) => {
             Some(device_abi::DENSE_KIND_I64)
         }
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8) => Some(device_abi::DENSE_KIND_U8),

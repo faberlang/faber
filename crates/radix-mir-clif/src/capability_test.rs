@@ -8,7 +8,7 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
 use radix_types::Type;
 use radix_types::vocabulary::Lowerability;
-use radix_types::{InstansPrecision, Primitive, SemanticMutability, TypeTable};
+use radix_types::{InstansPrecision, NumericWidth, Primitive, SemanticMutability, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -1383,4 +1383,76 @@ fn i64_edge_loop_is_lowered() {
         &crate::StructMeta::default(),
     )
     .expect("the guarded i64-edge loop lowers natively");
+}
+
+#[test]
+fn host_decimal_tensor_route_admits_element_access() {
+    // A stored d64 cell is its i64 mantissa (the device transport's own
+    // identification), so a decimal-element tensor is a bridge tensor the
+    // same way the integer widths are; the store policy lives at the cell
+    // sites. The object route keeps refusing the tensor family itself.
+    let mut types = TypeTable::new();
+    let decimal = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let element = MirType::semantic(decimal);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object_verdict = classify_with_types(&program, &types);
+    assert_eq!(
+        object_verdict.gaps()[0].shape(),
+        "device value (tensor)",
+        "the primary object refusal should name the tensor family"
+    );
+
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "decimal tensor bridge shapes: {verdict:?}"
+    );
 }
