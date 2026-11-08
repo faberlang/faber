@@ -510,6 +510,13 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
         is_async: false,
         is_generator: false,
     });
+    let object_verdict = classify_with_types(&program, &types);
+    assert_eq!(
+        object_verdict.gaps()[0].shape(),
+        "device value (tensor)",
+        "the primary object refusal should name the tensor family"
+    );
+
     let route = crate::capability::DeviceRoute::default();
     let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
     assert!(
