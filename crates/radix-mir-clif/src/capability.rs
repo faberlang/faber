@@ -1376,6 +1376,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
+                    | MirIntrinsic::ReadLine
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
                     | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)

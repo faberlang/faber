@@ -344,6 +344,12 @@ pub const TEXT_FROM_MAP: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Read one stdin line, returning none only when EOF precedes any bytes.
+pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_read_line",
+    params: &[],
+    ret: Some(Ptr),
+};
 /// Allocate a present optional payload: (tag, bits) -> non-null optional handle.
 /// Absence is represented separately by a null handle, not by any particular payload bits.
 pub const OPT_SOME: RuntimeSymbol = RuntimeSymbol {
@@ -1936,6 +1942,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_RECORD,
     TEXT_FROM_RECORD,
     PRINT_TEXT,
+    READ_LINE,
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,
