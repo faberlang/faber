@@ -1429,7 +1429,7 @@ fn emits_regex_literals_with_flags() {
 }
 
 #[test]
-fn emits_braced_unit_marker_from_hir_annotation() {
+fn emits_canonical_bare_unit_marker_from_hir_annotation() {
     let mut interner = Interner::new();
     let futura = interner.intern("futura");
     let work = interner.intern("work");
@@ -1487,12 +1487,12 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let code = generate_faber(&program, &types, &interner);
     assert!(
-        code.contains("@ futura { }"),
-        "canonical emit must use braced unit marker, got:\n{code}"
+        code.contains("@ futura\nfunctio"),
+        "empty annotation records canonicalize to a bare marker, got:\n{code}"
     );
     assert!(
-        !code.contains("@ futura\nfunctio"),
-        "must not emit sugar-only @ futura line:\n{code}"
+        !code.contains("@ futura { }"),
+        "empty annotation records must not emit an empty braced body:\n{code}"
     );
 }
 
