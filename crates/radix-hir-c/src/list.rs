@@ -378,7 +378,10 @@ impl Emitter<'_> {
             text
         };
         let mut operand = Operand::new(text.clone(), Value::from(elem.ty())).with_effect(effect);
-        if elem == Elem::Int && !effect {
+        // Constant-index integer reads can join exact arithmetic without putting
+        // dynamic list lookup into the checked native hot path. The lookup itself
+        // remains checked regardless of this arithmetic hint.
+        if elem == Elem::Int && !effect && position.constant.is_some() {
             operand.narrow = Some(Narrow::leaf(&text));
         }
         Ok(operand)

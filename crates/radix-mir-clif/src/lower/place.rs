@@ -64,7 +64,7 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                if let Some(cell_abi) = self.direct_list_cell(handle_rep, container_ty) {
+                if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
                     let cell = self
                         .call_runtime(cell_abi, &[handle, index])?
                         .ok_or_else(|| Decline::new("typed list cell result"))?;

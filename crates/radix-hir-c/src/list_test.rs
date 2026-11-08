@@ -188,17 +188,25 @@ fn reduce_carries_the_accumulator_and_cumulate_collects_the_runs() {
 }
 
 #[test]
-fn integer_list_reads_join_the_checked_narrow_arithmetic_path() {
+fn constant_integer_list_reads_join_the_checked_narrow_arithmetic_path() {
     let code = emitted(
+        "main {\n    let list<int> xs ← [2, 3]\n    let int total ← xs[0] + xs[1]\n    print total\n}",
+    );
+    assert!(
+        code.contains("faber_add_o(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_o ? faber_store_i64(faber_add(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+
+    let dynamic = emitted(
         "main {\n    let list<int> xs ← [2, 3]\n    mut int i ← 0\n    let int total ← xs[i] + xs[i + 1]\n    print total\n}",
     );
     assert!(
-        code.contains("faber_add_o(faber_list_i64_at(l_xs, l_i)"),
-        "{code}"
-    );
-    assert!(
-        code.contains("faber_o ? faber_store_i64(faber_add(faber_list_i64_at(l_xs, l_i)"),
-        "{code}"
+        !dynamic.contains("faber_add_o(faber_list_i64_at"),
+        "{dynamic}"
     );
 }
 
