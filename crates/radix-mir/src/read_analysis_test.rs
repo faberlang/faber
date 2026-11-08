@@ -536,7 +536,7 @@ fn index_operand_local_bare_destination_stays_a_write() {
         },
         span: Span::default(),
     };
-    assert!(statement_read_locals(&statement).is_empty());
+    assert_eq!(statement_read_locals(&statement).len(), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -613,5 +613,5 @@ fn index_operand_slot_bare_destination_stays_a_write() {
         },
         span: Span::default(),
     };
-    assert!(statement_read_slots(&statement).is_empty());
+    assert_eq!(statement_read_slots(&statement).len(), 0);
 }

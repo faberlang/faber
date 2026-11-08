@@ -261,10 +261,18 @@ fn preserve_inline_comments(
     let peeled =
         peel_raw_source(name, source).map_err(|_| "could not peel source for comment preservation".to_owned())?;
     let source_pack = session.config.locale_pack.as_ref();
-    let source_inventory = parse_inline_comment_inventory(peeled.body, source_pack)?;
-    if source_inventory.comments.is_empty() {
+    let lexed = match source_pack {
+        Some(pack) => lex_with_locale_pack(peeled.body, pack),
+        None => lex(peeled.body),
+    };
+    if !lexed
+        .tokens
+        .iter()
+        .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
+    {
         return Ok(emitted.to_owned());
     }
+    let source_inventory = parse_inline_comment_inventory(peeled.body, source_pack)?;
     let emitted_inventory = parse_inline_comment_inventory(emitted, Some(emit_pack))?;
     if source_inventory.statement_ends.len() != emitted_inventory.statement_ends.len()
         || source_inventory.block_openers.len() != emitted_inventory.block_openers.len()

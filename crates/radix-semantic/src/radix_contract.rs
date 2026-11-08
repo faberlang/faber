@@ -141,9 +141,10 @@ fn role_from_stmt(
     }
     // An extra token invalidates the whole directive, not just a suffix to ignore. Use the
     // annotation span for arity because no single payload token accounts for that failure.
-    let (Some(value), 2) = (stmt.args.get(1), stmt.args.len()) else {
+    if stmt.args.len() != 2 {
         return Some(Err(contract_error(span, "radix_contract_role_missing")));
-    };
+    }
+    let value = &stmt.args[1];
     let TokenKind::String(role) = value.kind else {
         return Some(Err(contract_error(
             value.span,
@@ -189,9 +190,10 @@ pub fn role_from_hir(
         else {
             return None;
         };
-        (interner.resolve(*word) == CONTRACT_DIRECTIVE)
-            .then(|| RadixContractRole::parse(interner.resolve(*role)))
-            .flatten()
+        if interner.resolve(*word) != CONTRACT_DIRECTIVE {
+            return None;
+        }
+        RadixContractRole::parse(interner.resolve(*role))
     })
 }
 

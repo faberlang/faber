@@ -409,8 +409,10 @@ impl NumericFactFamily {
                 a <= b
             }
             (Self::Decimal, Self::Decimal)
-            | (Self::Unbounded, Self::Unbounded)
-            | (Self::SignedInt { .. } | Self::UnsignedInt { .. }, Self::Unbounded) => true,
+            | (
+                Self::Unbounded | Self::SignedInt { .. } | Self::UnsignedInt { .. },
+                Self::Unbounded,
+            ) => true,
             (Self::Float { rank: a }, Self::Float { rank: b }) => {
                 matches!((a, b), (Some(x), Some(y)) if x <= y)
             }
@@ -2681,7 +2683,7 @@ impl TypeChecker<'_> {
         match &source.kind {
             HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
                 let raw = self.interned_literal_payload(*sym)?;
-                radix_lexer::octeti_literal::decode_octeti_hex(raw)
+                radix_lexer::octeti_literal::decode_hex_bytes(raw)
                     .ok()
                     .map(|bytes| bytes.len())
             }

@@ -20,7 +20,6 @@ use super::{
     HirAspectReport, HirAspectSpan,
 };
 use crate::hir::HirId;
-use handroll::FxHashMap;
 
 #[cfg(test)]
 #[path = "coverage_test.rs"]
@@ -59,23 +58,19 @@ pub fn summarize_hir_aspect_coverage(
     check_results: &[HirAspectCheckResult],
     backend: HirAspectBackendKind,
 ) -> HirAspectCoverageReport {
-    // Assign identities before coverage sorting: ordinals belong to the original report,
-    // including non-recognized records, not to the compact result list. The map preserves
-    // those identities for the second pass but cannot validate the positional pairing.
-    let mut checks = FxHashMap::default();
     let mut check_iter = check_results.iter();
-    for (index, record) in report.records().iter().enumerate() {
-        if record.record_kind == HirAspectRecordKind::Recognized
-            && let Some(result) = check_iter.next()
-        {
-            checks.insert(obligation_id(record, index), result);
-        }
-    }
     let entries = report
         .records()
         .iter()
         .enumerate()
-        .map(|(index, record)| coverage_entry(index, record, &checks, backend))
+        .map(|(index, record)| {
+            let result = if record.record_kind == HirAspectRecordKind::Recognized {
+                check_iter.next()
+            } else {
+                None
+            };
+            coverage_entry(index, record, result, backend)
+        })
         .collect();
     HirAspectCoverageReport::new(entries, Vec::new())
 }
@@ -320,16 +315,16 @@ struct HirAspectCoverageEntrySortKey {
 }
 
 /// Map one report record onto its coverage entry by record kind: recognized
-/// records consult the checker results, unproven candidates fail, and
+/// records consume the next checker result, unproven candidates fail, and
 /// skipped candidates stay skipped.
 fn coverage_entry(
     index: usize,
     record: &HirAspectRecord,
-    checks: &FxHashMap<HirAspectObligationId, &HirAspectCheckResult>,
+    result: Option<&HirAspectCheckResult>,
     backend: HirAspectBackendKind,
 ) -> HirAspectCoverageEntry {
     match record.record_kind {
-        HirAspectRecordKind::Recognized => checked_entry(index, record, checks, backend),
+        HirAspectRecordKind::Recognized => checked_entry(index, record, result, backend),
         HirAspectRecordKind::NotProven => HirAspectCoverageEntry::from_record(
             record,
             backend,
@@ -351,11 +346,11 @@ fn coverage_entry(
 fn checked_entry(
     index: usize,
     record: &HirAspectRecord,
-    checks: &FxHashMap<HirAspectObligationId, &HirAspectCheckResult>,
+    result: Option<&HirAspectCheckResult>,
     backend: HirAspectBackendKind,
 ) -> HirAspectCoverageEntry {
     let obligation_id = obligation_id(record, index);
-    let Some(result) = checks.get(&obligation_id) else {
+    let Some(result) = result else {
         return HirAspectCoverageEntry::from_record(
             record,
             backend,

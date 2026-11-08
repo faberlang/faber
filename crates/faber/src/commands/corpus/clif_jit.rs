@@ -133,14 +133,16 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
 
 /// Build arguments for explicit JIT execution, adding `--` only when program arguments exist.
 ///
-/// Pinning the engine prevents the default run command from silently retrying with the interpreter.
-/// Unlike the runner lane, this command supplies no `--device` override; device admission remains
-/// the explicit JIT command's responsibility. `Case::input` is already resolved by the loader.
+/// Pin the in-process JIT to the CPU device session so this corpus leg is deterministic and does
+/// not require a host GPU. It still compiles the host half with Cranelift and dispatches kernels
+/// through the clif-jit bridge; per-case program arguments follow the device choice.
 fn clif_jit_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--target".to_owned(),
         "clif-jit".to_owned(),
+        "--device".to_owned(),
+        "cpu".to_owned(),
         case.input.display().to_string(),
     ];
     if !case.args.is_empty() {

@@ -365,29 +365,25 @@ pub(crate) fn render_human(report: &CostReport) -> String {
                 .as_deref()
                 .map(strip_controls)
                 .unwrap_or_else(|| format!("fn={}", function.id));
-            out.push_str(&format!(
-                "  {label}: {}\n",
-                render_rollup_body(
-                    function.dominant.as_deref(),
-                    &function.histogram,
-                    function.foldable,
-                    function.uncosted,
-                    function.hot
-                )
-            ));
+            let body = render_rollup_body(
+                function.dominant.as_deref(),
+                &function.histogram,
+                function.foldable,
+                function.uncosted,
+                function.hot,
+            );
+            out.push_str(&format!("  {label}: {body}\n"));
         }
     }
     out.push('\n');
-    out.push_str(&format!(
-        "package: {}\n",
-        render_rollup_body(
-            report.package.dominant.as_deref(),
-            &report.package.histogram,
-            report.package.foldable,
-            report.package.uncosted,
-            report.package.hot
-        )
-    ));
+    let body = render_rollup_body(
+        report.package.dominant.as_deref(),
+        &report.package.histogram,
+        report.package.foldable,
+        report.package.uncosted,
+        report.package.hot,
+    );
+    out.push_str(&format!("package: {body}\n"));
     out
 }
 

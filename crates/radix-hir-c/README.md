@@ -121,11 +121,13 @@ options, sized integers, `inf`, text comparison, nested lists,
 other list methods, lists of `saturating` words,
 `ref` / `mut` on scalars, generic genera,
 contracts, shorthand object-literal fields,
-bitwise operators, shifts, other `for` loops (lockstep, map and text sources), generic, async, device, error-channel
-and command functions, parameter access markers, capturing closures, async entries, the other collections, tensors,
-annotations, imports, `match` values, regex matching operations, and every other expression and statement
-kind. Each is an `unsupported(<construct>)` site; the construct name tables are
-in `expr.rs` and `ty.rs`.
+bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
+generic functions, async functions (including `@ futura`), async entries, device,
+error-channel and command functions, parameter access markers, capturing closures,
+the other collections, tensors, annotations, imports, `match` values, regex
+matching operations, and every other expression and statement kind. Each is an
+`unsupported(<construct>)` site; async posture is refused as `futura annotation`
+or `async entry`, and the construct name tables are in `expr.rs` and `ty.rs`.
 
 ## Genus-list differential regression subset
 

@@ -27,8 +27,7 @@ use serde::{Deserialize, Serialize};
 /// Semantic builtin registration in `radix-semantic/src/builtins/gpu.rs` binds each
 /// [`Self::ALL`] spelling as a zero-argument function and records its definition identity.
 /// `radix-mir-lower` uses those identities for builtin calls; it does not re-resolve names.
-/// The kernel ABI in `radix-mir/src/abi/contract.rs` also recognizes builtin-named parameters
-/// with [`Self::from_spelling`]. Kernel legality checks can reject raw lane-id plumbing, so
+/// Kernel legality checks use [`Self::from_spelling`] to reject raw lane-id plumbing, so
 /// recognition here is not permission to use a builtin on every source or execution route.
 ///
 /// Per-axis results have semantic type `numerus<u32>`; vector results contain
@@ -121,8 +120,7 @@ impl MirKernelBuiltin {
     /// The builtin a source spelling names, or `None` when the string is not
     /// a builtin spelling. Exact, case-sensitive comparison with no
     /// normalization. Kernel legality uses it to flag builtin-named
-    /// parameters, and the kernel ABI contract uses it to resolve a
-    /// parameter's builtin identity.
+    /// parameters.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         Self::ALL

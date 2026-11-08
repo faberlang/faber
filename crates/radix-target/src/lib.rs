@@ -630,7 +630,7 @@ impl Target {
                 Leaf::Clock,
                 Leaf::Entropy,
             ],
-            Target::MirWasm => &[Leaf::Stdio],
+            Target::MirWasm | Target::HirTypeScript => &[Leaf::Stdio],
             Target::MirClif => &[
                 Leaf::Fs,
                 Leaf::Stdio,
@@ -640,8 +640,7 @@ impl Target {
                 Leaf::Http,
                 Leaf::Websocket,
             ],
-            Target::HirTypeScript
-            | Target::HirSwift
+            Target::HirSwift
             | Target::HirPython
             | Target::HirHaskell
             | Target::HirPascal

@@ -771,7 +771,6 @@ fn bounded_families_with_non_literal_capacity_stay_opaque() {
     let mut types = TypeTable::new();
     let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let dynamic_cap = types.intern_index(IndexExpr::Unspecified);
-    let interval_step = types.intern_index(IndexExpr::Literal(1));
     let bounded = [
         types.intern(Type::BoundedArray {
             element: number,

@@ -20,7 +20,7 @@
 //! diagnostics remain. `lockstep_shape.rs` owns the tensor evidence comparison;
 //! `loop_shape.rs` protects named iterated collections in the body. Neither
 //! successful type recovery nor equal tensor shapes authorize emission of a
-//! program with errors. There is no I/O.
+//! program with errors.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking

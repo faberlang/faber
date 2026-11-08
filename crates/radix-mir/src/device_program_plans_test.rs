@@ -2434,8 +2434,8 @@ fn transformer_subchain_signature_binds_operand_and_output() {
         "sum over axis 1 of [4,4] yields 4 elements"
     );
     assert_eq!(signature.output.binding, 1);
-    assert!(signature.extra_inputs.is_empty());
-    assert!(signature.extra_outputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
+    assert_eq!(signature.extra_outputs.len(), 0);
     // The transformer-shaped signature carries the recipe's counts, so the
     // shared plan pass resolves the same plan from it.
     let plan = CollectionKernelPlan::from_transformer_op(
@@ -3313,7 +3313,7 @@ fn subchain_additional_outputs_resolve_in_emission_signature() {
     let single =
         subchain_signature_for_emission(&synthetic, &contract, &validation, &[MirLocalId(2)])
             .expect("a single-output subchain keeps the existing shape");
-    assert!(single.extra_outputs.is_empty());
+    assert_eq!(single.extra_outputs.len(), 0);
     assert_eq!(single.output.binding, 2);
 }
 

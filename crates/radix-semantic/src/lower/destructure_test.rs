@@ -135,7 +135,7 @@ fn place_subject_is_not_hoisted_and_call_subject_is() {
 }
 
 #[test]
-fn from_extraction_binds_each_field_and_the_rest_source() {
+fn from_extraction_binds_each_field_and_the_rest_as_a_record() {
     let unit = test_support::analyze_ok_la(
         "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
     );
@@ -148,14 +148,80 @@ fn from_extraction_binds_each_field_and_the_rest_source() {
             ..
         })
     ));
-    // The rest binding reads the whole source, not a field tail.
     let r = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind: HirExpressionKind::Verte { target, .. },
+        ..
+    }) = &r.init
+    else {
+        panic!("class rest must construct a record, got {:?}", r.init);
+    };
+    let radix_types::Type::Record(fields) = unit.result.types.get(*target) else {
+        panic!("class rest target must be a record");
+    };
+    assert_eq!(fields.len(), 1);
+    assert!(
+        fields
+            .keys()
+            .any(|field| unit.interner.resolve(*field) == "y")
+    );
+}
+
+#[test]
+fn object_pattern_binds_class_rest_as_a_record() {
+    let unit = test_support::analyze_ok_la(
+        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    sit {x, ceteri r} ← p\n    nota x + r.y\n}\n",
+    );
+    let locals = entry_locals(&unit);
+    let r = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind: HirExpressionKind::Verte { target, .. },
+        ..
+    }) = &r.init
+    else {
+        panic!(
+            "object-pattern class rest must construct a record, got {:?}",
+            r.init
+        );
+    };
+    let radix_types::Type::Record(fields) = unit.result.types.get(*target) else {
+        panic!("object-pattern class rest target must be a record");
+    };
+    assert_eq!(fields.len(), 1);
+    assert!(
+        fields
+            .keys()
+            .any(|field| unit.interner.resolve(*field) == "y")
+    );
+}
+
+#[test]
+fn applied_generic_class_rest_uses_substituted_field_types() {
+    let unit = test_support::analyze_ok_la(
+        "genus Capsa<T> {\n    varia numerus x\n    varia T value\n}\ntypus AliaCapsa<T> = Capsa<T>\nincipit {\n    sit AliaCapsa<textus> c ← Capsa<textus> { x = 1, value = \"hello\" }\n    ex c sit x, ceteri r\n    nota r.value\n}\n",
+    );
+    let locals = entry_locals(&unit);
+    let r = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind: HirExpressionKind::Verte { target, .. },
+        ..
+    }) = &r.init
+    else {
+        panic!(
+            "applied class rest must construct a record, got {:?}",
+            r.init
+        );
+    };
+    let radix_types::Type::Record(fields) = unit.result.types.get(*target) else {
+        panic!("applied class rest target must be a record");
+    };
+    let value = fields
+        .iter()
+        .find_map(|(name, ty)| (unit.interner.resolve(*name) == "value").then_some(*ty))
+        .expect("remaining generic field");
     assert!(matches!(
-        &r.init,
-        Some(HirExpression {
-            kind: HirExpressionKind::Path(_),
-            ..
-        })
+        unit.result.types.get(value),
+        radix_types::Type::Primitive(radix_types::Primitive::Textus)
     ));
 }
 
@@ -173,6 +239,24 @@ fn from_extraction_with_rest_calls_its_source_once() {
         "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, ceteri r\n    nota x\n    nota r\n}\n",
     );
     assert_eq!(entry_call_count(&unit), 1);
+    let locals = entry_locals(&unit);
+    let r = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind: HirExpressionKind::Verte { target, .. },
+        ..
+    }) = &r.init
+    else {
+        panic!("call-source rest must construct a record, got {:?}", r.init);
+    };
+    let radix_types::Type::Record(fields) = unit.result.types.get(*target) else {
+        panic!("call-source rest target must be a record");
+    };
+    assert_eq!(fields.len(), 1);
+    assert!(
+        fields
+            .keys()
+            .any(|field| unit.interner.resolve(*field) == "y")
+    );
 }
 
 #[test]

@@ -339,7 +339,7 @@ fn error_typed_function_is_capable() {
 }
 
 #[test]
-fn runtime_call_names_gap() {
+fn runtime_read_line_is_supported() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
@@ -365,8 +365,10 @@ fn runtime_call_names_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+    assert!(
+        verdict.is_capable(),
+        "stdin line reads are supported: {verdict:?}"
+    );
 }
 
 #[test]
@@ -408,7 +410,7 @@ fn provider_call_decline_names_the_package_route() {
 }
 
 #[test]
-fn provider_call_decline_names_the_kernel_route() {
+fn process_argv_provider_is_admitted_without_a_device_route() {
     let mut interner = Interner::new();
     let module = interner.intern("processus");
     let name = interner.intern("argv");
@@ -434,10 +436,9 @@ fn provider_call_decline_names_the_kernel_route() {
     });
 
     let verdict = classify_with_interner(&program, &types, &interner);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(
-        verdict.gaps()[0].shape(),
-        "provider call kernel:processus:processus::argv"
+    assert!(
+        verdict.is_capable(),
+        "the runtime serves the captured process arguments: {verdict:?}"
     );
 }
 
@@ -510,6 +511,13 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
         is_async: false,
         is_generator: false,
     });
+    let object_verdict = classify_with_types(&program, &types);
+    assert_eq!(
+        object_verdict.gaps()[0].shape(),
+        "device value (tensor)",
+        "the primary object refusal should name the tensor family"
+    );
+
     let route = crate::capability::DeviceRoute::default();
     let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
     assert!(

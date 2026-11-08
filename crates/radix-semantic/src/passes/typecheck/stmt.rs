@@ -105,6 +105,7 @@ impl TypeChecker<'_> {
         if let Some(expr) = value.as_deref() {
             self.current_shape_return_expr = Some(expr.id);
         }
+        let errors_before_value = self.errors.len();
         let value_ty = match value {
             Some(expr) => {
                 if let Some(expected) = self.current_return {
@@ -121,6 +122,23 @@ impl TypeChecker<'_> {
                 super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
                 value_span,
             );
+            self.current_shape_return_expr = previous_shape_return;
+            return;
+        }
+
+        // A refused axis reduction returns the error sentinel after adding its
+        // specific diagnostic. Do not assign that failed value to the return
+        // slot, which would turn the original refusal into a second mismatch.
+        // Other expression failures retain the existing return-check behavior;
+        // concrete, mismatched values always reach the check below.
+        if self.resolve_inferred_type(value_ty) == self.error_type
+            && self.errors[errors_before_value..].iter().any(|error| {
+                error.is_error()
+                    && error
+                        .issue()
+                        .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+            })
+        {
             self.current_shape_return_expr = previous_shape_return;
             return;
         }

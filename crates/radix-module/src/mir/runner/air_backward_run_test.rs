@@ -1,3 +1,5 @@
+#![cfg(feature = "device")]
+
 //! A mixed tensor and scalar backward companion on the MIR runner.
 //!
 //! The companion ABI forwards every primal parameter — tensor and non-tensor
@@ -82,8 +84,8 @@ fn mixed_primal_companion_call_forwards_the_scalar_param() {
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::Call { callee, args, .. } = &statement.kind
-                    && let MirCallee::Definition { source, .. } = callee
-                    && *source == companion_source
+                    && let MirCallee::Definition { source, .. } = (*callee).clone()
+                    && source == companion_source
                 {
                     call_args = Some(args.len());
                 }

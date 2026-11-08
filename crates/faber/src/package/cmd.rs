@@ -1183,10 +1183,11 @@ pub fn use_package_compiler_for_build_with_locale(
         && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }
 
-/// Emit-specific routing that preserves the direct compiler lane for one `.fab` input.
+/// Emit-specific routing that preserves the direct compiler lane for one import-free `.fab` input.
 ///
-/// Rust, FHIR, Metal text, Wasm text, and LLVM-host have package compiler routes for builds and
-/// checks, but `emit` on a lone source file is a compiler emission operation, not a package build.
+/// Rust retains package discovery for a lone file with any declared import, including selective
+/// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
+/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1204,7 +1205,9 @@ pub fn use_package_compiler_for_emit_from_args(
             && !path.is_dir()
             && path.extension().is_some_and(|extension| extension == "fab")
         {
-            return false;
+            if target.as_str() != "rust" || !super::manifestless_file_declares_import(&path) {
+                return false;
+            }
         }
     }
 
@@ -1329,24 +1332,29 @@ pub fn cmd_check_package(
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
     // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target = if let Some(target) = check_target {
-        Some(target)
-    } else {
-        let declared = match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        match declared {
-            Some(target) => {
-                let library = match super::manifest_declares_library(&input_path) {
-                    Ok(library) => library,
-                    Err(diag) => fail_with_diagnostic(&diag),
-                };
-                if library { None } else { Some(target) }
+    let refusal_target =
+        if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
+            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // an emitted artifact: the stepper is an execution target and has no codegen artifact.
+            None
+        } else if let Some(target) = check_target {
+            Some(target)
+        } else {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
             }
-            None => None,
-        }
-    };
+        };
     if let Some(target) = refusal_target
         && !super::target_gate::target_compiled_in(target)
     {

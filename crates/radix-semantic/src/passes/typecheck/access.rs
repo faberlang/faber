@@ -1450,7 +1450,7 @@ impl TypeChecker<'_> {
         let Some(raw) = self.interned_literal_payload(sym) else {
             return;
         };
-        let Ok(bytes) = radix_lexer::octeti_literal::decode_octeti_hex(raw) else {
+        let Ok(bytes) = radix_lexer::octeti_literal::decode_hex_bytes(raw) else {
             return;
         };
         let len = bytes.len();

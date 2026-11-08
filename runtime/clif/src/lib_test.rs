@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn read_line_preserves_blank_lines_and_distinguishes_eof() {
+    let mut input = std::io::Cursor::new(b"first\r\n\nlast\r");
+    assert_eq!(
+        read_line_from(&mut input).unwrap().as_deref(),
+        Some("first")
+    );
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some(""));
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some("last"));
+    assert_eq!(read_line_from(&mut input).unwrap(), None);
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);
@@ -406,6 +418,26 @@ fn text_parse_bool_returns_one_zero_and_minus_one() {
         unsafe { __faber_clif_v1_text_parse_bool(crate::test_arena_ptr(), unknown) },
         -1
     );
+}
+
+#[test]
+fn entry_arguments_are_fresh_lists_of_text_cells() {
+    let arena = crate::test_arena_ptr();
+    let expected = vec!["a".to_owned(), "b".to_owned()];
+    let first = entry_argument_list(arena, &expected);
+    let second = entry_argument_list(arena, &expected);
+    assert_ne!(first, second);
+
+    let values = unsafe { list_ref(first) };
+    let rendered = values
+        .items
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, TAG_TEXT);
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rendered, expected);
 }
 
 #[test]
