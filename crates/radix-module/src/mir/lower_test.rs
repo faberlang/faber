@@ -5493,6 +5493,7 @@ fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
 // SFR-4: sequential `reducta via summa ex` MIR fold over the apud tensor-iteration arm
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "hir-ts")]
 #[test]
 fn sequential_reduction_sum_identity_term_lowers_to_a_fold() {
     // Exact float sums now use the declared runtime recipe; the identity term
@@ -5560,6 +5561,7 @@ fn sequential_reduction_sum_integer_term_folds_int_zero() {
     );
 }
 
+#[cfg(feature = "hir-ts")]
 #[test]
 fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
     // Exact float sums carry their transformed term in the declared runtime

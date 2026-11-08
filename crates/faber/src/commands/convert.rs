@@ -228,10 +228,10 @@ fn validate_target_locale(locale: &str) {
     exit_status::exit_usage();
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "convert_test.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "convert_inf_test.rs"]
 mod inf_tests;

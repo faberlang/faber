@@ -337,10 +337,9 @@ fn parse_inline_comment_inventory(source: &str, pack: Option<&LocalePack>) -> Re
     if !parsed.success() {
         return Err("could not parse source while preserving inline comments".to_owned());
     }
-    let program = parsed
-        .program
-        .as_ref()
-        .expect("successful parse has a program");
+    let Some(program) = parsed.program.as_ref() else {
+        return Err("successful parse has no program".to_owned());
+    };
     let mut inventory = InlineCommentInventory::default();
     {
         let mut visitor =
