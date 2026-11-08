@@ -128,10 +128,12 @@ routes compiler work.
 Known deviations from the intended shape, to revisit in the perf work (not
 correctness bugs):
 
-- Each step launches eight `copy_plane` passes: four rotate the finished
-  step into the start buffer (three buffers exist, so an in-place-free
-  rotation could alternate roles instead) and four are the GF14 workaround
-  copying the stage-1 base. PLAN's launch graph wanted ping-pong buffers.
+- Resolved 2026-11-08 by the Strang choreography: fixed buffer roles (ha
+  carries the step's start and finish, hb the rotated start and stage-2
+  base, hc the stage-2 output) with four `combine` passes per step (the
+  pre and post rotation halves and the two stages) and no `copy_plane`
+  at all -- no launch takes one tensor in two slots, so the GF14
+  workaround is structurally gone (the gap itself stays filed).
 - Each step is its own `do device` region on the host loop (the readback
   schedule wants fewer).
 - The smoke case runs the full 100-step solve on the corpus runner

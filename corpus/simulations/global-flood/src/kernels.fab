@@ -837,24 +837,32 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
 # weights[2] is 1 on stage 2. L is rhs_x + rhs_y plus the Euler force of the
 # turning frame, -R (alpha x n) on wet cells, alpha the frame angular
 # acceleration at the stage's half of the step. On stage 2, A2's `finish`:
-# Manning friction and Coriolis -- here the Cartesian-vector form, a
-# rotation of q about the cell centre n by 2 (Omega . n) dt (A2's
-# u tan(lat) / R is the metric term of the component form, replaced by the
-# Cartesian momentum plus the radial projection; the Williamson case 2 rung
-# measures the difference). Then the radial part of q is removed and dry
+# Manning friction. Coriolis is the Cartesian-vector form, a rotation of q
+# about the cell centre n -- A2's u tan(lat) / R metric term of the
+# component form is replaced by the Cartesian momentum plus the radial
+# projection -- applied since 2026-11-08 by Strang splitting: this kernel
+# in rotation mode (weights = [1, 0, 0, rot], rot = 1 before the step's
+# rhs with Omega at the step start, rot = 2 after it with Omega at the
+# step end) rotates its base by the exact half turn 1/2 (Omega . n) dt,
+# and the stage calls (rot = 0) apply no rotation at all. One rotation per
+# RK step was first order in velocity (the once-per-step rotation leaves
+# the stage rhs evaluated at un-rotated velocities; the per-stage
+# increment (R - I) q form is first order too -- 1/2 (I + R^2) carries a
+# 1/2 A^2 dt^2 local error). Then the radial part of q is removed and dry
 # cells clipped (A2's clip_dry). Ghost lanes (kind 1) run for their source
-# cell and write at their own coordinate; corner ghosts (kind 2) copy their
-# input.
+# cell and write at their own coordinate; corner ghosts (kind 2) copy
+# their input (the base in rotation mode, the cur in stages).
 @ public
 kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<f64, [4]> weights, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> kind, tensor<f64, [R, C]> area, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, tensor<f64, [R, C]> x_mass, tensor<f64, [R, C]> x_rx, tensor<f64, [R, C]> x_ry, tensor<f64, [R, C]> x_rz, tensor<f64, [R, C]> y_mass, tensor<f64, [R, C]> y_rx, tensor<f64, [R, C]> y_ry, tensor<f64, [R, C]> y_rz, tensor<f64, [R, C]> base_h, tensor<f64, [R, C]> base_qx, tensor<f64, [R, C]> base_qy, tensor<f64, [R, C]> base_qz, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> cur_qx, tensor<f64, [R, C]> cur_qy, tensor<f64, [R, C]> cur_qz, mut tensor<f64, [R, C]> out_h, mut tensor<f64, [R, C]> out_qx, mut tensor<f64, [R, C]> out_qy, mut tensor<f64, [R, C]> out_qz) → void {
     let f64 dt ← clock[params.CLK_DT]
     let f64 stage2 ← weights[2]
+    let f64 rot ← weights[3]
     let f64 al_x ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START] ✗ clock[params.CLK_AL_END]
     let f64 al_y ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START + 1] ✗ clock[params.CLK_AL_END + 1]
     let f64 al_z ← weights[2] ≡ 0.0 ✓ clock[params.CLK_AL_START + 2] ✗ clock[params.CLK_AL_END + 2]
-    let f64 om_ex ← clock[params.CLK_OM_END]
-    let f64 om_ey ← clock[params.CLK_OM_END + 1]
-    let f64 om_ez ← clock[params.CLK_OM_END + 2]
+    let f64 om_ex ← rot ≡ 2.0 ✓ clock[params.CLK_OM_END] ✗ clock[params.CLK_OM_START]
+    let f64 om_ey ← rot ≡ 2.0 ✓ clock[params.CLK_OM_END + 1] ✗ clock[params.CLK_OM_START + 1]
+    let f64 om_ez ← rot ≡ 2.0 ✓ clock[params.CLK_OM_END + 2] ✗ clock[params.CLK_OM_START + 2]
     let f64 h_dry ← prm[params.PRM_H_DRY]
     let f64 manning ← prm[params.PRM_MANNING]
     let f64 g ← prm[params.PRM_GRAVITY]
@@ -865,10 +873,16 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
         if kind[[i, j]] ≡ 2 {
-            out_h[[i, j]] ← cur_h[[i, j]]
-            out_qx[[i, j]] ← cur_qx[[i, j]]
-            out_qy[[i, j]] ← cur_qy[[i, j]]
-            out_qz[[i, j]] ← cur_qz[[i, j]]
+            # Corner ghosts copy their input: the stage's cur, or the base
+            # when this call is a Strang rotation of it.
+            let f64 hx ← rot ≡ 0.0 ✓ cur_h[[i, j]] ✗ base_h[[i, j]]
+            let f64 px ← rot ≡ 0.0 ✓ cur_qx[[i, j]] ✗ base_qx[[i, j]]
+            let f64 py ← rot ≡ 0.0 ✓ cur_qy[[i, j]] ✗ base_qy[[i, j]]
+            let f64 pz ← rot ≡ 0.0 ✓ cur_qz[[i, j]] ✗ base_qz[[i, j]]
+            out_h[[i, j]] ← hx
+            out_qx[[i, j]] ← px
+            out_qy[[i, j]] ← py
+            out_qz[[i, j]] ← pz
         }
         else {
             let f64 h0 ← cur_h[[sr, sc]]
@@ -888,8 +902,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
             mut f64 qxn ← a0 * base_qx[[sr, sc]] + a1 * (cur_qx[[sr, sc]] + dt * r_x / cell_area)
             mut f64 qyn ← a0 * base_qy[[sr, sc]] + a1 * (cur_qy[[sr, sc]] + dt * r_y / cell_area)
             mut f64 qzn ← a0 * base_qz[[sr, sc]] + a1 * (cur_qz[[sr, sc]] + dt * r_z / cell_area)
-            # Stage 2: Manning friction and Coriolis (A2 finish; the Coriolis
-            # rotation is the Cartesian form about the cell centre).
+            # Stage 2: Manning friction (A2 finish).
             if stage2 ≡ 1.0 and hn ≥ h_dry {
                 let f64 vmag ← (qxn * qxn + qyn * qyn + qzn * qzn).sqrt() / hn
                 let f64 sf ← g * manning * manning * vmag / hn.power(4.0 ÷ 3.0)
@@ -897,7 +910,13 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 qxn ← qxn * damp
                 qyn ← qyn * damp
                 qzn ← qzn * damp
-                let f64 th ← 2.0 * (om_ex * cnx + om_ey * cny + om_ez * cnz) * dt
+            }
+            # Strang rotation mode: the exact half turn of the base state,
+            # half the full Coriolis turn 2 (Omega . n) dt, about the cell
+            # centre (Omega at the step end for rot 2, the step start for
+            # rot 1; stage calls pass rot 0 and skip this entirely).
+            if rot ≢ 0.0 and hn ≥ h_dry {
+                let f64 th ← (om_ex * cnx + om_ey * cny + om_ez * cnz) * dt
                 let f64 cth ← th.cos()
                 let f64 sth ← th.sin()
                 let f64 crx ← cny * qzn - cnz * qyn

@@ -27,28 +27,26 @@ binary64 Python solver
 with it to 1.8e-12 m per cell after 20 steps and generates the smoke
 case's stdout. Williamson case 2 (steady geostrophic flow, axis tilted 45
 degrees so it crosses seams and corners) converges at second order in
-height: the day-5 normalized l2 height error is 1.2e-2 / 3.1e-3 /
-7.9e-4 at C16/C32/C64 (3.9x, 3.9x per halving) with the seam rows within
+height: the day-5 normalized l2 height error is 1.2e-2 / 3.2e-3 /
+8.3e-4 at C16/C32/C64 (3.87x, 3.87x per halving) with the seam rows within
 1.5x of the interior everywhere -- the ghost-copy approximation is
-clean. The height error was 3.5-3.8x larger with A2's minmod limiter;
+clean. The Coriolis rotation is Strang-split around the RK step since
+2026-11-08 (half a turn before the rhs, half after, `combine`'s rotation
+mode): the C16 velocity error no longer changes with the CFL (5.57e-2
+at CFL 0.4 vs 5.61e-2 at CFL 0.1, 0.8%), and the step's eight buffer
+copies are gone (four combines per step, no GF14 aliasing at all). The height error was 3.5-3.8x larger with A2's minmod limiter;
 the slope limiter is monotonized central (van Leer) since 2026-11-08,
 amended with the reviewer's measurements (minmod's half-slope away from
 extrema; MC is exact on linear fields and TVD in the same regime, and
 every earlier oracle re-proved unchanged: flux identities 3.8e-16, rest
 1.3e-13 m/s with zero depth drift over 1000 steps, mass 2.5e-15, the
-20-step Python agreement 1.8e-12 m). The velocity error converges at
-first order (7.7e-2 / 3.4e-2 / 1.5e-2, 2.3x per halving): about half is the
-Coriolis rotation being applied once per step outside the RK stages (a
-0.13 rad turn at the probe's 900 s steps; the production 60 s step cap
-shrinks it about 15x -- the fix, when the experiment runs, is Strang
-splitting: half the rotation before the step's rhs and half after,
-which keeps the exact rotation and is second order, moving code only in
-combine. Measured dead ends: the rotation as an increment (R - I) q
-inside each stage is still first order -- 1/2(I + R^2) carries a
-1/2 A^2 dt^2 local error, 2.0x per halving, and the largest absolute
-error of the variants tried -- and a plain -f n x q term inside the
-stages is second order but gives up the exact rotation), and half is
-spatial, cause not yet found. Still
+20-step Python agreement 1.8e-12 m). The velocity error's temporal half (the
+once-per-step rotation outside the stages) is gone with the Strang
+split above; the increment (R - I) q per-stage form was measured first
+order (1/2(I + R^2) carries a 1/2 A^2 dt^2 local error) and is recorded
+as a dead end. The remaining velocity error (5.6e-2 / 1.9e-2 / 5.8e-3,
+2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8%
+-- converges below second order, and its cause is under investigation. Still
 to build: the centrifugal potential, the ETOPO prep, scale, and CUDA.
 Compiler findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this
 build).

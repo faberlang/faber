@@ -567,12 +567,6 @@ class Solver:
                     sf = G * MANNING * MANNING * vmag / hn ** (4.0 / 3.0)
                     damp = 1.0 / (1.0 + self.dt * sf)
                     qxn, qyn, qzn = qxn * damp, qyn * damp, qzn * damp
-                    th = 2.0 * dot(self.om_e, centre) * self.dt
-                    cth, sth = math.cos(th), math.sin(th)
-                    cr = cross(centre, (qxn, qyn, qzn))
-                    qxn = qxn * cth - cr[0] * sth
-                    qyn = qyn * cth - cr[1] * sth
-                    qzn = qzn * cth - cr[2] * sth
                 dd = qxn * centre[0] + qyn * centre[1] + qzn * centre[2]
                 qxn -= dd * centre[0]
                 qyn -= dd * centre[1]
@@ -602,11 +596,50 @@ class Solver:
                     outz[r][c] = cur[3][r][c]
         return (out, outx, outy, outz)
 
+    def rotate_half(self, state, om):
+        """Strang half-rotation: the exact turn of q about each cell centre
+        by half the full Coriolis turn, (Omega . n) dt (the rotation-mode combine in the Faber
+        package; Omega at the step start before the rhs, at the step end
+        after it). h is untouched; edge ghosts copy their source's rotated
+        value, corners copy their input."""
+        g = self.g
+        out0 = [row[:] for row in state[0]]
+        out1 = [row[:] for row in state[1]]
+        out2 = [row[:] for row in state[2]]
+        out3 = [row[:] for row in state[3]]
+        for r in range(g.rows):
+            for c in range(g.cols):
+                if g.kind[r][c] != 0:
+                    continue
+                centre = (g.nx[r][c], g.ny[r][c], g.nz[r][c])
+                th = dot(om, centre) * self.dt
+                cth, sth = math.cos(th), math.sin(th)
+                q = (state[1][r][c], state[2][r][c], state[3][r][c])
+                cr = cross(centre, q)
+                q = (q[0] * cth - cr[0] * sth, q[1] * cth - cr[1] * sth, q[2] * cth - cr[2] * sth)
+                dd = q[0] * centre[0] + q[1] * centre[1] + q[2] * centre[2]
+                out1[r][c] = q[0] - dd * centre[0]
+                out2[r][c] = q[1] - dd * centre[1]
+                out3[r][c] = q[2] - dd * centre[2]
+        for r in range(g.rows):
+            for c in range(g.cols):
+                if g.kind[r][c] == 1:
+                    sr, sc = g.src[r][c]
+                    out1[r][c] = out1[sr][sc]
+                    out2[r][c] = out2[sr][sc]
+                    out3[r][c] = out3[sr][sc]
+        return (out0, out1, out2, out3)
+
     def step(self):
+        # Strang splitting: half the Coriolis turn before the RK step and
+        # half after it (the once-per-step rotation was first order in
+        # velocity; see the w2 rung).
         cur = (self.h, self.qx, self.qy, self.qz)
-        mid = self.stage(cur, cur, (0.0, 1.0, 0.0))
-        fin = self.stage(cur, mid, (0.5, 0.5, 1.0))
-        self.h, self.qx, self.qy, self.qz = fin
+        pre = self.rotate_half(cur, self.om_s)
+        mid = self.stage(pre, pre, (0.0, 1.0, 0.0))
+        fin = self.stage(pre, mid, (0.5, 0.5, 1.0))
+        out = self.rotate_half(fin, self.om_e)
+        self.h, self.qx, self.qy, self.qz = out
         self.wave()
         self.advance()
         self.kinematics()

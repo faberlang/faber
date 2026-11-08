@@ -61,8 +61,9 @@ def load(path):
     with open(path) if path else sys.stdin as f:
         for line in f:
             parts = line.strip().split(",")
-            if parts[0] == "w2" and parts[1] == "n" and parts[3] == "steps":
-                cur = {"n": int(parts[2]), "steps": int(parts[4]), "t": float(parts[6]), "h": {}, "q": {}}
+            if parts[0] == "w2" and parts[1] == "n" and parts[3] == "cfl" and parts[5] == "steps":
+                cur = {"n": int(parts[2]), "cfl": float(parts[4]), "steps": int(parts[6]),
+                       "t": float(parts[8]), "h": {}, "q": {}}
                 sections.append(cur)
             elif cur is not None and parts[0] == "h" and len(parts) == 4:
                 cur["h"][(int(parts[1]), int(parts[2]))] = float(parts[3])
@@ -110,21 +111,32 @@ def main():
         return 1
     print(f"williamson case 2 (tilt 45 deg), day 5: {len(sections)} grid(s)")
     results = []
+    vel_by_key = {}
     for s in sections:
         l2_h, linf, l2_u, l2_seam, l2_int = norms(s)
         seam_ratio = l2_seam / l2_int
-        results.append((s["n"], l2_h))
-        print(f"  C{s['n']}: {s['steps']} steps, t = {s['t'] / 86400.0:.3f} d")
+        results.append((s["n"], l2_h, s.get("cfl", 0.4)))
+        vel_by_key[(s["n"], s.get("cfl", 0.4))] = l2_u
+        print(f"  C{s['n']}@CFL{s.get('cfl', 0.4)}: {s['steps']} steps, t = {s['t'] / 86400.0:.3f} d")
         print(f"    l2 height  {l2_h:.4e}   linf {linf:.3e} m   l2 velocity {l2_u:.4e}")
         print(f"    l2 seam {l2_seam:.4e}  l2 interior {l2_int:.4e}  seam/interior {seam_ratio:.2f}")
     ok = True
-    for (n1, e1), (n2, e2) in zip(results, results[1:]):
+    # Convergence over the CFL 0.4 chain only (skips the CFL 0.1 leg).
+    conv = [r for r in results if r[2] == 0.4] or results
+    for (n1, e1, _), (n2, e2, _) in zip(conv, conv[1:]):
         ratio = e1 / e2
         print(f"  convergence C{n1} -> C{n2}: {ratio:.2f}x (about 4x expected)")
         ok = ok and 2.5 <= ratio <= 6.5
     seam_ok = all(norms(s)[3] <= 2.0 * norms(s)[4] for s in sections)
     ok = ok and seam_ok
-    print("PASS: second-order convergence and clean seams" if ok
+    # The Strang oracle: the C16 velocity error must not move with the CFL.
+    if (16, 0.4) in vel_by_key and (16, 0.1) in vel_by_key:
+        v04, v01 = vel_by_key[(16, 0.4)], vel_by_key[(16, 0.1)]
+        change = abs(v04 - v01) / v01
+        print(f"  C16 velocity CFL invariance: {v04:.4e} at CFL 0.4 vs {v01:.4e} at CFL 0.1"
+              f" ({100.0 * change:.1f}% change; the temporal part is gone)")
+        ok = ok and change <= 0.15
+    print("PASS: second-order height, clean seams, CFL-invariant velocity" if ok
           else "FAIL: report the numbers above before changing the ghost scheme")
     return 0 if ok else 1
 

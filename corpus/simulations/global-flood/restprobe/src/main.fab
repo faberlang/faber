@@ -177,10 +177,6 @@ main {
     mut tensor<f64, [R, C]> yfqz ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> ypl ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> ypr ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hat ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hat_qx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hat_qy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hat_qz ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> x_mass ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> x_rx ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> x_ry ← tensor<f64, [R, C]> {}
@@ -209,6 +205,18 @@ main {
     w2_list.append(1.0)
     w2_list.append(0.0)
     let tensor<f64, [4]> w2 ← w2_list ↦ tensor<f64, [4]>
+    mut list<f64> wpre_list ← []
+    wpre_list.append(1.0)
+    wpre_list.append(0.0)
+    wpre_list.append(0.0)
+    wpre_list.append(1.0)
+    let tensor<f64, [4]> w_pre ← wpre_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
+    mut list<f64> wpost_list ← []
+    wpost_list.append(1.0)
+    wpost_list.append(0.0)
+    wpost_list.append(0.0)
+    wpost_list.append(2.0)
+    let tensor<f64, [4]> w_post ← wpost_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
 
     mut list<f64> aq ← []
     aq.append(params.AQUA_DEPTH ↦ f64)
@@ -276,47 +284,33 @@ main {
             mass_before ← stats.flatten()[params.ST_MASS ↦ int]
         }
         for range 0 ‥ STEPS let step {
-            do device {
-                kernels.advance(prm, mut clock)
-                kernels.kinematics(prm, mut clock)
-                kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-                kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
-                copy_plane(ha, mut hat)
-                copy_plane(hax, mut hat_qx)
-                copy_plane(hay, mut hat_qy)
-                copy_plane(haz, mut hat_qz)
-                kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
-                kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-                kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-                kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-                kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
-                kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
-                kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
-                kernels.wave_speed(scratch, mut clock)
-            }
-            catch err {
-                print "restprobe,fail,step,§"(step)
-                process.exit_process(1)
-            }
-            # Rotate the three buffers: hc holds the finished step.
-            let tensor<f64, [R, C]> th ← ha
-            let tensor<f64, [R, C]> tx ← hax
-            let tensor<f64, [R, C]> ty ← hay
-            let tensor<f64, [R, C]> tz ← haz
-            ha ← hc
-            hax ← hcx
-            hay ← hcy
-            haz ← hcz
-            hc ← hb
-            hcx ← hbx
-            hcy ← hby
-            hcz ← hbz
-            hb ← th
-            hbx ← tx
-            hby ← ty
-            hbz ← tz
+        do device {
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+            # Strang pre-half: hb = R(dt/2, Omega_start) ha.
+            kernels.combine(prm, clock, w_pre, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
+            # Stage 1 on the rotated state (u0 = hb): u1 -> ha.
+            kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+            # Stage 2 on u1: u2 -> hc.
+            kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
+            # Strang post-half: ha = R(dt/2, Omega_end) hc.
+            kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
+            kernels.combine(prm, clock, w_post, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+            kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
+            kernels.wave_speed(scratch, mut clock)
+        }
+        catch err {
+            print "restprobe,fail,step,§"(step)
+            process.exit_process(1)
+        }
         }
         if phase ≡ 0 {
             do device {
