@@ -36,6 +36,29 @@ fn a_conditional_value_is_a_c_conditional() {
 }
 
 #[test]
+fn a_caught_conditional_arm_uses_its_local_channel() {
+    let code = emitted(
+        "fn classify(bool fail) → int {\n    if fail {\n        throw \"failure\"\n    }\n    catch err {\n        return 7\n    }\n    else then return 9\n}\nmain {\n    print classify(true), classify(false)\n}",
+    );
+    assert!(
+        code.contains("if (p_fail) {\n    {\n        faber_chan faber_c0"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_c0 = (faber_chan){true, (const void *)(\"failure\")};"),
+        "{code}"
+    );
+    assert!(
+        code.contains("if (faber_c0.set) {\n            const char *const l_err = (const char *)faber_c0.value;\n            return INT64_C(7);"),
+        "{code}"
+    );
+    assert!(
+        code.contains("} else {\n        return INT64_C(9);"),
+        "{code}"
+    );
+}
+
+#[test]
 fn an_elif_chain_is_written_flat() {
     let code = emitted(
         "main {\n    let int h ← 14\n    if h ≺ 6 {\n        print \"a\"\n    }\n    elif h ≺ 12 {\n        print \"b\"\n    }\n    else {\n        print \"c\"\n    }\n}",
