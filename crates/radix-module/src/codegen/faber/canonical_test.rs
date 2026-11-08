@@ -1487,6 +1487,7 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let code = generate_faber(&program, &types, &interner);
     assert!(
+        code.contains("@ futura\nfunctio"),
         "canonical emit must use the bare unit marker, got:\n{code}"
     );
     assert!(
