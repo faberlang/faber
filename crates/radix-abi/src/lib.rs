@@ -214,6 +214,7 @@ abi_string_family! {
         SYMBOL_FORMAT_I64 = "__faber_rt_v1_format_i64",
         SYMBOL_FORMAT_I1 = "__faber_rt_v1_format_i1",
         SYMBOL_FORMAT_I64_I64 = "__faber_rt_v1_format_i64_i64",
+        SYMBOL_FORMAT_D64_D64 = "__faber_rt_v1_format_d64_d64",
         SYMBOL_FORMAT_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64",
         SYMBOL_FORMAT_F64 = "__faber_rt_v1_format_f64",
         // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not the widened
