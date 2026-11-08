@@ -8,7 +8,7 @@
 //! read the locale; the `en` cases use a minimal pack, the `la` cases the
 //! default Latin surface.
 
-use crate::test_support::parse_ok;
+use crate::test_support::parse_ok_la;
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 
@@ -62,7 +62,7 @@ fn retired_issue_reported(result: &ParseResult) -> bool {
 
 #[test]
 fn la_declared_nihil_variable_reads_as_the_binding() {
-    let _ = parse_ok("functio f() {\n    varia numerus nihil ← 1\n    scribe nihil\n}\n");
+    let _ = parse_ok_la("functio f() {\n    varia numerus nihil ← 1\n    scribe nihil\n}\n");
 }
 
 #[test]

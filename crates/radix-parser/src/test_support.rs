@@ -1,9 +1,9 @@
 //! In-memory source fixtures and structured diagnostic assertions for parser tests.
 //!
 //! Available only with `cfg(test)`. Source wrappers lex a file body without frontmatter,
-//! then call the ordinary parser with default options. The `_la` wrappers exercise a
-//! minimal Latin keyword pack rather than the packless route. Each result retains its
-//! interner, diagnostics, and any recovered syntax; lexical failure can leave no tree.
+//! then call the ordinary parser with an explicitly selected locale pack. The Latin
+//! wrapper exercises a minimal keyword pack. Each result retains its interner, diagnostics,
+//! and any recovered syntax; lexical failure can leave no tree.
 //!
 //! Assertions match kinds and named arguments, not localized prose, and panic on unmet
 //! expectations. Span helpers use byte offsets. No helper reads files, launches processes,
@@ -13,7 +13,9 @@
 use super::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_diagnostics::DiagnosticArg;
 use radix_lexer::Span;
-use radix_lexer::{KeywordPack, Symbol, TokenKind, lex, lex_with_locale_pack, lookup_keyword_spec};
+use radix_lexer::{
+    KeywordPack, LexResult, Symbol, TokenKind, lex, lex_with_locale_pack, lookup_keyword_spec,
+};
 
 /// Construct the half-open source byte range `start..end` for a hand-built fixture.
 ///
@@ -51,7 +53,8 @@ pub fn assert_args_have_no_legacy_message(args: &[DiagnosticArg], context: &str)
 /// Minimal keyword-only Latin pack for exercising the pack-aware lexer route.
 ///
 /// Maps registry words with token identities plus ownership and scan aliases. It supplies
-/// no type rows, reverse spellings, or suggestions; this is not a full reader-locale pack.
+/// only the regex type identity used by parser fixtures, no general type rows, reverse
+/// spellings, or suggestions; this is not a full reader-locale pack.
 struct LatinTestPack;
 
 impl KeywordPack for LatinTestPack {
@@ -87,6 +90,11 @@ impl KeywordPack for LatinTestPack {
             .map(|spec| spec.text)
     }
 
+    /// Map the lexer-recognized regex word to its self-typed literal identity.
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        (text == "regex").then_some("regex")
+    }
+
     /// Keep spelling suggestions out of these syntax-focused fixtures.
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
         None
@@ -98,39 +106,31 @@ fn parse_program_with_pack(source: &str, pack: &dyn KeywordPack) -> ParseResult 
     parse(lex_with_locale_pack(source, pack))
 }
 
-/// Lex and parse a source body using the packless canonical Latin surface.
+/// Lex and parse a source body through the registry-direct Latin surface, without a pack.
 ///
-/// Returns the unmodified phase result: inspect `errors`, `program`, or `success()`.
-/// Recovered syntax may coexist with diagnostics; lexical errors prevent tree construction.
-/// The returned interner is the symbol table required by this result's syntax.
+/// Use only in tests that specifically exercise pack-less registry behavior; ordinary
+/// parser fixtures should name their locale with `parse_program_la`.
 #[must_use]
-pub fn parse_program(source: &str) -> ParseResult {
+pub fn parse_program_registry_direct(source: &str) -> ParseResult {
     parse(lex(source))
+}
+
+/// Lex a source body through the minimal Latin keyword pack for lexer-focused fixtures.
+#[must_use]
+pub fn lex_source_la(source: &str) -> LexResult {
+    lex_with_locale_pack(source, &LatinTestPack)
 }
 
 /// Parse through the minimal Latin keyword pack, retaining raw syntax and diagnostics.
 ///
-/// Like `parse_program`, this does not assert success. The pack additionally recognizes
-/// ownership and scan aliases used by fixtures, but supplies no type rows.
+/// This does not assert success. The pack recognizes ownership and scan aliases used by
+/// fixtures and the regex type identity, but supplies no general type rows.
 #[must_use]
 pub fn parse_program_la(source: &str) -> ParseResult {
     parse_program_with_pack(source, &LatinTestPack)
 }
 
-/// Require only retired ASCII comparison diagnostics, with at least one present.
-///
-/// For fixtures exercising the `<` / `>` generics-versus-comparison split. Returns the
-/// original result without filtering diagnostics or independently requiring a tree.
-///
-/// # Panics
-///
-/// Panics if there are no errors or any error lacks `issue = comparison_ascii_retired`.
-#[must_use]
-pub fn parse_recovering_ascii_comparison(source: &str) -> ParseResult {
-    require_recovering_ascii_comparison(parse_program(source))
-}
-
-/// Apply `parse_recovering_ascii_comparison`'s diagnostic contract using the Latin pack.
+/// Require only retired ASCII comparison diagnostics through the Latin keyword pack.
 ///
 /// # Panics
 ///
@@ -154,23 +154,13 @@ fn require_recovering_ascii_comparison(result: ParseResult) -> ParseResult {
     result
 }
 
-/// Require packless parsing to produce a tree and no diagnostics, then return the result.
+/// Require clean parsing through the Latin keyword pack, then return the result.
 ///
 /// The tree remains untyped; this is not a semantic or execution check.
 ///
 /// # Panics
 ///
 /// Panics if any lexical or parse error is collected, or if `program` is absent.
-#[must_use]
-pub fn parse_ok(source: &str) -> ParseResult {
-    require_parse_success(parse_program(source))
-}
-
-/// Require clean parsing through the Latin keyword pack, as `parse_ok` does packlessly.
-///
-/// # Panics
-///
-/// Panics if diagnostics are collected or no tree is produced.
 #[must_use]
 pub fn parse_ok_la(source: &str) -> ParseResult {
     require_parse_success(parse_program_la(source))
@@ -250,22 +240,13 @@ pub enum ParseExpectation {
     Issue(&'static str),
 }
 
-/// Require at least one packless parse diagnostic matching `expected`.
+/// Require a Latin-pack parse diagnostic matching `expected`.
 ///
 /// Other errors are permitted. Tree presence, error count, spans, and semantics are unchecked.
 ///
 /// # Panics
 ///
 /// Panics if no collected diagnostic matches the expectation.
-pub fn assert_parse_error_matches(source: &str, expected: ParseExpectation) {
-    assert_result_has_matching_error(&parse_program(source), expected);
-}
-
-/// Apply `assert_parse_error_matches`'s predicate through the Latin keyword pack.
-///
-/// # Panics
-///
-/// Panics if no collected diagnostic matches `expected`.
 pub fn assert_parse_error_matches_la(source: &str, expected: ParseExpectation) {
     assert_result_has_matching_error(&parse_program_la(source), expected);
 }
@@ -282,22 +263,13 @@ fn assert_result_has_matching_error(result: &ParseResult, expected: ParseExpecta
     );
 }
 
-/// Require a packless parse diagnostic with an exact `issue` argument.
+/// Require a Latin-pack parse diagnostic with an exact `issue` argument.
 ///
 /// Additional diagnostics and arguments are allowed; spans and tree presence are unchecked.
 ///
 /// # Panics
 ///
 /// Panics if no diagnostic contains `issue` with the requested value.
-pub fn assert_parse_error_issue(source: &str, issue: &str) {
-    assert_result_has_issue(&parse_program(source), issue);
-}
-
-/// Apply `assert_parse_error_issue`'s exact issue check through the Latin keyword pack.
-///
-/// # Panics
-///
-/// Panics if no diagnostic contains the requested `issue` argument.
 pub fn assert_parse_error_issue_la(source: &str, issue: &str) {
     assert_result_has_issue(&parse_program_la(source), issue);
 }

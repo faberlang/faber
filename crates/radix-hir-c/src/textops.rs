@@ -22,7 +22,7 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::Elem;
+use crate::ty::{Elem, Inner, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirCallArg, HirExpression};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
@@ -114,9 +114,9 @@ impl Emitter<'_> {
     /// `self.types`. Catalog lookup uses the interned method spelling and argument
     /// count, rather than a separate table of locale spellings. The receiver and
     /// arguments are sequenced together when source calls require ordering.
-    /// Optional text reads are deliberately excluded: `Call::At` returns text or traps,
-    /// not an optional result. Queries request `TextRead`; transformations and
-    /// splitting request `TextAlloc` and therefore the hidden arena parameter.
+    /// Optional text reads use a nullable pointer, while `Call::At` returns text
+    /// or traps. Queries request `TextRead`; reads, transformations and splitting
+    /// request `TextAlloc` and therefore the hidden arena parameter.
     /// Integer positions retain either their signed or exact carrier: runtime index
     /// helpers accept `faber_i128`, so this path does not narrow them through an
     /// `int64_t` store. Truth results retain the parentheses required by statement
@@ -194,11 +194,15 @@ impl Emitter<'_> {
             // The optional read needs a presence-bearing result representation;
             // reusing the trapping `At` helper would erase that distinction.
             MirCollectionOp::Index
-                if count == 2
-                    && texts(0, &operands[..1])
-                    && index(&operands[1])
-                    && entry.return_kind != IntrinsicReturnKind::OptionTextus =>
+                if count == 2 && texts(0, &operands[..1]) && index(&operands[1]) =>
             {
+                if entry.return_kind == IntrinsicReturnKind::OptionTextus {
+                    let effect = operands.iter().any(|operand| operand.effect);
+                    let mut operands = operands;
+                    let prelude = self.sequence(&mut operands)?;
+                    let [base, position] = [operands[0].text.clone(), operands[1].text.clone()];
+                    return Ok(self.text_get_read(&prelude, &base, &position, effect));
+                }
                 // The failable read faults the channel with the at-report
                 // payload instead of trapping, exactly as the runner reports.
                 if entry.failable && entry.faber_name == "apud" {
@@ -275,6 +279,36 @@ impl Emitter<'_> {
             Value::Text,
         )
         .with_effect(effect))
+    }
+
+    /// Emit a nontrapping text `get`/`accipe`: invalid code-point positions
+    /// produce the nullable optional representation, while valid positions use
+    /// the same Unicode-aware runtime accessor as bracket reads.
+    ///
+    /// # Errors
+    /// Propagates text-literal and optional-type support errors.
+    fn text_get_read(
+        &mut self,
+        prelude: &str,
+        base: &str,
+        position: &str,
+        effect: bool,
+    ) -> Operand {
+        self.support.need(Helper::TextAlloc);
+        self.need_class(Ty::Opt(Inner::Text));
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let body = format!(
+            "const char *{slot} = NULL; \\
+            if (({position}) >= 0 && (faber_i128)({position}) < (faber_i128)faber_text_hdr({base})->cps) {{ \\
+                {slot} = faber_text_at(faber_a, {base}, {position}); \\
+            }} {slot};"
+        );
+        Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Opt(Inner::Text),
+        )
+        .with_effect(effect)
     }
 
     /// Emit the failable text read `apud(i)`: a code-point bounds guard that

@@ -416,7 +416,7 @@ fn collect_render_text_assertions(
         if !contains_rendered_diagnostic_text(line) {
             continue;
         }
-        let allowed = index.checked_sub(2).map_or(0, |start| start)..=index;
+        let allowed = index.saturating_sub(2)..=index;
         if allowed
             .filter_map(|line_index| lines.get(line_index))
             .any(|line| line.contains("ALLOW_DIAGNOSTIC_RENDER_TEXT"))

@@ -1,13 +1,15 @@
+#![allow(clippy::assert_is_empty)]
+
 //! TEU1 parser proofs for annotated shared fields in tagged unions.
 
-use crate::{ParseErrorKind, parse};
-use radix_lexer::lex;
+use crate::ParseErrorKind;
+use crate::test_support::parse_program_la;
 use radix_syntax::{AnnotationKind, StmtKind};
 
 #[test]
 fn parses_commune_region_before_union_variants() {
     let source = "discretio ShapeError {\n    @ commune\n    textus message\n\n    NegativeDimension,\n    Incompatible,\n    ElementMismatch { numerus expected numerus actual }\n}\n";
-    let result = parse(lex(source));
+    let result = parse_program_la(source);
     assert!(
         result.success(),
         "expected parse success: {:?}",
@@ -32,7 +34,7 @@ fn parses_commune_region_before_union_variants() {
 #[test]
 fn rejects_variant_redeclaration_of_commune_field() {
     let source = "discretio ShapeError {\n    @ commune\n    textus message\n\n    Incompatible { textus message }\n}\n";
-    let result = parse(lex(source));
+    let result = parse_program_la(source);
     assert!(!result.success(), "variant redeclaration must fail");
     assert!(
         result.errors.iter().any(|error| {
@@ -48,9 +50,9 @@ fn rejects_variant_redeclaration_of_commune_field() {
 
 #[test]
 fn parses_shared_alias_as_commune_annotation_marker() {
-    let result = parse(lex(
+    let result = parse_program_la(
         "discretio ShapeError {\n    @ shared\n    textus message\n    Incompatible\n}\n",
-    ));
+    );
     assert!(
         result.success(),
         "expected parse success: {:?}",

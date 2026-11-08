@@ -1070,6 +1070,11 @@ pub struct HirStatic {
     /// `value`. Faber re-emission prints it so formatting never rewrites the
     /// source; every other consumer reads the folded `value`.
     pub authored: Option<Box<HirExpression>>,
+
+    /// The constant was declared with the static `const size` / `fixum magnitudo` form.
+    /// This source-form witness distinguishes it from an ordinary numeric module constant.
+    #[serde(default)]
+    pub size_decl: bool,
 }
 
 /// Import declaration retained after package/library resolution.

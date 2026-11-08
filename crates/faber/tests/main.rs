@@ -18,11 +18,13 @@ mod cuda_descriptor_test;
 mod debug_cli_test;
 mod device_buffer_reuse;
 mod emit_fhir_integration_test;
+mod emit_fhir_without_feature_test;
 mod emit_integration_test;
 #[cfg(feature = "mir-wgsl")]
 mod emit_wgsl_bindings_test;
 mod exit_status_test;
 mod fhir_integration_test;
+#[cfg(feature = "hir-faber")]
 mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
@@ -31,6 +33,7 @@ mod hygiene;
 mod kernel_clusters;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
+#[cfg(feature = "hir-faber")]
 mod kernel_tier_test;
 mod library_home_dispatch_test;
 mod llvm_host_failable_mut_state_test;

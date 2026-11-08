@@ -1,7 +1,7 @@
 //! IL-1 parser pins for the contextual infinity and NaN literals.
 
 use crate::{ParseResult, parse};
-use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ExprKind, StmtKind};
 
 struct EnglishNanPack;
@@ -62,13 +62,13 @@ fn first_expr(result: &ParseResult) -> &ExprKind {
 
 #[test]
 fn infinity_glyph_is_a_float_literal_in_the_primary_slot() {
-    let positive = parse(lex("∞"));
+    let positive = crate::test_support::parse_program_la("∞");
     assert!(positive.success(), "parse errors: {:?}", positive.errors);
     assert!(
         matches!(first_expr(&positive), ExprKind::Literal(radix_syntax::Literal::Float(value)) if value.is_infinite())
     );
 
-    let negative = parse(lex("-∞"));
+    let negative = crate::test_support::parse_program_la("-∞");
     assert!(negative.success(), "parse errors: {:?}", negative.errors);
     assert!(
         matches!(first_expr(&negative), ExprKind::Unary(unary) if matches!(unary.op, radix_syntax::UnOp::Neg))
@@ -77,7 +77,7 @@ fn infinity_glyph_is_a_float_literal_in_the_primary_slot() {
 
 #[test]
 fn non_number_and_english_nan_claim_only_literal_slots() {
-    let latin = parse(lex("nonnumerus + 1.0"));
+    let latin = crate::test_support::parse_program_la("nonnumerus + 1.0");
     assert!(latin.success(), "parse errors: {:?}", latin.errors);
     assert!(matches!(first_expr(&latin), ExprKind::Binary(_)));
 
@@ -87,14 +87,15 @@ fn non_number_and_english_nan_claim_only_literal_slots() {
 
     // A call head stays an ordinary identifier rather than becoming a NaN
     // value. Member names are likewise parsed by the member-name slot.
-    let call = parse(lex("nonnumerus(1.0)"));
+    let call = crate::test_support::parse_program_la("nonnumerus(1.0)");
     assert!(call.success(), "parse errors: {:?}", call.errors);
     assert!(matches!(first_expr(&call), ExprKind::Call(_)));
-    let member = parse(lex("value.nonnumerus()"));
+    let member = crate::test_support::parse_program_la("value.nonnumerus()");
     assert!(member.success(), "parse errors: {:?}", member.errors);
     assert!(matches!(first_expr(&member), ExprKind::Call(_)));
 
-    let declaration = parse(lex("functio nan(numerus x) → numerus { redde x }"));
+    let declaration =
+        crate::test_support::parse_program_la("functio nan(numerus x) → numerus { redde x }");
     assert!(
         declaration.success(),
         "parse errors: {:?}",

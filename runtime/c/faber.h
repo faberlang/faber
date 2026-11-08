@@ -3604,6 +3604,220 @@ FABER_LIST_SIZED_SUM(u32, uint32_t)
 FABER_LIST_SIZED_SUM(u64, uint64_t)
 #undef FABER_LIST_SIZED_SUM
 
+/* Float sums retain every binary64 significand in units of 2^-1074, then round
+ * once to nearest/ties-even like the MIR runner. Each exponent bin is an i128:
+ * even INT64_MAX contributions of 53 bits fit below 2^116. The two unsigned
+ * magnitudes below cover the full binary64 exponent range plus list length. */
+#define FABER_F64_SUM_BIN_COUNT 2046
+#define FABER_F64_SUM_LIMB_COUNT 34
+
+typedef struct faber_f64_sum {
+    faber_i128 bins[FABER_F64_SUM_BIN_COUNT];
+    bool saw_nan;
+    bool saw_positive_infinity;
+    bool saw_negative_infinity;
+} faber_f64_sum;
+
+static inline void faber_f64_sum_add_limb(uint64_t *limbs, size_t at, uint64_t value) {
+    while (value != 0 && at < FABER_F64_SUM_LIMB_COUNT) {
+        uint64_t previous = limbs[at];
+        limbs[at] = previous + value;
+        value = limbs[at] < previous;
+        at++;
+    }
+}
+
+static inline void faber_f64_sum_add_magnitude(uint64_t *limbs, unsigned shift,
+                                               faber_u128 magnitude) {
+    size_t word = (size_t)(shift / 64);
+    unsigned bits = shift % 64;
+    uint64_t low = (uint64_t)magnitude;
+    uint64_t high = (uint64_t)(magnitude >> 64);
+    if (bits == 0) {
+        faber_f64_sum_add_limb(limbs, word, low);
+        faber_f64_sum_add_limb(limbs, word + 1, high);
+    } else {
+        faber_f64_sum_add_limb(limbs, word, low << bits);
+        faber_f64_sum_add_limb(limbs, word + 1,
+                               (low >> (64 - bits)) | (high << bits));
+        faber_f64_sum_add_limb(limbs, word + 2, high >> (64 - bits));
+    }
+}
+
+static inline bool faber_f64_sum_bit(const uint64_t *limbs, size_t bit) {
+    return ((limbs[bit / 64] >> (bit % 64)) & UINT64_C(1)) != 0;
+}
+
+/* Test whether any of the `limit` least-significant bits are set. */
+static inline bool faber_f64_sum_any_below(const uint64_t *limbs, size_t limit) {
+    size_t whole = limit / 64;
+    unsigned remainder = (unsigned)(limit % 64);
+    size_t at;
+    for (at = 0; at < whole; at++) {
+        if (limbs[at] != 0) {
+            return true;
+        }
+    }
+    return remainder != 0 &&
+           (limbs[whole] & ((UINT64_C(1) << remainder) - UINT64_C(1))) != 0;
+}
+
+static inline double faber_f64_sum_total(const faber_f64_sum *sum) {
+    uint64_t positive[FABER_F64_SUM_LIMB_COUNT] = {0};
+    uint64_t negative[FABER_F64_SUM_LIMB_COUNT] = {0};
+    uint64_t magnitude[FABER_F64_SUM_LIMB_COUNT] = {0};
+    const uint64_t fraction_mask = (UINT64_C(1) << 52) - UINT64_C(1);
+    const uint64_t carry_bit = UINT64_C(1) << 53;
+    bool is_negative = false;
+    size_t at;
+
+    if (sum->saw_nan || (sum->saw_positive_infinity && sum->saw_negative_infinity)) {
+        return NAN;
+    }
+    if (sum->saw_positive_infinity) {
+        return INFINITY;
+    }
+    if (sum->saw_negative_infinity) {
+        return -INFINITY;
+    }
+    for (at = 0; at < FABER_F64_SUM_BIN_COUNT; at++) {
+        faber_i128 coefficient = sum->bins[at];
+        if (coefficient > 0) {
+            faber_f64_sum_add_magnitude(positive, (unsigned)at, (faber_u128)coefficient);
+        } else if (coefficient < 0) {
+            faber_f64_sum_add_magnitude(negative, (unsigned)at,
+                                        (faber_u128)(-(faber_u128)coefficient));
+        }
+    }
+
+    /* Subtract the smaller unsigned magnitude from the larger. */
+    for (at = FABER_F64_SUM_LIMB_COUNT; at > 0; at--) {
+        size_t limb = at - 1;
+        if (positive[limb] != negative[limb]) {
+            is_negative = positive[limb] < negative[limb];
+            break;
+        }
+    }
+    {
+        const uint64_t *larger = is_negative ? negative : positive;
+        const uint64_t *smaller = is_negative ? positive : negative;
+        uint64_t borrow = 0;
+        for (at = 0; at < FABER_F64_SUM_LIMB_COUNT; at++) {
+            uint64_t left = larger[at];
+            uint64_t right = smaller[at];
+            magnitude[at] = left - right - borrow;
+            borrow = (uint64_t)(left < right || (borrow != 0 && left == right));
+        }
+    }
+
+    /* Locate the leading bit. Exact zero, including cancellation, is positive zero. */
+    for (at = FABER_F64_SUM_LIMB_COUNT; at > 0 && magnitude[at - 1] == 0; at--) {
+    }
+    if (at == 0) {
+        return 0.0;
+    }
+    {
+        uint64_t leading = magnitude[at - 1];
+        unsigned leading_bits = 0;
+        size_t bit_length;
+        uint64_t result_bits = is_negative ? (UINT64_C(1) << 63) : 0;
+        while (leading != 0) {
+            leading >>= 1;
+            leading_bits++;
+        }
+        bit_length = (at - 1) * 64 + leading_bits;
+        if (bit_length <= 52) {
+            result_bits |= magnitude[0];
+        } else {
+            size_t shift = bit_length - 53;
+            uint64_t significand = 0;
+            uint64_t exponent;
+            int bit;
+            for (bit = 52; bit >= 0; bit--) {
+                significand = (significand << 1) |
+                              (uint64_t)faber_f64_sum_bit(magnitude, shift + (size_t)bit);
+            }
+            if (shift != 0 && faber_f64_sum_bit(magnitude, shift - 1) &&
+                (faber_f64_sum_any_below(magnitude, shift - 1) || (significand & 1) != 0)) {
+                significand++;
+            }
+            if (significand == carry_bit) {
+                significand >>= 1;
+                shift++;
+            }
+            exponent = (uint64_t)shift + UINT64_C(1);
+            if (exponent >= UINT64_C(0x7ff)) {
+                result_bits |= UINT64_C(0x7ff) << 52;
+            } else {
+                result_bits |= (exponent << 52) | (significand & fraction_mask);
+            }
+        }
+        {
+            double result;
+            memcpy(&result, &result_bits, sizeof result);
+            return result;
+        }
+    }
+}
+
+static inline void faber_f64_sum_add(faber_f64_sum *sum, double value) {
+    uint64_t bits;
+    uint64_t exponent;
+    uint64_t fraction;
+    uint64_t significand;
+    unsigned shift;
+    faber_i128 signed_significand;
+    memcpy(&bits, &value, sizeof bits);
+    exponent = (bits >> 52) & UINT64_C(0x7ff);
+    fraction = bits & ((UINT64_C(1) << 52) - UINT64_C(1));
+    if (exponent == UINT64_C(0x7ff)) {
+        if (fraction != 0) {
+            sum->saw_nan = true;
+        } else if ((bits >> 63) == 0) {
+            sum->saw_positive_infinity = true;
+        } else {
+            sum->saw_negative_infinity = true;
+        }
+        return;
+    }
+    if (exponent == 0) {
+        shift = 0;
+        significand = fraction;
+    } else {
+        shift = (unsigned)exponent - 1;
+        significand = (UINT64_C(1) << 52) | fraction;
+    }
+    if (significand == 0) {
+        return;
+    }
+    signed_significand = (faber_i128)significand;
+    if ((bits >> 63) != 0) {
+        signed_significand = -signed_significand;
+    }
+    sum->bins[shift] += signed_significand;
+}
+
+static inline double faber_list_f64_sum(const faber_list_f64 *list) {
+    faber_f64_sum sum = {0};
+    int64_t at;
+    for (at = 0; at < list->len; at++) {
+        faber_f64_sum_add(&sum, list->items[at]);
+    }
+    return faber_f64_sum_total(&sum);
+}
+
+static inline double faber_list_f32_sum(const faber_list_f32 *list) {
+    faber_f64_sum sum = {0};
+    int64_t at;
+    for (at = 0; at < list->len; at++) {
+        faber_f64_sum_add(&sum, (double)list->items[at]);
+    }
+    return faber_f64_sum_total(&sum);
+}
+
+#undef FABER_F64_SUM_BIN_COUNT
+#undef FABER_F64_SUM_LIMB_COUNT
+
 static inline bool faber_list_i64_argmax(const faber_list_i64 *list, int64_t *out) {
     int64_t at;
     if (list->len == 0) {

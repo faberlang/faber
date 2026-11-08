@@ -8,10 +8,10 @@
 
 use radix_syntax::{ClassDecl, FuncDecl, StmtKind, TypeExprKind};
 
-use crate::test_support::parse_ok;
+use crate::test_support::parse_ok_la;
 
 fn first_function(source: &str) -> FuncDecl {
-    let program = parse_ok(source).program.expect("program");
+    let program = parse_ok_la(source).program.expect("program");
     for stmt in program.statements {
         if let StmtKind::Func(decl) = stmt.kind {
             return decl;
@@ -21,7 +21,7 @@ fn first_function(source: &str) -> FuncDecl {
 }
 
 fn first_class(source: &str) -> ClassDecl {
-    let program = parse_ok(source).program.expect("program");
+    let program = parse_ok_la(source).program.expect("program");
     for stmt in program.statements {
         if let StmtKind::Class(decl) = stmt.kind {
             return decl;

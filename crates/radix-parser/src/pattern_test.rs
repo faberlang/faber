@@ -1,3 +1,5 @@
+#![allow(clippy::float_cmp)]
+
 //! Tests for pattern parsing: path patterns, binding lists, separator syntax, literal patterns.
 //!
 //! Contract: each pattern form parses to the expected `Pattern` variant.

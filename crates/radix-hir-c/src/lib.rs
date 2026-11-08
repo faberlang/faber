@@ -140,7 +140,7 @@ use crate::ty::{Elem, Ty};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirModule};
+use radix_hir::{DefId, HirFunction, HirModule};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -509,6 +509,9 @@ impl CCodegen<'_> {
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
+            generic_functions: FxHashMap::default(),
+            generic_instances: Vec::new(),
+            generic_instance_names: FxHashMap::default(),
             variants: FxHashMap::default(),
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
@@ -604,9 +607,15 @@ pub(crate) struct Emitter<'a> {
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
     copies: Vec<DefId>,
-    /// Generic functions, skipped until instantiated; a call to one is
-    /// refused by name (a call to one nothing wrote contributes nothing).
+    /// Generic functions, skipped until a supported concrete instance is reached. Calls to
+    /// declarations outside that subset are refused by name.
     generics: FxHashSet<DefId>,
+    /// Generic declarations available for supported concrete call-site specialization.
+    generic_functions: FxHashMap<DefId, HirFunction>,
+    /// Prototypes and bodies of concrete generic instances discovered while writing calls.
+    generic_instances: Vec<GenericInstance>,
+    /// First generated C symbol for each declaration and concrete call type.
+    generic_instance_names: FxHashMap<(DefId, radix_types::TypeId), String>,
     /// Each enumeration variant: the enumeration and its position.
     variants: FxHashMap<DefId, (DefId, usize)>,
     /// Enumerations whose structural equality function was asked for.
@@ -657,6 +666,14 @@ pub(crate) struct Emitter<'a> {
     /// The claimed C variable of the entry's parsed record, set before the
     /// entry block writes so its `args` local binds to it.
     cli_entry_var: Option<String>,
+}
+
+/// One concrete generic function instance discovered by a direct call.
+struct GenericInstance {
+    /// Prototype emitted before all function bodies.
+    prototype: String,
+    /// Definition emitted after ordinary function bodies.
+    definition: String,
 }
 
 /// One local, parameter or module constant, by its C identifier.
@@ -874,8 +891,13 @@ impl Emitter<'_> {
             out.push_str(&items.constants);
             out.push('\n');
         }
+        let generic_prototypes = self
+            .generic_instances
+            .iter()
+            .map(|instance| instance.prototype.as_str())
+            .collect::<String>();
         let prototypes = format!(
-            "{}{closure_prototypes}{show_prototypes}{equal_prototypes}{copy_prototypes}{cli_prototypes}",
+            "{}{generic_prototypes}{closure_prototypes}{show_prototypes}{equal_prototypes}{copy_prototypes}{cli_prototypes}",
             items.prototypes(&self.called)
         );
         if !prototypes.is_empty() {
@@ -887,6 +909,9 @@ impl Emitter<'_> {
         let import_prototypes = self.import_prototypes()?;
         out.push_str(&import_prototypes);
         out.push_str(&items.definitions(&self.called));
+        for instance in &self.generic_instances {
+            out.push_str(&instance.definition);
+        }
         out.push_str(&closure_definitions);
         out.push_str(&show_definitions);
         out.push_str(&equal_definitions);
