@@ -233,10 +233,36 @@ fn the_runtime_is_included_not_inlined() {
 }
 
 #[test]
-/// A variable divisor can be zero or -1, so the exact helper stays.
-fn remainder_by_a_variable_uses_the_exact_helper() {
-    let code = emitted("main {\n    mut int n ← 7\n    mut int d ← 2\n    print n % d\n}");
-    assert!(code.contains("faber_rem(l_n, l_d)"), "{code}");
+/// A variable divisor uses native remainder unless its zero/-1 edge needs exact handling.
+fn remainder_by_a_variable_has_a_checked_narrow_path_and_exact_fallback() {
+    let code = emitted(
+        "main {\n    mut int n ← 7\n    mut int d ← 2\n    let int r ← n % d\n    print r\n}",
+    );
+    assert!(code.contains("faber_fmod_o(l_n, l_d, &faber_o)"), "{code}");
+    assert!(
+        code.contains("faber_o ? faber_fit_i64(faber_rem(l_n, l_d)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn effectful_and_modular_remainder_stay_exact() {
+    let effectful = emitted(
+        "fn divisor() → int {\n    print \"divisor\"\n    return 2\n}\nmain {\n    mut int n ← 7\n    let int r ← n % divisor()\n    print r\n}",
+    );
+    assert!(!effectful.contains("faber_fmod_o"), "{effectful}");
+    assert!(
+        effectful.contains(
+            "int64_t faber_t0 = l_n; int64_t faber_t1 = f_divisor(); faber_rem(faber_t0, faber_t1);"
+        ),
+        "{effectful}"
+    );
+
+    let modular = emitted(
+        "main {\n    mut wrapping<u8> n ← 255\n    mut wrapping<u8> d ← 2\n    let wrapping<u8> r ← n % d\n    print r\n}",
+    );
+    assert!(!modular.contains("faber_fmod_o"), "{modular}");
+    assert!(modular.contains("faber_rem_wide"), "{modular}");
 }
 
 #[test]

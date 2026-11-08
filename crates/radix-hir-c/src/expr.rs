@@ -171,9 +171,9 @@ pub(crate) struct Operand {
     pub(crate) stored: Option<Ty>,
 }
 
-/// An integer expression in `int64_t` that sets `faber_o` on any overflow,
-/// and the helpers its text calls. Only a consumer that declares `faber_o` and
-/// can fall back to the exact form may use it (see `Emitter::store_exact`).
+/// An integer expression in `int64_t` that sets `faber_o` when exact re-evaluation
+/// is required, and the helpers its text calls. Only a consumer that declares `faber_o`
+/// and can fall back to the exact form may use it (see `Emitter::store_exact`).
 #[derive(Debug, Clone)]
 pub(crate) struct Narrow {
     /// Speculative expression referencing the consumer's local `faber_o` flag.
@@ -192,16 +192,17 @@ impl Narrow {
         }
     }
 
-    /// `name(left, right, &faber_o)`, or `name(left, right)` for the floor
-    /// helpers, which cannot overflow for the divisors admitted by `runtime_arithmetic`.
-    /// Callers supply only those five helper kinds; other tags select remainder.
+    /// `name(left, right, &faber_o)` for checked operations, or `name(left, right)`
+    /// for floor operations with a provably safe divisor. A checked remainder also uses
+    /// the flag to request exact handling of a zero divisor or `INT64_MIN % -1`.
     fn join(helper: Helper, left: &Narrow, right: &Narrow) -> Self {
         let (name, flag) = match helper {
             Helper::AddO => ("faber_add_o", true),
             Helper::SubO => ("faber_sub_o", true),
             Helper::MulO => ("faber_mul_o", true),
             Helper::FdivI64 => ("faber_fdiv_i64", false),
-            _ => ("faber_fmod_i64", false),
+            Helper::FmodI64 => ("faber_fmod_i64", false),
+            _ => ("faber_fmod_o", true),
         };
         let tail = if flag { ", &faber_o" } else { "" };
         let mut helpers = left.helpers.clone();
@@ -2717,10 +2718,10 @@ impl Emitter<'_> {
 
     /// Arithmetic with at least one runtime operand. Division and remainder
     /// of an `int64_t` by a constant other than 0 and -1 stay in `int64_t`
-    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Everything else
-    /// is an exact helper call, carrying a 64-bit fast form when the operands are pure
-    /// `int64_t` expressions. The divisor optimization also requires a signed-64-bit
-    /// constant; modular `wide` operations bypass both fast forms.
+    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Other exact
+    /// operations carry a 64-bit fast form when both operands are pure narrow expressions.
+    /// A variable remainder retries exactly for a zero divisor or `INT64_MIN % -1`;
+    /// modular `wide` operations bypass both fast forms.
     fn runtime_arithmetic(
         &mut self,
         op: HirBinOp,
@@ -2767,6 +2768,7 @@ impl Emitter<'_> {
             HirBinOp::Sub => Some(Helper::SubO),
             HirBinOp::Mul => Some(Helper::MulO),
             _ if safe_divisor => floor,
+            HirBinOp::Mod => Some(Helper::FmodO),
             _ => None,
         };
         let narrow = match (fast, &l.narrow, &r.narrow) {
@@ -2783,9 +2785,9 @@ impl Emitter<'_> {
     }
 
     /// Narrow an exact runtime value into an `int64_t` cell. With a fast form
-    /// the value is computed in `int64_t` first, and only an overflow
-    /// re-evaluates it exactly through `faber_store_i64`; the expression is
-    /// required to be pure whenever it carries `narrow`, so evaluating it twice cannot show.
+    /// the value is computed in `int64_t` first, and a flagged retry re-evaluates
+    /// it exactly through `faber_store_i64`; the expression is required to be pure
+    /// whenever it carries `narrow`, so evaluating it twice cannot show.
     /// `value` must be an integer carrier; `at` is a C string expression naming the
     /// store in a runtime range failure. Requests store and fast-form helpers.
     pub(crate) fn store_exact(&mut self, value: &Operand, at: &str) -> String {
@@ -2815,11 +2817,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Int).with_effect(value.effect))
     }
 
-    /// Evaluate a speculative `int64_t` form, using `exact` only after overflow.
+    /// Evaluate a speculative `int64_t` form, using `exact` when a helper flags a retry.
     /// `exact` is already-emitted C source including the consumer's store or fit check.
-    /// The local `faber_o` flag accumulates overflow across the fast-form tree; the C
+    /// The local `faber_o` flag accumulates retries across the fast-form tree; the C
     /// conditional prevents eager evaluation of the fallback. This is safe only under
-    /// the operand's no-visible-effects invariant, since overflowing work is re-evaluated.
+    /// the operand's no-visible-effects invariant, since flagged work is re-evaluated.
     /// Without a fast form, returns `exact` unchanged and requests no extra helpers.
     fn fast_or(&mut self, value: &Operand, exact: String) -> String {
         let Some(narrow) = &value.narrow else {

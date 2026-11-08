@@ -2101,6 +2101,38 @@ impl FunctionLower<'_, '_> {
 }
 
 impl FunctionLower<'_, '_> {
+    /// Checked access to an exactly represented flat scalar list uses its current payload cell.
+    pub(super) fn direct_list_cell(
+        &self,
+        current_rep: Rep,
+        ty: MirType,
+    ) -> Option<&'static RuntimeSymbol> {
+        if current_rep != Rep::List {
+            return None;
+        }
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.state.input.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Array(element) => {
+                    return match resolve(self.state.input.types, *element) {
+                        Type::Primitive(Primitive::Fractus)
+                        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
+                            Some(&abi::LIST_F64_CELL)
+                        }
+                        Type::Primitive(Primitive::Numerus)
+                        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+                            Some(&abi::LIST_I64_CELL)
+                        }
+                        Type::Primitive(Primitive::Bivalens) => Some(&abi::LIST_BOOL_CELL),
+                        _ => None,
+                    };
+                }
+                _ => return None,
+            }
+        }
+    }
+
     /// Read container/capture payload bits; unsupported projections decline.
     pub(super) fn read_projection_bits(
         &mut self,
@@ -2173,7 +2205,18 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("list index representation"));
                 }
-                self.call_runtime(&abi::LIST_GET, &[current, index])?
+                if let Some(cell_abi) = self.direct_list_cell(current_rep, ty) {
+                    let cell = self
+                        .call_runtime(cell_abi, &[current, index])?
+                        .ok_or_else(|| Decline::new("typed list cell result"))?;
+                    Some(
+                        self.builder
+                            .ins()
+                            .load(types::I64, MemFlagsData::new(), cell, 0),
+                    )
+                } else {
+                    self.call_runtime(&abi::LIST_GET, &[current, index])?
+                }
             }
             MirProjection::Field(name) => {
                 if current_rep != Rep::Record {
