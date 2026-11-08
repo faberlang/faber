@@ -61,6 +61,28 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+const DECLINED_PROGRAM: &str = r#"
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {
+        print item.data
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
+}
+"#;
+
 /// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
 /// when stderr carries no coded error diagnostic.
 fn first_error_code(stderr: &str) -> Option<&str> {
@@ -337,40 +359,26 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 
     let declined = dir.path().join("declined.fab");
-    fs::write(
-        &declined,
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("fixture");
+    fs::write(&declined, DECLINED_PROGRAM).expect("fixture");
     for flags in [&["run"][..], &["run", "--debug"][..]] {
         let refusal = outcome(faber().args(flags).arg(&declined));
-        #[cfg(feature = "device-runtime")]
-        {
-            assert_eq!(refusal.status, Some(69), "{refusal:?}");
-            assert!(
-                refusal.stdout.is_empty(),
-                "the program never ran: {refusal:?}"
-            );
-            assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
-            assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
-            assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
-            assert!(
-                !refusal.stderr.contains("strict engine mode"),
-                "{refusal:?}"
-            );
-            assert!(
-                host_notes(&refusal.stderr).is_empty(),
-                "an error, not a note"
-            );
-        }
-        #[cfg(not(feature = "device-runtime"))]
-        {
-            // This conversion is accepted by the public CLIF lane; only full device builds
-            // retain the older interpreter-fallback boundary for this fixture.
-            assert_eq!(refusal.status, Some(0), "{refusal:?}");
-            assert_eq!(refusal.stdout, b"before\n18446744073709551615\n");
-            assert!(refusal.stderr.contains("clif-jit"), "{refusal:?}");
-        }
+        assert_eq!(refusal.status, Some(69), "{refusal:?}");
+        assert!(
+            refusal.stdout.is_empty(),
+            "the program never ran: {refusal:?}"
+        );
+        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
+        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(
+            !refusal.stderr.contains("strict engine mode"),
+            "{refusal:?}"
+        );
+        assert!(
+            host_notes(&refusal.stderr).is_empty(),
+            "an error, not a note"
+        );
     }
 
     let reference = outcome(
@@ -379,7 +387,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             .arg(&declined),
     );
     assert_eq!(reference.status, Some(0), "{reference:?}");
-    assert_eq!(reference.stdout, b"before\n18446744073709551615\n");
+    assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     assert!(
         reference
             .stderr
@@ -388,7 +396,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 }
 
-/// A declined package whose JIT host lowering cannot represent a u64 conversion.
+/// A package whose host JIT decline is pinned by the Sermo runtime calls.
 fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     let package = dir.join("declined");
     let source_dir = package.join("src");
@@ -400,11 +408,7 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
         ),
     )
     .expect("package manifest");
-    fs::write(
-        source_dir.join("main.fab"),
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("package entry");
+    fs::write(source_dir.join("main.fab"), DECLINED_PROGRAM).expect("package entry");
     package
 }
 
@@ -422,7 +426,7 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
             "--stats",
-            b"before\n18446744073709551615\n",
+            b"salve\n1\nvale\n",
         ),
         (
             "shuffle seed",

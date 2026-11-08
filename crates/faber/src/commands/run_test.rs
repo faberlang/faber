@@ -1484,13 +1484,16 @@ mod default_engine_fallback_tests {
 
     #[test]
     fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
-        let (_dir, path) = plain_file(
-            "jit-decline-refusal",
-            "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/type/sermo/sermo-channel.fab")
+            .canonicalize()
+            .expect("known Cranelift-declined corpus source");
         let refused = run_faber_binary(&path, &[]);
         assert_eq!(refused.status.code(), Some(69), "{refused:?}");
         assert!(refused.stdout.is_empty(), "the program never ran");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("ENGINE001"), "{stderr}");
+        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
         let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
@@ -1507,10 +1510,7 @@ mod default_engine_fallback_tests {
 
         let reference = run_faber_binary(&path, &["--device", "reference"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&reference.stdout),
-            "before\n18446744073709551615\n"
-        );
+        assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     }
 
     #[test]

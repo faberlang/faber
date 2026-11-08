@@ -23,11 +23,11 @@
 //! operations and the transcendental path is not a correctly-rounded `pow` implementation;
 //! uniform error bounds and cross-backend rounding are not verified. Each intermediate
 //! arithmetic result carries the analyzed floating type, so narrow-width rounding can affect
-//! path selection and accuracy. On host paths only, narrow floating transcendental powers use
-//! binary64 intermediates and round their result once to the receiver type. Device lowering keeps
-//! the existing carrier because kernel targets such as Metal cannot use binary64. General powers
-//! still do not claim correctly-rounded results. `lower.rs` validates the produced MIR before it
-//! reaches interpreter, image, or native consumers.
+//! path selection and accuracy. Kernel functions retain their analyzed carrier in both host and
+//! device lowering, so the interpreter/reference route and device executors use the same power
+//! path. Ordinary host functions may use binary64 intermediates and round their result once to the
+//! receiver type. General powers still do not claim correctly-rounded results. `lower.rs` validates
+//! the produced MIR before it reaches interpreter, image, or native consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -320,7 +320,9 @@ impl FunctionBuilder<'_> {
             this.assign(out_place.clone(), root, ty, span);
             this.terminate_current(MirTerminatorKind::Goto(done), span);
         });
-        let widened = !self.is_device_lowering() && self.pow_uses_narrow_float(ty);
+        // Kernel bodies use the same narrow-power path in host/reference and device execution;
+        // only ordinary host functions widen narrow transcendental powers to binary64.
+        let widened = self.device_role.is_none() && self.pow_uses_narrow_float(ty);
         let calculation_ty = if widened {
             MirType::semantic(self.types.primitive(Primitive::Fractus))
         } else {

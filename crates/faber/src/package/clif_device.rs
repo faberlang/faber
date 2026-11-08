@@ -488,9 +488,17 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         "engine: runner (clif-jit declined: {})",
         crate::engine_route::one_line(&reason)
     );
-    crate::engine_route::note_host_interpreter(
-        &crate::engine_route::HostFallback::KernelHostDeclined(reason),
+    let fallback = crate::engine_route::HostFallback::KernelHostDeclined(reason);
+    let diagnostic = crate::engine_route::host_interpreter_diagnostic(
+        &fallback,
+        crate::engine_route::is_strict(),
     );
+    if diagnostic.issue().is_some() {
+        // Engine refusals must be returned to the command route instead of exiting here. Besides
+        // preserving the caller's normal diagnostic handling, this keeps the refusal testable.
+        return Err(vec![diagnostic]);
+    }
+    crate::engine_route::note_host_interpreter(&fallback);
     before_interpreter();
     eprintln!("{}", resume.receipt);
     eprintln!(
