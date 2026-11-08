@@ -1451,6 +1451,30 @@ pub struct HirLocal {
     pub size: HirLocalSize,
 }
 
+/// Positional postcard representation and named-map representation of [`HirLocal`].
+///
+/// `serde(flatten)` routes serialization through an unknown-length map, which postcard cannot
+/// encode. Keeping these flags as direct fields in the serde representation preserves the
+/// historical flattened field order while supporting both positional postcard and named formats.
+#[derive(Deserialize)]
+#[serde(rename = "HirLocal")]
+#[allow(clippy::struct_excessive_bools)]
+struct HirLocalSerde {
+    def_id: DefId,
+    name: Symbol,
+    ty: Option<TypeId>,
+    init: Option<HirExpression>,
+    mutable: bool,
+    is_await: bool,
+    runtime_provided: bool,
+    #[serde(deserialize_with = "required_option")]
+    await_store: Option<HirStoreSite>,
+    #[serde(default)]
+    size_decl: bool,
+    #[serde(default)]
+    size_static: bool,
+}
+
 impl Serialize for HirLocal {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -1478,27 +1502,7 @@ impl<'de> Deserialize<'de> for HirLocal {
     where
         D: serde::Deserializer<'de>,
     {
-        #[derive(Deserialize)]
-        #[serde(rename = "HirLocal")]
-        // These bool slots preserve the established positional record shape.
-        #[allow(clippy::struct_excessive_bools)]
-        struct Wire {
-            def_id: DefId,
-            name: Symbol,
-            ty: Option<TypeId>,
-            init: Option<HirExpression>,
-            mutable: bool,
-            is_await: bool,
-            runtime_provided: bool,
-            #[serde(deserialize_with = "required_option")]
-            await_store: Option<HirStoreSite>,
-            #[serde(default)]
-            size_decl: bool,
-            #[serde(default)]
-            size_static: bool,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
+        let wire = HirLocalSerde::deserialize(deserializer)?;
         Ok(Self {
             def_id: wire.def_id,
             name: wire.name,
