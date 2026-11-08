@@ -683,6 +683,19 @@ pub(super) fn format_single_doc(
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }
+    // A file inside a package formats with that package's import-template
+    // names: `§name/…` imports validate against the manifest [paths] table
+    // exactly as the package check route resolves them. Without this, the
+    // isolated per-file analysis rejects every template-form import.
+    if let Ok(spec) = faber_cli::package::discover_package(path)
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
+    }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this
         // means the session invariant broke, so fail closed as a diagnostic.
