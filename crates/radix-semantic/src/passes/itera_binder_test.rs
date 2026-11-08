@@ -379,7 +379,7 @@ fn accepts_thread_lane_binder_on_single_source_iteration() {
         r"
 functio walk(lista<numerus> ys) → vacuum {
     itera ex ys apud [i] filum f sit y {
-        nota i, y
+        sit numerus next ← y + 1
     }
 }
 ",

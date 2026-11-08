@@ -114,7 +114,7 @@ fn union_variant_warns_as_type() {
 
 #[test]
 fn size_binding_warns() {
-    assert_single("magnitudo _N ← 4", "_N", "local");
+    assert_single("incipit { sit magnitudo _N ← 4 }", "_N", "local");
 }
 
 #[test]
