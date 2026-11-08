@@ -186,29 +186,48 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             _ => (self.resolve_callee(callee, span)?, None),
         };
         self.refuse_kernel_execution(func_id, span)?;
+        let function = self.function_by_id(func_id, span)?;
         let explicit_dispatch = self.kernel_policy == RunnerKernelPolicy::Dispatch
-            && self.function_by_id(func_id, span)?.shader_stage
-                == Some(MirKernelShaderStage::Compute);
+            && function.shader_stage == Some(MirKernelShaderStage::Compute);
+        // The run-tier's sequential observation executes a directly called
+        // compute kernel with tensor-only explicit parameters once at global
+        // lane zero. Device-block calls still need a dispatcher and retain
+        // the ordinary arity check.
+        let local_kernel_execution = self.kernel_policy == RunnerKernelPolicy::Execute
+            && function.shader_stage == Some(MirKernelShaderStage::Compute)
+            && self.launch_owner().is_none()
+            && !self.eligibility_active()
+            && function.params.iter().all(|param| {
+                param.mode == MirParamMode::Lane
+                    || matches!(self.types.get(param.ty.semantic_id()), Type::Tensor(_, _))
+            });
+        let lane_locals: Vec<MirLocalId> = if local_kernel_execution {
+            function
+                .params
+                .iter()
+                .filter(|param| param.mode == MirParamMode::Lane)
+                .map(|param| param.local)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let skip_lane_args = explicit_dispatch || !lane_locals.is_empty();
         let kernel_scope = self.kernel_trace_scope(func_id, span)?;
         let traced = kernel_scope && self.kernel_trace_depth == 0;
         // Calls need parameter identities/modes, not a deep clone of the function body.
-        let param_modes: Rc<[(MirLocalId, MirParamMode)]> = match self
-            .prepared
-            .slot_types
-            .get(&func_id)
-            .filter(|_| !explicit_dispatch)
-        {
-            Some(slots) => Rc::clone(&slots.params),
-            None => self
-                .function_by_id(func_id, span)?
-                .params
-                .iter()
-                .map(|param| (param.local, param.mode))
-                // The lane id is a builtin of the device launch, never a call
-                // argument: a dispatched lane-form kernel is called without it.
-                .filter(|(_, mode)| !(explicit_dispatch && *mode == MirParamMode::Lane))
-                .collect(),
-        };
+        let param_modes: Rc<[(MirLocalId, MirParamMode)]> =
+            if !skip_lane_args && let Some(slots) = self.prepared.slot_types.get(&func_id) {
+                Rc::clone(&slots.params)
+            } else {
+                function
+                    .params
+                    .iter()
+                    .map(|param| (param.local, param.mode))
+                    // Lane inputs are supplied by dispatch or, for a direct
+                    // sequential observation, seeded at global lane zero.
+                    .filter(|(_, mode)| !(skip_lane_args && *mode == MirParamMode::Lane))
+                    .collect()
+            };
         let arg_values = args
             .iter()
             .map(|arg| self.eval_operand(arg, span))
@@ -296,6 +315,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if let Some(frame) = self.frames.last_mut() {
             if let Some((local, value)) = closure_environment {
                 write_slot(&mut frame.locals, local.0 as usize, value, span, "local")?;
+            }
+            for local in &lane_locals {
+                write_slot(
+                    &mut frame.locals,
+                    local.0 as usize,
+                    Value::Int(0),
+                    span,
+                    "local",
+                )?;
             }
             for ((local, mode), (arg, operand)) in param_modes
                 .iter()
