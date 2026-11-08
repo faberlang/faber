@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 567 | 571 | 99% |
-| go | 512 | 571 | 90% |
-| ts | 571 | 571 | 100% |
-| faber | 571 | 571 | 100% |
+| rust | 570 | 573 | 99% |
+| go | 514 | 573 | 90% |
+| ts | 573 | 573 | 100% |
+| faber | 573 | 573 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 503 | 574 | 88% |
-| wasm-text | 419 | 574 | 73% |
-| wasm | 418 | 574 | 73% |
-| metal-text | 5 | 574 | 1% |
-| wgsl-text | 5 | 574 | 1% |
-| sexp-struct | 511 | 574 | 89% |
-| sexp | 507 | 574 | 88% |
-| runner | 501 | 574 | 87% |
+| llvm-text | 525 | 577 | 91% |
+| wasm-text | 445 | 577 | 77% |
+| wasm | 444 | 577 | 77% |
+| metal-text | 5 | 577 | 1% |
+| wgsl-text | 5 | 577 | 1% |
+| sexp-struct | 528 | 577 | 92% |
+| sexp | 524 | 577 | 91% |
+| runner | 503 | 577 | 87% |
 
 ## Keywords — application lane
 
@@ -97,6 +97,7 @@ pages of the documentation site.
 | <a id="functio"></a>`functio` | ✓ | ✓ | ✓ | ✓ |
 | <a id="futurum"></a>`futurum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="genus"></a>`genus` | ✓ | ✓ | ✓ | ✓ |
+| <a id="gregatim"></a>`gregatim` | ✓ | ✓ | ✓ | ✓ |
 | <a id="iace"></a>`iace` | ✓ | ✓ | ✓ | ✓ |
 | <a id="ignotum"></a>`ignotum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="immutata"></a>`immutata` | ✓ | ✓ | ✓ | ✓ |
@@ -240,19 +241,19 @@ pages of the documentation site.
 | term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | runner |
 |---|---|---|---|---|---|---|---|---|
 | <a id="ab"></a>`ab` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="ad"></a>`ad` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
+| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
 | <a id="adfirma"></a>`adfirma` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="ante"></a>`ante` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="argumenta"></a>`argumenta` | ✓ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="argumenta"></a>`argumenta` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="bivalens"></a>`bivalens` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="cape"></a>`cape` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="casu"></a>`casu` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="cede"></a>`cede` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="cede"></a>`cede` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ceteri"></a>`ceteri` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ceterum"></a>`ceterum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="clausura"></a>`clausura` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="copia"></a>`copia` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="cursor"></a>`cursor` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="cursor"></a>`cursor` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="custodi"></a>`custodi` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="de"></a>`de` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="descriptio"></a>`descriptio` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -268,17 +269,18 @@ pages of the documentation site.
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fient"></a>`fient` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fiunt"></a>`fiunt` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fiunt"></a>`fiunt` | ◐ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fixum"></a>`fixum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fractus"></a>`fractus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fragilis"></a>`fragilis` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="functio"></a>`functio` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="futurum"></a>`futurum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="genus"></a>`genus` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="gregatim"></a>`gregatim` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="iace"></a>`iace` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ignotum"></a>`ignotum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="immutata"></a>`immutata` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
@@ -290,9 +292,9 @@ pages of the documentation site.
 | <a id="incipit"></a>`incipit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="insere"></a>`insere` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
-| <a id="itera"></a>`itera` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="iuncta"></a>`iuncta` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="lege"></a>`lege` | ✕ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="itera"></a>`itera` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
+| <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="list-b8"></a>`list<b8>` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lista"></a>`lista` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
@@ -344,7 +346,7 @@ pages of the documentation site.
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="temporis"></a>`temporis` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
-| <a id="textus"></a>`textus` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
+| <a id="textus"></a>`textus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="typus"></a>`typus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ubique"></a>`ubique` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="usque"></a>`usque` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -385,8 +387,8 @@ pages of the documentation site.
 | <a id="wrapping-w-lo-hi"></a>`wrapping<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
 | <a id=""></a>`§` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`¬` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`·` | ✓ | ✕ | ✕ | ○ | ○ | ✓ | ✓ | ✓ |
-| <a id=""></a>`×` | ✓ | ○ | ○ | ○ | ○ | ✓ | ✓ | ✓ |
+| <a id=""></a>`·` | ✓ | ◐ | ◐ | ○ | ○ | ✓ | ✓ | ✓ |
+| <a id=""></a>`×` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`‥` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`…` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`←` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -405,7 +407,7 @@ pages of the documentation site.
 | <a id=""></a>`≢` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`≤` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`≥` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`⊗` | ✓ | ○ | ○ | ○ | ○ | ✓ | ✓ | ✓ |
+| <a id=""></a>`⊗` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊘` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊙` | ✓ | ✕ | ✕ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊚` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
