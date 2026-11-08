@@ -1,5 +1,17 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+struct DeviceTryCall<'a> {
+    destination: Option<&'a MirPlace>,
+    id: MirFunctionId,
+    args: &'a [MirOperand],
+    ok_block: MirBlockId,
+    error_place: &'a MirPlace,
+    error_block: MirBlockId,
+    result_rep: Rep,
+    error_rep: Rep,
+}
+
 impl FunctionLower<'_, '_> {
     /// Resolve direct/closure/unique definition or function-value calls; ordinary direct calls
     /// refuse failable/generator targets. Copy mutable arguments back.
@@ -252,17 +264,17 @@ impl FunctionLower<'_, '_> {
     /// and jumps to the error block; zero decodes an optional result and jumps to the ok block.
     /// An omnia region queues faults for its handler instead and declines by name at its
     /// enter marker; a dispatcher failure terminates the run like [`Self::device_call`].
-    fn try_device_call(
-        &mut self,
-        destination: Option<&MirPlace>,
-        id: MirFunctionId,
-        args: &[MirOperand],
-        ok_block: MirBlockId,
-        error_place: &MirPlace,
-        error_block: MirBlockId,
-        result_rep: Rep,
-        error_rep: Rep,
-    ) -> Lowered<()> {
+    fn try_device_call(&mut self, request: DeviceTryCall<'_>) -> Lowered<()> {
+        let DeviceTryCall {
+            destination,
+            id,
+            args,
+            ok_block,
+            error_place,
+            error_block,
+            result_rep,
+            error_rep,
+        } = request;
         let callee = self
             .state
             .input
@@ -527,16 +539,16 @@ impl FunctionLower<'_, '_> {
         if let TryTarget::Direct(id, _) = &target
             && self.state.device_target(*id)
         {
-            return self.try_device_call(
+            return self.try_device_call(DeviceTryCall {
                 destination,
-                *id,
+                id: *id,
                 args,
                 ok_block,
                 error_place,
                 error_block,
                 result_rep,
                 error_rep,
-            );
+            });
         }
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
