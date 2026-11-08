@@ -30,16 +30,18 @@ main {
     print "kin,profile-ay,§"(pm[(params.PRM_AXIS ↦ int) + 1])
     print "kin,profile-az,§"(pm[(params.PRM_AXIS ↦ int) + 2])
 
+    mut tensor<f64, [1, 4]> rate_plane ← tensor<f64, [1, 4]> {}
     for range 1 ‥ 82 let k {
         do device {
             kernels.advance(prm, mut clock)
             kernels.kinematics(prm, mut clock)
+            kernels.wave_speed(rate_plane, mut clock)
         }
         catch err {
             print "kin,fail"
             process.exit_process(1)
         }
-        if k ≡ 9 or k ≡ 27 or k ≡ 45 or k ≡ 63 or k ≡ 81 {
+        if k ≡ 1 or k ≡ 9 or k ≡ 27 or k ≡ 45 or k ≡ 63 or k ≡ 81 {
             let list<f64> ck ← clock.flatten()
             print "kin,t,§"(ck[params.CLK_T ↦ int])
             print "kin,dt,§"(ck[params.CLK_DT ↦ int])

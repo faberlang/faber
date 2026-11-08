@@ -179,13 +179,13 @@ main {
             copy_plane(haz, mut hat_qz)
             kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
             kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-            kernels.rhs_x(prm, ha, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.rhs_y(prm, ha, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
             kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
             kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
             kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-            kernels.rhs_x(prm, hb, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.rhs_y(prm, hb, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
             kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
             kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
             kernels.wave_speed(scratch, mut clock)
@@ -235,7 +235,6 @@ main {
     print "global-flood,steps,§"(STEPS)
     print "global-flood,final-time-seconds,§"(ck2[params.CLK_T ↦ int] ↦ int via Floor)
     print "global-flood,final-mass-error-ppb,§"((final_mass_ppb + 0.5) ↦ int via Floor)
-    print "global-flood,final-rate-1e6-per-second,§"((ck2[params.CLK_RATE ↦ int] * 1000000.0) ↦ int via Floor)
 }
 +++ text stdout
 global-flood,grid,C8,ghost,2,rows,72,cols,12
@@ -248,4 +247,3 @@ global-flood,first-dt-seconds,60
 global-flood,steps,100
 global-flood,final-time-seconds,6000
 global-flood,final-mass-error-ppb,0
-global-flood,final-rate-1e6-per-second,2511

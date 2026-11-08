@@ -111,7 +111,7 @@ def advance_and_kinematics(clock):
     return (t, dt, dt_prev, theta, theta_rate, clock[5], om_start, om_end, al_start, al_end)
 
 
-PROBE_STEPS = (9, 27, 45, 63, 81)
+PROBE_STEPS = (1, 9, 27, 45, 63, 81)
 NAMES = (
     "t", "dt", "theta", "theta-rate",
     "om-start-x", "om-start-y", "om-start-z",

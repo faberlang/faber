@@ -13,17 +13,20 @@ the hardware allows, and fix what is slow.
 
 ## Status
 
-In build (work units 1-4 of [`PLAN.md`](PLAN.md) done). The frame
+In build (work units 1-5 of [`PLAN.md`](PLAN.md) done). The frame
 kinematics, the face fluxes (HLL + MUSCL + sill hydrostatics), and the
 SSP-RK2 stage (`rhs_x`, `rhs_y`, `combine`) are written and proven: the
 kinematics matches the donor formulas to 1e-12 relative, the fluxes are
-well-balanced to rounding on the aquaplanet and a ridged bed, the lake at
-rest over ridges and gaps crossing seams holds to 1.4e-13 m/s for 1000
-steps, and a moving aquaplanet conserves water to 3.4e-15 relative. The
-corpus run solves the 100-step corpus flip on both devices, bit-identical.
-Still to build: the independent Python solver (the smoke's golden today is
-the run's own output), Williamson case 2, the centrifugal potential, the
-ETOP O prep, scale, and CUDA. Compiler findings live in
+well-balanced to rounding on the aquaplanet and a ridged bed and feel the
+surface gradient on moving water to 1.3e-14, the lake at rest over ridges
+and gaps crossing seams holds to 1.4e-13 m/s for 1000 steps, and a moving
+aquaplanet conserves water to 2e-15 relative. The corpus run solves the
+100-step corpus flip on both devices bit-identically, and the independent
+binary64 Python solver
+([`reference/flood_reference.py`](reference/flood_reference.py)) agrees
+with it to 1.8e-12 m per cell after 20 steps and generates the smoke
+case's stdout. Still to build: Williamson case 2, the centrifugal
+potential, the ETOPO prep, scale, and CUDA. Compiler findings live in
 [`GAPS.md`](GAPS.md) (GF11-GF14 found by this build).
 
 ## Run
@@ -61,5 +64,7 @@ summary. The two devices print identical lines.
 | `probe/` | kernel probes: the kinematics clock dump (compared by `reference/kinematics_probe.py`) and the GAPS probes |
 | `fluxprobe/` | the well-balanced flux oracle (compared by `reference/flux_probe.py`) |
 | `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
+| `refcheck/` | the 20-step cell dump compared against the Python solver |
+| `reference/flood_reference.py` | independent binary64 solver; generates the smoke stdout |
 | `reference/global_reference.py` | independent binary64 reference for the golden |
 | `prep/convert.sh` | GDAL mosaic of the 288 ETOPO 2022 15" tiles into one raw f32 grid |
