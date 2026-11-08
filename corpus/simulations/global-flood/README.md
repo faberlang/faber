@@ -40,8 +40,15 @@ every earlier oracle re-proved unchanged: flux identities 3.8e-16, rest
 first order (7.7e-2 / 3.4e-2 / 1.5e-2, 2.3x per halving): about half is the
 Coriolis rotation being applied once per step outside the RK stages (a
 0.13 rad turn at the probe's 900 s steps; the production 60 s step cap
-shrinks it about 15x -- moving the rotation inside the stages is the
-follow-up experiment), and half is spatial, cause not yet found. Still
+shrinks it about 15x -- the fix, when the experiment runs, is Strang
+splitting: half the rotation before the step's rhs and half after,
+which keeps the exact rotation and is second order, moving code only in
+combine. Measured dead ends: the rotation as an increment (R - I) q
+inside each stage is still first order -- 1/2(I + R^2) carries a
+1/2 A^2 dt^2 local error, 2.0x per halving, and the largest absolute
+error of the variants tried -- and a plain -f n x q term inside the
+stages is second order but gives up the exact rotation), and half is
+spatial, cause not yet found. Still
 to build: the centrifugal potential, the ETOPO prep, scale, and CUDA.
 Compiler findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this
 build).
