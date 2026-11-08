@@ -41,12 +41,70 @@ fn assert_region_accepted(source: &str, label: &str) {
 
 /// The tensor-view fixtures are written in the English surface.
 fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
-    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    analyze_en_for_target(source, radix_target::Target::HirRust)
+}
+
+fn analyze_en_for_target(
+    source: &str,
+    target: radix_target::Target,
+) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(target);
     config.locale_pack = Some(
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
     analyze_source_with_config(source, config)
+}
+
+const DEVICE_RANGE_ACCEPTANCE_CORPUS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../corpus/acceptance/device-function-range/src/main.fab"
+));
+
+fn device_range_acceptance_source() -> &'static str {
+    let (_, source) = DEVICE_RANGE_ACCEPTANCE_CORPUS
+        .split_once("+++ faber\n")
+        .expect("device range acceptance fixture has Faber source");
+    source
+        .split("\n+++ text stdout")
+        .next()
+        .expect("device range acceptance fixture has source before its oracle")
+}
+
+#[test]
+fn kernel_range_return_materializes_a_local_tensor_view() {
+    let source = device_range_acceptance_source();
+    for target in [radix_target::Target::HirRust, radix_target::Target::MirFmir] {
+        let result = analyze_en_for_target(source, target);
+        assert!(
+            result.is_ok(),
+            "device range fixture must accept its materialized kernel output on {target:?}; diagnostics: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == SemanticErrorKind::ModeMismatch
+                    && issue(diagnostic) == Some("tensor_view_escape")
+            }),
+            "kernel output view must not escape as a borrowed local on {target:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn host_range_return_still_rejects_a_local_tensor_view() {
+    let source = device_range_acceptance_source()
+        .replace("@ public\nkernel advance", "@ public\nfn advance");
+    let result = analyze_en_for_target(&source, radix_target::Target::HirRust);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::ModeMismatch
+                && issue(diagnostic) == Some("tensor_view_escape")
+        }),
+        "ordinary host return must continue rejecting a local tensor view: {:?}",
+        result.diagnostics
+    );
 }
 
 const TENSOR_VIEW_LAST_USE_SOURCE: &str = r"
