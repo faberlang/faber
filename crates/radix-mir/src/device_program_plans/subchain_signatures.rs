@@ -577,9 +577,11 @@ pub fn contract_shape_signature(
             };
         }
         CollectionOpContract::BatchedAttention {
+            kind,
             kv_heads,
             seq,
             head_dim,
+            hidden,
             output_elements,
             ..
         } => {
@@ -595,12 +597,30 @@ pub fn contract_shape_signature(
                     function.id.0
                 ))
             })?;
-            // Attention's resolved contract is literal-only. Preserve that refusal before
-            // attempting to materialize launch-axis channels, whose u32 carrier may be absent.
-            for &local in &operands {
+            // Only projection input row counts have a runtime-shaped batched-attention path.
+            // All other attention data operands remain literal-only; the projection contract
+            // separately checks rank two, the static hidden width, and the runtime output row.
+            let runtime_projection = matches!(
+                kind,
+                crate::kernel_plan::BatchedAttentionKind::ProjectionQ
+                    | crate::kernel_plan::BatchedAttentionKind::ProjectionK
+                    | crate::kernel_plan::BatchedAttentionKind::ProjectionV
+            );
+            for (ordinal, &local) in operands.iter().enumerate() {
                 let ty = function_local_ty(function, local)?;
-                crate::tensor_type::tensor_literal_dims(ty, validation)
+                let dims = crate::tensor_type::tensor_dims(ty, validation)
                     .map_err(PlanMappingError::mapping)?;
+                let runtime_projection_rows = runtime_projection
+                    && ordinal == 0
+                    && matches!(
+                        dims.as_slice(),
+                        [crate::tensor_type::Dim::Runtime, crate::tensor_type::Dim::Literal(width)]
+                            if *width == hidden
+                    );
+                if !runtime_projection_rows {
+                    crate::tensor_type::tensor_literal_dims(ty, validation)
+                        .map_err(PlanMappingError::mapping)?;
+                }
             }
             let (element_ty, _) = data_flow_element_ty_and_count_or_runtime(
                 function_local_ty(function, *first)?,

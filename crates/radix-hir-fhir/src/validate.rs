@@ -511,6 +511,29 @@ fn collect_generic_alias_params(
     params
 }
 
+/// Generic defaults declared by local named types, in the same order as their applied arguments.
+/// Imported declarations have no local HIR parameter inventory and therefore cannot authorize
+/// omission of an argument on their own.
+fn collect_named_type_defaults(
+    artifact: &HirArtifact,
+) -> FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>> {
+    let mut defaults = FxHashMap::default();
+    for item in &artifact.hir.items {
+        let params = match &item.kind {
+            radix_hir::HirItemKind::Struct(strukt) => &strukt.type_params,
+            radix_hir::HirItemKind::Enum(enumeration) => &enumeration.type_params,
+            radix_hir::HirItemKind::Interface(interface) => &interface.type_params,
+            radix_hir::HirItemKind::TypeAlias(alias) => &alias.type_params,
+            _ => continue,
+        };
+        defaults.insert(
+            item.def_id,
+            params.iter().map(|param| param.default.clone()).collect(),
+        );
+    }
+    defaults
+}
+
 /// Use the semantic owner's raw ID as presentation-error context.
 ///
 /// The error field is called `anchor`, but this value is not a source-anchor ID;
@@ -543,6 +566,7 @@ fn validate_type_arg(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
     conversation: Option<radix_types::DefId>,
     check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
     check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
@@ -562,6 +586,7 @@ fn validate_type_arg(
         types,
         named_defs,
         alias_params,
+        named_defaults,
         conversation,
         check_symbol,
         check_def,
@@ -674,6 +699,7 @@ fn validate_named_form(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
     conversation: Option<radix_types::DefId>,
     path_def: radix_types::DefId,
     path: &[radix_lexer::Symbol],
@@ -695,15 +721,25 @@ fn validate_named_form(
     }
 
     let (witness_def, applied_args) = match named_witness(types, form.ty) {
-        Some(witness) => witness,
+        Some(witness) if witness.0 == path_def => witness,
+        Some(_) if alias_params.get(&path_def).is_none_or(Vec::is_empty)
+            && transparent_alias_body_witness(types, path_def, form.ty) =>
+        {
+            (path_def, Vec::new())
+        }
+        Some(_) => {
+            return Err(type_presentation_issue(
+                "named_witness_definition_mismatch",
+                site,
+            ));
+        }
         None => {
-            // A generic alias records both its parametric body and the
-            // instantiated alias wrapper at the applied site. The generic
-            // fallback binds the authored arguments to the declared
-            // parameters, so it runs first; the exact-body witness applies
-            // only to an alias with no typus parameters, because its
-            // instantiated wrapper carries no argument witnesses to check.
-            if let Some(applied) =
+            // Generic aliases can lower to an application of their resolved body, with the alias
+            // identity retained only by the named source form and the `Type::Alias` declaration.
+            // Accept that form only when the applied base is exactly the recorded alias body.
+            if let Some(applied) = transparent_applied_alias_witness(types, path_def, form) {
+                (path_def, applied)
+            } else if let Some(applied) =
                 transparent_generic_alias_witness(types, alias_params, path_def, form)
             {
                 (path_def, applied)
@@ -724,32 +760,42 @@ fn validate_named_form(
     }
     if applied_args.len() != form.args.len() {
         // The conversation builtin finalizes `sermo<O, R>` to its bare carrier
-        // struct, so its witness carries no argument list even though the
-        // author spelled two type arguments. Exactly the compiler-designated
-        // constructor pairs that way, and only with two authored `Type`
-        // children; every other named type keeps the strict arity rule.
-        if !is_conversation_bare_carrier(types, conversation, path_def, &applied_args, form) {
+        // struct, so its witness carries no argument list even though the author
+        // spelled two type arguments. Other omissions are valid only when every
+        // omitted declaration parameter has a matching semantic default.
+        let conversation_bare =
+            is_conversation_bare_carrier(types, conversation, path_def, &applied_args, form);
+        let defaults_match = omitted_named_arguments_match(
+            types,
+            named_defaults.get(&path_def).map(Vec::as_slice),
+            form.args.len(),
+            &applied_args,
+        );
+        if !conversation_bare && !defaults_match {
             return Err(type_presentation_issue("named_argument_arity", site));
         }
-        for arg in &form.args {
-            let radix_hir::HirTypeFormArg::Type(child) = arg else {
-                return Err(type_presentation_issue("conversation_argument_kind", site));
-            };
-            validate_type_form(
-                child,
-                site,
-                root_slot,
-                types,
-                named_defs,
-                alias_params,
-                conversation,
-                check_symbol,
-                check_def,
-                check_type,
-                check_index,
-            )?;
+        if conversation_bare {
+            for arg in &form.args {
+                let radix_hir::HirTypeFormArg::Type(child) = arg else {
+                    return Err(type_presentation_issue("conversation_argument_kind", site));
+                };
+                validate_type_form(
+                    child,
+                    site,
+                    root_slot,
+                    types,
+                    named_defs,
+                    alias_params,
+                    named_defaults,
+                    conversation,
+                    check_symbol,
+                    check_def,
+                    check_type,
+                    check_index,
+                )?;
+            }
+            return Ok(());
         }
-        return Ok(());
     }
     for (arg, expected) in form.args.iter().zip(applied_args) {
         match expected {
@@ -765,6 +811,7 @@ fn validate_named_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -818,6 +865,37 @@ fn is_conversation_bare_carrier(
             types.types().get(form.ty.0 as usize),
             Some(radix_types::Type::Struct(def)) if *def == path_def
         )
+}
+
+/// Whether all omitted trailing named-type arguments are supplied by matching declaration defaults.
+fn omitted_named_arguments_match(
+    types: &radix_types::TypeTableSnapshot,
+    defaults: Option<&[Option<radix_types::SemanticGenericParamDefault>]>,
+    provided: usize,
+    applied_args: &[radix_types::AppliedArg],
+) -> bool {
+    let Some(defaults) = defaults else {
+        return false;
+    };
+    defaults.len() == applied_args.len()
+        && provided <= applied_args.len()
+        && defaults[provided..]
+            .iter()
+            .zip(&applied_args[provided..])
+            .all(|(default, applied)| match (default, applied) {
+                (
+                    Some(radix_types::SemanticGenericParamDefault::Typus(expected)),
+                    radix_types::AppliedArg::Type(actual),
+                ) => expected == actual,
+                (
+                    Some(radix_types::SemanticGenericParamDefault::Magnitudo(expected)),
+                    radix_types::AppliedArg::Size(actual),
+                ) => matches!(
+                    types.indices().get(actual.0 as usize),
+                    Some(radix_types::IndexExpr::Literal(value)) if value == expected
+                ),
+                _ => false,
+            })
 }
 
 /// Validate the artifact's recorded conversation-constructor identity.
@@ -955,6 +1033,27 @@ fn alias_body_matches(
         types.types().get(body.0 as usize),
         types.types().get(target.0 as usize),
     ) {
+        (
+            Some(radix_types::Type::BoundedAscii {
+                capacity: body_capacity,
+            }),
+            Some(radix_types::Type::BoundedAscii {
+                capacity: target_capacity,
+            }),
+        ) => {
+            // `ascii<_>` is a nongeneric alias with a fresh inference extent at each use.
+            // The alias identity proves the constructor while the inferred capacity deliberately
+            // leaves the concrete use-site bound open.
+            matches!(
+                types.indices().get(body_capacity.0 as usize),
+                Some(radix_types::IndexExpr::Infer(_))
+            ) || alias_index_expression_matches(
+                types,
+                *body_capacity,
+                *target_capacity,
+                &mut FxHashSet::default(),
+            )
+        }
         (Some(radix_types::Type::Array(left)), Some(radix_types::Type::Array(right)))
         | (Some(radix_types::Type::Queue(left)), Some(radix_types::Type::Queue(right)))
         | (Some(radix_types::Type::Stack(left)), Some(radix_types::Type::Stack(right)))
@@ -1261,6 +1360,26 @@ fn generic_alias_body_matches(
     }
 }
 
+/// Recover an applied generic alias whose finalized witness is the application of its recorded body.
+///
+/// Some aliases lower to `Applied(body, args)` rather than preserving the alias as the applied
+/// base. The named source head still carries the alias `DefId`; requiring the applied base to equal
+/// the declaration's recorded body ties the authored arguments to that alias identity.
+fn transparent_applied_alias_witness(
+    types: &radix_types::TypeTableSnapshot,
+    path_def: radix_types::DefId,
+    form: &radix_hir::HirTypeForm,
+) -> Option<Vec<radix_types::AppliedArg>> {
+    let radix_types::Type::Applied(base, args) = types.types().get(form.ty.0 as usize)? else {
+        return None;
+    };
+    let declared_body = types.types().iter().find_map(|ty| match ty {
+        radix_types::Type::Alias(def, body) if *def == path_def => Some(*body),
+        _ => None,
+    })?;
+    (*base == declared_body).then(|| args.clone())
+}
+
 /// The applied-argument witness for a generic alias form, when it resolves.
 ///
 /// A generic alias site is finalized to the substitution (`pairs<int, str>`)
@@ -1469,6 +1588,7 @@ fn validate_type_form(
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
     alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    named_defaults: &FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>>,
     conversation: Option<radix_types::DefId>,
     check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
     check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
@@ -1488,6 +1608,9 @@ fn validate_type_form(
             // further presentation fact there. Other slots still fail closed.
             let legal = match root_slot {
                 radix_hir::HirTypeSlot::Declared | radix_hir::HirTypeSlot::DiscardBinding => true,
+                radix_hir::HirTypeSlot::Parameter(_) => {
+                    matches!(form.head, radix_hir::HirTypeFormHead::Infer)
+                }
                 radix_hir::HirTypeSlot::AscriptionTarget
                 | radix_hir::HirTypeSlot::ClosureParameter(_) => {
                     matches!(form.head, radix_hir::HirTypeFormHead::Infer)
@@ -1509,6 +1632,7 @@ fn validate_type_form(
                 types,
                 named_defs,
                 alias_params,
+                named_defaults,
                 conversation,
                 *def_id,
                 path,
@@ -1653,6 +1777,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1686,6 +1811,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1716,6 +1842,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1742,6 +1869,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1789,6 +1917,7 @@ fn validate_type_form(
                             types,
                             named_defs,
                             alias_params,
+                            named_defaults,
                             conversation,
                             check_symbol,
                             check_def,
@@ -1803,6 +1932,7 @@ fn validate_type_form(
                             types,
                             named_defs,
                             alias_params,
+                            named_defaults,
                             conversation,
                             check_symbol,
                             check_def,
@@ -1833,6 +1963,7 @@ fn validate_type_form(
                             types,
                             named_defs,
                             alias_params,
+                            named_defaults,
                             conversation,
                             check_symbol,
                             check_def,
@@ -1861,6 +1992,7 @@ fn validate_type_form(
                                 types,
                                 named_defs,
                                 alias_params,
+                                named_defaults,
                                 conversation,
                                 check_symbol,
                                 check_def,
@@ -1881,6 +2013,7 @@ fn validate_type_form(
                             types,
                             named_defs,
                             alias_params,
+                            named_defaults,
                             conversation,
                             check_symbol,
                             check_def,
@@ -1902,6 +2035,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1916,6 +2050,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1935,6 +2070,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -1962,6 +2098,7 @@ fn validate_type_form(
                             types,
                             named_defs,
                             alias_params,
+                            named_defaults,
                             conversation,
                             check_symbol,
                             check_def,
@@ -1998,6 +2135,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -2018,6 +2156,7 @@ fn validate_type_form(
                         types,
                         named_defs,
                         alias_params,
+                        named_defaults,
                         conversation,
                         check_symbol,
                         check_def,
@@ -2053,6 +2192,7 @@ fn validate_authored_type_records(
     let sites = collect_type_site_registry(artifact);
     let named_defs = collect_named_type_defs(artifact);
     let alias_params = collect_generic_alias_params(artifact);
+    let named_defaults = collect_named_type_defaults(artifact);
     let conversation = artifact.conversation_constructor;
     let mut seen = FxHashSet::default();
     for authored in &presentation.authored_types {
@@ -2083,6 +2223,7 @@ fn validate_authored_type_records(
             &artifact.types,
             &named_defs,
             &alias_params,
+            &named_defaults,
             conversation,
             check_symbol,
             check_def,

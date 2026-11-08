@@ -1621,11 +1621,19 @@ fn unresolved_authored_type_id_fails_closed() {
 }
 
 #[test]
-fn hole_at_non_hole_type_slot_fails_closed() {
+fn inferred_parameter_hole_type_slot_loads() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::Infer;
+    crate::decode(&crate::encode(&artifact).expect("encode"))
+        .expect("an inferred parameter with a finalized witness must load");
+}
+
+#[test]
+fn hole_at_non_hole_type_slot_fails_closed() {
+    let mut artifact = authored_type_artifact();
+    artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::UnionHole;
     let err = crate::decode(&crate::encode(&artifact).expect("encode"))
-        .expect_err("parameter hole must fail closed");
+        .expect_err("union hole on a parameter must fail closed");
     assert!(matches!(
         err,
         crate::error::HirArtifactError::InvalidPresentation {
