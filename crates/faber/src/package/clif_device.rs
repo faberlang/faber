@@ -638,7 +638,13 @@ fn run_bound_clif_jit_on_device(
     // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
     // the JIT host reports the same entries and timed/untimed counters.
     let mut admitted = admitted;
-    if matches!(&route, Route::Default { stats_reporter: Some(_), .. }) {
+    if matches!(
+        &route,
+        Route::Default {
+            stats_reporter: Some(_),
+            ..
+        }
+    ) {
         admitted.arm_gpu_timing(true);
     }
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
@@ -1063,8 +1069,9 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => abi::TAG_FLOAT,
         Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, _) => abi::TAG_INT,
+        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            abi::TAG_INT
+        }
         Type::Primitive(Primitive::Bivalens) => abi::TAG_BOOL,
         Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
         _ => return None,
@@ -1152,7 +1159,15 @@ pub(crate) fn install(
 
 /// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
 fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
-    install_bridge(None, args, false, input, rendering, None, Default::default());
+    install_bridge(
+        None,
+        args,
+        false,
+        input,
+        rendering,
+        None,
+        Default::default(),
+    );
 }
 
 fn install_bridge(

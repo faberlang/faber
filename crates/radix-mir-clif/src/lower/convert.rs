@@ -662,11 +662,9 @@ pub(crate) fn sequence_conversion(
         // Le|Be`). Integer elements are a bit regroup and keep the rewidth arm below. The
         // guard claims only pairs with a plan, so same-element copies and byte retags keep
         // their later arms.
-        (
-            Type::Array(from) | Type::BoundedArray { element: from, .. },
-            Type::Array(to),
-        ) if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8))
-            && encode_scalar(*from, table).is_some() =>
+        (Type::Array(from) | Type::BoundedArray { element: from, .. }, Type::Array(to))
+            if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8))
+                && encode_scalar(*from, table).is_some() =>
         {
             encode_scalar(*from, table)
         }
@@ -1836,16 +1834,19 @@ impl FunctionLower<'_, '_> {
                 .call_runtime(&abi::MAP_GET_OPEN, &[document, key_tag, key_bits])?
                 .ok_or_else(|| Decline::new("struct json entry result"))?;
             let absent = self.builder.ins().icmp(IntCC::Equal, entry, zero_bits);
-            let (bits, tag, field_failed) =
-                self.struct_decode_field(entry, absent, field_ty.semantic_id(), json_origin, depth)?;
+            let (bits, tag, field_failed) = self.struct_decode_field(
+                entry,
+                absent,
+                field_ty.semantic_id(),
+                json_origin,
+                depth,
+            )?;
             failed = self.builder.ins().bor(failed, field_failed);
             let position = self.builder.ins().iconst(
                 types::I64,
                 i64::try_from(position).map_err(|_| Decline::new("field index"))?,
             );
-            let text = self.text_literal(
-                self.state.input.interner.resolve(*field).as_bytes(),
-            )?;
+            let text = self.text_literal(self.state.input.interner.resolve(*field).as_bytes())?;
             self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
         }
         Ok((record, failed))
@@ -1879,8 +1880,7 @@ impl FunctionLower<'_, '_> {
                 .call_runtime(&abi::UNION_HAS_TAG, &[entry, tag])?
                 .ok_or_else(|| Decline::new("struct json tag result"))?;
             let present = this.builder.ins().icmp(IntCC::NotEqual, has, zero8);
-            let bits =
-                this.call_runtime(&abi::OPT_BITS_OR, &[entry, zero_bits])?;
+            let bits = this.call_runtime(&abi::OPT_BITS_OR, &[entry, zero_bits])?;
             let bits = bits.ok_or_else(|| Decline::new("struct json payload result"))?;
             Ok((present, bits))
         };
@@ -1937,7 +1937,10 @@ impl FunctionLower<'_, '_> {
                     _ => 65_535_i64,
                 };
                 let hi = self.builder.ins().iconst(types::I64, high);
-                let over = self.builder.ins().icmp(IntCC::UnsignedGreaterThan, bits, hi);
+                let over = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThan, bits, hi);
                 let out = self.builder.ins().band(over, present);
                 let wrong = wrong_kind(self, present);
                 let failure = self.builder.ins().bor(wrong, out);

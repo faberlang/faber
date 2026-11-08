@@ -157,7 +157,10 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record) {
+            if !matches!(
+                rep,
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record
+            ) {
                 return Err(Decline::new("device call argument representation"));
             }
             // A by-value struct (genus) parameter crosses as one record cell; the bridge
