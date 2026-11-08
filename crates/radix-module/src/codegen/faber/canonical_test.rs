@@ -1429,7 +1429,7 @@ fn emits_regex_literals_with_flags() {
 }
 
 #[test]
-fn emits_canonical_bare_unit_marker_from_hir_annotation() {
+fn emits_braced_unit_marker_from_hir_annotation() {
     let mut interner = Interner::new();
     let futura = interner.intern("futura");
     let work = interner.intern("work");
