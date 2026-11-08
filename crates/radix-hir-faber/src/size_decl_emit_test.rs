@@ -10,8 +10,8 @@ use crate::FaberCodegen;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal, HirModule,
-    HirStatement, HirStatementKind,
+    HirBlock, HirConst, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind, HirLiteral,
+    HirLocal, HirModule, HirStatement, HirStatementKind, HirStatic,
 };
 use radix_lexer::{Interner, KeywordPack, Span, TokenKind};
 use radix_syntax::StmtKind;
@@ -119,6 +119,43 @@ fn emit_statement(hir: &HirModule, interner: &Interner, types: &TypeTable) -> St
         &mut writer,
     );
     writer.finish()
+}
+
+#[test]
+fn module_static_size_keeps_its_size_declaration_form() {
+    let mut interner = Interner::new();
+    let name = interner.intern("N");
+    let item = HirItem {
+        annotations: Vec::new(),
+        id: HirId(1),
+        def_id: DefId(1),
+        kind: HirItemKind::Constant(HirConst {
+            name,
+            ty: None,
+            value: HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(3)),
+                ty: None,
+                span: Span::default(),
+            },
+            mutable: false,
+            is_await: false,
+            statica: Some(HirStatic {
+                authored: None,
+                size_decl: true,
+            }),
+        }),
+        span: Span::default(),
+    };
+    let types = TypeTable::new();
+    let mut writer = CodeWriter::new();
+    FaberCodegen::new(&types, &interner).generate_item(
+        &item,
+        &FxHashMap::default(),
+        &EnSurface,
+        &mut writer,
+    );
+    assert_eq!(writer.finish().trim_end(), "const size N = 3");
 }
 
 #[test]

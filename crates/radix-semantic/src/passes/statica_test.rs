@@ -83,6 +83,7 @@ fn folding_keeps_the_authored_initializer_for_reemission() {
     let (konst, _) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
     let Some(HirStatic {
         authored: Some(authored),
+        ..
     }) = &konst.statica
     else {
         panic!("folded static keeps its authored initializer");
@@ -94,7 +95,13 @@ fn folding_keeps_the_authored_initializer_for_reemission() {
 fn literal_initializer_is_not_rewritten() {
     let (konst, _) = static_const("fixum numerus N = 7\n", "N");
     assert_eq!(int_value(&konst.value), 7);
-    assert_eq!(konst.statica, Some(HirStatic { authored: None }));
+    assert_eq!(
+        konst.statica,
+        Some(HirStatic {
+            authored: None,
+            size_decl: false
+        })
+    );
 }
 
 #[test]
