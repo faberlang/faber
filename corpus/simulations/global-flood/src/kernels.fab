@@ -209,15 +209,17 @@ kernel flip_accel(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
 }
 
 # Component k (0, 1, 2) of the spin axis in crust coordinates: the crust has
-# turned away from the spin axis +z by theta about the flip axis (A2
-# spin_axis, Rodrigues on v = (0, 0, 1), angle -theta, so a x v = (ay, -ax, 0)
-# and a.v = az).
-kernel spin_axis_part(f64 k, f64 ax, f64 ay, f64 az, f64 theta) → f64 {
+# turned the rest spin axis v (PRM_SPIN, +z in the corpus runs) away from the
+# spin direction by theta about the flip axis (A2 spin_axis generalized,
+# Rodrigues on v, angle -theta). With v = (0, 0, 1) the components reduce
+# bit-for-bit to A2's (a x v = (ay, -ax, 0), a.v = az).
+kernel spin_axis_part(f64 k, f64 ax, f64 ay, f64 az, f64 vx, f64 vy, f64 vz, f64 theta) → f64 {
     let f64 c ← cos64(-theta)
     let f64 s ← sin64(-theta)
-    if k ≡ 0.0 then return ay * s + ax * az * (1.0 - c)
-    if k ≡ 1.0 then return -ax * s + ay * az * (1.0 - c)
-    return c + az * az * (1.0 - c)
+    let f64 d ← ax * vx + ay * vy + az * vz
+    if k ≡ 0.0 then return vx * c + (ay * vz - az * vy) * s + ax * d * (1.0 - c)
+    if k ≡ 1.0 then return vy * c + (az * vx - ax * vz) * s + ay * d * (1.0 - c)
+    return vz * c + (ax * vy - ay * vx) * s + az * d * (1.0 - c)
 }
 
 # The frame half of A2's `advance`, in f64 scalar code: integrate theta over
@@ -241,18 +243,21 @@ kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
     let f64 ax ← prm[params.PRM_AXIS]
     let f64 ay ← prm[params.PRM_AXIS + 1]
     let f64 az ← prm[params.PRM_AXIS + 2]
+    let f64 vx ← prm[params.PRM_SPIN]
+    let f64 vy ← prm[params.PRM_SPIN + 1]
+    let f64 vz ← prm[params.PRM_SPIN + 2]
     let f64 om0 ← prm[params.PRM_OMEGA0]
     let f64 rate ← flip_rate(start, duration, power, k, t)
     let f64 theta ← theta_old + 0.5 * dt_prev * (theta_rate_old + rate)
     let f64 rate_end ← flip_rate(start, duration, power, k, t + dt)
     let f64 theta_end ← theta + 0.5 * dt * (rate + rate_end)
     # Spin axis in crust coordinates at the step's start and end.
-    let f64 sx ← spin_axis_part(0.0, ax, ay, az, theta)
-    let f64 sy ← spin_axis_part(1.0, ax, ay, az, theta)
-    let f64 sz ← spin_axis_part(2.0, ax, ay, az, theta)
-    let f64 ex ← spin_axis_part(0.0, ax, ay, az, theta_end)
-    let f64 ey ← spin_axis_part(1.0, ax, ay, az, theta_end)
-    let f64 ez ← spin_axis_part(2.0, ax, ay, az, theta_end)
+    let f64 sx ← spin_axis_part(0.0, ax, ay, az, vx, vy, vz, theta)
+    let f64 sy ← spin_axis_part(1.0, ax, ay, az, vx, vy, vz, theta)
+    let f64 sz ← spin_axis_part(2.0, ax, ay, az, vx, vy, vz, theta)
+    let f64 ex ← spin_axis_part(0.0, ax, ay, az, vx, vy, vz, theta_end)
+    let f64 ey ← spin_axis_part(1.0, ax, ay, az, vx, vy, vz, theta_end)
+    let f64 ez ← spin_axis_part(2.0, ax, ay, az, vx, vy, vz, theta_end)
     # frame_omega = spin_axis * omega0 + axis * rate; frame_accel = axis *
     # theta'' + (spin_axis x axis) (rate * omega0) (A2, components opened).
     let f64 accel ← flip_accel(start, duration, power, k, t)

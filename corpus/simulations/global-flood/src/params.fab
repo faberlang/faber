@@ -120,6 +120,12 @@ const i32 PRM_FLIP_K = 17
 @ public
 const i32 PRM_AXIS = 18
 
+# The rest spin axis, the direction the spin points before any flip (3
+# slots). The corpus runs leave it at +z; the Williamson-2 probe tilts it
+# 45 degrees so the steady flow crosses seams and corners.
+@ public
+const i32 PRM_SPIN = 21
+
 # --- Device clock (f64, CLOCK_SIZE slots) -----------------------------------------
 
 # One f64 tensor holds the device-resident clock, as in A2. `advance` rewrites
@@ -266,5 +272,8 @@ fn parameter_block(int n, FlipProfile flip) → list<f64> {
     block[PRM_AXIS ↦ int] ← flip.axis_x ↦ f64
     block[(PRM_AXIS ↦ int) + 1] ← flip.axis_y ↦ f64
     block[(PRM_AXIS ↦ int) + 2] ← flip.axis_z ↦ f64
+    block[PRM_SPIN ↦ int] ← 0.0
+    block[(PRM_SPIN ↦ int) + 1] ← 0.0
+    block[(PRM_SPIN ↦ int) + 2] ← 1.0
     return block
 }

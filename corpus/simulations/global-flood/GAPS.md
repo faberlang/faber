@@ -23,6 +23,7 @@ a new gap is found, mark it fixed with the commit that fixed it.
 | GF12 | A lane kernel reading a tensor at an **arithmetic-derived index** (e.g. `((j ↦ f64) + 1.0) ↦ i32 via Floor ⊥ 0` used as an index) is declined by the native CPU engine (`clif-jit declined … shader function`), so a per-neighbour stencil cannot shift-compute its indices. Table-sourced indices (a value read from an i32 table, used as-is, including table-of-table chains) are native (`fill_ghosts` proves it). | One-construct probes: `a[[i, sc_p1]]` and `a[[i, tab[[i, sc_p1]]]]` decline on cpu, run on reference; `let i32 mr ← tab[[i, j]]; a[[mr, mc]]` runs native. Found as `update` declining until every ±1 index became a table read. | `sphere.neighbour_tables` builds the six +/-1 panel coordinates as i32 tables (writes may use arithmetic); `rhs_x` / `rhs_y` / `combine` read every neighbour and face position through them. | native gap |
 | GF13 | The native CPU engine binds at most **31 tensor buffers per kernel** and does not split a wider kernel: `kernel storage-buffer count 54 exceeds the 31-buffer binding maximum; the decomposition must split the body` (E_DEVICE_NONE_ADMITTED), or the whole run is declined as a "shader function" depending on shape. | A synthetic 54-parameter kernel fails with the message above; the first one-piece `update` (55 buffers) declined the run. | The stage is three kernels: `rhs_x`, `rhs_y` (the two axes of L(cur), 28 buffers each) and `combine` (the RK2 combination, Euler force, stage-2 friction and Coriolis, radial removal, dry clip; 33 buffers — under the limit with the flux planes it reads coming through the rhs planes). | native gap |
 | GF14 | Passing **one tensor into two parameter slots of the same launch** when an earlier launch wrote it makes the device program builder declare the same dependency edge twice: `dependency edge LaunchId(..) → LaunchId(..) is declared more than once` (uncoded tool error, run refused). Aliasing without a prior writer is fine. | Minimal probe: `fill(mut t); twice(t, t, …)` fails; `twice(t, t, …)` alone runs. Found as stage 1's `base A, cur A` (the PLAN launch graph's own shape) refusing the run. | Stage 1 passes a device-made copy of the start state as `base` (`copy_plane` × 4 before `combine`; the copies are the build's, removable when fixed). | runtime bug |
+| GF15 | A kernel whose parameters are **all mut tensors** (no read-only input) has no native CPU plan: `kernel ABI synthesis failed: indexed view kernel requires at least one input` (E_DEVICE_NONE_ADMITTED). The same refusal inside a host `fn` is masked as a `clif-jit declined … shader function` decline, hiding the real cause. The reference device runs it. | Probe below: `probe/noinput.fab` on cpu refuses with the message above, on `--device reference` prints `probe,2.0`. Found as `w2probe`'s `open_faces` (two mut planes, constant stores) declining the whole run, first as a bare "shader function" with no kernel named. | The kernel takes one read-only plane along (the bed) and stores `1.0 + 0.0 * bed`, exactly 1.0 for every finite bed. | native gap |
 
 Design constraints met on the way (working as specified, recorded so nobody
 re-tries them): a lane may not read another coordinate of a tensor it writes
@@ -31,6 +32,35 @@ ghost fill and RK stages are never in place; a lane over `[i, j]` may not
 write `[i, j, k]` (`write_not_own_coordinate`), and a rank-3 lane cannot prove
 a rank-2 shift-view read in range, so per-axis face data is two rank-2
 planes, not one rank-3 tensor.
+
+## GF15 probe
+
+`probe/noinput.fab` (a kernel with only mut-tensor parameters; run it on
+both devices):
+
+```faber
+@ public
+kernel k<size R, size C>(mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> open_y) → void {
+    for from open_x at [i, j] thread lane let old {
+        open_x[[i, j]] ← 1.0
+        open_y[[i, j]] ← 1.0
+    }
+}
+
+main {
+    let size R ← 4
+    let size C ← 4
+    mut tensor<f64, [R, C]> ox ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> oy ← tensor<f64, [R, C]> {}
+    do device {
+        k(mut ox, mut oy)
+    }
+    catch err {
+        print "probe,fail"
+    }
+    print "probe,§"(ox.flatten()[0] + oy.flatten()[3])
+}
+```
 
 ## GF1 probe
 

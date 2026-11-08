@@ -13,7 +13,7 @@ the hardware allows, and fix what is slow.
 
 ## Status
 
-In build (work units 1-5 of [`PLAN.md`](PLAN.md) done). The frame
+In build (work units 1-6 of [`PLAN.md`](PLAN.md) done). The frame
 kinematics, the face fluxes (HLL + MUSCL + sill hydrostatics), and the
 SSP-RK2 stage (`rhs_x`, `rhs_y`, `combine`) are written and proven: the
 kinematics matches the donor formulas to 1e-12 relative, the fluxes are
@@ -25,9 +25,15 @@ aquaplanet conserves water to 2e-15 relative. The corpus run solves the
 binary64 Python solver
 ([`reference/flood_reference.py`](reference/flood_reference.py)) agrees
 with it to 1.8e-12 m per cell after 20 steps and generates the smoke
-case's stdout. Still to build: Williamson case 2, the centrifugal
-potential, the ETOPO prep, scale, and CUDA. Compiler findings live in
-[`GAPS.md`](GAPS.md) (GF11-GF14 found by this build).
+case's stdout. Williamson case 2 (steady geostrophic flow, axis tilted 45
+degrees so it crosses seams and corners) converges at second order on the
+tilted spin: the day-5 normalized l2 height error is 4.2e-2 / 1.2e-2 /
+3.0e-3 at C16/C32/C64 (3.6x, 3.9x per halving) with the seam rows within
+1.5x of the interior everywhere -- the ghost-copy approximation is clean,
+and the Cartesian Coriolis (rotation about the cell normal, no metric
+term) holds the geostrophic balance to the same order. Still to build:
+the centrifugal potential, the ETOPO prep, scale, and CUDA. Compiler
+findings live in [`GAPS.md`](GAPS.md) (GF11-GF15 found by this build).
 
 ## Run
 
@@ -54,6 +60,19 @@ python3 corpus/simulations/global-flood/reference/flood_reference.py --steps 20 
 python3 corpus/simulations/global-flood/reference/refcheck_compare.py /tmp/refcheck.txt /tmp/refcheck-py.txt
 ```
 
+Williamson case 2, the day-5 convergence rung (the unit-6 oracle; one
+command runs C16, C32 and C64, about two minutes on `--device cpu`):
+
+```sh
+target/debug/faber run corpus/simulations/global-flood/w2probe > /tmp/w2.txt
+python3 corpus/simulations/global-flood/reference/w2_probe.py /tmp/w2.txt
+```
+
+For the `--device reference` leg set `W2_NMAX` to 16 in
+`w2probe/src/main.fab` first (the interpreter needs about five minutes for
+C16 and would take hours for C32/C64); its C16 dump is bit-identical to
+the cpu device's.
+
 Today's run is the corpus-size C8 aquaplanet flip: 100 steps (6000 s) of
 the full launch graph, with the rung-0 validation lines (area, water
 volume, ghosts, seams, the first CFL decision) followed by the solve
@@ -74,7 +93,9 @@ summary. The two devices print identical lines.
 | `fluxprobe/` | the well-balanced flux oracle (compared by `reference/flux_probe.py`) |
 | `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
 | `refcheck/` | the 20-step cell dump compared against the Python solver |
+| `w2probe/` | the Williamson-2 tilt-45 run to day 5 at C16/C32/C64 |
 | `reference/refcheck_compare.py` | the 20-step Faber-vs-Python cell comparison (1e-9 m) |
+| `reference/w2_probe.py` | Williamson-2 l2 errors, seam-vs-interior split, convergence |
 | `reference/flood_reference.py` | independent binary64 solver; generates the smoke stdout |
 | `reference/global_reference.py` | independent binary64 reference for the golden |
 | `prep/convert.sh` | GDAL mosaic of the 288 ETOPO 2022 15" tiles into one raw f32 grid |

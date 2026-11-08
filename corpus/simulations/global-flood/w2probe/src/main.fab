@@ -1,0 +1,330 @@
+# Williamson case 2: steady nonlinear zonal geostrophic flow, the oracle of
+# work unit 6 (PLAN.md). The flow axis is tilted 45 degrees (the spin axis
+# PRM_SPIN = (sqrt(1/2), 0, sqrt(1/2)), pole at 45 N on the prime meridian)
+# so the steady current crosses cube seams and corners obliquely.
+#
+# Initial state (Williamson et al. 1992, case 2; solver constants R, Omega,
+# g from the parameter block so the analytic field is the steady state of
+# THIS solver's equations):
+#
+#   u(lat') = u0 cos(lat')  eastward about the tilted axis, u0 = 2 pi R / 12 d
+#   h       = h0 - (R Omega u0 + u0^2 / 2) sin^2(lat') / g,  g h0 = 2.94e4 m^2/s^2
+#
+# The bed is flat at 0, every face fully open, the flip disabled (k = 0, so
+# Omega is the constant tilted spin and there is no Euler force), friction
+# off (Manning 0), and the dt cap lifted (DT_MAX 1e9 s: pure CFL). The run
+# goes to day 5 on the clock, then dumps every interior cell's depth and
+# momentum; reference/w2_probe.py computes the normalized l2 height and
+# velocity errors against its own analytic field (its own grid geometry),
+# splits seam-adjacent cells from the interior, and checks the convergence
+# C16 -> C32 -> C64.
+#
+# W2_NMAX gates the largest grid: the cpu device runs 16, 32 and 64 in one
+# command; the reference device (interpreter) runs 16 only -- set W2_NMAX
+# to 16 for that leg, C32/C64 are hours on the interpreter.
+#
+#   faber run corpus/simulations/global-flood/w2probe [--device cpu|reference]
+
+import from "norma:process" process
+
+import from "§gf/params" params
+import from "§gf/sphere" sphere
+import from "§gf/terrain" terrain
+import from "§gf/kernels" kernels
+
+# The largest grid this run solves (16, 32 or 64; see the header).
+const int W2_NMAX = 64
+
+# Williamson case 2 constants, shared bit-for-bit with reference/w2_probe.py.
+const f64 W2_PI = 3.141592653589793
+
+const f64 W2_GH0 = 29400.0
+
+# 12 days in seconds (u0 = 2 pi R / this).
+const f64 W2_PERIOD = 1036800.0
+
+# sin(45 deg) = cos(45 deg) = sqrt(1/2); the tilted spin axis is
+# (W2_AXIS, 0, W2_AXIS).
+const f64 W2_AXIS = 0.7071067811865476
+
+# Day 5 in seconds.
+const f64 W2_DAY5 = 432000.0
+
+# The parameter block with the flip off, friction off, the dt cap open, and
+# the spin axis tilted 45 degrees.
+fn w2_prm(int n) → tensor<f64, [32]> {
+    mut list<f64> block ← params.parameter_block(n, params.flip_profile())
+    block[params.PRM_FLIP_K ↦ int] ← 0.0
+    block[params.PRM_MANNING ↦ int] ← 0.0
+    block[params.PRM_DT_MAX ↦ int] ← 1000000000.0
+    block[params.PRM_SPIN ↦ int] ← W2_AXIS
+    block[(params.PRM_SPIN ↦ int) + 1] ← 0.0
+    block[(params.PRM_SPIN ↦ int) + 2] ← W2_AXIS
+    return block ↦ tensor<f64, [32]> ⊥ tensor<f64, [32]> {}
+}
+
+# Copy one plane (device-side; the host copy-into is declined by the JIT host).
+@ public
+kernel copy_plane<size R, size C>(tensor<f64, [R, C]> src, mut tensor<f64, [R, C]> dst) → void {
+    for from dst at [i, j] thread lane let old {
+        dst[[i, j]] ← src[[i, j]]
+    }
+}
+
+# Every face fully open (the sill planes stay at their zero fill, which is
+# the flat bed). GF15 (GAPS.md): a kernel whose parameters are all mut
+# tensors has no native CPU plan ("indexed view kernel requires at least
+# one input"; inside a host fn the refusal masks as a "shader function"),
+# so the bed plane rides along as a read input; 1.0 + 0.0 * bed is exactly
+# 1.0 for every finite bed.
+@ public
+kernel open_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> open_y) → void {
+    for from open_x at [i, j] thread lane let old {
+        let f64 one ← 1.0 + 0.0 * bed[[i, j]]
+        open_x[[i, j]] ← one
+        open_y[[i, j]] ← one
+    }
+}
+
+# The analytic steady state at every cell centre (ghosts included; the fill
+# below then makes ghost cells exact copies of their sources, as the solver
+# expects). All cells wet, so no dry-clip machinery engages.
+@ public
+kernel w2_init<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> h, mut tensor<f64, [R, C]> qx, mut tensor<f64, [R, C]> qy, mut tensor<f64, [R, C]> qz) → void {
+    let f64 g ← prm[params.PRM_GRAVITY]
+    let f64 om ← prm[params.PRM_OMEGA0]
+    let f64 rad ← prm[params.PRM_RADIUS]
+    let f64 ax ← prm[params.PRM_SPIN]
+    let f64 ay ← prm[params.PRM_SPIN + 1]
+    let f64 az ← prm[params.PRM_SPIN + 2]
+    let f64 u0 ← 2.0 * W2_PI * rad / W2_PERIOD
+    let f64 amp ← (rad * om * u0 + 0.5 * u0 * u0) / g
+    let f64 h0 ← W2_GH0 / g
+    for from h at [i, j] thread lane let old {
+        let f64 cx ← nx[[i, j]]
+        let f64 cy ← ny[[i, j]]
+        let f64 cz ← nz[[i, j]]
+        let f64 s ← ax * cx + ay * cy + az * cz
+        let f64 hv ← h0 - amp * s * s
+        # u = u0 (a x c): |a x c| = cos(lat'), so the speed is u0 cos(lat').
+        h[[i, j]] ← hv
+        qx[[i, j]] ← hv * u0 * (ay * cz - az * cy)
+        qy[[i, j]] ← hv * u0 * (az * cx - ax * cz)
+        qz[[i, j]] ← hv * u0 * (ax * cy - ay * cx)
+    }
+}
+
+# One Williamson-2 run at C`n`: geometry, analytic start, then the standard
+# step loop (advance, kinematics, two SSP-RK2 stages) until the clock passes
+# day 5, then the interior dump. Prints `w2,n,..` section headers, progress
+# lines every 200 steps, clock lines and the h / q dump lines.
+fn w2_run(int n) → void {
+    let int p ← n + 2 * params.GHOST
+    let size R ← 6 * p
+    let size C ← p
+    let tensor<f64, [32]> prm ← w2_prm(n)
+
+    # --- Geometry and tables -------------------------------------------------
+    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_len ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_len ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_code ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_code ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> fe_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> fn_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nW_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nE_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nS_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nN_row ← tensor<i32, [R, C]> {}
+
+    # --- Flat terrain, state, flux planes -------------------------------------
+    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ha ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hax ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hay ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> haz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hb ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hbx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hby ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hbz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hc ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfm ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xpl ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xpr ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfm ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ypl ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ypr ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hat ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hat_qx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hat_qy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hat_qz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_mass ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_rx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_ry ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_rz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_mass ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_rx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_ry ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_rz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> scratch ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> h_ref ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
+    mut list<f64> w1_list ← []
+    w1_list.append(0.0)
+    w1_list.append(1.0)
+    w1_list.append(0.0)
+    w1_list.append(0.0)
+    let tensor<f64, [4]> w1 ← w1_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
+    mut list<f64> w2_list ← []
+    w2_list.append(0.5)
+    w2_list.append(0.5)
+    w2_list.append(1.0)
+    w2_list.append(0.0)
+    let tensor<f64, [4]> w2 ← w2_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
+
+    do device {
+        sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
+        sphere.face_geometry(prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
+        sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+        sphere.seam_mirrors(prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
+        sphere.neighbour_tables(prm, src_row, src_col, mut fe_col, mut fn_row, mut nW_col, mut nE_col, mut nS_row, mut nN_row)
+        open_faces(bed, mut open_x, mut open_y)
+        w2_init(prm, nx, ny, nz, mut ha, mut hax, mut hay, mut haz)
+        terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
+        terrain.fill_ghosts(src_row, src_col, hax, mut hat_qx)
+        terrain.fill_ghosts(src_row, src_col, hay, mut hat_qy)
+        terrain.fill_ghosts(src_row, src_col, haz, mut hat_qz)
+    }
+    catch err {
+        print "w2,fail,setup,§"(n)
+        process.exit_process(1)
+    }
+    do device {
+        copy_plane(h_ref, mut ha)
+        copy_plane(hat_qx, mut hax)
+        copy_plane(hat_qy, mut hay)
+        copy_plane(hat_qz, mut haz)
+        kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
+        kernels.wave_speed(scratch, mut clock)
+        kernels.advance(prm, mut clock)
+        kernels.kinematics(prm, mut clock)
+    }
+    catch err {
+        print "w2,fail,init,§"(n)
+        process.exit_process(1)
+    }
+
+    # The step loop: run until the clock passes day 5 (the guard bounds a
+    # runaway), two SSP-RK2 stages per step, buffers rotating ha -> hb -> hc.
+    mut f64 now ← 0.0
+    mut int steps ← 0
+    while now ≺ W2_DAY5 and steps ≺ 20000 {
+        do device {
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+            kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            copy_plane(ha, mut hat)
+            copy_plane(hax, mut hat_qx)
+            copy_plane(hay, mut hat_qy)
+            copy_plane(haz, mut hat_qz)
+            kernels.combine(prm, clock, w1, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, ha, hax, hay, haz, mut hb, mut hbx, mut hby, mut hbz)
+            kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
+            kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hat, hat_qx, hat_qy, hat_qz, hb, hbx, hby, hbz, mut hc, mut hcx, mut hcy, mut hcz)
+            kernels.cell_rate(prm, hc, hcx, hcy, hcz, inv_ds, mut scratch)
+            kernels.wave_speed(scratch, mut clock)
+        }
+        catch err {
+            print "w2,fail,step,§,§"(n, steps)
+            process.exit_process(1)
+        }
+        # Rotate the three buffers: hc holds the finished step.
+        let tensor<f64, [R, C]> th ← ha
+        let tensor<f64, [R, C]> tx ← hax
+        let tensor<f64, [R, C]> ty ← hay
+        let tensor<f64, [R, C]> tz ← haz
+        ha ← hc
+        hax ← hcx
+        hay ← hcy
+        haz ← hcz
+        hc ← hb
+        hcx ← hbx
+        hcy ← hby
+        hcz ← hbz
+        hb ← th
+        hbx ← tx
+        hby ← ty
+        hbz ← tz
+        steps ← steps + 1
+        let list<f64> ckl ← clock.flatten()
+        now ← ckl[params.CLK_T ↦ int]
+        if steps % 200 ≡ 0 {
+            print "w2,n,§,progress,steps,§,t,§"(n, steps, now)
+        }
+    }
+    let list<f64> ckl ← clock.flatten()
+    print "w2,n,§,steps,§,t,§,dt,§"(n, steps, ckl[params.CLK_T ↦ int], ckl[params.CLK_DT ↦ int])
+    print "w2,n,§,om-e,§,§,§"(n, ckl[params.CLK_OM_END ↦ int], ckl[(params.CLK_OM_END ↦ int) + 1], ckl[(params.CLK_OM_END ↦ int) + 2])
+
+    # The dump: every interior cell's depth and momentum, host-side.
+    let list<f64> hf ← ha.flatten()
+    let list<f64> qxf ← hax.flatten()
+    let list<f64> qyf ← hay.flatten()
+    let list<f64> qzf ← haz.flatten()
+    for range 0 ‥ 6 * p let r {
+        for range 0 ‥ p let c {
+            let int f ← r / p
+            let int lr ← r - f * p - params.GHOST
+            let int lc ← c - params.GHOST
+            if lr ≥ 0 and lr ≺ n and lc ≥ 0 and lc ≺ n {
+                print "h,§,§,§"(r, c, hf[r * p + c])
+                print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
+            }
+        }
+    }
+}
+
+main {
+    w2_run(16)
+    if W2_NMAX ≥ 32 {
+        w2_run(32)
+    }
+    if W2_NMAX ≥ 64 {
+        w2_run(64)
+    }
+}
