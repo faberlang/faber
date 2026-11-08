@@ -160,7 +160,7 @@ fn trap_suppresses_failable_call_edge() {
             mutable: false,
             runtime_provided: false,
             await_store: None,
-            size: HirLocal::size_flags(false, false),
+            size: crate::HirLocalSize::default(),
             is_await: false,
         }),
         span,

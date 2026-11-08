@@ -1378,7 +1378,7 @@ fn nested_control_expression_in_value_position_gets_cfg_nodes() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: radix_hir::HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     };
     let bind = hand_statement(2, radix_hir::HirStatementKind::Local(borrow_local));
     let use_of_borrow = hand_statement(
@@ -1652,7 +1652,7 @@ fn unlocated_borrow_start_fails_closed_with_the_named_diagnostic() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: radix_hir::HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     };
     let module = module_with_entry(HirBlock {
         statements: vec![hand_statement(

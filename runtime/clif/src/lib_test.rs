@@ -662,3 +662,101 @@ fn allocations_span_chunks_and_straddle_chunk_boundaries() {
         assert!((*trailing).iter().all(|&byte| byte == 0x44));
     }
 }
+
+// The collect-based clamp-and-index the text helpers shipped with; kept here as
+// the behavioral oracle for the scalar-window helpers below.
+fn reference_text_slice(bytes: &[u8], start: i64, end: i64) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let chars: Vec<char> = text.chars().collect();
+    let (start, end) = clamp_range(start, end, chars.len());
+    chars[start..end].iter().collect()
+}
+
+#[test]
+fn text_slice_matches_reference_across_ascii_and_multibyte_windows() {
+    let samples: [(&str, &str); 2] = [
+        ("ascii hello", "ascii"),
+        (
+            "aé漢字bëfghij¥k",
+            "multibyte with two-byte and three-byte scalars",
+        ),
+    ];
+    let bounds = [
+        (0_i64, 3_i64),
+        (2, 5),
+        (5, 2),
+        (0, 0),
+        (-3, 4),
+        (3, -3),
+        (0, i64::MAX),
+        (-i64::MAX, 2),
+        (4, 4),
+        (7, 100),
+        (100, 200),
+        (-100, -1),
+    ];
+    for (text, label) in samples {
+        let bytes = text.as_bytes();
+        for (start, end) in bounds {
+            assert_eq!(
+                slice_text_characters(bytes, start, end),
+                reference_text_slice(bytes, start, end),
+                "{label}: window {start}..{end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_slice_on_ascii_bytes_is_the_byte_window() {
+    let text = "checkpoint_state,cell,density_bits";
+    let sliced = slice_text_characters(text.as_bytes(), 17, 21);
+    assert_eq!(sliced, "cell");
+    // A one-scalar window near the end must not depend on the text length.
+    let sliced = slice_text_characters(text.as_bytes(), 33, 34);
+    assert_eq!(sliced, "s");
+}
+
+#[test]
+fn text_slice_on_multibyte_text_splits_only_at_scalar_boundaries() {
+    let text = "aé漢字b";
+    let sliced = slice_text_characters(text.as_bytes(), 2, 4);
+    assert_eq!(sliced, "漢字");
+    let sliced = slice_text_characters(text.as_bytes(), 0, 1);
+    assert_eq!(sliced, "a");
+    let sliced = slice_text_characters(text.as_bytes(), 1, 2);
+    assert_eq!(sliced, "é");
+}
+
+#[test]
+fn text_len_counts_scalars_and_ascii_bytes_identically() {
+    let arena = crate::test_arena_ptr();
+    let ascii = text_new(arena, b"checkpoint,cell,density");
+    let multi = text_new(arena, "aé漢字b".as_bytes());
+    unsafe {
+        assert_eq!(__faber_clif_v1_text_len(arena, ascii), 23);
+        assert_eq!(__faber_clif_v1_text_len(arena, multi), 5);
+        assert_eq!(__faber_clif_v1_text_len(arena, text_new(arena, b"")), 0);
+    }
+}
+
+#[test]
+fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
+    let arena = crate::test_arena_ptr();
+    let ascii = text_new(arena, b"state,cell");
+    let multi = text_new(arena, "aé漢字b".as_bytes());
+    unsafe {
+        let at = __faber_clif_v1_text_index(arena, ascii, 6);
+        assert_eq!(text_str(text_bytes(at)), "c");
+        let at = __faber_clif_v1_text_index(arena, multi, 2);
+        assert_eq!(text_str(text_bytes(at)), "漢");
+        assert!(
+            __faber_clif_v1_text_index_opt(arena, ascii, 3)
+                .as_ref()
+                .expect("in-range optional index")
+                .bits
+                != 0
+        );
+        assert!(__faber_clif_v1_text_index_opt(arena, ascii, 99).is_null());
+    }
+}
