@@ -17,6 +17,7 @@ fn base_case() -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
@@ -255,6 +256,7 @@ diagnostic_contains = "frag"
         "clif-jit",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
     .expect("clif-jit falls back to the case's runner pin");
     assert!(matches!(case.target.outcome, Outcome::KnownFail));
@@ -280,6 +282,7 @@ reason = "lane excluded"
         "clif-jit",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
     .expect("the clif-jit pin is used directly");
     assert!(matches!(case.target.outcome, Outcome::NotApplicable));
@@ -313,6 +316,7 @@ reason = "lane excluded"
         "clif-jit",
         &BTreeMap::new(),
         &groups,
+        None,
     )
     .expect("clif-jit falls back to the group's runner expectation");
     assert!(matches!(case.target.outcome, Outcome::Pass));
@@ -325,6 +329,7 @@ reason = "lane excluded"
         "oracle",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     ) {
         Err(message) => message,
         Ok(_) => panic!("an unpinned target must be an error"),
