@@ -2832,8 +2832,8 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
-            (Ty::Regex, Value::Regex) => Ok(value),
-            (Ty::Int, Value::Int)
+            (Ty::Regex, Value::Regex)
+            | (Ty::Int, Value::Int)
             | (Ty::Char, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)

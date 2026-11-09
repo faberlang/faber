@@ -1,6 +1,17 @@
 //! List methods beyond length, append and index.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, program};
+
+#[test]
+fn a_saturating_word_run_fixture_emits_the_width_list_family() {
+    let code = program(
+        "saturating_word_list.fab",
+        include_str!("../tests/fixtures/run/saturating_word_list.fab"),
+    );
+    assert!(code.contains("faber_list_u8_push(faber_a"), "{code}");
+    assert!(code.contains("faber_store_saturating_u8"), "{code}");
+    assert!(code.contains("faber_list_u8_set("), "{code}");
+}
 
 #[test]
 fn optional_integer_elements_keep_their_presence_in_lists() {
