@@ -248,14 +248,13 @@ pub(crate) fn numeric_conversion(
         (Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec, Num::Float(_))
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
-        | (Num::Text, Num::Regex)
+        | (Num::Text, Num::Regex | Num::Inf)
         | (Num::Float(_) | Num::Text | Num::Dec, Num::Dec)
         | (
             Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
             Num::Dyn,
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
-        | (Num::Text, Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
         (Num::Float(_) | Num::Text | Num::Dec | Num::Inf, Num::Int(to)) => {
             to.policy == IntPolicy::Trap && carrier_exact(to)
@@ -1171,29 +1170,26 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        match radix_mir::list_tensor_conversion::literal_tensor_dims(
+        if let Some(dims) = radix_mir::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {
-            Some(dims) => {
-                let list = self
-                    .call_runtime(&abi::LIST_NEW, &[])?
-                    .ok_or_else(|| Decline::new("shape list result"))?;
-                for dim in dims {
-                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
-                    let bits = self.builder.ins().iconst(types::I64, dim);
-                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
-                }
-                Ok(list)
+            let list = self
+                .call_runtime(&abi::LIST_NEW, &[])?
+                .ok_or_else(|| Decline::new("shape list result"))?;
+            for dim in dims {
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+                let bits = self.builder.ins().iconst(types::I64, dim);
+                self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
             }
-            None => {
-                let operand = shape.ok_or_else(|| Decline::new(format!("{what} shape")))?;
-                let (list, rep) = self.scalar(operand)?;
-                if rep != Rep::List {
-                    return Err(Decline::new(format!("{what} shape operand")));
-                }
-                Ok(list)
+            Ok(list)
+        } else {
+            let operand = shape.ok_or_else(|| Decline::new(format!("{what} shape")))?;
+            let (list, rep) = self.scalar(operand)?;
+            if rep != Rep::List {
+                return Err(Decline::new(format!("{what} shape operand")));
             }
+            Ok(list)
         }
     }
 
@@ -3161,7 +3157,8 @@ impl FunctionLower<'_, '_> {
         // ends the run as an internal error, as the interpreter does when the failure reaches
         // such a function; `ignotum` is the open-data channel that carries the failure text.
         if let Some(rep) = self.error_rep
-            && (!matches!(rep, Rep::Text | Rep::Opt) || (rep == Rep::Opt && !self.error_ignotum))
+            && (!matches!(rep, Rep::Text | Rep::Opt)
+                || (rep == Rep::Opt && self.error_channel != Some(super::ErrorChannel::OpenData)))
         {
             return self.trap_if(
                 failed,

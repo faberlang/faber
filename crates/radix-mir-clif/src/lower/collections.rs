@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirMathFunction,
+    MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall, MirShapeCheck, MirType,
+    Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId, TypeTable, Value, abi,
+    convert, dense_kind_code, dense_vector_lanes, lift, rep_of, resolve, trap_text, types,
+};
 
 impl FunctionLower<'_, '_> {
     /// Preserve item order; spread requires lists, destination a whole slot.

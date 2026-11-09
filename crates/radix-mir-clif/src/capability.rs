@@ -868,16 +868,17 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // An open-data document decoded as a struct: the emitter walks the target's fields with the
-        // interpreter's missing-field policy. A valor struct made only of collections takes its
-        // dedicated decoder below in the store lowering; other supported fields use this walk.
+        // A `value` document decoded as a struct: the emitter walks the target's fields with the
+        // interpreter's missing-field policy. Explicit json-to-struct conversion remains outside
+        // this backend's supported set; `valor` structs of collections use the dedicated decoder
+        // in the store lowering.
         let open_struct = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Json | Primitive::Valor)
+                        Type::Primitive(Primitive::Valor)
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
