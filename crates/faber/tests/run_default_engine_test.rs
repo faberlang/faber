@@ -2716,8 +2716,9 @@ main {
 
 /// Softmax, RMSNorm and LayerNorm at literal shapes run on the device and match an f64 host
 /// oracle within the kernel tolerance, at widths no SIMD group divides (40), that SIMD groups
-/// divide (96), and that the 128-lane workgroup divides (384, 2048). A literal shape takes the same
-/// shared-statistics softmax body a run-time width gets, and a literal RMSNorm takes the
+/// divide (96), and that the 128-lane workgroup divides (384, 2048); and with one SIMD group per
+/// row, for a wide row no SIMD group divides (3 x 2049) and for many wide rows (1024 x 1024). A
+/// literal shape takes the same bodies a run-time width gets, and a literal RMSNorm takes the
 /// one-workgroup-per-row launch. Each line prints the out-of-tolerance counts for the returned
 /// softmax, the softmax copied into a `mut` output, RMSNorm and LayerNorm.
 #[test]
@@ -2868,12 +2869,29 @@ main {
     weights(mut w2k, mut b2k)
     rows_into(s2k, mut o2k)
     print check_softmax(15, 2048, rows(s2k)), check_softmax(15, 2048, o2k), check_rms(15, 2048, rms(s2k, w2k)), check_layer(15, 2048, lay(s2k, w2k, b2k))
+    mut tensor<f32, [3, 2049]> s2049 ← tf32[3, 2049] {}
+    mut tensor<f32, [3, 2049]> o2049 ← tf32[3, 2049] {}
+    mut tensor<f32, [2049]> w2049 ← tf32[2049] {}
+    mut tensor<f32, [2049]> b2049 ← tf32[2049] {}
+    fill(mut s2049)
+    weights(mut w2049, mut b2049)
+    rows_into(s2049, mut o2049)
+    print check_softmax(3, 2049, rows(s2049)), check_softmax(3, 2049, o2049), check_rms(3, 2049, rms(s2049, w2049)), check_layer(3, 2049, lay(s2049, w2049, b2049))
+
+    mut tensor<f32, [1024, 1024]> s1k ← tf32[1024, 1024] {}
+    mut tensor<f32, [1024, 1024]> o1k ← tf32[1024, 1024] {}
+    mut tensor<f32, [1024]> w1k ← tf32[1024] {}
+    mut tensor<f32, [1024]> b1k ← tf32[1024] {}
+    fill(mut s1k)
+    weights(mut w1k, mut b1k)
+    rows_into(s1k, mut o1k)
+    print check_softmax(1024, 1024, rows(s1k)), check_softmax(1024, 1024, o1k), check_rms(1024, 1024, rms(s1k, w1k)), check_layer(1024, 1024, lay(s1k, w1k, b1k))
 }
 "#;
     let stdout = assert_strict_metal_jit_matches_reference(source, "literal_row_ops");
     assert_eq!(
         String::from_utf8_lossy(&stdout),
-        "0 0 0 0\n0 0 0 0\n0 0 0 0\n0 0 0 0\n"
+        "0 0 0 0\n".repeat(6)
     );
 }
 
