@@ -835,6 +835,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorFromFlat
                 | MirCollectionOp::TensorGet
                 | MirCollectionOp::TensorSet
+                | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),

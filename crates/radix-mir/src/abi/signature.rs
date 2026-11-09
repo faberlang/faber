@@ -2956,7 +2956,13 @@ impl MirKernelSignature {
                 binding: 0,
                 kind: MirKernelResourceKind::StorageBuffer,
                 role: MirKernelResourceRole::Input,
-                access: MirKernelResourceAccess::Read,
+                // A scalar return is separate from the parameter resources. Preserve a mutable
+                // parameter as in-place state instead of silently downgrading it to read-only.
+                access: if param.mode == MirParamMode::MutRef {
+                    MirKernelResourceAccess::ReadWrite
+                } else {
+                    MirKernelResourceAccess::Read
+                },
                 element_ty: param_element_ty,
                 element_count: param_element_count,
                 source_local: Some(param.local),
@@ -3045,7 +3051,13 @@ impl MirKernelSignature {
                     .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
                 kind: MirKernelResourceKind::StorageBuffer,
                 role: MirKernelResourceRole::Input,
-                access: MirKernelResourceAccess::Read,
+                // Input position does not imply read-only access: mut-ref parameters retain
+                // their state writes even when the function also returns a scalar.
+                access: if input.mode == MirParamMode::MutRef {
+                    MirKernelResourceAccess::ReadWrite
+                } else {
+                    MirKernelResourceAccess::Read
+                },
                 element_ty: input_element_ty,
                 element_count: input_element_count,
                 source_local: Some(input.local),

@@ -187,7 +187,7 @@ fn host_roots_callback_inner_eligible_region_restores_surrounding_state() {
     let mut calls = Calls::new(false);
     // Even an eligible region inside an unused initializer must stay inert.
     calls.visit_local(&local(DefId(43), closure(body.clone())));
-    assert_eq!(calls.calls, [] as [(DefId, bool); 0]);
+    assert_eq!(calls.calls, Vec::<(DefId, bool)>::new());
     calls.visit_expr(&call(path(DefId(50)), vec![closure(body)]));
     calls.visit_expr(&helper_call(DefId(44)));
     assert!(calls.calls.contains(&(inner_helper, true)));
