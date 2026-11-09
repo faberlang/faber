@@ -361,6 +361,7 @@ fn file_oracle_case(dir: &Path, digest_of: &[u8]) -> Case {
         "clif-jit",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
     .expect("a file-oracle case loads on the clif-jit lane")
 }
