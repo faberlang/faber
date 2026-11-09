@@ -365,6 +365,11 @@ fn scale_mach_ticks() {
     assert_eq!(super::scale_mach_ticks(1000, 1, 1), 1000);
     assert_eq!(super::scale_mach_ticks(1000, 125, 3), 41666);
     assert_eq!(super::scale_mach_ticks(5, 1, 0), 0);
+    assert_eq!(super::scale_mach_ticks(u64::MAX, u32::MAX, 1), u64::MAX);
+    assert_eq!(
+        super::scale_mach_ticks(u64::MAX, 1, u32::MAX),
+        u64::MAX / u64::from(u32::MAX)
+    );
 }
 
 #[cfg(target_os = "macos")]
