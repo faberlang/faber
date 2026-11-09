@@ -46,7 +46,6 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-metal`.
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.
-radix-mir-runner = { path = "../radix-mir-runner", optional = true }
 # gpu-reset C1-e: the in-process device seam (`package::host_factory`) opens
 # radix-device-core's DeviceRegistry fail-closed. No hosts path dependency —
 # the parked `host-macos-arm64` feature is retired (bucket (d)); driver
@@ -109,7 +108,7 @@ hir-c = ["radix/hir-c", "runner"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
-runner = ["radix/runner", "dep:radix-mir-runner", "dep:proba", "proba/runner"]
+runner = ["radix/runner", "dep:proba", "proba/runner"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
