@@ -1650,8 +1650,8 @@ message = "nucleum कर्नेल में f64 समर्थित नह
 help = "फ़्लोटिंग-पॉइंट कर्नेल मानों के लिए f32 का उपयोग करें"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "nucleum कर्नेल में चौड़ाई {width} का store trap कर सकता है"
-help = "सिद्ध करें कि store श्रेणी में है, या wrapping या saturating cell का उपयोग करें"
+message = "nucleum कर्नेल में चौड़ाई {width} का store समा नहीं सकता: इसका कोई भी मान फ़िट नहीं होता"
+help = "इस store का हर निष्पादन trap करेगा; मान बदलें, या अधिक चौड़े, wrapping या saturating cell में store करें"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' क्षेत्र में दूसरा '{fac} {machina}' नहीं हो सकता"

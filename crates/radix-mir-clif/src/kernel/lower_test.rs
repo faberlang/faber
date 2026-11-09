@@ -197,6 +197,7 @@ fn compile_probe_kernel(
         params,
         bindings,
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     })
     .expect("compile probe lane kernel")
 }
@@ -370,6 +371,7 @@ fn compile_decimal_kernel(
             },
         ],
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     };
     crate::kernel::compile_lane_kernel(&request)
 }

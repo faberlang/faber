@@ -5724,8 +5724,7 @@ pub(crate) fn validate_referential_integrity(
                     }
                     | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
                         ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::OptionFRequired { .. } => {}
+                    } => {}
                 }
             }
         }

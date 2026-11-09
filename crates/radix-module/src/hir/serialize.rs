@@ -458,9 +458,6 @@ fn kernel_requirement_failure_wire(
         Live::SaturatingLoweringDeferred { span, width } => {
             KernelRequirementFailureWire::SaturatingLoweringDeferred { span: *span, width: *width }
         }
-        Live::OptionFRequired { span, width } => {
-            KernelRequirementFailureWire::OptionFRequired { span: *span, width: *width }
-        }
     }
 }
 

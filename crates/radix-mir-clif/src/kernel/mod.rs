@@ -123,6 +123,9 @@ pub struct LaneKernelRequest<'a> {
     pub bindings: Vec<BindingFact>,
     /// `(word index, thrown text)` recoverable pairs in reflection order.
     pub recoverable: Vec<(u32, String)>,
+    /// The fault-record word index of each checked run-time site, in
+    /// `radix_mir::checked_sites` order.
+    pub checked_slots: Vec<u32>,
 }
 
 /// A compiled lane-kernel chunk executor. Keep the value alive as long as the

@@ -146,7 +146,8 @@ pub use abi::{
     MirWebGpuDispatchWorkgroups, MirWebGpuLaunchAdapter, MirWebGpuPipelineLayoutDescriptor,
     MirWebGpuVertexAttributeDescriptor, MirWebGpuVertexBufferLayoutDescriptor,
     MirWebGpuVertexStepMode, MirWorkgroupSize, ParameterAliases, ThrowSite, UnprovenIndex,
-    UnprovenVectorIndex, collection_op_workgroup_count, d64_fault_site, grid_reduce_helper_tensors,
+    UnprovenVectorIndex, CheckedSite, CheckedSiteKind, checked_site_text, checked_sites,
+    collection_op_workgroup_count, d64_fault_site, grid_reduce_helper_tensors,
     is_d64_type, rank_extension_broadcast_fact, reject_kernel_matrix_abi, throw_sites,
     unproven_indexes, unproven_vector_indexes, validate_varying_consistency,
 };

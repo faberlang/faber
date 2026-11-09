@@ -1650,8 +1650,8 @@ message = "f64 ไม่รองรับในเคอร์เนล nucleum
 help = "ใช้ f32 สำหรับค่าทศนิยมของเคอร์เนล"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "การเก็บค่าที่มีความกว้าง {width} อาจ trap ในเคอร์เนล nucleum"
-help = "พิสูจน์ว่าการเก็บค่าอยู่ในช่วง หรือใช้เซลล์แบบ wrapping หรือ saturating"
+message = "การเก็บค่าที่มีความกว้าง {width} ไม่สามารถใส่ได้ในเคอร์เนล nucleum: ไม่มีค่าใดที่มันสร้างขึ้นใส่ได้"
+help = "การเก็บค่านี้จะ trap ทุกครั้งที่ทำงาน; เปลี่ยนค่า หรือเก็บลงในเซลล์ที่กว้างกว่า แบบ wrapping หรือ saturating"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "ขอบเขต '{fac} {machina}' ต้องไม่ซ้อน '{fac} {machina}' อีกชั้น"

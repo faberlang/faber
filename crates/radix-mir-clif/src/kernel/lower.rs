@@ -460,6 +460,13 @@ struct KernelLowerer<'a, 'f> {
     bindings: &'a [BindingFact],
     params: &'a [ParamSeed],
     recoverable: &'a [(u32, String)],
+    /// The fault-record slot of each checked run-time site (a conversion
+    /// without a default, a panic), by block and statement position; see
+    /// `radix_mir::checked_sites`. A lane that fails one leaves through the
+    /// record exit with that slot, and the host raises the site's outcome.
+    checked: FxHashMap<(usize, usize), u32>,
+    /// The block and statement position being lowered.
+    current_statement: (usize, usize),
     function: &'a MirFunction,
     /// MIR block id to Cranelift block.
     blocks: FxHashMap<MirBlockId, Block>,
@@ -601,6 +608,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             bindings: &request.bindings,
             params: request.params.as_slice(),
             recoverable: request.recoverable.as_slice(),
+            checked: radix_mir::checked_sites(function, request.types)
+                .into_iter()
+                .zip(request.checked_slots.iter().copied())
+                .map(|(site, slot)| ((site.block, site.statement), slot))
+                .collect(),
+            current_statement: (0, 0),
             function,
             blocks: FxHashMap::default(),
             slots,
@@ -733,10 +746,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             self.create_body_blocks();
             self.emit_loop_head();
         }
-        for block in &self.function.blocks {
+        for (block_index, block) in self.function.blocks.iter().enumerate() {
             self.builder.switch_to_block(self.blocks[&block.id]);
             self.statement_values.clear();
-            for statement in &block.statements {
+            for (statement_index, statement) in block.statements.iter().enumerate() {
+                self.current_statement = (block_index, statement_index);
                 self.lower_statement(&statement.kind)?;
             }
             self.lower_terminator(&block.terminator.kind)?;
@@ -1892,6 +1906,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.lower_convert(destination, conversion, &call.args)
             }
             MirIntrinsic::FilumReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
+            MirIntrinsic::Panic if destination.is_none() => {
+                // The panic ends the lane through its site; the rest of the
+                // MIR block (its `Unreachable`) lowers into a dead block.
+                let exit = self.checked_exit("kernel panic without a fault site")?;
+                self.builder.ins().jump(exit, &[]);
+                let dead = self.builder.create_block();
+                self.builder.switch_to_block(dead);
+                self.builder.seal_block(dead);
+                Ok(())
+            }
             _ => Err("kernel body runtime call".to_owned()),
         }
     }
@@ -1980,7 +2004,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let fits = self.builder.ins().band(at_least, below);
         let converted = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
         let Some(recovery) = conversion.recovery.as_ref() else {
-            return Err("kernel float-to-int without recovery".to_owned());
+            // No `⊥` default: a value outside the target fails the conversion
+            // through its site, which the kernel's text error channel delivers.
+            let exit = self.checked_exit("kernel float-to-int without recovery")?;
+            let failed = self.builder.ins().bxor_imm(fits, 1);
+            self.branch_if(failed, exit);
+            return self.store_slot(destination, converted, Carrier::Int);
         };
         let (fallback, fallback_carrier) = self.eval_operand(recovery)?;
         if fallback_carrier != Carrier::Int {
@@ -2561,10 +2590,38 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 Ok(())
             }
             MirTerminatorKind::ReturnError(operand) => self.lower_throw(operand),
-            MirTerminatorKind::TryCall { .. }
-            | MirTerminatorKind::ReturnThread
-            | MirTerminatorKind::Unreachable => Err("kernel body terminator".to_owned()),
+            // Only a panic's block ends here, and the panic already left the
+            // lane: this is the dead block after its exit.
+            MirTerminatorKind::Unreachable => {
+                self.builder.ins().jump(self.fatal_arithmetic, &[]);
+                Ok(())
+            }
+            MirTerminatorKind::TryCall { .. } | MirTerminatorKind::ReturnThread => {
+                Err("kernel body terminator".to_owned())
+            }
         }
+    }
+
+    /// The exit of the checked run-time site being lowered: it names the
+    /// site's slot and leaves through the record exit. `missing` is the
+    /// refusal when the statement has no site.
+    fn checked_exit(&mut self, missing: &str) -> Result<Block, String> {
+        let Some(&slot) = self.checked.get(&self.current_statement) else {
+            return Err(missing.to_owned());
+        };
+        self.faults_possible = true;
+        let here = self
+            .builder
+            .current_block()
+            .ok_or("kernel checked site outside a block")?;
+        let exit = self.builder.create_block();
+        self.builder.switch_to_block(exit);
+        let slot = self.builder.ins().iconst(types::I64, i64::from(slot));
+        self.builder.def_var(self.fault_detail, slot);
+        self.builder.ins().jump(self.recoverable_exit, &[]);
+        self.builder.seal_block(exit);
+        self.builder.switch_to_block(here);
+        Ok(exit)
     }
 
     /// A thrown constant text matching a recoverable site ends the chunk with

@@ -933,7 +933,7 @@ main {}
 }
 
 #[test]
-fn an_integer_max_reduction_into_i32_is_still_out_of_range() {
+fn an_integer_max_reduction_into_i32_is_a_checked_store() {
     let (fixture, report) = reduction_store_report(
         r"
 @ kernel
@@ -945,20 +945,29 @@ main {}
 ",
         "widest",
     );
+    // The maximum of `int` values may or may not fit `i32`: the store is
+    // checked at run time (ruling 18, option F), not refused.
     assert_eq!(
         issue_arg(&fixture, "nucleum_trapping_store", "width"),
-        Some("i32"),
-        "the i64 tensor<int, [32]> parameter is legal; the i32 store is not: {:?}",
+        None,
+        "{:?}",
         fixture.diagnostics
     );
-    assert!(!report.admitted);
     assert!(
-        report
+        !report
             .failures
             .iter()
             .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. })),
         "{:?}",
         report.failures
+    );
+    assert_eq!(
+        report
+            .trapping_stores
+            .iter()
+            .map(|store| store.width)
+            .collect::<Vec<_>>(),
+        [NumericWidth::I32]
     );
 }
 
@@ -1064,7 +1073,7 @@ main {}
 }
 
 #[test]
-fn local_store_proofs_do_not_admit_wider_or_unchecked_values() {
+fn local_store_proofs_keep_wider_values_checked() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1091,22 +1100,17 @@ fn bad(i32 source, mut tensor<i32, [1]> out) → void {
 main {}
 ",
     );
+    // A local's proof never admits a value wider than the slot: each final
+    // `i32` store stays checked at run time (ruling 18, option F).
     for name in ["over", "wide", "bad"] {
-        assert_eq!(
-            issue_arg(&fixture, "nucleum_trapping_store", "width"),
-            Some("i32"),
-            "{name} must retain the i32 trapping-store refusal: {:?}",
-            fixture.diagnostics
-        );
         let report = target_row(&fixture, name, Target::MirMetal);
-        assert!(!report.admitted, "{name}: {:?}", report.failures);
         assert!(
             report
-                .failures
+                .trapping_stores
                 .iter()
-                .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. })),
-            "{name}: {:?}",
-            report.failures
+                .any(|store| store.width == NumericWidth::I32),
+            "{name} must keep its i32 store checked: {:?}",
+            report
         );
     }
 }
@@ -1414,22 +1418,49 @@ main {}
 }
 
 #[test]
-fn unprovable_trapping_store_is_a_check_error() {
+fn an_unproven_store_is_checked_and_an_impossible_one_is_a_check_error() {
+    // `src[[0]] * 3` may or may not fit `i32`: a checked store (ruling 18,
+    // option F). `src[[0]] + 300` is at least 300, so no execution of that
+    // `u8` store can fit: the fact fails the build instead.
     let fixture = analyze_en(
         r"
 @ kernel
 @ public
-fn k(tensor<i32, [4]> src) → void {
+fn maybe(tensor<i32, [4]> src) → void {
     mut i32 y ← 0
     y ← src[[0]] * 3
+}
+@ kernel
+@ public
+fn never(tensor<u8, [4]> src, mut tensor<u8, [4]> out) → void {
+    out[[0]] ← src[[0]] + 300
 }
 main {}
 ",
     );
+    let maybe = target_row(&fixture, "maybe", Target::MirMetal);
+    assert_eq!(
+        maybe
+            .trapping_stores
+            .iter()
+            .map(|store| store.width)
+            .collect::<Vec<_>>(),
+        [NumericWidth::I32],
+        "{:?}",
+        maybe.failures
+    );
+    assert!(
+        !maybe
+            .failures
+            .iter()
+            .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. })),
+        "{:?}",
+        maybe.failures
+    );
     assert_eq!(
         issue_arg(&fixture, "nucleum_trapping_store", "width"),
-        Some("i32"),
-        "{:?}",
+        Some("u8"),
+        "only the store no value of which fits is an error: {:?}",
         fixture.diagnostics
     );
 }
@@ -1625,13 +1656,14 @@ fn bad(i32 x) → i32 {
     );
     // `((x ⤒ 0) + 1) * 3` is 33 bits: legal Faber, so it is no longer an
     // out-of-range intermediate; it needs a 64-bit lane (refused by name per
-    // target) and its i32 return store is not proven.
+    // target) and its i32 return store is checked at run time.
     let bad = target_row(&fixture, "bad", Target::MirMetal);
     assert!(!bad.admitted);
     assert!(
-        bad.failures
+        bad.trapping_stores
             .iter()
-            .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. }))
+            .any(|store| store.width == NumericWidth::I32),
+        "{bad:?}"
     );
     assert!(bad.failures.iter().any(|failure| matches!(
         failure,
@@ -1661,14 +1693,15 @@ fn too_many(tf32[65536, 65536] a) → tensor<i32, [1]> {
     );
     let grouped = target_row(&fixture, "grouped", Target::MirMetal);
     assert!(grouped.admitted, "{:?}", grouped.failures);
+    // A count over 2^32 cells can exceed `i32`: its store keeps the bound as
+    // a run-time check.
     let too_many = target_row(&fixture, "too_many", Target::MirMetal);
     assert!(
         too_many
-            .failures
+            .trapping_stores
             .iter()
-            .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. })),
-        "{:?}",
-        too_many.failures
+            .any(|store| store.width == NumericWidth::I32),
+        "{too_many:?}"
     );
 }
 
@@ -1805,7 +1838,6 @@ main {}
                 failure,
                 KernelRequirementFailure::DivideByZeroPossible { .. }
                     | KernelRequirementFailure::UnsupportedIntegerRange { .. }
-                    | KernelRequirementFailure::OptionFRequired { .. }
             ),
             "lane-coordinate quotient must be proven: {failure:?}"
         );

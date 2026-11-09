@@ -1675,8 +1675,8 @@ message = "f64 不受 nucleum 核心支援"
 help = "浮點核心值請使用 f32"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "寬度為 {width} 的儲存可能在 nucleum 核心中觸發陷阱"
-help = "證明儲存範圍有效，或使用環繞或飽和儲存格"
+message = "寬度為 {width} 的儲存在 nucleum 核心中無法容納：它產生的任何值都放不下"
+help = "此儲存每次執行都會觸發陷阱；請修改該值，或改用更寬、環繞或飽和儲存格"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' 區域不能包含另一個 '{fac} {machina}'"

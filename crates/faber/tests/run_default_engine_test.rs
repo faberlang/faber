@@ -1906,6 +1906,154 @@ main {{
     assert_eq!(String::from_utf8_lossy(&stdout).lines().count(), 4);
 }
 
+/// A kernel's run-time checks run on Metal: a range stepping by a run-time value, and a
+/// conversion without a `⊥` default in a `⇥ string` kernel, whose failure the launching host
+/// catches with the same text as the reference.
+#[test]
+fn kernel_run_time_checks_pass_like_the_reference_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 scale) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← (i ↦ f32) * scale
+    }
+}
+
+@ kernel
+@ public
+fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
+    for from x at [i] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 8 step s let j {
+            acc ← acc + x[[j]]
+        }
+        o[[i]] ← acc + v
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via Floor
+    }
+}
+
+main {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> o ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    fill(mut x, 1.0)
+    strided(x, mut o, 3)
+    print o[[2]]
+    fill(mut x, 0.75)
+    floor_all(x, mut oi)
+    print oi[[5]]
+    fill(mut x, 1.0e10)
+    do {
+        floor_all(x, mut oi)
+        print "converted"
+    } catch err {
+        print err
+    }
+}
+"#,
+        "kernel_run_time_checks",
+    );
+    // 0 + 3 + 6 plus lane 2's own 2; floor(5 * 0.75); lane 1's 1e10 does not fit `i32`.
+    assert_eq!(
+        String::from_utf8_lossy(&stdout),
+        "11.0\n3\nfractus to numerus conversion out of range\n"
+    );
+}
+
+/// A failed kernel run-time check traps on Metal with its site's text: a store of a negative
+/// value into a `u32` cell, and a range step that is not positive. The reference traps too.
+#[test]
+fn kernel_run_time_check_failures_trap_on_metal() {
+    let cases = [
+        (
+            "store_trap",
+            r#"@ kernel
+@ public
+fn fill(mut tensor<i32, [8]> f, i32 base) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn narrow(tensor<i32, [8]> xi, mut tensor<u32, [8]> ou) → void {
+    for from xi at [i] thread lane let v {
+        ou[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<i32, [8]> xi ← ti32[8] {}
+    mut tensor<u32, [8]> ou ← tensor<u32, [8]> {}
+    fill(mut xi, -3)
+    narrow(xi, mut ou)
+    print ou[[0]]
+}
+"#,
+            "a value does not fit in `u32`",
+        ),
+        (
+            "step_trap",
+            r#"@ kernel
+@ public
+fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
+    for from x at [i] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 8 step s let j {
+            acc ← acc + x[[j]]
+        }
+        o[[i]] ← acc
+    }
+}
+
+main {
+    let tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> o ← tf32[8] {}
+    strided(x, mut o, 0)
+    print o[[0]]
+}
+"#,
+            "range step must be positive",
+        ),
+    ];
+    for (name, source, text) in cases {
+        let dir = tempfile::tempdir().expect("scratch");
+        let entry = dir.path().join(format!("{name}.fab"));
+        fs::write(&entry, source).expect("write kernel program");
+        let reference = outcome(
+            faber()
+                .args(["run", "--strict-engine", "--device", "reference"])
+                .arg(&entry),
+        );
+        assert_ne!(reference.status, Some(0), "{name} reference: {reference:?}");
+        let metal = outcome(
+            faber()
+                .args(["run", "--strict-engine", "--device", "metal"])
+                .arg(&entry),
+        );
+        if !metal
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("device: selected backend `metal` on "))
+        {
+            eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+            continue;
+        }
+        assert_eq!(metal.status, reference.status, "{name} Metal: {metal:?}");
+        assert!(metal.stdout.is_empty(), "{name} Metal printed: {metal:?}");
+        assert!(metal.stderr.contains(text), "{name} Metal: {metal:?}");
+    }
+}
+
 /// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
 /// the reference interpreter agree to the bit under any summation order.
 const PROJECTION_FILLS: &str = r#"@ kernel
