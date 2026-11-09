@@ -305,8 +305,8 @@ impl LeanAspectChecker {
     ///
     /// An unreadable source returns `unresolved_import: true`. No extracted
     /// declarations returns the default empty, allowed-looking audit without
-    /// running Lean; that is not evidence of complete auditing. Wrapper writes
-    /// and removal errors are ignored. Tool/parse errors are inferred from
+    /// running Lean; that is not evidence of complete auditing. Wrapper write failures
+    /// return unresolved; removal errors are ignored. Tool/parse errors are inferred from
     /// selected output text (see [`parse_axiom_output`]), not from process
     /// status; output completeness for every requested name is not verified.
     ///
@@ -337,7 +337,9 @@ impl LeanAspectChecker {
 
         let parent = module_path.parent().unwrap_or(Path::new("."));
         let wrapper_path = parent.join(format!("_axiom_audit_{module_name}.lean"));
-        ignore_result(std::fs::write(&wrapper_path, &wrapper));
+        if std::fs::write(&wrapper_path, &wrapper).is_err() {
+            return AxiomAudit { dependencies: Vec::new(), unresolved_import: true };
+        }
 
         // Resolve the wrapper against compiled package output, not just source in
         // the inherited working directory. Include both supported library layouts;
