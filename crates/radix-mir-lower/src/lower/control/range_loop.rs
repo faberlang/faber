@@ -628,6 +628,33 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Give an immutable `let` the floor of its initializer, so a guard on a
+    /// binding still bounds a range over a copy of it (`if n ≥ 1 { let i32 m ←
+    /// n; for range 0 ‥ m … }`). A literal is its own floor; any other
+    /// initializer must have the binding's own type, since a store into a
+    /// narrower type may not keep the value.
+    pub(in crate::lower) fn record_copy_floor(&mut self, local: &radix_hir::HirLocal) {
+        let Some(init) = &local.init else {
+            return;
+        };
+        if local.mutable || !self.binding_is_immutable(local.def_id) {
+            return;
+        }
+        let floor = match radix_semantic::passes::const_int_value(init) {
+            Some(value) => Some(value),
+            None => {
+                let same_type = match (local.ty.or(init.ty), init.ty) {
+                    (Some(binding), Some(value)) => self.types.equals(binding, value),
+                    _ => false,
+                };
+                same_type.then(|| self.range_end_floor(init)).flatten()
+            }
+        };
+        if let Some(floor) = floor {
+            self.guard_floors.push((local.def_id, floor));
+        }
+    }
+
     /// Whether a binding is an immutable local, so a fact proven about it
     /// holds for as long as it is in scope.
     fn binding_is_immutable(&self, def_id: DefId) -> bool {
