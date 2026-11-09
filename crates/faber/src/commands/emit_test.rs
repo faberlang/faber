@@ -74,7 +74,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "3aff422c5db349583a09d30232fa2354d39705164b6bab3ff667929cf0871402",
+                    "4c697240aa62fb7906933aaa266f764e92116184729342ca9513d7403060160f",
                 ),
                 (
                     "metal-text",
