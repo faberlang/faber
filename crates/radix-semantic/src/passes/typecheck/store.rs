@@ -1300,21 +1300,20 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
         let span = expr.span;
-        let mut literal = HirExpression {
-            id: self.fresh_hir_id(),
-            kind: HirExpressionKind::Literal(HirLiteral::Int(magnitude)),
-            ty: Some(slot_ty),
-            span,
+        let kind = HirExpressionKind::Literal(HirLiteral::Int(magnitude));
+        expr.kind = if value < 0 {
+            HirExpressionKind::Unary(
+                radix_hir::HirUnOp::Neg,
+                Box::new(HirExpression {
+                    id: self.fresh_hir_id(),
+                    kind,
+                    ty: Some(slot_ty),
+                    span,
+                }),
+            )
+        } else {
+            kind
         };
-        if value < 0 {
-            literal = HirExpression {
-                id: self.fresh_hir_id(),
-                kind: HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(literal)),
-                ty: Some(slot_ty),
-                span,
-            };
-        }
-        expr.kind = literal.kind;
         expr.ty = Some(slot_ty);
         Some(slot_ty)
     }
