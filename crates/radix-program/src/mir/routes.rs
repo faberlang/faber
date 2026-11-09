@@ -251,8 +251,8 @@ pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
 ///
 /// `loaded_links` maps each caller path and binding spelling to the linked unit path. Local
 /// resolution uses this table rather than source discovery. Reads arguments from `host`, uses
-/// immediate CLI planning, and supplies an empty device config during preparation. Library
-/// resolution still uses the supplied package/seams; this is not a blanket no-I/O guarantee.
+/// immediate CLI planning, and prepares with the supplied device config. Library resolution still
+/// uses the supplied package/seams; this is not a blanket no-I/O guarantee.
 /// Runs directly with kernels refused, rather than using image selection admission.
 ///
 /// # Errors
