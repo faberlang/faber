@@ -383,10 +383,12 @@ fn lowers_numeric_range_for_range_to_loop_cfg() {
     assert!(dump.contains("var _1: ty#1"));
     assert!(dump.contains("_1 = const int 0: ty#1"));
     assert!(dump.contains("_2 = const int 4: ty#1"));
-    assert!(dump.contains("_3 = const int 1: ty#1"));
     assert!(dump.contains("_1 < _2: ty#3"));
     assert!(dump.contains("_0 + _1: ty#1"));
-    assert!(dump.contains("_1 + _3: ty#1"));
+    // A statically ascending unit-step range increments by the constant itself: the back edge
+    // must not read a stride local on every iteration (the cost that slowed hot loops).
+    assert!(dump.contains("_1 + const int 1: ty#1"));
+    assert!(!dump.contains("_1 + _3: ty#1"));
     assert!(!dump.contains("itera before iterator MIR lowering"));
 }
 
