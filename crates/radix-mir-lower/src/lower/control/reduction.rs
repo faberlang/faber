@@ -39,11 +39,31 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
+        // A grouped reduction a device runs as a whole-grid collective.
+        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        // A grouped reduction selected as the kernel's lane region takes the grid form even
+        // without a `thread lane` term: its term is then the element itself.
+        if group.is_some() && filum.is_none() && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
+            return self.lower_filum_reduce_expr(
+                &FilumReduceLowering {
+                    op,
+                    form: MirFilumForm::Grid,
+                    source,
+                    group,
+                    coordinates,
+                    filum: None,
+                    binding,
+                    body,
+                    identity,
+                },
+                expr,
+            );
+        }
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
         if let Some(filum) = filum
             && self.is_device_lowering()
-            && (group.is_none() || matches!(op, Op::Sum | Op::Count))
+            && (group.is_none() || grouped_grid_op)
         {
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
@@ -72,7 +92,11 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
             self.errors.push(MirError::unsupported(
                 expr.span,
-                "grouped grid reduction must be the top-level lane region",
+                if grouped_grid_op {
+                    "grouped grid reduction must be the top-level lane region"
+                } else {
+                    "a grouped `thread` reduction on the device supports sum, count, max and min"
+                },
             ));
             return None;
         }

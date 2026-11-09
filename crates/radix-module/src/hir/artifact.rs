@@ -686,9 +686,6 @@ fn map_kernel_requirement_failure(
         radix_hir_fhir::KernelRequirementFailureWire::SaturatingLoweringDeferred { span, width } => {
             Live::SaturatingLoweringDeferred { span, width }
         }
-        radix_hir_fhir::KernelRequirementFailureWire::OptionFRequired { span, width } => {
-            Live::OptionFRequired { span, width }
-        }
     }
 }
 

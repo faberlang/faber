@@ -1635,8 +1635,8 @@ message = "f64 غير مدعوم في نواة nucleum"
 help = "استخدم f32 لقيم النواة العائمة"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "التخزين بعرض {width} قد يسبب فخا داخل نواة nucleum"
-help = "أثبت أن التخزين ضمن المدى أو استخدم خلية wrapping أو saturating"
+message = "لا يمكن أن يتسع التخزين بعرض {width} داخل نواة nucleum: لا توجد قيمة ينتجها تتسع"
+help = "كل تنفيذ لهذا التخزين سيسبب فخا؛ غيّر القيمة، أو خزّن في خلية أعرض أو wrapping أو saturating"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "لا يجوز أن تحتوي منطقة '{fac} {machina}' على '{fac} {machina}' أخرى"

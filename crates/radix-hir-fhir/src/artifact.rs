@@ -1208,13 +1208,6 @@ pub enum KernelRequirementFailureWire {
         /// Required carrier or destination width that the target cannot satisfy here.
         width: NumericWidth,
     },
-    /// Unproven exact store needs guarded device lowering and a host-visible trap route.
-    OptionFRequired {
-        /// Source byte span of the operation or requirement causing this refusal.
-        span: Span,
-        /// Required carrier or destination width that the target cannot satisfy here.
-        width: NumericWidth,
-    },
 }
 
 /// Admission result and supporting requirements for one kernel on one target.

@@ -1531,7 +1531,8 @@ pub(crate) fn append_matmul_runtime_extent_resources(
 /// Count channels cover distinct tensors with unproven direct indexes or reduction-helper reads.
 /// Their order follows first occurrence in the index forms, then helper captures. Fault slots
 /// cover tensor indexes, vector indexes, grouped reduction/scan keys, reduction-helper tensors,
-/// constant throws, and decimal arithmetic; the site count must agree with reflection/emission.
+/// constant throws, checked run-time sites (store traps, failable conversions, panics), and
+/// decimal arithmetic, in that order; the site count must agree with reflection/emission.
 /// Unrecognized throw discovery is treated as no throws. No discovered sites leaves the signature
 /// unchanged. Missing `u32`/tensor bindings or an unrepresentable site count returns an ABI error.
 ///
@@ -1553,11 +1554,13 @@ fn append_fault_resources(
             .and_then(|(scan, _)| scan.group.as_ref())
             .map_or(0, |group| group.axes.len());
     let helper_tensors = grid_reduce_helper_tensors(function, validation);
+    let checked = super::checked_sites(function, &validation.types).len();
     let d64 = usize::from(super::d64_fault_site(function, validation));
     if forms.is_empty()
         && vector_forms.is_empty()
         && group_axes == 0
         && throws == 0
+        && checked == 0
         && d64 == 0
         && helper_tensors.is_empty()
     {
@@ -1603,7 +1606,7 @@ fn append_fault_resources(
         next_binding += 1;
     }
     let sites = u32::try_from(
-        forms.len() + vector_forms.len() + helper_tensors.len() + group_axes + throws + d64,
+        forms.len() + vector_forms.len() + helper_tensors.len() + group_axes + throws + checked + d64,
     )
     .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?;
     signature.extra_inputs.push(MirKernelResource {
