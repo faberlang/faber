@@ -1,0 +1,76 @@
+# Unit-7 done-when: after the flip ends (rate 0, theta at the full angle),
+# the potential's d at sample cells equals gamma times the analytic change
+# between the old and new spin bulges (amplitude near gamma * 11 km). This
+# probe integrates ONLY the clock (advance + kinematics) past the end of
+# the 24 h default flip, runs the potential once, and prints the clock and
+# d at sample cells; reference/potflip_check.py compares against its own
+# Rodrigues construction of the new spin axis.
+#
+#   faber run corpus/simulations/global-flood/potflip [--device cpu|reference]
+
+import from "§gf/params" params
+import from "§gf/sphere" sphere
+import from "§gf/kernels" kernels
+
+main {
+    let int n ← 16
+    let int p ← n + 2 * params.GHOST
+    let size R ← 6 * p
+    let size C ← p
+    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
+    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
+    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
+
+    do device {
+        sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
+        sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+    }
+
+    # The clock alone, past the end of the flip: with no state the rate is
+    # zero and advance pins dt to the cap (60 s), so about 1442 iterations
+    # cover the 24 h.
+    mut f64 now ← 0.0
+    mut int rounds ← 0
+    while now ≺ 90000.0 and rounds ≺ 4000 {
+        do device {
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+        }
+        catch err {
+            print "potflip,fail"
+        }
+        now ← clock.flatten()[params.CLK_T ↦ int]
+        rounds ← rounds + 1
+    }
+    do device {
+        kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
+    }
+    catch err {
+        print "potflip,fail,potential"
+    }
+    let list<f64> ckl ← clock.flatten()
+    print "potflip,theta,§,rate,§,t,§"(ckl[params.CLK_THETA ↦ int], ckl[params.CLK_THETA_RATE ↦ int], ckl[params.CLK_T ↦ int])
+    let list<f64> bf ← bed.flatten()
+    # Sample cells across three panels and latitudes.
+    for range 0 ‥ 6 let k {
+        let int r ← 4 * p + 3 + 2 * k
+        let int c ← 3 + 2 * k
+        print "potflip,d,§,§,§"(r, c, bf[r * p + c])
+        let int r2 ← p + 3 + 2 * k
+        let int c2 ← 6 + k
+        print "potflip,d,§,§,§"(r2, c2, bf[r2 * p + c2])
+    }
+}

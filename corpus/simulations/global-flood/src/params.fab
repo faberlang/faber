@@ -48,6 +48,13 @@ const float DT_MAX = 60.0
 @ public
 const float H_DRY = 0.01
 
+# Degree-2 Love numbers (IERS 2010) for the body-tide factor.
+@ public
+const float LOVE_K2 = 0.3019
+
+@ public
+const float LOVE_H2 = 0.6078
+
 @ public
 const float MANNING = 0.025
 
@@ -125,6 +132,13 @@ const i32 PRM_AXIS = 18
 # 45 degrees so the steady flow crosses seams and corners.
 @ public
 const i32 PRM_SPIN = 21
+
+# The elastic body-tide factor gamma = 1 + k2 - h2 (IERS 2010 degree-2
+# Love numbers): the ocean feels the full centrifugal change, the ground
+# rises by h2 and the deformed rock adds k2 of gravity, so the
+# effective-bed change scales by gamma ~ 0.694. 1.0 is the rigid bound.
+@ public
+const i32 PRM_GAMMA = 24
 
 # --- Device clock (f64, CLOCK_SIZE slots) -----------------------------------------
 
@@ -280,5 +294,6 @@ fn parameter_block(int n, FlipProfile flip) → list<f64> {
     block[PRM_SPIN ↦ int] ← 0.0
     block[(PRM_SPIN ↦ int) + 1] ← 0.0
     block[(PRM_SPIN ↦ int) + 2] ← 1.0
+    block[PRM_GAMMA ↦ int] ← 1.0 + LOVE_K2 - LOVE_H2 ↦ f64
     return block
 }

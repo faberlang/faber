@@ -149,6 +149,9 @@ main {
     # --- Terrain, state, flux planes ------------------------------------------
     mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
@@ -238,22 +241,37 @@ main {
 
     # Phase flag: 0 rest (flip off), 1 moving (standard flip). Both phases run
     # the same 1000-step loop over the same initial state.
-    for range 0 ‥ 2 let phase {
+    for range 0 ‥ 3 let phase {
         let tensor<f64, [32]> prm ← phase ≡ 0 ✓ prm_block(0) ✗ prm_block(1)
         mut list<f64> clock_list ← []
         for range 0 ‥ params.CLOCK_SIZE let k {
             clock_list.append(0.0)
         }
+        if phase ≡ 2 {
+            clock_list[params.CLK_THETA ↦ int] ← 0.9032
+        }
         clock ← clock_list ↦ tensor<f64, [32]>
         do device {
-            if phase ≡ 0 {
+            if phase ≡ 1 {
+                terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
+                terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+            }
+            else {
                 ridge_bed(nx, ny, nz, mut bed_raw)
                 terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
                 ridge_faces(bed, mut sill_x, mut open_x, mut sill_y, mut open_y)
             }
-            else {
-                terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
-                terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
+            if phase ≡ 2 {
+                # The frozen mid-flip bulge: pin theta (the flip is off, so
+                # it stays), run the clock once, and move the working bed
+                # and sills by the elastic potential. The lake at rest is
+                # then set over the bulged effective bed.
+                copy_plane(bed, mut bed_static)
+                copy_plane(sill_x, mut sill_static_x)
+                copy_plane(sill_y, mut sill_static_y)
+                kernels.advance(prm, mut clock)
+                kernels.kinematics(prm, mut clock)
+                kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
             }
             kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
             terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
@@ -302,7 +320,6 @@ main {
             kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
             kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
             # Strang post-half: ha = R(dt/2, Omega_end) hc.
-            kernels.combine(prm, clock, w2, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
             kernels.combine(prm, clock, w_post, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
             kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
             kernels.wave_speed(scratch, mut clock)
@@ -312,7 +329,7 @@ main {
             process.exit_process(1)
         }
         }
-        if phase ≡ 0 {
+        if phase ≢ 1 {
             do device {
                 vel_mag(prm, ha, hax, hay, haz, mut scratch)
                 depth_drift(ha, h_ref, mut h_ref2)

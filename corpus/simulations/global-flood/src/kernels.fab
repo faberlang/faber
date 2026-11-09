@@ -948,38 +948,39 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
 }
 
 # The centrifugal potential (A2 `potential`, f64, work unit 7): the
-# effective bed moves by the flip part of the centrifugal potential over
-# g -- the CHANGE from the starting rotation (the no-flip bulge is absorbed
-# in the static bed, as the component-form equations absorb it in the
-# geoid; unit 6's Williamson rung proved that consistency):
-#   -1/2 R^2 (|om|^2 - (om.n)^2 - (|spin|^2 - (spin.n)^2)) / g
-# with om the frame's Omega at the step start and spin the rest spin
-# (PRM_SPIN) the crust has turned to by theta (Rodrigues, spin_axis_part).
-# Every lane reads its SOURCE cell's centre, so ghost cells follow their
-# sources bit-exactly and the seam faces stay consistent. The sills move
-# by the same cell term (A2 parity: A2 has no face potential; the
-# face-midpoint refinement is a later call).
+# effective bed moves by the elastic body-tide change of the centrifugal
+# potential from the STARTING rotation -- the moving equatorial bulge the
+# water must feel under the crust:
+#   d = gamma * -1/2 R^2 [(|om|^2 - (om.n)^2) - (|om_init|^2 - (om_init.n)^2)] / g
+# with om the frame Omega at the step start, om_init = PRM_SPIN * omega0
+# the constant starting rotation, and gamma = 1 + k2 - h2 the IERS 2010
+# degree-2 body-tide factor (the ocean feels the full change, the ground
+# rises by h2, the deformed rock adds k2 of gravity; 1.0 is the rigid
+# bound). Cells shift by d at their own centre; each sill shifts by the
+# AVERAGE of its two cells' d, every cell read through the source tables
+# (shifted views for the west/south neighbour), so ghost lanes follow
+# their sources bit-exactly and both copies of a seam face compute the
+# same two values in the same order.
 @ public
 kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<f64, [R, C]> bed_static, tensor<f64, [R, C]> sill_static_x, tensor<f64, [R, C]> sill_static_y, tensor<f64, [R, C]> nx, tensor<f64, [R, C]> ny, tensor<f64, [R, C]> nz, mut tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> sill_y) → void {
-    let f64 th ← clock[params.CLK_THETA]
     let f64 om_x ← clock[params.CLK_OM_START]
     let f64 om_y ← clock[params.CLK_OM_START + 1]
     let f64 om_z ← clock[params.CLK_OM_START + 2]
-    let f64 ax ← prm[params.PRM_AXIS]
-    let f64 ay ← prm[params.PRM_AXIS + 1]
-    let f64 az ← prm[params.PRM_AXIS + 2]
-    let f64 vx ← prm[params.PRM_SPIN]
-    let f64 vy ← prm[params.PRM_SPIN + 1]
-    let f64 vz ← prm[params.PRM_SPIN + 2]
     let f64 om0 ← prm[params.PRM_OMEGA0]
+    let f64 ix ← prm[params.PRM_SPIN] * om0
+    let f64 iy ← prm[params.PRM_SPIN + 1] * om0
+    let f64 iz ← prm[params.PRM_SPIN + 2] * om0
+    let f64 gam ← prm[params.PRM_GAMMA]
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 rad ← prm[params.PRM_RADIUS]
-    let f64 sx ← spin_axis_part(0.0, ax, ay, az, vx, vy, vz, th) * om0
-    let f64 sy ← spin_axis_part(1.0, ax, ay, az, vx, vy, vz, th) * om0
-    let f64 sz ← spin_axis_part(2.0, ax, ay, az, vx, vy, vz, th) * om0
     let f64 om2 ← om_x * om_x + om_y * om_y + om_z * om_z
-    let f64 sp2 ← sx * sx + sy * sy + sz * sz
-    let f64 c2 ← -0.5 * rad * rad
+    let f64 i2 ← ix * ix + iy * iy + iz * iz
+    let f64 c2 ← gam * -0.5 * rad * rad / g
+    # Source tables of the west and south neighbours, for the sills.
+    let tensor<i32, [R, C]> srx ← src_row.shift([0, -1]).edge<clamp>()
+    let tensor<i32, [R, C]> scx ← src_col.shift([0, -1]).edge<clamp>()
+    let tensor<i32, [R, C]> sry ← src_row.shift([-1, 0]).edge<clamp>()
+    let tensor<i32, [R, C]> scy ← src_col.shift([-1, 0]).edge<clamp>()
     for from bed at [i, j] thread lane let old {
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
@@ -987,11 +988,29 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         let f64 cy ← ny[[sr, sc]]
         let f64 cz ← nz[[sr, sc]]
         let f64 od ← om_x * cx + om_y * cy + om_z * cz
-        let f64 sd ← sx * cx + sy * cy + sz * cz
-        let f64 d ← c2 * (om2 - od * od - (sp2 - sd * sd)) / g
-        bed[[i, j]] ← bed_static[[i, j]] + d
-        sill_x[[i, j]] ← sill_static_x[[i, j]] + d
-        sill_y[[i, j]] ← sill_static_y[[i, j]] + d
+        let f64 id ← ix * cx + iy * cy + iz * cz
+        let f64 dh ← c2 * (om2 - od * od - (i2 - id * id))
+        bed[[i, j]] ← bed_static[[i, j]] + dh
+        # The x-face between the west cell and this one.
+        let i32 wr ← srx[[i, j]]
+        let i32 wc ← scx[[i, j]]
+        let f64 wx ← nx[[wr, wc]]
+        let f64 wy ← ny[[wr, wc]]
+        let f64 wz ← nz[[wr, wc]]
+        let f64 wod ← om_x * wx + om_y * wy + om_z * wz
+        let f64 wid ← ix * wx + iy * wy + iz * wz
+        let f64 dw ← c2 * (om2 - wod * wod - (i2 - wid * wid))
+        sill_x[[i, j]] ← sill_static_x[[i, j]] + 0.5 * (dw + dh)
+        # The y-face between the south cell and this one.
+        let i32 nr ← sry[[i, j]]
+        let i32 nc ← scy[[i, j]]
+        let f64 sx ← nx[[nr, nc]]
+        let f64 sy ← ny[[nr, nc]]
+        let f64 sz ← nz[[nr, nc]]
+        let f64 sod ← om_x * sx + om_y * sy + om_z * sz
+        let f64 sid ← ix * sx + iy * sy + iz * sz
+        let f64 ds ← c2 * (om2 - sod * sod - (i2 - sid * sid))
+        sill_y[[i, j]] ← sill_static_y[[i, j]] + 0.5 * (ds + dh)
     }
 }
 

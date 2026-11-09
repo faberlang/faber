@@ -156,9 +156,12 @@ fn w2_run(int n, f64 cfl) → void {
     mut tensor<i32, [R, C]> nN_row ← tensor<i32, [R, C]> {}
 
     # --- Flat terrain, state, flux planes -------------------------------------
+    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> ha ← tensor<f64, [R, C]> {}
@@ -264,6 +267,9 @@ fn w2_run(int n, f64 cfl) → void {
         do device {
             kernels.advance(prm, mut clock)
             kernels.kinematics(prm, mut clock)
+            # The potential with the flip off: d is exactly 0 and the rung
+            # must stay bit-identical (the unit-7 done-when).
+            kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
             # Strang pre-half: hb = R(dt/2, Omega_start) ha.
             kernels.combine(prm, clock, w_pre, src_row, src_col, kind, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, y_mass, y_rx, y_ry, y_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
             # Stage 1 on the rotated state (u0 = hb): u1 -> ha.

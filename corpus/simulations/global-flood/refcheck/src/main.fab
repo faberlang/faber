@@ -41,7 +41,11 @@ main {
     let int p ← n + 2 * params.GHOST
     let size R ← 6 * p
     let size C ← p
-    let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
+    # Start the flip half a duration early: the 20-step window (1200 s)
+    # then covers the peak rate instead of 3e-7 of it.
+    mut list<f64> prm_list ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS))
+    prm_list[params.PRM_FLIP_START ↦ int] ← -43200.0
+    let tensor<f64, [32]> prm ← prm_list ↦ tensor<f64, [32]>
 
     # --- Geometry and tables -------------------------------------------------
     mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
@@ -231,6 +235,9 @@ main {
                 print "h,§,§,§"(r, c, hf[r * p + c])
                 print "b,§,§,§"(r, c, bf[r * p + c])
                 print "s,§,§,§"(r, c, sf[r * p + c])
+                if lc ≡ 0 or lc ≡ n - 1 {
+                    print "g,§,§,§,§"(r, c, sf[r * p + 1], sf[r * p + p - 2])
+                }
                 print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
             }
         }

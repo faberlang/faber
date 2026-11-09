@@ -56,6 +56,9 @@ FLIP_START = 0.0
 FLIP_DURATION = 24.0 * 3600.0
 FLIP_CORE = FLIP_DURATION / 3.0
 POTENTIAL_EVERY = 1
+LOVE_K2 = 0.3019
+LOVE_H2 = 0.6078
+GAMMA = 1.0 + LOVE_K2 - LOVE_H2
 
 
 # --- Small vector helpers -----------------------------------------------------------
@@ -608,35 +611,38 @@ class Solver:
         return (out, outx, outy, outz)
 
     def update_potential(self):
-        """The centrifugal potential (work unit 7, A2 `potential`): the
-        effective bed and sills move by the CHANGE from the starting
-        rotation, -1/2 R^2 (|om|^2 - (om.n)^2 - (|spin|^2 - (spin.n)^2)) / g,
-        om the frame Omega at the step start, spin the rest spin the crust
-        has turned to by theta. Ghost cells copy their source's value."""
+        """The elastic body-tide centrifugal potential (unit 7): the
+        effective bed moves by the change from the STARTING rotation,
+        gamma * -1/2 R^2 [(|om|^2 - (om.n)^2) - (|om_init|^2 -
+        (om_init.n)^2)] / g, om the frame Omega at the step start and
+        om_init the constant starting spin (0, 0, omega0): the moving
+        equatorial bulge the water must feel under the crust. Cells shift
+        by d at their own centre; each sill by the average of its two
+        cells' d, every cell through its source so seam copies agree
+        bit-exactly."""
         g = self.g
-        spin = scale(spin_axis(self.theta), OMEGA0)
         om = self.om_s
+        init = (0.0, 0.0, OMEGA0)
         om2 = dot(om, om)
-        sp2 = dot(spin, spin)
-        c2 = -0.5 * R_EARTH * R_EARTH
+        i2 = dot(init, init)
+        c2 = GAMMA * (-0.5 * R_EARTH * R_EARTH) / G
+
+        def d_at(r, c):
+            sr, sc = g.src[r][c]
+            n = (g.nx[sr][sc], g.ny[sr][sc], g.nz[sr][sc])
+            od = dot(om, n)
+            idd = dot(init, n)
+            return c2 * (om2 - od * od - (i2 - idd * idd))
+
+        # Every cell computes its own lane exactly as the kernel does:
+        # the bed by d at its source's centre, each sill by the average of
+        # its two cells' d through their sources -- no mirror knowledge, so
+        # both copies of a seam face agree bit-exactly by construction.
         for r in range(g.rows):
             for c in range(g.cols):
-                if g.kind[r][c] != 0:
-                    continue
-                n = (g.nx[r][c], g.ny[r][c], g.nz[r][c])
-                od = dot(om, n)
-                sd = dot(spin, n)
-                d = c2 * (om2 - od * od - (sp2 - sd * sd)) / G
-                self.bed[r][c] = self.bed_static[r][c] + d
-                self.sill_x[r][c] = self.sill_static_x[r][c] + d
-                self.sill_y[r][c] = self.sill_static_y[r][c] + d
-        for r in range(g.rows):
-            for c in range(g.cols):
-                if g.kind[r][c] == 1:
-                    sr, sc = g.src[r][c]
-                    self.bed[r][c] = self.bed[sr][sc]
-                    self.sill_x[r][c] = self.sill_x[sr][sc]
-                    self.sill_y[r][c] = self.sill_y[sr][sc]
+                self.bed[r][c] = self.bed_static[r][c] + d_at(r, c)
+                self.sill_x[r][c] = self.sill_static_x[r][c] + 0.5 * (d_at(r, c - 1) + d_at(r, c))
+                self.sill_y[r][c] = self.sill_static_y[r][c] + 0.5 * (d_at(r - 1, c) + d_at(r, c))
 
     def rotate_half(self, state, om):
         """Strang half-rotation: the exact turn of q about each cell centre
@@ -698,6 +704,8 @@ def main():
     dump_path = None
     dump_bed = False
     flip_duration_hours = None
+    flip_start = None
+    GAMMA = 1.0 + LOVE_K2 - LOVE_H2
     args = sys.argv[1:]
     i = 0
     while i < len(args):
@@ -713,17 +721,26 @@ def main():
         elif args[i] == "--flip-duration":
             flip_duration_hours = float(args[i + 1])
             i += 2
+        elif args[i] == "--flip-start":
+            flip_start = float(args[i + 1])
+            i += 2
+        elif args[i] == "--gamma":
+            GAMMA = float(args[i + 1])
+            i += 2
         elif args[i] == "--dump":
             dump_after = int(args[i + 1])
             dump_path = args[i + 2]
             i += 3
         else:
             i += 1
-    global FLIP_DURATION, FLIP_CORE, AXIS, POWER, KAPPA
+    global FLIP_DURATION, FLIP_CORE, AXIS, POWER, KAPPA, FLIP_START
+    globals()['GAMMA'] = GAMMA
     if flip_duration_hours is not None:
         FLIP_DURATION = flip_duration_hours * 3600.0
         FLIP_CORE = FLIP_DURATION / 3.0
         AXIS, POWER, KAPPA = flip_profile()
+    if flip_start is not None:
+        FLIP_START = flip_start
     grid = Grid(n)
     solver = Solver(grid)
     solver.dump_bed = dump_bed
@@ -765,6 +782,12 @@ def main():
                             lr, lc = grid.local(r, c)
                             if 0 <= lr < n and 0 <= lc < n:
                                 f.write(f"s,{r},{c},{solver.sill_x[r][c]!r}\n")
+                if solver.dump_bed:
+                    for r in range(grid.rows):
+                        for c in range(grid.cols):
+                            lr, lc = grid.local(r, c)
+                            if 0 <= lr < n and (lc == 0 or lc == n - 1):
+                                f.write(f"g,{r},{c},{solver.sill_x[r][1]!r},{solver.sill_x[r][grid.p - 2]!r}\n")
             dump_done = True
 
     total_mass = 0.0

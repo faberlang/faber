@@ -47,12 +47,25 @@ order (1/2(I + R^2) carries a 1/2 A^2 dt^2 local error) and is recorded
 as a dead end. The remaining velocity error (5.6e-2 / 1.9e-2 / 5.8e-3,
 2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8%
 -- converges below second order, and its cause is under investigation.
-The centrifugal potential (unit 7) moves the effective bed and sills by
-the flip part of the potential -- the change from the starting rotation,
-A2's form -- every step right after the kinematics (POTENTIAL_EVERY is 1
-here: A2's 10-step cadence needs a device-visible step counter); ghost
-lanes read their source's centre so seam faces stay consistent, and the
-C16 20-step flip oracle holds at 9.1e-13 m. The flip duration is a run
+The centrifugal potential (unit 7) moves the effective bed and sills
+every step right after the kinematics, measured from the STARTING
+rotation Omega_init = omega0 PRM_SPIN (the moving equatorial bulge the
+water must feel under the crust) and scaled by the elastic body-tide
+factor gamma = 1 + k2 - h2 = 0.694 (IERS 2010; PRM_GAMMA, 1.0 the rigid
+bound): d = gamma (-1/2 R^2) [(|om|^2 - (om.n)^2) - (|om_init|^2 -
+(om_init.n)^2)] / g. Sills shift by the average of their two cells'
+potential, every cell read through its source, so both copies of a seam
+face are bit-identical. Oracles: the peak-window C16 flip compare 4.1e-13
+m, the post-flip potential bit-exact against gamma times the analytic
+bulge change (amplitude 7636 m = gamma * 11 km), the w2 rung bit-identical
+with the potential wired (d exactly 0 with the flip off). The frozen
+mid-flip lake-at-rest oracle (restprobe phase 2) FAILS and is reported:
+1.78 m/s in the first step, saturating at 420 m/s with 5295 m of depth
+drift -- the imbalance appears only when the potential moves the bed (the
+same lake with the potential call removed holds at 2e-9 m/s), and the
+mechanism is not yet named. The full 24 h flip at C8 (1500 steps) with
+the bulge conserves mass to 0 ppb -- the bulge dries and floods ground
+but the clip creates no water. The flip duration is a run
 value since 2026-11-08 (flip_profile takes it; the Python twin takes
 --flip-duration), defaulting to an end-to-end 24 h flip: A2's 1.5 h
 profile peaked at ~12x Earth's spin and drove the potential by hundreds
@@ -84,8 +97,17 @@ unit-5 oracle; `--device reference` gives the same dump bit for bit):
 
 ```sh
 target/debug/faber run corpus/simulations/global-flood/refcheck > /tmp/refcheck.txt
-python3 corpus/simulations/global-flood/reference/flood_reference.py --steps 20 --dump 20 /tmp/refcheck-py.txt > /dev/null
+python3 corpus/simulations/global-flood/reference/flood_reference.py --n 16 --steps 20 --dump 20 /tmp/refcheck-py.txt --flip-start -43200.0 > /dev/null
 python3 corpus/simulations/global-flood/reference/refcheck_compare.py /tmp/refcheck.txt /tmp/refcheck-py.txt
+```
+
+The refcheck flip starts half a duration early (`--flip-start -43200.0` in
+the twin, `PRM_FLIP_START` in the package), so its 20-step window covers
+the peak rate. The post-flip potential against the analytic bulge:
+
+```sh
+target/debug/faber run corpus/simulations/global-flood/potflip > /tmp/potflip.txt
+python3 corpus/simulations/global-flood/reference/potflip_check.py /tmp/potflip.txt
 ```
 
 Williamson case 2, the day-5 convergence rung (the unit-6 oracle; one
@@ -122,6 +144,7 @@ summary. The two devices print identical lines.
 | `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
 | `refcheck/` | the 20-step cell dump compared against the Python solver |
 | `w2probe/` | the Williamson-2 tilt-45 run to day 5 at C16/C32/C64 |
+| `potflip/` | the post-flip potential at sample cells (compared by `reference/potflip_check.py`) |
 | `reference/refcheck_compare.py` | the 20-step Faber-vs-Python cell comparison (1e-9 m) |
 | `reference/w2_probe.py` | Williamson-2 l2 errors, seam-vs-interior split, convergence |
 | `reference/flood_reference.py` | independent binary64 solver; generates the smoke stdout |
