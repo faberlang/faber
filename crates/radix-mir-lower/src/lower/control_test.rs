@@ -55,8 +55,9 @@ fn lower_range_walk(
     // The walk's carrier is the binder's inferred coordinate type when the
     // body reads the binder (`coordinate_type`), so a typed body path pins
     // the carrier the way a kernel coordinate read does.
-    let body = binder_ty
-        .map(|carrier| {
+    let body = binder_ty.map_or_else(
+        || HirBlock::simple(Vec::new(), None, Span::default()),
+        |carrier| {
             let binder_read = HirStatement {
                 id: HirId(9),
                 kind: HirStatementKind::Expr(HirExpression {
@@ -68,8 +69,8 @@ fn lower_range_walk(
                 span: Span::default(),
             };
             HirBlock::simple(vec![binder_read], None, Span::default())
-        })
-        .unwrap_or_else(|| HirBlock::simple(Vec::new(), None, Span::default()));
+        },
+    );
 
     let range_ty = binder_ty.unwrap_or(numerus);
     let iter = HirExpression {
@@ -263,7 +264,7 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId)
                     && lhs_projections.is_empty()
                     && *lhs == counter
                     && edge_projections.is_empty())
-                .then(|| (*op, *edge))
+                .then_some((*op, *edge))
             })
             .unwrap_or_else(|| panic!("advance predecessor {index} guards the add with a past-the-brink comparison"));
         let (op, edge) = guard;
@@ -340,7 +341,7 @@ fn brink_reduction(builder: &FunctionBuilder<'_>, brink: MirLocalId, stride: Mir
 }
 
 /// The block defining a temp, when exactly one block defines it.
-fn defining_block(builder: &FunctionBuilder<'_>, temp: &MirTempId) -> Option<usize> {
+fn defining_block(builder: &FunctionBuilder<'_>, temp: MirTempId) -> Option<usize> {
     let mut definers = builder.blocks.iter().enumerate().filter(|(_, block)| {
         block.statements.iter().any(|statement| {
             matches!(
@@ -348,7 +349,7 @@ fn defining_block(builder: &FunctionBuilder<'_>, temp: &MirTempId) -> Option<usi
                 MirStatementKind::Assign {
                     place: MirPlace { base: MirPlaceBase::Temp(defined), projections },
                     ..
-                } if projections.is_empty() && defined == temp
+                } if projections.is_empty() && *defined == temp
             )
         })
     });
@@ -440,7 +441,7 @@ fn assert_guarded_at_edges(builder: &FunctionBuilder<'_>, carrier_min: i64, carr
         );
     }
     let (sign_branch, sign_temp) = guard_sign_branch(builder, &guards);
-    let sign_defined = defining_block(builder, &sign_temp)
+    let sign_defined = defining_block(builder, sign_temp)
         .unwrap_or_else(|| panic!("the guard's sign temp {sign_temp:?} has exactly one definition"));
     assert_ne!(
         sign_branch, sign_defined,
@@ -695,7 +696,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size: HirLocal::size_flags(false, false),
+            size: radix_hir::HirLocalSize::None,
         };
         let declaration = HirStatement { id: HirId(914), kind: HirStatementKind::Local(local), span: Span::default() };
         let exit = HirStatement { id: HirId(915), kind: exit_kind, span: Span::default() };
@@ -831,7 +832,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     };
     let payload = HirExpression {
         id: HirId(944),

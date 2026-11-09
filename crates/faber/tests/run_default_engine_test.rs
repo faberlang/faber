@@ -61,6 +61,28 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+const DECLINED_PROGRAM: &str = r#"
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {
+        print item.data
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
+}
+"#;
+
 /// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
 /// when stderr carries no coded error diagnostic.
 fn first_error_code(stderr: &str) -> Option<&str> {
@@ -119,23 +141,20 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
-    // The plain route is the JIT lane, byte for byte.
+    // Both default and explicit clif-jit use the JIT route. The runner now accepts this AIR-only
+    // program too; route receipts distinguish its execution path from the JIT.
     assert_eq!(plain.status, jit.status);
+    assert!(plain.stderr.starts_with("engine: clif-jit\n"), "{plain:?}");
+    assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
     assert_eq!(plain.stdout, jit.stdout, "stdout");
     assert_eq!(plain.stderr, jit.stderr, "stderr");
-    // ... and not the runner, which refuses this program by name.
-    #[cfg(feature = "device-runtime")]
-    {
-        assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-        assert!(runner.stderr.contains("TARGETLANE001"));
-    }
-    #[cfg(not(feature = "device-runtime"))]
-    {
-        // In the public cut the runner can execute this AIR-only exemplar too;
-        // keep the cross-route result pinned without requiring its private decline.
-        assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
-        assert_eq!(runner.stdout, plain.stdout);
-    }
+    assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
+    assert_eq!(runner.stdout, plain.stdout);
+    assert!(
+        runner
+            .stderr
+            .starts_with("engine: runner (explicit reference)\n")
+    );
     assert_eq!(plain.stdout, b"42\n");
 }
 
@@ -267,7 +286,11 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&source),
+    );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
     assert_ne!(plain.status, Some(0), "{plain:?}");
@@ -337,40 +360,26 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 
     let declined = dir.path().join("declined.fab");
-    fs::write(
-        &declined,
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("fixture");
+    fs::write(&declined, DECLINED_PROGRAM).expect("fixture");
     for flags in [&["run"][..], &["run", "--debug"][..]] {
         let refusal = outcome(faber().args(flags).arg(&declined));
-        #[cfg(feature = "device-runtime")]
-        {
-            assert_eq!(refusal.status, Some(69), "{refusal:?}");
-            assert!(
-                refusal.stdout.is_empty(),
-                "the program never ran: {refusal:?}"
-            );
-            assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
-            assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
-            assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
-            assert!(
-                !refusal.stderr.contains("strict engine mode"),
-                "{refusal:?}"
-            );
-            assert!(
-                host_notes(&refusal.stderr).is_empty(),
-                "an error, not a note"
-            );
-        }
-        #[cfg(not(feature = "device-runtime"))]
-        {
-            // This conversion is accepted by the public CLIF lane; only full device builds
-            // retain the older interpreter-fallback boundary for this fixture.
-            assert_eq!(refusal.status, Some(0), "{refusal:?}");
-            assert_eq!(refusal.stdout, b"before\n18446744073709551615\n");
-            assert!(refusal.stderr.contains("clif-jit"), "{refusal:?}");
-        }
+        assert_eq!(refusal.status, Some(69), "{refusal:?}");
+        assert!(
+            refusal.stdout.is_empty(),
+            "the program never ran: {refusal:?}"
+        );
+        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
+        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(
+            !refusal.stderr.contains("strict engine mode"),
+            "{refusal:?}"
+        );
+        assert!(
+            host_notes(&refusal.stderr).is_empty(),
+            "an error, not a note"
+        );
     }
 
     let reference = outcome(
@@ -379,7 +388,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             .arg(&declined),
     );
     assert_eq!(reference.status, Some(0), "{reference:?}");
-    assert_eq!(reference.stdout, b"before\n18446744073709551615\n");
+    assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     assert!(
         reference
             .stderr
@@ -388,7 +397,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 }
 
-/// A declined package whose JIT host lowering cannot represent a u64 conversion.
+/// A package whose host JIT decline is pinned by the Sermo runtime calls.
 fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     let package = dir.join("declined");
     let source_dir = package.join("src");
@@ -400,11 +409,7 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
         ),
     )
     .expect("package manifest");
-    fs::write(
-        source_dir.join("main.fab"),
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("package entry");
+    fs::write(source_dir.join("main.fab"), DECLINED_PROGRAM).expect("package entry");
     package
 }
 
@@ -422,7 +427,7 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
             "--stats",
-            b"before\n18446744073709551615\n",
+            b"salve\n1\nvale\n",
         ),
         (
             "shuffle seed",
@@ -1389,8 +1394,8 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
 }
 
-/// A kernel program whose host half the JIT declines (this fixture includes a host u64 conversion
-/// the JIT cannot lower) is refused before the host program runs. An explicit reference route
+/// A kernel program whose host half the JIT declines (this fixture's Sermo runtime call is not
+/// supported by the JIT) is refused before the host program runs. An explicit reference route
 /// still executes it quietly.
 #[cfg(feature = "device-runtime")]
 #[test]
@@ -1402,6 +1407,15 @@ fn a_declined_host_half_is_refused_unless_reference_was_requested() {
         &source,
         format!(
             r#"import from "norma:fs" fsys
+
+fn count_items(channel s) → int {{
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {{
+        print item.data
+        n ← n + 1
+    }}
+    return n
+}}
 
 @ kernel
 @ public
@@ -1419,9 +1433,14 @@ main {{
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
     poke(src, 0 ↦ i32, mut dst)
     print dst[[1]]
-    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
-    let u64 number ← raw ↦ u64 via Le
-    print number
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
     do {{
         fsys.write_file("{}", "written")
     }}
@@ -1436,7 +1455,7 @@ main {{
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert_eq!(oracle.stdout, b"3.0\n18446744073709551615\n", "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\nsalve\n1\nvale\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
     fs::remove_file(&written).expect("reset");
 

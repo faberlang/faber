@@ -45,11 +45,45 @@ impl FunctionLower<'_, '_> {
                         MirOperand::Constant(MirConstant::Float(absolute)),
                     ) if (*relative - 1e-9).abs() == 0.0 && *absolute == 0.0
                 );
-                let (a, a_rep) = self.scalar(left)?;
-                let (b, b_rep) = self.scalar(right)?;
+                let (a, a_rep) = self.scalar_wide(left)?;
+                let (b, b_rep) = self.scalar_wide(right)?;
                 let equal = if a_rep == Rep::Int && b_rep == Rep::Int && default_tolerance {
-                    self.call_runtime(&abi::APPROX_INT, &[a, b])?
-                        .ok_or_else(|| Decline::new("approximate result"))?
+                    if self.is_wide(a) || self.is_wide(b) {
+                        let a = self.widen(a);
+                        let b = self.widen(b);
+                        let zero = self.wide_const(0);
+                        let difference = self.builder.ins().isub(a, b);
+                        let difference_negative =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::SignedLessThan, difference, zero);
+                        let negated_difference = self.builder.ins().ineg(difference);
+                        let distance = self.builder.ins().select(
+                            difference_negative,
+                            negated_difference,
+                            difference,
+                        );
+                        let abs_value = |this: &mut Self, value| {
+                            let negative =
+                                this.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+                            let negated = this.builder.ins().ineg(value);
+                            this.builder.ins().select(negative, negated, value)
+                        };
+                        let abs_a = abs_value(self, a);
+                        let abs_b = abs_value(self, b);
+                        let a_larger =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::SignedGreaterThan, abs_a, abs_b);
+                        let larger = self.builder.ins().select(a_larger, abs_a, abs_b);
+                        let scaled = self.builder.ins().imul_imm_s(distance, 1_000_000_000);
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedLessThanOrEqual, scaled, larger)
+                    } else {
+                        self.call_runtime(&abi::APPROX_INT, &[a, b])?
+                            .ok_or_else(|| Decline::new("approximate result"))?
+                    }
                 } else {
                     let narrow = [left, right].iter().all(|operand| {
                         self.operand_type(operand).is_ok_and(|ty| {

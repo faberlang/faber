@@ -443,12 +443,13 @@ fn default_engine_route(
                 let started = stats_started;
                 std::rc::Rc::new(
                     move |device: package::mir::DeviceRunReceipt,
-                          host: Option<radix_mir_runner::RunnerStats>| {
+                          host: Option<radix_mir_runner::RunnerStats>,
+                          exit: i32| {
                         let mut artifact = RunStatsArtifact::new(
                             metadata.clone(),
                             host.unwrap_or_default(),
                             elapsed_wall_ms(started),
-                            0,
+                            exit,
                         );
                         let kernel_engine = (device.runtime.launch_count > 0
                             || device.runtime.cpu_partitions.is_some()
@@ -496,6 +497,7 @@ fn default_engine_route(
                         dyn Fn(
                             package::mir::DeviceRunReceipt,
                             Option<radix_mir_runner::RunnerStats>,
+                            i32,
                         ),
                     >
             })
@@ -1585,7 +1587,7 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runner", feature = "hir-faber"))]
 #[path = "run_test.rs"]
 mod tests;
 

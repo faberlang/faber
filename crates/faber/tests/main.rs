@@ -28,6 +28,7 @@ mod fhir_integration_test;
 mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
+mod host_copy_into_device_route_test;
 mod hygiene;
 #[cfg(feature = "device")]
 mod kernel_clusters;

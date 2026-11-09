@@ -77,12 +77,12 @@ fn all_entries_validate() {
         registry.entries().len(),
         manifest.canonical_terms.len() + manifest.legacy_terms.len()
     );
-    // The private workspace also pins the exact count (205 explained terms plus
-    // 14 legacy redirects; history in reference_test), so an exemplum dropped
-    // from both the registry and the manifest still fails here. The public
-    // export strips private exempla, so there only the check above applies.
+    // The private workspace also pins the exact count (206 explained terms plus
+    // 14 legacy redirects), so an exemplum dropped from both the registry and
+    // the manifest still fails here. The public export strips private exempla,
+    // so there only the check above applies.
     if private_workspace() {
-        assert_eq!(registry.entries().len(), 219);
+        assert_eq!(registry.entries().len(), 220);
     }
 
     for entry in registry.entries() {

@@ -168,6 +168,6 @@ pub fn cmd_field_modifier_codemod(command: &FieldModifierCodemodCommand) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "field_modifier_codemod_test.rs"]
 mod tests;
