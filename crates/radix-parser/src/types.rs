@@ -49,32 +49,6 @@ fn is_bounded_capacity_head(name: &str) -> bool {
 // TYPE PARSING
 
 impl Parser {
-    /// Try to parse a type expression without requiring one.
-    ///
-    /// This helper is intentionally conservative: it only enters type parsing on
-    /// tokens that can begin canonical type syntax. Callers that know they are in
-    /// type position should call `parse_type` and receive a diagnostic instead.
-    /// `Ok(None)` leaves input untouched. Once a candidate start is recognized, errors
-    /// propagate with consumption intact; this is not a transactional lookahead parser.
-    #[allow(dead_code)]
-    pub(super) fn try_parse_type(&mut self) -> Result<Option<TypeExpr>, ParseError> {
-        if self.check_keyword_ident(TokenKind::De)
-            || self.check_keyword_ident(TokenKind::Varia)
-            || self.check_keyword_ident(TokenKind::Own)
-            || self.check_keyword_ident(TokenKind::Copy)
-            || self.check_keyword_ident(TokenKind::Iuncta)
-            || self.check_keyword_ident(TokenKind::Modulus)
-            || matches!(self.peek().kind, TokenKind::Underscore(_))
-            || matches!(self.peek().kind, TokenKind::Ident(_))
-            || self.check(&TokenKind::LParen)
-            || self.check(&TokenKind::Cup)
-        {
-            Ok(Some(self.parse_type()?))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Parse a required type expression.
     ///
     /// The precedence skeleton is union of intersections of mode-prefixed atoms.
