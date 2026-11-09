@@ -4128,6 +4128,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::Comma
                 | TokenKind::Ceteri
                 | TokenKind::De

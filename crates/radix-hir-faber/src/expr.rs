@@ -305,6 +305,16 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Widen { operand, .. } => {
                 self.write_expr_prec(operand, parent_prec, names, surface, writer);
             }
+            HirExpressionKind::Literal(HirLiteral::FloatText { text, .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(atom) = [radix_lexer::MathAtom::Pi, radix_lexer::MathAtom::E]
+                        .into_iter()
+                        .find(|atom| atom.digits() == self.interner.resolve(*text)) =>
+            {
+                // Authored `π` / `ℯ`: lowering gave it the atom's digits and
+                // recorded the node id; the glyph is the authored surface.
+                writer.write(&atom.glyph().to_string());
+            }
             HirExpressionKind::Literal(lit) => self.write_literal(lit, surface, writer),
             // `lege`/`lineam` are two distinct reads: bare whole-input `lege`
             // versus the line-oriented `lineam`. The lowered flag carries the

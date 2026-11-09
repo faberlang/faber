@@ -1563,6 +1563,16 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
+**Math constants (`π` `ℯ`):** `π` and `ℯ` are literal atoms, the exact real
+numbers, not binary floats: each store rounds them once into the receiving
+width, like a decimal literal. `π` is `3.141592653589793` in an `f64`,
+`3.1415927` in an `f32` and `3.14159265` in a `d64`; `ℯ` is
+`2.718281828459045`, `2.7182817` and `2.71828183`. A store with no expected
+type is `f64`. The glyphs are always these atoms, never names: `ℯ` is claimed
+before identifier normalization, which would otherwise read it as `e`, so a
+binding named `e` is unaffected. There is no implicit multiplication:
+`2 * π * r`, never `2πr`. Faber re-emission keeps the glyph.
+
 **Prefix math words (`sin x`):** the twelve trigonometric functions read as
 prefix words that bind like the radicals, so `sin x * y` is `(sin x) * y` and
 `sin (x * y)` takes the parenthesized operand. A word is sugar for the method

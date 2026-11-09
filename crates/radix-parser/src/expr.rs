@@ -1129,7 +1129,8 @@ impl Parser {
     /// is a prefix operator only when (1) it stands in this unary slot,
     /// (2) whitespace separates it from what follows (`sin(x)` is a call),
     /// (3) the next token on the same line can only start an operand: a
-    /// non-keyword identifier, a number, `(`, a radical or a rounding opener.
+    /// non-keyword identifier, a number, a math atom (`π`), `(`, a radical or
+    /// a rounding opener.
     /// A token that could also be a binary operator (`-`, `+`) never counts,
     /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
     /// `sin (-x)`. The word is never reserved.
@@ -1154,6 +1155,7 @@ impl Parser {
             | TokenKind::BigInteger(_)
             | TokenKind::Float(_)
             | TokenKind::FloatText { .. }
+            | TokenKind::MathAtom(_)
             | TokenKind::LParen
             | TokenKind::RadicalSqrt
             | TokenKind::RadicalCbrt
@@ -1230,6 +1232,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -2777,6 +2780,11 @@ impl Parser {
                 self.advance();
                 ExprKind::Literal(Literal::FloatText { value, text })
             }
+            TokenKind::MathAtom(atom) => {
+                self.advance();
+                let text = self.interner.intern(atom.digits());
+                ExprKind::Literal(Literal::MathAtom { atom, text })
+            }
             TokenKind::String(s) => {
                 self.advance();
                 ExprKind::Literal(Literal::String(s))
@@ -3889,6 +3897,7 @@ impl Parser {
                 | TokenKind::Integer(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::LBracket
         ) && !matches!(

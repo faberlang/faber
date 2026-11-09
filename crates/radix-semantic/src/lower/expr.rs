@@ -140,7 +140,14 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
     lowerer.current_span = span;
 
     let kind = match &expr.kind {
-        ExprKind::Literal(lit) => lower_literal(lowerer, lit),
+        ExprKind::Literal(lit) => {
+            // An authored `π` / `ℯ` is recorded so Faber re-emission prints the
+            // glyph instead of its digits.
+            if matches!(lit, Literal::MathAtom { .. }) {
+                lowerer.presentation.glyph_ids.push(id);
+            }
+            lower_literal(lowerer, lit)
+        }
         ExprKind::Vacua(ident) => {
             lowerer.intern_typed_zero_crea_names();
             lowerer

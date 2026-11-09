@@ -700,6 +700,10 @@ impl<'a> Lexer<'a> {
             // U+1D40 is XID-compatible after NFKC, so claim it before the
             // identifier arm can normalize it to plain `T`.
             'ᵀ' => return self.emit_token(TokenKind::Transpose, start),
+            // The math constants are atoms, never names; `ℯ` would otherwise
+            // normalize to the identifier `e`.
+            'π' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::Pi), start),
+            'ℯ' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::E), start),
             c if is_ident_start(c) => return self.scan_identifier(start),
             c => {
                 if let Some(kind) = self.scan_operator(c) {

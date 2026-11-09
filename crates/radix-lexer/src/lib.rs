@@ -68,7 +68,7 @@ pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};
 /// Stateful scanner and symbol table, defined in `scan.rs`.
 pub use scan::{Interner, Lexer};
 /// Token vocabulary and source-coordinate data, defined or re-exported in `token.rs`.
-pub use token::{Span, Symbol, Token, TokenKind};
+pub use token::{MathAtom, Span, Symbol, Token, TokenKind};
 
 /// Parser keyword-claim policy selected for one lexer run.
 ///
