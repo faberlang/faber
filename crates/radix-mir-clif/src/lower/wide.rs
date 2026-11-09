@@ -448,8 +448,8 @@ pub(super) fn bit_pattern_flow(
                     MirValueKind::Unary {
                         op: MirUnOp::Neg | MirUnOp::BitNot,
                         ..
-                    } => true,
-                    MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
+                    }
+                    | MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
                     MirValueKind::Operand(MirOperand::Place(source))
                         if source.projections.is_empty() =>
                     {

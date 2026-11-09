@@ -96,7 +96,7 @@ fn list_access_program(
     types: &TypeTable,
     list: MirType,
     element: MirType,
-    projection: MirProjection,
+    projection: &MirProjection,
 ) -> MirProgram {
     let vacuum = ty(types, Primitive::Vacuum);
     let (initial, stored) = match types.get(element.semantic_id()) {
@@ -108,7 +108,7 @@ fn list_access_program(
     };
     let projected = || MirPlace {
         base: MirPlaceBase::Local(MirLocalId(0)),
-        projections: vec![projection.clone()],
+        projections: vec![projection.to_owned()],
     };
     single_function(FunctionShape {
         params: Vec::new(),
@@ -165,7 +165,7 @@ fn emit_list_access(
     types: &TypeTable,
     list: MirType,
     element: MirType,
-    projection: MirProjection,
+    projection: &MirProjection,
 ) -> Vec<u8> {
     emit_program(
         &list_access_program(types, list, element, projection),
@@ -194,7 +194,7 @@ fn proven_flat_f64_list_accesses_use_typed_cells() {
         &types,
         list,
         element,
-        MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+        &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
     );
     assert!(names(&object, "__faber_clif_v1_list_f64_cell"));
     assert!(!names(&object, "__faber_clif_v1_list_get"));
@@ -213,7 +213,7 @@ fn flat_i64_list_accesses_keep_checked_get_and_set() {
             &types,
             list,
             element,
-            MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+            &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
         );
         assert!(names(&object, "__faber_clif_v1_list_get"));
         assert!(names(&object, "__faber_clif_v1_list_set"));
@@ -232,14 +232,15 @@ fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
     let bools = MirType::semantic(types.array(boolean.semantic_id()));
     let index = || MirOperand::Constant(MirConstant::Int(0));
     for (list, element) in [(flat, f64), (integers, integer), (bools, boolean)] {
-        let object = emit_list_access(&types, list, element, MirProjection::Index(index()));
+        let object = emit_list_access(&types, list, element, &MirProjection::Index(index()));
         assert!(names(&object, "__faber_clif_v1_list_get"));
         assert!(names(&object, "__faber_clif_v1_list_set"));
         assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
         assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
         assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
     }
-    let proven_bool = emit_list_access(&types, bools, boolean, MirProjection::ProvenIndex(index()));
+    let proven_bool =
+        emit_list_access(&types, bools, boolean, &MirProjection::ProvenIndex(index()));
     assert!(names(&proven_bool, "__faber_clif_v1_list_get"));
     assert!(names(&proven_bool, "__faber_clif_v1_list_set"));
     assert!(!names(&proven_bool, "__faber_clif_v1_list_bool_cell"));
@@ -269,7 +270,7 @@ fn other_list_accesses_keep_checked_get_and_set() {
         (vector, f64, MirProjection::ProvenIndex(index())),
         (bounded, f64, MirProjection::ProvenIndex(index())),
     ] {
-        let object = emit_list_access(&types, list, element, projection);
+        let object = emit_list_access(&types, list, element, &projection);
         assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
         assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
         assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
@@ -743,7 +744,7 @@ fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     let map = MirType::semantic(types.map(text, text));
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, value), local(1, map.clone())],
+        locals: vec![local(0, value), local(1, map)],
         temps: Vec::new(),
         statements: vec![
             MirStatement {

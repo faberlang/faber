@@ -774,7 +774,7 @@ fn stepped_cursor_stream_names_gap() {
 
 #[test]
 fn unstepped_cursor_stream_is_capable() {
-    assert!(cursor_stream_gaps(false).is_empty());
+    assert_eq!(cursor_stream_gaps(false), [] as [String; 0]);
 }
 
 fn local_verdict(types: &TypeTable, local_ty: MirType) -> radix_types::vocabulary::Lowerability {

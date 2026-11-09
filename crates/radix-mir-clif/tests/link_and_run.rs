@@ -110,19 +110,19 @@ fn build_archive() -> PathBuf {
         .expect("profile directory name");
 
     let archive = profile_dir.join("libfaber_rt_clif.a");
-    let mut build = Command::new(env!("CARGO"));
-    build
+    let mut command = Command::new(env!("CARGO"));
+    command
         .args(["build", "--locked", "-p", "faber-host-clif"])
         .arg("--target-dir")
         .arg(target_dir)
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     if profile != "debug" {
-        build.args(["--profile", profile]);
+        command.args(["--profile", profile]);
     }
     // Hold the guard through both the build and the check below.
     let _guard = ARCHIVE_LOCK
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if archive_is_current(&archive) {
         wait_for_archive(&archive);
@@ -134,14 +134,16 @@ fn build_archive() -> PathBuf {
         if attempt > 1 {
             std::thread::sleep(Duration::from_secs(5));
         }
-        let built = build.output().expect("run cargo build -p faber-host-clif");
-        if built.status.success() {
+        let build_result = command
+            .output()
+            .expect("run cargo build -p faber-host-clif");
+        if build_result.status.success() {
             break;
         }
         let output = format!(
             "{}{}",
-            String::from_utf8_lossy(&built.stdout),
-            String::from_utf8_lossy(&built.stderr),
+            String::from_utf8_lossy(&build_result.stdout),
+            String::from_utf8_lossy(&build_result.stderr),
         );
         assert!(
             is_transient_build_failure(&output),
@@ -473,10 +475,9 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     main.locals = (0..6)
         .map(|id| {
             let ty = match id {
-                0 => nested_map,
+                0 | 5 => nested_map,
                 1 | 3 | 4 => outer_map,
                 2 => value,
-                5 => nested_map,
                 _ => unreachable!(),
             };
             MirLocal {
@@ -858,8 +859,11 @@ fn power_of_two_division_preserves_signed_floor_results() {
     );
     let expected = cases
         .iter()
-        .map(|(_, _, _, want)| format!("{want}\n"))
-        .collect::<String>();
+        .fold(String::new(), |mut output, (_, _, _, want)| {
+            output.push_str(&want.to_string());
+            output.push('\n');
+            output
+        });
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         format!("3628800\n1.5\ntrue\n{expected}")

@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    AbiParam, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirBlockId,
+    MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunctionId, MirIntrinsic,
+    MirOperand, MirParamMode, MirPlace, MirProviderKind, MirRuntimeCall, MirSermoOp, MirType,
+    Module, NumericWidth, Primitive, Rep, SemanticMutability, Slot, StackSlot, StackSlotData,
+    StackSlotKind, TryCallInfo, TryTarget, Type, Value, abi, param_value_type, pointer_param,
+    pointer_rep, rep_of, resolve, types,
+};
 
 #[derive(Clone, Copy)]
 struct DeviceTryCall<'a> {
@@ -439,12 +446,13 @@ impl FunctionLower<'_, '_> {
     fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
         match op {
             MirDeviceBlockOp::Enter { omnia: true, .. } => Err(Decline::new("omnia device block")),
-            MirDeviceBlockOp::Enter { omnia: false, .. } | MirDeviceBlockOp::Exit { .. } => Ok(()),
+            MirDeviceBlockOp::Enter { omnia: false, .. }
+            | MirDeviceBlockOp::Exit { .. }
+            | MirDeviceBlockOp::Deliver { sync: false } => Ok(()),
             MirDeviceBlockOp::Deliver { sync: true } => {
                 self.call_runtime(&abi::device::DEVICE_FLUSH, &[])?;
                 Ok(())
             }
-            MirDeviceBlockOp::Deliver { sync: false } => Ok(()),
         }
     }
 
