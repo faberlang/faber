@@ -489,7 +489,13 @@ impl TypeChecker<'_> {
                     hi: lower_through(true, divisor.hi.as_ref()),
                 }
             }
-            HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
+            HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
+                // Wrapping and saturating arithmetic can change even a literal shift.
+                // Keep symbolic endpoint relations only when successful values are preserved.
                 // `e + c` for a literal `c` (either side): the literal shifts
                 // every literal endpoint. A relation keeps its key only where
                 // integer order proves it: `e < K` gives `e + 1 ≤ K`, and a
@@ -526,7 +532,11 @@ impl TypeChecker<'_> {
             HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
                 self.finite_arithmetic_range(expr, HirBinOp::Mul, lhs, rhs)
             }
-            HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
+            HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
                 let Some(shift) = super::integer_range::const_int_value(rhs) else {
                     return IntRange::default();
                 };
