@@ -1,0 +1,248 @@
+# The 20-step cell-by-cell comparison against the independent Python
+# solver: the oracle of work unit 5 (PLAN.md). The standard corpus flip
+# drives the C8 aquaplanet from rest for 20 steps of the full launch
+# graph (advance, kinematics, flux_x, flux_y, rhs_x, rhs_y, combine --
+# two SSP-RK2 stages per step), then every interior cell's depth and
+# momentum is printed:
+#
+#   h,r,c,depth
+#   q,r,c,qx,qy,qz
+#
+# The depths are compared cell by cell against
+# reference/flood_reference.py --dump 20 (the independent binary64
+# solver) by reference/refcheck_compare.py: agreement to 1e-9 m after 20
+# steps of the flip, measured at 1.8e-12 m. The q lines carry the
+# momentum for eyeball diffs; the Python solver dumps depths only.
+#
+#   faber run corpus/simulations/global-flood/refcheck [--device cpu|reference]
+
+import from "norma:process" process
+
+import from "§gf/params" params
+import from "§gf/sphere" sphere
+import from "§gf/terrain" terrain
+import from "§gf/kernels" kernels
+
+const int STEPS = 20
+
+# The grid size: C16 since work unit 7 (the flip-with-potential oracle).
+const int REF_N = 16
+
+# Copy one plane (device-side; the host copy-into is declined by the JIT host).
+@ public
+kernel copy_plane<size R, size C>(tensor<f64, [R, C]> src, mut tensor<f64, [R, C]> dst) → void {
+    for from dst at [i, j] thread lane let old {
+        dst[[i, j]] ← src[[i, j]]
+    }
+}
+
+main {
+    let int n ← REF_N
+    let int p ← n + 2 * params.GHOST
+    let size R ← 6 * p
+    let size C ← p
+    # Start the flip half a duration early: the 20-step window (1200 s)
+    # then covers the peak rate instead of 3e-7 of it.
+    mut list<f64> prm_list ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS))
+    prm_list[params.PRM_FLIP_START ↦ int] ← -43200.0
+    let tensor<f64, [32]> prm ← prm_list ↦ tensor<f64, [32]>
+
+    # --- Geometry and tables -------------------------------------------------
+    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_len ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yn_z ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> y_len ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> mx_code ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> my_code ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> fe_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> fn_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nW_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nE_col ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nS_row ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> nN_row ← tensor<i32, [R, C]> {}
+
+    # --- Terrain, state, flux planes ------------------------------------------
+    mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ha ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hax ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hay ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> haz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hb ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hbx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hby ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hbz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hc ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> hcz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfm ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xfqz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xpl ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> xpr ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfm ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> yfqz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ypl ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> ypr ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_mass ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_rx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_ry ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> x_rz ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_r0 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_r1 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_c0 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_c1 ← tensor<i32, [R, C]> {}
+    mut tensor<f64, [R, C]> wtx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> wty ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> scratch ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> h_ref ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
+    mut list<f64> w1_list ← []
+    w1_list.append(0.0)
+    w1_list.append(1.0)
+    w1_list.append(0.0)
+    w1_list.append(0.0)
+    let tensor<f64, [4]> w1 ← w1_list ↦ tensor<f64, [4]>
+    mut list<f64> w2_list ← []
+    w2_list.append(0.5)
+    w2_list.append(0.5)
+    w2_list.append(1.0)
+    w2_list.append(0.0)
+    let tensor<f64, [4]> w2 ← w2_list ↦ tensor<f64, [4]>
+    mut list<f64> wpre_list ← []
+    wpre_list.append(1.0)
+    wpre_list.append(0.0)
+    wpre_list.append(0.0)
+    wpre_list.append(1.0)
+    let tensor<f64, [4]> w_pre ← wpre_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
+    mut list<f64> wpost_list ← []
+    wpost_list.append(1.0)
+    wpost_list.append(0.0)
+    wpost_list.append(0.0)
+    wpost_list.append(2.0)
+    let tensor<f64, [4]> w_post ← wpost_list ↦ tensor<f64, [4]> ⊥ tensor<f64, [4]> {}
+
+    mut list<f64> aq ← []
+    aq.append(params.AQUA_DEPTH ↦ f64)
+    for range 1 ‥ 8 let k {
+        aq.append(0.0)
+    }
+    let tensor<f64, [8]> aqr ← aq ↦ tensor<f64, [8]> ⊥ tensor<f64, [8]> {}
+    do device {
+        sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
+        sphere.face_geometry(prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
+        sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+        sphere.ghost_interp_tables(prm, mut dr_r0, mut dr_r1, mut dr_c0, mut dr_c1, mut wtx, mut wty)
+        sphere.seam_mirrors(prm, mut mx_row, mut mx_col, mut mx_code, mut my_row, mut my_col, mut my_code)
+        sphere.neighbour_tables(prm, src_row, src_col, mut fe_col, mut fn_row, mut nW_col, mut nE_col, mut nS_row, mut nN_row)
+        terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_static_x, mut open_x, mut sill_static_y, mut open_y)
+        terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed_static)
+        kernels.init_state(prm, bed_static, mut ha, mut hax, mut hay, mut haz)
+        terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
+        kernels.cell_rate(prm, h_ref, hax, hay, haz, inv_ds, mut scratch)
+        kernels.wave_speed(scratch, mut clock)
+    }
+    catch err {
+        print "refcheck,fail,setup"
+        process.exit_process(1)
+    }
+    do device {
+        copy_plane(h_ref, mut ha)
+    }
+    catch err {
+        print "refcheck,fail,copy"
+        process.exit_process(1)
+    }
+
+    # The 20-step corpus flip from rest: two SSP-RK2 stages per step, the
+    # buffers rotating ha -> hb -> hc with the finished step in hc.
+    for range 0 ‥ STEPS let step {
+        do device {
+            kernels.advance(prm, mut clock)
+            kernels.kinematics(prm, mut clock)
+            # The centrifugal potential, every step right after the
+            # kinematics: its theta is exactly the state the coming stages
+            # see (POTENTIAL_EVERY is 1 here; A2's 10-step cadence needs a
+            # device-visible step counter, a later call).
+            kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, ha, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
+            # Strang pre-half: hb = R(dt/2, Omega_start) ha.
+            kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
+            # Stage 1 on the rotated state (u0 = hb): u1 -> ha.
+            kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.combine(prm, clock, w1, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+            # Stage 2 on u1: u2 -> hc.
+            kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+            kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+            kernels.combine(prm, clock, w2, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
+            # Strang post-half: ha = R(dt/2, Omega_end) hc.
+            kernels.combine(prm, clock, w_post, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+            kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
+            kernels.wave_speed(scratch, mut clock)
+        }
+        catch err {
+            print "refcheck,fail,step,§"(step)
+            process.exit_process(1)
+        }
+    }
+    let list<f64> ckl ← clock.flatten()
+    print "clock,t,§,dt,§,dt-prev,§,theta,§,rate,§"(ckl[params.CLK_T ↦ int], ckl[params.CLK_DT ↦ int], ckl[params.CLK_DT_PREV ↦ int], ckl[params.CLK_THETA ↦ int], ckl[params.CLK_THETA_RATE ↦ int])
+    print "clock,al-s,§,§,§"(ckl[params.CLK_AL_START ↦ int], ckl[(params.CLK_AL_START ↦ int) + 1], ckl[(params.CLK_AL_START ↦ int) + 2])
+    print "clock,al-e,§,§,§"(ckl[params.CLK_AL_END ↦ int], ckl[(params.CLK_AL_END ↦ int) + 1], ckl[(params.CLK_AL_END ↦ int) + 2])
+    print "clock,om-e,§,§,§"(ckl[params.CLK_OM_END ↦ int], ckl[(params.CLK_OM_END ↦ int) + 1], ckl[(params.CLK_OM_END ↦ int) + 2])
+
+    # The dump: every interior cell's depth and momentum, host-side.
+    let list<f64> hf ← ha.flatten()
+    let list<f64> bf ← bed.flatten()
+    let list<f64> sf ← sill_x.flatten()
+    let list<f64> qxf ← hax.flatten()
+    let list<f64> qyf ← hay.flatten()
+    let list<f64> qzf ← haz.flatten()
+    for range 0 ‥ 6 * p let r {
+        for range 0 ‥ p let c {
+            let int f ← r / p
+            let int lr ← r - f * p - params.GHOST
+            let int lc ← c - params.GHOST
+            if lr ≥ 0 and lr ≺ n and lc ≥ 0 and lc ≺ n {
+                print "h,§,§,§"(r, c, hf[r * p + c])
+                print "b,§,§,§"(r, c, bf[r * p + c])
+                print "s,§,§,§"(r, c, sf[r * p + c])
+                if lc ≡ 0 or lc ≡ n - 1 {
+                    print "g,§,§,§,§"(r, c, sf[r * p + 1], sf[r * p + p - 2])
+                }
+                print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
+            }
+        }
+    }
+}

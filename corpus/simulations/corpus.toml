@@ -3,7 +3,7 @@
 # package, so its smoke package is listed rather than discovered.
 version = 1
 cases_dir = "."
-cases = ["a2-flood/smoke", "chemical-diffusion/smoke", "drone-mission/smoke", "fusion-containment/smoke", "h264-encoder/smoke", "rocket-nozzle-flow/smoke", "schelling-nd/smoke"]
+cases = ["a2-flood/smoke", "chemical-diffusion/smoke", "drone-mission/smoke", "fusion-containment/smoke", "global-flood/smoke", "h264-encoder/smoke", "rocket-nozzle-flow/smoke", "schelling-nd/smoke"]
 known_results = "../known-results.json"
 group = "sim"
 
