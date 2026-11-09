@@ -397,7 +397,7 @@ Sub-forms:
 
 - Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≤ k_max { …; k ← k + 1 }` → `for range 0 ‥ (k_max + 1) let k`.
 - Non-zero start rides the range: `mut int k ← 7; while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
-- Unused binder is `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols let _ { out.append(0.0) }`.
+- An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols ? { out.append(0.0) }`. `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. The `let` particle may be omitted from any `for` head.
 
 This is the conversion that `range-loop-over-open-while` in
 `references/patterns.md` records.

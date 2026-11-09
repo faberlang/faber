@@ -71,7 +71,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | file-header-charter | non-preferred | every library file opens with a charter: what, public import, depends on, decisions |
 | failure-posture-selection | non-preferred | absence → `∪ none`; distinct failure identities → typed union `⇥`; one channel per operation |
 | interpolation-slots | non-preferred | slotted strings use `§` interpolation; `+` only without slots |
-| type-holes-no-duplication | non-preferred | never restate the type on both sides of a binding — `_` / `∪` holes when the other side is explicit; every declaration still writes its type slot |
+| type-holes-no-duplication | non-preferred | never restate a type on both sides; `_` fills a type/shape slot and `?` fills a discarded name slot |
 | labeled-tuple-elements | non-preferred | role-bearing tuple slots carry labels (`tuple<gx: f32, gw: f32>`); access by label, not index |
 | named-template-holes | non-preferred | multi-hole templates name their holes (`"§{label} …"(label: value)`); single trivial hole stays `§` |
 | cape-narrowest-scope | non-preferred | catch attaches to the narrowest block that can recover — not one whole-function handler |
@@ -855,9 +855,9 @@ return "unknown digest algorithm: §"(algorithm)
 
 ## type-holes-no-duplication
 
-**A binding states its type on one side only. When the initializer already fixes the type, use an explicit inference slot (`let _ x ← …`, writable `mut _ x ← …`); when the declaration carries the type, let the right side infer (`let list<f32> xs ← empty`). An ordinary declaration always writes its type slot: `let x ← …` is `PARSE010 binding_type_slot_required`. Never write the same type on both sides.**
+**A binding states its type on one side only. When the initializer already fixes the type, use an explicit inference slot (`let _ x ← …`, writable `mut _ x ← …`); when the declaration carries the type, let the right side infer (`let list<f32> xs ← empty`). An ordinary declaration always writes its type slot: `let x ← …` is `PARSE010 binding_type_slot_required`. `_` fills type/shape holes; `?` fills a positional name slot when the value is intentionally not bound. Never write the same type on both sides.**
 
-non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; WARN016/WARN017 police cross-shape solves); `corpus/reference/keyword/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus = "prima" }`); `corpus/reference/existing-home/named-holes/named-holes.fab` (`let _ named ← …`); typical offender: `let Quaternion av ← Quaternion {…}`
+non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; WARN016/WARN017 police cross-shape solves); `corpus/reference/keyword/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus = "prima" }`); `corpus/reference/existing-home/named-holes/named-holes.fab` (`let _ named ← …`); `../SKILL.md` (type-hole/name-hole distinction); typical offender: `let Quaternion av ← Quaternion {…}`
 
 ```text
 # ✗ type restated on both sides — the constructor already names it
@@ -893,7 +893,16 @@ The mirror direction is equally binding: when the left side carries the type, th
 - `list<∪>` — heterogeneous element inference: `let list<∪> nodes ← [1, "two", 3]` solves `list<int ∪ string>`.
 - A `_` over `T ∪ none` stays quiet — one optional inhabitant is not a multi-member sum.
 
-Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; holes there are a separate judgment, not this entry.
+Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; `?` can replace a parameter name but never supplies or infers its type.
+
+**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`) and the catch-all pattern in `case _`. `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, or `for range 0 ‥ n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` as a loop binder or array-pattern element is retired; `let` may be omitted from any `for` head.
+
+```text
+let int ? ← value
+fn f(int ?) { … }
+let [head, ?] ← pair
+for range 0 ‥ n ? { … }
+```
 
 ## labeled-tuple-elements
 

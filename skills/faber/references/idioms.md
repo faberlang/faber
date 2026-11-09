@@ -35,6 +35,7 @@ Prefer:
 - bare width markers (`i32`, `u8`, `f32`, `inf`) in every type position
 - the parameter's access marker at the call: `bump(mut a)`, `eat(own a)`, `dup(copy a)` (la `in` / `own` / `copy`), optional `ref`; a bare argument to a marked parameter is `SEM057 call_marker_missing`
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`SEM050 use_after_own`); to give away a field write `dup(copy b.xs)` instead
+- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is retired as a loop binder and array-pattern element. `let` may be omitted from a `for` head
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
@@ -372,12 +373,12 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
 - Lockstep walk of N aligned lists → `for from a and b let x and y`
-  (la `itera ex a et b sit x et y`). N sources carry N name binders; one
-  optional shared `at [i]` names the common index and never grows with N.
-  Lengths must be equal — statically known lengths are compared at check and
+  (la `itera ex a et b sit x et y`). N sources carry N positional name slots;
+  use `?` for any element you do not need, and `let` may be omitted from the
+  `for` head. An optional shared `at [i]` names the common index and never grows
+  with N. Lengths must be equal — statically known lengths are compared at check and
   dynamic lengths abort before the first body visit (fail-closed, never
-  truncated to the shorter list). Binders are names in v1; patterns stay on
-  the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
+  truncated to the shorter list). Patterns stay on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
