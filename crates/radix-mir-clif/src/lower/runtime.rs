@@ -22,8 +22,8 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(failing);
         let message = match call.args.get(1) {
             Some(argument) => {
-                let (value, rep) = self.scalar(argument)?;
-                self.render_text(value, rep)?
+                let (value, rep) = self.scalar_wide(argument)?;
+                self.render_text_operand(value, rep, argument, 0, false)?
             }
             None => self.text_literal(b"assertion failed")?,
         };

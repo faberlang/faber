@@ -4,8 +4,8 @@
 use super::{
     Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase,
-    MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, Rep, Slot, bit_pattern_plan,
-    closure, pointer_param, rep_of, types,
+    MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Primitive, Rep, Slot,
+    Type, bit_pattern_plan, closure, pointer_param, rep_of, resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -36,7 +36,25 @@ impl FunctionLower<'_, '_> {
         );
         self.bit_pattern_ok = bit_plan.is_some();
         let bit_plan = bit_plan.unwrap_or_default();
-        self.pattern_slots = bit_plan.clone();
+        self.pattern_slots.clone_from(&bit_plan);
+        let mut unsigned_literal_slots = FxHashSet::default();
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::Assign { place, value } = &statement.kind else {
+                    continue;
+                };
+                if place.projections.is_empty()
+                    && Self::is_u64_slot(table, function, Self::base_slot(place))
+                    && matches!(
+                        &value.kind,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(value)))
+                            if *value > i64::MAX as u64
+                    )
+                {
+                    unsigned_literal_slots.insert(Self::base_slot(place));
+                }
+            }
+        }
         for (index, param) in function.params.iter().enumerate() {
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
@@ -64,7 +82,11 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
-            if bit_plan.contains(&slot) {
+            if bit_plan.contains(&slot)
+                || (unsigned_literal_slots.contains(&slot)
+                    && !self.cells.contains(&slot)
+                    && !env_slot)
+            {
                 let variable = self.builder.declare_var(types::I128);
                 self.slots.insert(slot, (variable, Rep::Int));
                 self.slot_tys.insert(slot, declared);
@@ -105,7 +127,7 @@ impl FunctionLower<'_, '_> {
             .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
-            if wide_temps.contains(&temp.id)
+            if (wide_temps.contains(&temp.id) || unsigned_literal_slots.contains(&slot))
                 && !self.cells.contains(&slot)
                 && !environments.contains(&slot)
             {
@@ -128,6 +150,28 @@ impl FunctionLower<'_, '_> {
             self.slot_tys.insert(slot, temp.ty);
         }
         Ok(())
+    }
+
+    /// Whether a local or temporary is declared as a sized `u64`.
+    fn is_u64_slot(table: &radix_types::TypeTable, function: &MirFunction, slot: Slot) -> bool {
+        let ty = match slot {
+            Slot::Local(id) => function
+                .locals
+                .iter()
+                .find(|local| local.id == id)
+                .map(|local| local.ty),
+            Slot::Temp(id) => function
+                .temps
+                .iter()
+                .find(|temp| temp.id == id)
+                .map(|temp| temp.ty),
+        };
+        ty.is_some_and(|ty| {
+            matches!(
+                resolve(table, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            )
+        })
     }
 
     /// Bind hidden/explicit parameters; save mutable addresses, zero other slots.
