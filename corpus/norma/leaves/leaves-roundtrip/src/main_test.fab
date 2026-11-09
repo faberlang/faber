@@ -1,9 +1,7 @@
-+++ faber test
-
-+++
++++ toml
 locale = "en"
 
-+++
++++ faber test
 
 import from "norma:process" process
 import from "norma:time" time

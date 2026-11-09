@@ -1,9 +1,7 @@
-+++ faber test
-
-+++
++++ toml
 locale = "en"
 
-+++
++++ faber test
 
 # Fs leaf conformance: the same Norma wrappers the acceptance program uses.
 import from "norma:fs" fs
