@@ -2134,3 +2134,63 @@ main {
         .collect();
     assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
 }
+
+/// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the
+/// device: its fresh result takes the source's run-time shape. The host checks every probability
+/// against an f64 softmax within the kernel tolerance, at a narrow and a wide row.
+#[test]
+fn a_run_time_shaped_row_softmax_runs_on_metal() {
+    let source = r#"@ kernel
+@ public
+fn fill<size C>(mut tensor<f32, [3, C]> f) → void {
+    for from f at [h, c] thread lane let old {
+        f[[h, c]] ← (((h * 7 + c * 3) % 11) ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn rows<size C>(tensor<f32, [3, C]> s) → tensor<f32, [3, C]> {
+    return s.softmax()
+}
+
+fn score(int h, int c) → f64 {
+    return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
+}
+
+fn check(int width) → int {
+    let size C ← width
+    mut tensor<f32, [3, size C]> s ← tf32[3, size C] {}
+    fill(mut s)
+    let tensor<f32, [3, size C]> p ← rows(s)
+    mut int bad ← 0
+    for range 0 ‥ 3 let h {
+        mut f64 m ← score(h, 0)
+        for range 0 ‥ width let c {
+            if score(h, c) ≻ m {
+                m ← score(h, c)
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ width let c {
+            total ← total + (score(h, c) - m).exp()
+        }
+        for range 0 ‥ width let c {
+            let f64 want ← (score(h, c) - m).exp() / total
+            let f64 got ← p[[h, c]] ↦ f64
+            if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+    return bad
+}
+
+main {
+    print check(40)
+    print check(1000)
+}
+"#;
+    let stdout = assert_strict_metal_jit_matches_reference(source, "runtime_row_softmax");
+    assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n");
+}
