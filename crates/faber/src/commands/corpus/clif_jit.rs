@@ -10,6 +10,9 @@
 //! executable path with the case's working directory and run timeout. At most four children run
 //! concurrently; rows are buffered and restored to input order. This module creates no workspace
 //! or object files, but the child reads compiler inputs and the executed program may have effects.
+//! A case with file oracles gets a fresh output directory per run: its `{file:<path>}` arguments
+//! resolve inside it, and a passing run is then checked against the oracles' SHA-256 digests,
+//! exactly as on the runner lane.
 //!
 //! A closing stderr sentinel is treated as a compile refusal, not as executed program output.
 //! Refusals use the expected-failure policy; diagnostic pins must still match, and run-output pins
@@ -19,7 +22,7 @@
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
 use super::fixture::{Fixture, stdin_stream};
-use super::{Case, Judged, ms, run_bounded, summary_status};
+use super::{Case, FileOutputs, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -135,19 +138,22 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
 ///
 /// Pin the in-process JIT to the CPU device session so this corpus leg is deterministic and does
 /// not require a host GPU. It still compiles the host half with Cranelift and dispatches kernels
-/// through the clif-jit bridge; per-case program arguments follow the device choice.
-fn clif_jit_run_args(case: &Case) -> Vec<String> {
+/// through the clif-jit bridge. A pinned `device_mode` is forwarded as `--device-mode`, as the
+/// runner lane does; per-case program arguments follow, with any `{file:<path>}` oracle
+/// placeholder resolved inside `output_dir`.
+fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--target".to_owned(),
         "clif-jit".to_owned(),
         "--device".to_owned(),
         "cpu".to_owned(),
-        case.input.display().to_string(),
     ];
+    super::append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
     if !case.args.is_empty() {
         args.push("--".to_owned());
-        args.extend(case.args.iter().cloned());
+        args.extend(super::program_args(case, output_dir));
     }
     args
 }
@@ -220,8 +226,12 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             );
         }
     };
+    let file_output = match FileOutputs::prepare(case) {
+        Ok(outputs) => outputs,
+        Err(reason) => return case_error(case, &reason, started),
+    };
     let read_ms = ms(reading);
-    let run_args = clif_jit_run_args(case);
+    let run_args = clif_jit_run_args(case, file_output.dir());
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
     let mut command = Command::new(faber);
@@ -258,6 +268,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             }
         }
     };
+    let (status, reason) = file_output.judge(case, status, reason);
     let compare_ms = ms(comparing);
     json!({
         "schema": 1,
