@@ -22,6 +22,7 @@
 //! (Metal, NVVM) are separate backends with their own fault channels.
 
 pub mod abi;
+mod grouped;
 mod lower;
 
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
@@ -89,6 +90,13 @@ pub enum BindingFact {
     /// The recoverable fault record binding (written by the runtime wrapper,
     /// never by compiled bodies).
     FaultRecord,
+    /// The fresh output buffer of a whole-call kernel that returns its result:
+    /// the body stores a returned scalar at element 0, and a grouped reduction
+    /// writes its buckets here directly.
+    Output {
+        /// Element cell codec.
+        codec: CellCodec,
+    },
     /// A binding the compiled body does not touch (scratch, outputs).
     Opaque,
 }

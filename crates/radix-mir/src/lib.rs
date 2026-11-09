@@ -66,6 +66,9 @@ pub mod result_use;
 pub mod shader_contract;
 pub mod static_shape_fold;
 pub mod store_trap;
+/// The exact float summation law shared by the interpreter and native backends.
+mod float_sum;
+pub use float_sum::ExactF64Sum;
 pub mod struct_layout;
 pub mod structurize;
 pub mod tensor_expansion;

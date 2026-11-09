@@ -2241,6 +2241,188 @@ main {
     assert_eq!(String::from_utf8_lossy(&softmax), "0\n0\n0\n");
 }
 
+/// Run `source` on the reference interpreter and on the CPU device under `--strict-engine`,
+/// requiring the native CPU route to print exactly what the reference prints.
+fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    let cpu = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&entry),
+    );
+    assert_eq!(cpu.status, Some(0), "{name} strict CPU: {cpu:?}");
+    assert_eq!(cpu.stdout, reference.stdout, "{name}: the CPU device differs from the reference");
+    reference.stdout
+}
+
+/// Grouped reductions run natively on the CPU device under `--strict-engine`: `max`, `min`
+/// (f32 and i32) and `sum`, returned or copied into a `mut` output, with and without a
+/// `thread lane` term, with keys read from a tensor or computed, and an empty bucket that takes
+/// its `coalesce` value. A float sum bucket is the exact sum rounded once, the grouped
+/// reduction's law on every device: 1e16 + 1 - 1e16 (in f32 terms) is 1, where a running sum
+/// gives 0. The reference interpreter's host form folds that bucket with a running f32 sum, so
+/// the exact case is checked by value rather than against it (both are within the kernel
+/// tolerance of exact math).
+#[test]
+fn grouped_reductions_run_natively_on_the_strict_cpu_device() {
+    assert_strict_cpu_matches_reference(r#"@ kernel
+@ public
+fn fillw(mut tensor<f32, [5000]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 37 + 11) % 101 ↦ f32) * 0.25 - 12.5
+    }
+}
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [5000]> v) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← (i * 53 + 7) % 997 - 500
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [5000]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← (i * 13) % 7
+    }
+}
+
+@ kernel
+@ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce 0
+}
+
+@ kernel
+@ public
+fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via sum from w at [i] per [kk[i]]
+}
+
+main {
+    mut tensor<f32, [5000]> w ← tf32[5000] {}
+    mut tensor<i32, [5000]> v ← ti32[5000] {}
+    mut tensor<i32, [5000]> kk ← ti32[5000] {}
+    fillw(mut w)
+    fillv(mut v)
+    fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
+    let tensor<f32, [8]> d ← total(w, kk)
+    for range 0 ‥ 8 let g {
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
+    }
+}
+"#, "grouped_stress_cpu");
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("grouped_exact_cpu.fab");
+    fs::write(&entry, r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [6]> w) → void {
+    for from w at [i] thread lane let old {
+        if i ≡ 0 {
+            w[[i]] ← 1.0e16
+        } elif i ≡ 1 {
+            w[[i]] ← 1.0
+        } elif i ≡ 2 {
+            w[[i]] ← -1.0e16
+        } else {
+            w[[i]] ← (i ↦ f32) * 0.5
+        }
+    }
+}
+
+@ kernel
+@ public
+fn halves(tensor<f32, [6]> w, mut tensor<f32, [2]> out) → void {
+    out ⇇ reduce via sum from w at [i] per [i / 3] thread lane let value { return value }
+}
+
+@ kernel
+@ public
+fn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {
+    return reduce via max from w at [i] per [i % 2] coalesce -7.0
+}
+
+main {
+    mut tensor<f32, [6]> w ← tf32[6] {}
+    mut tensor<f32, [2]> h ← tf32[2] {}
+    fill(mut w)
+    halves(w, mut h)
+    let tensor<f32, [3]> m ← widest(w)
+    print "§ §"(h[[0]], h[[1]])
+    print "§ § §"(m[[0]], m[[1]], m[[2]])
+}
+"#).expect("write kernel program");
+    let cpu = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&entry),
+    );
+    assert_eq!(cpu.status, Some(0), "strict CPU: {cpu:?}");
+    let stdout = cpu.stdout;
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout).lines().map(str::to_owned).collect();
+    assert_eq!(lines[0], "1.0 6.0", "the first bucket's exact sum is 1: {lines:?}");
+    assert!(lines[1].ends_with(" -7.0"), "bucket 2 is empty: {lines:?}");
+}
+
+/// A native CPU kernel reads a negative `i32` cell as its signed value (the cell load
+/// sign-extends; it used to zero-extend, reading -5 as 4294967291).
+#[test]
+fn the_cpu_device_reads_negative_i32_cells_as_signed() {
+    let stdout = assert_strict_cpu_matches_reference(
+        r#"@ kernel
+@ public
+fn fillv(mut tensor<i32, [4]> v, i32 base) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn half(tensor<i32, [4]> v, mut tensor<f32, [4]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← (x ↦ f32) * 0.5
+    }
+}
+
+main {
+    mut tensor<i32, [4]> v ← ti32[4] {}
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    fillv(mut v, -5)
+    half(v, mut o)
+    print o[[3]]
+}
+"#,
+        "negative_i32_cpu",
+    );
+    assert_eq!(String::from_utf8_lossy(&stdout), "-2.5\n");
+}
+
 /// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
 /// the reference interpreter agree to the bit under any summation order.
 const PROJECTION_FILLS: &str = r#"@ kernel
