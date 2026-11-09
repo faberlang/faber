@@ -247,12 +247,13 @@ impl Parser {
         // time by `parse_itera_source`.
         let sort_scope = self.sort_body_barred_at;
         self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
-        let apud_flat = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()?
+        let apud_result = if self.eat_keyword_ident(TokenKind::Apud) {
+            self.parse_apud_clause()
         } else {
-            Vec::new()
+            Ok(Vec::new())
         };
         self.sort_body_barred_at = sort_scope;
+        let apud_flat = apud_result?;
         let apud = if clauses.len() <= 1 {
             vec![apud_flat]
         } else if apud_flat.len() == clauses.len() {
