@@ -121,6 +121,16 @@ this simulation); the timing receipts are under `receipts/`:
 | 2D, 57121 cells, ~9.8k moves | oracle only | 419 s | 302 s | **15 s** |
 | 3D, 54872 cells, ~19k moves | oracle only | - | 435 s | **19 s** |
 
+The engineering pass (coordinate adjacency, no neighbour table) trades
+~1.4-1.6x of Metal time at these sizes for O(24 B/cell) memory — see
+`receipts/big-boards-2026-11-08/` for the trade and the 5D side-12
+block-forming runs it enables. The cpu columns are table-build
+measurements (re-measuring the CPU device costs ~7 min per sample; the
+launch-bound story is unchanged). Adjacency is now tested from
+coordinates (six f32 tensors; wrapped per-axis deltas, Chebyshev or
+the one-axis von Neumann test) — there is no neighbour table, and the
+initial counts pass moved to the host.
+
 Strict engine on every timed run (CPU engine line: clif-jit);
 transcripts identical across routes and threads (the 3a contract). The
 CPU device is launch-bound (16-17 small lane launches per visit; A12);

@@ -115,19 +115,27 @@ tolerance), Metal route; the raw metric lines are committed under
    neighbour count, not dimension, drives cascade size. Flips per move
    at equal OFF also nearly match (1.02 vs 1.13 at OFF=80; 1.31 vs
    1.95 at OFF=728, the 2D control slightly lower).
-4. **All-or-nothing — UNRESOLVED at this board size.** Half the
-   population relocates by d ≥ 4 and unlike face pairs drop to ~10%,
-   but the 5D/6D boards (side 9 and 6) are too small for blocks to
-   form, and the final like-share dip at 6D (0.741 vs 0.829 at 4D) is
-   confounded with the small-board effect. Settling it needs side 20+
-   at 5–6D, which the current per-visit board sweeps and the C·OFF
-   neighbour table cannot reach (GAPS.md 13; the engineering pass to
-   remove the table is scoped but not landed in this revision). The
-   tip-distance column is descriptive, not a geometry claim: the
-   normalized value stays ≈ 0.3 of the side across d, which under the
-   old (broken) metric grew with cascade size — but its absolute value
-   mixes 1-hop arrival-side tips with jump-length departure-side tips,
-   so it bounds locality rather than measuring it.
+4. **All-or-nothing — partially resolved; the 6D question stays
+   open.** The engineering pass (coordinate adjacency, no neighbour
+   table) makes block-forming 5D boards runnable: at 5D side 12
+   (249k cells, 4.2× the sweep size) the largest same-colour block
+   holds 45% of the board, the like-share recovers from 0.798 (side 9)
+   to 0.821/0.814 (two seeds), and the cascade statistics are stable
+   with board size (moves/unhappy 3.69 → 3.75, flips/move 1.46 →
+   1.43) — so the side-9 like-share dip was a small-board effect, and
+   the cascade numbers were not. Half the population still relocates
+   and unlike face pairs sit at ~9%, but whether the 6D final state is
+   "more all-or-nothing" in the comparative sense needs a 6D board at
+   side 12+, which the per-visit board sweep (not memory — the table
+   is gone) still prices at tens of minutes per round: GAPS.md 13 /
+   need. The tip-distance column is descriptive, not a
+   geometry claim: it mixes 1-hop arrival-side tips with jump-length
+   departure-side tips, so it bounds locality rather than measuring
+   it. Big-board verification caveat: the Python oracle is
+   O(moves × cells), so the side-12 runs are prefix-verified
+   (params/memory/calib/init exact) plus full-oracle parity of the
+   same binary at ≤ 66k cells; see
+   `receipts/big-boards-2026-11-08/`.
 
 ## What the oracle can and cannot catch
 

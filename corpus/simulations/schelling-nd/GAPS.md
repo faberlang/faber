@@ -126,6 +126,10 @@ isolated to a minimal file; recorded from the session transcript.
 
 ## 13. No conditional launch or scatter: happy visits still pay the board sweeps
 
+(Update, engineering pass: the neighbour table this entry also blamed
+is gone - adjacency is now coordinate-based - so this entry is purely
+about the per-visit sweep skip that needs a device feature.)
+
 A visit whose agent is satisfied still launches the full per-move kernel
 sequence, and each of those kernels sweeps all C cells (three of them
 scan each cell's whole neighbour row): one round costs about

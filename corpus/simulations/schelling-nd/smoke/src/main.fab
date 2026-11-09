@@ -20,7 +20,7 @@ main {
 
 +++ text stdout
 params,2,8,64,57,8,0,42
-memory,64,3644,3
+memory,64,3132,3
 init,15
 flips,0,6
 round,0,15
