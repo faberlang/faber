@@ -177,10 +177,10 @@ fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_typ
     for expected in applied {
         match expected {
             radix_types::AppliedArg::Type(_) => {
-                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Type(_))) {
-                    if let Some(arg) = authored.next() {
-                        rebuilt.push(arg);
-                    }
+                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Type(_)))
+                    && let Some(arg) = authored.next()
+                {
+                    rebuilt.push(arg);
                 }
             }
             radix_types::AppliedArg::Size(index) => {
