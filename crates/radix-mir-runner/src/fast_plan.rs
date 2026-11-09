@@ -446,17 +446,23 @@ pub(super) fn decode_fast_block(
                     {
                         break 'decoded false;
                     }
-                    // The modular-origin probes: statically resolvable here. For
-                    // Mul/Div/Mod under an integer result width, a slot operand
-                    // that is a modular word declines; constants and float result
-                    // widths never probe (see eval_binop's gate).
-                    let operand_modular = |operand: &MirOperand| match operand_ladder(operand) {
-                        None => false,
-                        Some(ty) => facts.modular(types, ty).is_some(),
+                    // Multiplication always needs the generic ladder for modular operands;
+                    // u64 addition does too because its exact sum can exceed the bounded carrier
+                    // before a wrapping store. Subtraction remains exact until its result is
+                    // stored, preserving range traps for standalone expressions.
+                    let operand_modular_width = |operand: &MirOperand| {
+                        operand_ladder(operand).and_then(|ty| facts.modular(types, ty))
                     };
-                    if matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
+                    let has_modular_origin = operand_modular_width(lhs).is_some()
+                        || operand_modular_width(rhs).is_some();
+                    let u64_add_origin = op == MirBinOp::Add
+                        && [lhs, rhs].into_iter().any(|operand| {
+                            operand_modular_width(operand) == Some(NumericWidth::U64)
+                        });
+                    if (matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
+                        && has_modular_origin
+                        || u64_add_origin)
                         && width.is_none_or(|width| !width.is_float())
-                        && (operand_modular(lhs) || operand_modular(rhs))
                     {
                         break 'decoded false;
                     }

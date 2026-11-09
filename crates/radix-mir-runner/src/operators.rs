@@ -304,20 +304,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return value::bits_binop(&left, &right, op, bits, span);
         }
         let modular = self.modular_word_width(result_ty);
-        // PERF: the modular-origin probes (two operand type resolutions each)
-        // only feed the wrapping-word Mul product and the Div/Mod zero-divisor
-        // check, and a modular word operand cannot appear under a float or
-        // decimal result width (the checker keeps families apart). Skip them
-        // everywhere their result is never read.
-        let modular_probe = matches!(op, MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod)
-            && !width.is_float()
+        // PERF: modular-origin probes feed wrapping-u64 arithmetic and the Div/Mod zero-divisor
+        // check, and a modular word operand cannot appear under a float or decimal result width.
+        // Skip the probes for every other operator.
+        let modular_probe = matches!(
+            op,
+            MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div | MirBinOp::Mod
+        ) && !width.is_float()
             && !width.is_decimal();
-        // Range-based typing can erase the `wrapping<u64>` result type from a
-        // bitwise intermediate. When that value feeds multiplication, keep the
-        // word's modular product instead of trapping before the wrapping
-        // destination store.
+        // Range-based typing can erase the `wrapping<u64>` result type. Keep addition and
+        // multiplication in the same unsigned ring when an operand is still a modular u64;
+        // otherwise a full-width result can overflow the runner's bounded carrier before the
+        // destination store gets to apply its wrapping policy. Subtraction remains exact until a
+        // wrapping destination store, so standalone underflow continues to trap.
         if modular.is_none()
-            && op == MirBinOp::Mul
+            && matches!(op, MirBinOp::Add | MirBinOp::Mul)
             && modular_probe
             && let Some(NumericWidth::U64) = self
                 .operand_modular_word_width(lhs)

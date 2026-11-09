@@ -3702,6 +3702,10 @@ mod entry_exit_tests;
 mod lib_test;
 
 #[cfg(test)]
+#[path = "wrapping_u64_parameter_test.rs"]
+mod wrapping_u64_parameter_test;
+
+#[cfg(test)]
 #[path = "copy_into_test.rs"]
 mod copy_into_test;
 

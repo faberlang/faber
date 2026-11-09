@@ -199,7 +199,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// intermediate can lose its word result type even though the other
     /// multiplication operand remains a `wrapping<W>` value.
     pub(crate) fn operand_modular_word_width(&self, operand: &MirOperand) -> Option<NumericWidth> {
-        let ty = self.operand_static_type(operand)?;
+        let ty = self.operand_plain_type(operand)?;
         self.prepared.width_facts.modular(self.types, ty)
     }
 
@@ -208,9 +208,6 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// arithmetic on such operands a plain integer result, so the result type
     /// alone cannot decide whether `/` is modular.
     pub(crate) fn operand_is_modular_word(&self, operand: &MirOperand) -> bool {
-        let Some(ty) = self.operand_static_type(operand) else {
-            return false;
-        };
-        self.prepared.width_facts.modular(self.types, ty).is_some()
+        self.operand_modular_word_width(operand).is_some()
     }
 }
