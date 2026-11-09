@@ -2845,7 +2845,9 @@ main {
 fn a_carried_value_that_does_not_fit_its_cell_traps_on_metal() {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join("narrow_store_trap.fab");
-    fs::write(&entry, r#"@ kernel
+    fs::write(
+        &entry,
+        r#"@ kernel
 @ public
 fn triple(tensor<i32, [4]> v, mut tensor<i32, [4]> o) → void {
     for from v at [i] thread lane let x {
@@ -2862,7 +2864,9 @@ main {
     triple(v, mut o)
     print o[[0]]
 }
-"#).expect("write kernel program");
+"#,
+    )
+    .expect("write kernel program");
     let metal = outcome(
         faber()
             .args(["run", "--strict-engine", "--device", "metal"])
@@ -2873,13 +2877,18 @@ main {
         .lines()
         .any(|line| line.starts_with("device: selected backend `metal` on "))
     {
-        eprintln!("SKIP narrow_store_trap: no Metal device ({})", metal.stderr.trim());
+        eprintln!(
+            "SKIP narrow_store_trap: no Metal device ({})",
+            metal.stderr.trim()
+        );
         return;
     }
     assert_ne!(metal.status, Some(0), "{metal:?}");
     assert!(metal.stdout.is_empty(), "{metal:?}");
     assert!(
-        metal.stderr.contains("a value does not fit in `i32` (assignment to `o`)")
+        metal
+            .stderr
+            .contains("a value does not fit in `i32` (assignment to `o`)")
             && metal.stderr.contains("lane 3"),
         "{metal:?}"
     );
@@ -2894,7 +2903,9 @@ main {
 fn a_wrapping_intermediate_is_exact_on_metal() {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join("wrapping_exact.fab");
-    fs::write(&entry, r#"@ kernel
+    fs::write(
+        &entry,
+        r#"@ kernel
 @ public
 fn half(wrapping<i32> left, wrapping<i32> right) → bool {
     return (left + right) / 2 ≺ left
@@ -2920,7 +2931,9 @@ main {
     apply(c, mut o)
     print o[[0]], o[[1]]
 }
-"#).expect("write kernel program");
+"#,
+    )
+    .expect("write kernel program");
     let metal = outcome(
         faber()
             .args(["run", "--strict-engine", "--device", "metal"])
@@ -2931,7 +2944,10 @@ main {
         .lines()
         .any(|line| line.starts_with("device: selected backend `metal` on "))
     {
-        eprintln!("SKIP wrapping_exact: no Metal device ({})", metal.stderr.trim());
+        eprintln!(
+            "SKIP wrapping_exact: no Metal device ({})",
+            metal.stderr.trim()
+        );
         return;
     }
     assert_eq!(metal.status, Some(0), "{metal:?}");
