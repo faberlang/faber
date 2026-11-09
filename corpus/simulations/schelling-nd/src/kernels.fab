@@ -39,33 +39,13 @@
 #   log_cid f32 [R]  sparse log: cascade id per global visit row
 # Read-only tables (host): visit i32 [A], order f32 [C], nbr i32 [C, OFF].
 
-# Initial per-cell colour counts: one lane per cell.
-@ public
-kernel init_counts<size C, size OFF>(tensor<i32, [C]> board, tensor<i32, [C, OFF]> nbr, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
-    let i32 one ← 1
-    let i32 two ← 2
-    let f32 fone ← 1.0
-    for from board at [y] thread lane let cv {
-        mut f32 na ← 0.0
-        mut f32 nb ← 0.0
-        for range 0 ‥ OFF let j {
-            let i32 nc ← board[nbr[[y, j]]]
-            if nc ≡ one {
-                {
-                    na ← na + fone
-                }
-            }
-            elif nc ≡ two {
-                {
-                    nb ← nb + fone
-                }
-            }
-        }
-        cnt_a[y] ← na
-        cnt_b[y] ← nb
-    }
-}
-
+# Coordinate adjacency: every neighbourhood in this simulation is
+# symmetric, so "is lane cell y next to v?" is answered from the cells'
+# axis coordinates (six f32 tensors, unused axes zero; consts = {L, R,
+# mode}): wrapped per-axis delta, Chebyshev distance for Moore/square
+# (cheb <= R) or the exactly-one-axis test for von Neumann. All exact
+# small-integer f32 (< 2^24); no runtime division (refused in kernels),
+# no i32 subtraction (interval traps), no conversions in lanes.
 # Per-visit probe, integer part (lane over the 3-slot scratch): mover
 # colour, from cell, agent index; colour 0 flags "no move this visit".
 @ public
@@ -129,17 +109,102 @@ kernel probe_f<size A>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<f32,
 # Candidate priorities (lane over prio): the least rank among satisfying
 # empty cells wins; BIG means not a candidate.
 @ public
-kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<i32, [3]> info_u, tensor<f32, [1]> info_f, mut tensor<f32, [C]> prio) → void {
+kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, tensor<i32, [3]> info_u, tensor<f32, [1]> info_f, mut tensor<f32, [C]> prio) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let f32 big ← 16777216.0
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
     for from prio at [y] thread lane let pv {
         let i32 col ← info_u[0]
         if board[y] ≡ 0 and col ≢ 0 {
             {
+                let i32 x ← info_u[1]
+                # As-if-moved: a candidate next to the mover's current cell
+                # still counts the mover, who will have left - drop that
+                # neighbour from both sides (it is the mover, whose colour
+                # is the eval colour). Adjacency from coordinates.
+                mut f32 adj ← fzero
+                {
+                    mut f32 cheb ← fzero
+                    mut f32 ones ← fzero
+                    for range 0 ‥ 6 let a {
+                        if a ≺ D {
+                            mut f32 cy ← fzero
+                            if a ≡ 0 {
+                                cy ← c0[y]
+                            }
+                            elif a ≡ 1 {
+                                cy ← c1[y]
+                            }
+                            elif a ≡ 2 {
+                                cy ← c2[y]
+                            }
+                            elif a ≡ 3 {
+                                cy ← c3[y]
+                            }
+                            elif a ≡ 4 {
+                                cy ← c4[y]
+                            }
+                            else {
+                                cy ← c5[y]
+                            }
+                            mut f32 cx ← fzero
+                            if a ≡ 0 {
+                                cx ← c0[x]
+                            }
+                            elif a ≡ 1 {
+                                cx ← c1[x]
+                            }
+                            elif a ≡ 2 {
+                                cx ← c2[x]
+                            }
+                            elif a ≡ 3 {
+                                cx ← c3[x]
+                            }
+                            elif a ≡ 4 {
+                                cx ← c4[x]
+                            }
+                            else {
+                                cx ← c5[x]
+                            }
+                            mut f32 d0 ← cy - cx
+                            if d0 ≺ fzero {
+                                d0 ← -d0
+                            }
+                            let f32 lw ← Lu - d0
+                            if d0 ≻ lw {
+                                d0 ← lw
+                            }
+                            if d0 ≻ cheb {
+                                cheb ← d0
+                            }
+                            if d0 ≡ fone {
+                                ones ← ones + fone
+                            }
+                        }
+                    }
+                    let f32 vn ← consts[2]
+                    if vn ≡ fzero {
+                        if y ≢ x {
+                            if not (cheb ≻ Ru) {
+                                adj ← fone
+                            }
+                        }
+                    }
+                    else {
+                        if y ≢ x {
+                            if cheb ≡ fone {
+                                if ones ≡ fone {
+                                    adj ← fone
+                                }
+                            }
+                        }
+                    }
+                }
                 let f32 num ← info_f[0]
-                let f32 occ ← cnt_a[y] + cnt_b[y]
-                let f32 nl ← col ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
+                let f32 occ ← cnt_a[y] + cnt_b[y] - adj
+                let f32 nl ← (col ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]) - adj
                 if occ ≡ fzero or nl * den ≥ num * occ {
                     {
                         prio[y] ← order[y]
@@ -211,44 +276,163 @@ kernel apply_board<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos,
 # Incremental counts around both endpoints (lane over cnt_a; each lane
 # scans its own neighbour row for the two endpoint cells).
 @ public
-kernel update_counts<size C, size OFF>(tensor<i32, [C, OFF]> nbr, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> board, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
+kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> board, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
     let i32 one ← 1
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
+    let f32 fzero ← 0.0
+    let f32 fminus ← -1.0
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
+    let f32 vn ← consts[2]
     for from cnt_a at [y] thread lane let ca {
         mut f32 da ← 0.0
         mut f32 db ← 0.0
         let i32 t ← tgt[0]
         if t ≢ imax {
+            let i32 x ← info_u[1]
+            let i32 col ← board[t]
+            # adjacency of lane cell y to x (origin, count leaves) and to
+            # t (destination, count arrives), from coordinates
+            mut f32 adjx ← fzero
+            mut f32 adjt ← fzero
             {
-                let i32 x ← info_u[1]
-                let i32 col ← board[t]
-                for range 0 ‥ OFF let j {
-                    let i32 n ← nbr[[y, j]]
-                    if n ≡ x {
-                        {
-                            if col ≡ one {
-                                {
-                                    da ← da - fone
-                                }
-                            }
-                            else {
-                                db ← db - fone
+                mut f32 chebx ← 0.0
+                mut f32 onesx ← 0.0
+                mut f32 chebt ← 0.0
+                mut f32 onest ← 0.0
+                for range 0 ‥ 6 let a {
+                    if a ≺ D {
+                        mut f32 cy ← fzero
+                        if a ≡ 0 {
+                            cy ← c0[y]
+                        }
+                        elif a ≡ 1 {
+                            cy ← c1[y]
+                        }
+                        elif a ≡ 2 {
+                            cy ← c2[y]
+                        }
+                        elif a ≡ 3 {
+                            cy ← c3[y]
+                        }
+                        elif a ≡ 4 {
+                            cy ← c4[y]
+                        }
+                        else {
+                            cy ← c5[y]
+                        }
+                        mut f32 cx ← fzero
+                        if a ≡ 0 {
+                            cx ← c0[x]
+                        }
+                        elif a ≡ 1 {
+                            cx ← c1[x]
+                        }
+                        elif a ≡ 2 {
+                            cx ← c2[x]
+                        }
+                        elif a ≡ 3 {
+                            cx ← c3[x]
+                        }
+                        elif a ≡ 4 {
+                            cx ← c4[x]
+                        }
+                        else {
+                            cx ← c5[x]
+                        }
+                        mut f32 ct ← fzero
+                        if a ≡ 0 {
+                            ct ← c0[t]
+                        }
+                        elif a ≡ 1 {
+                            ct ← c1[t]
+                        }
+                        elif a ≡ 2 {
+                            ct ← c2[t]
+                        }
+                        elif a ≡ 3 {
+                            ct ← c3[t]
+                        }
+                        elif a ≡ 4 {
+                            ct ← c4[t]
+                        }
+                        else {
+                            ct ← c5[t]
+                        }
+                        mut f32 dx ← cy - cx
+                        if dx ≺ fzero {
+                            dx ← -dx
+                        }
+                        let f32 lwx ← Lu - dx
+                        if dx ≻ lwx {
+                            dx ← lwx
+                        }
+                        if dx ≻ chebx {
+                            chebx ← dx
+                        }
+                        if dx ≡ fone {
+                            onesx ← onesx + 1.0
+                        }
+                        mut f32 dt ← cy - ct
+                        if dt ≺ 0.0 {
+                            dt ← -dt
+                        }
+                        let f32 lwt ← Lu - dt
+                        if dt ≻ lwt {
+                            dt ← lwt
+                        }
+                        if dt ≻ chebt {
+                            chebt ← dt
+                        }
+                        if dt ≡ fone {
+                            onest ← onest + 1.0
+                        }
+                    }
+                }
+                if vn ≡ fzero {
+                    if y ≢ x {
+                        if not (chebx ≻ Ru) {
+                            adjx ← fone
+                        }
+                    }
+                    if y ≢ t {
+                        if not (chebt ≻ Ru) {
+                            adjt ← fone
+                        }
+                    }
+                }
+                else {
+                    if y ≢ x {
+                        if chebx ≡ fone {
+                            if onesx ≡ fone {
+                                adjx ← fone
                             }
                         }
                     }
-                    if n ≡ t {
-                        {
-                            if col ≡ one {
-                                {
-                                    da ← da + fone
-                                }
-                            }
-                            else {
-                                db ← db + fone
+                    if y ≢ t {
+                        if chebt ≡ fone {
+                            if onest ≡ fone {
+                                adjt ← fone
                             }
                         }
                     }
+                }
+            }
+            if adjx ≡ fone {
+                if col ≡ one {
+                    da ← da - fone
+                }
+                else {
+                    db ← db - fone
+                }
+            }
+            if adjt ≡ fone {
+                if col ≡ one {
+                    da ← da + fone
+                }
+                else {
+                    db ← db + fone
                 }
             }
         }
@@ -257,7 +441,6 @@ kernel update_counts<size C, size OFF>(tensor<i32, [C, OFF]> nbr, tensor<i32, [1
     }
 }
 
-# Occupancy map (lane over who: two point-writes).
 @ public
 kernel update_who<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<i32, [1]> tgt, u32 k, mut tensor<i32, [C]> who) → void {
     let i32 imax ← 2147483647
@@ -319,12 +502,15 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
 
 # Cascade inheritance (lane over cid_c): a touched cell whose occupant
 # flips from satisfied to unsatisfied inherits the mover's cascade id.
-# Runs after transfer_cid and update_counts, before update_sat.
+# Cascade inheritance and satisfaction recomputation (coordinate adjacency).
 @ public
-kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, mut tensor<f32, [C]> cid_c) → void {
+kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<i32, [C]> flip_from) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
+    let f32 vn ← consts[2]
     for from cid_c at [y] thread lane let cv {
         let i32 t ← tgt[0]
         if t ≢ imax {
@@ -332,40 +518,142 @@ kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, te
                 let i32 x ← info_u[1]
                 let f32 mcid ← cid_prev[x]
                 mut f32 touched ← fzero
-                for range 0 ‥ OFF let j {
-                    let i32 n ← nbr[[y, j]]
-                    if n ≡ x {
-                        {
-                            touched ← fone
-                        }
-                    }
-                    if n ≡ t {
-                        {
-                            touched ← fone
-                        }
-                    }
-                }
                 if y ≡ t {
-                    {
-                        touched ← fone
+                    touched ← fone
+                }
+                {
+                    mut f32 chebx ← fzero
+                    mut f32 onesx ← fzero
+                    mut f32 chebt ← fzero
+                    mut f32 onest ← fzero
+                    for range 0 ‥ 6 let a {
+                        if a ≺ D {
+                            mut f32 cy ← fzero
+                            if a ≡ 0 {
+                                cy ← c0[y]
+                            }
+                            elif a ≡ 1 {
+                                cy ← c1[y]
+                            }
+                            elif a ≡ 2 {
+                                cy ← c2[y]
+                            }
+                            elif a ≡ 3 {
+                                cy ← c3[y]
+                            }
+                            elif a ≡ 4 {
+                                cy ← c4[y]
+                            }
+                            else {
+                                cy ← c5[y]
+                            }
+                            mut f32 cx ← fzero
+                            if a ≡ 0 {
+                                cx ← c0[x]
+                            }
+                            elif a ≡ 1 {
+                                cx ← c1[x]
+                            }
+                            elif a ≡ 2 {
+                                cx ← c2[x]
+                            }
+                            elif a ≡ 3 {
+                                cx ← c3[x]
+                            }
+                            elif a ≡ 4 {
+                                cx ← c4[x]
+                            }
+                            else {
+                                cx ← c5[x]
+                            }
+                            mut f32 ct ← fzero
+                            if a ≡ 0 {
+                                ct ← c0[t]
+                            }
+                            elif a ≡ 1 {
+                                ct ← c1[t]
+                            }
+                            elif a ≡ 2 {
+                                ct ← c2[t]
+                            }
+                            elif a ≡ 3 {
+                                ct ← c3[t]
+                            }
+                            elif a ≡ 4 {
+                                ct ← c4[t]
+                            }
+                            else {
+                                ct ← c5[t]
+                            }
+                            mut f32 dx ← cy - cx
+                            if dx ≺ fzero {
+                                dx ← -dx
+                            }
+                            let f32 lwx ← Lu - dx
+                            if dx ≻ lwx {
+                                dx ← lwx
+                            }
+                            if dx ≻ chebx {
+                                chebx ← dx
+                            }
+                            if dx ≡ fone {
+                                onesx ← onesx + fone
+                            }
+                            mut f32 dt ← cy - ct
+                            if dt ≺ 0.0 {
+                                dt ← -dt
+                            }
+                            let f32 lwt ← Lu - dt
+                            if dt ≻ lwt {
+                                dt ← lwt
+                            }
+                            if dt ≻ chebt {
+                                chebt ← dt
+                            }
+                            if dt ≡ fone {
+                                onest ← onest + fone
+                            }
+                        }
+                    }
+                    if vn ≡ fzero {
+                        if y ≢ x {
+                            if not (chebx ≻ Ru) {
+                                touched ← fone
+                            }
+                        }
+                        if y ≢ t {
+                            if not (chebt ≻ Ru) {
+                                touched ← fone
+                            }
+                        }
+                    }
+                    else {
+                        if y ≢ x {
+                            if chebx ≡ fone {
+                                if onesx ≡ fone {
+                                    touched ← fone
+                                }
+                            }
+                        }
+                        if y ≢ t {
+                            if chebt ≡ fone {
+                                if onest ≡ fone {
+                                    touched ← fone
+                                }
+                            }
+                        }
                     }
                 }
                 if touched ≡ fone {
-                    {
-                        let i32 b ← who[y]
-                        if b ≢ imax {
-                            {
-                                let f32 occ ← cnt_a[y] + cnt_b[y]
-                                let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
-                                if not (occ ≡ fzero or like * den ≥ thr[b] * occ) {
-                                    {
-                                        if sat_c[y] ≡ fone {
-                                            {
-                                                cid_c[y] ← mcid
-                                            }
-                                        }
-                                    }
-                                }
+                    let i32 b ← who[y]
+                    if b ≢ imax {
+                        let f32 occ ← cnt_a[y] + cnt_b[y]
+                        let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
+                        if not (occ ≡ fzero or like * den ≥ thr[b] * occ) {
+                            if sat_c[y] ≡ fone {
+                                cid_c[y] ← mcid
+                                flip_mark[y] ← flip_mark[y] + fone
+                                flip_from[y] ← t
                             }
                         }
                     }
@@ -375,53 +663,156 @@ kernel flip_cid<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, te
     }
 }
 
-# Satisfaction bits after the move (lane over sat_c): recompute for every
-# touched occupied cell, including the mover's new cell.
 @ public
-kernel update_sat<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, mut tensor<f32, [C]> sat_c) → void {
+kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> sat_c) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
+    let f32 vn ← consts[2]
     for from sat_c at [y] thread lane let sv {
         let i32 t ← tgt[0]
         if t ≢ imax {
             {
                 let i32 x ← info_u[1]
                 mut f32 touched ← fzero
-                for range 0 ‥ OFF let j {
-                    let i32 n ← nbr[[y, j]]
-                    if n ≡ x {
-                        {
-                            touched ← fone
-                        }
-                    }
-                    if n ≡ t {
-                        {
-                            touched ← fone
-                        }
-                    }
-                }
                 if y ≡ t {
-                    {
-                        touched ← fone
+                    touched ← fone
+                }
+                {
+                    mut f32 chebx ← fzero
+                    mut f32 onesx ← fzero
+                    mut f32 chebt ← fzero
+                    mut f32 onest ← fzero
+                    for range 0 ‥ 6 let a {
+                        if a ≺ D {
+                            mut f32 cy ← fzero
+                            if a ≡ 0 {
+                                cy ← c0[y]
+                            }
+                            elif a ≡ 1 {
+                                cy ← c1[y]
+                            }
+                            elif a ≡ 2 {
+                                cy ← c2[y]
+                            }
+                            elif a ≡ 3 {
+                                cy ← c3[y]
+                            }
+                            elif a ≡ 4 {
+                                cy ← c4[y]
+                            }
+                            else {
+                                cy ← c5[y]
+                            }
+                            mut f32 cx ← fzero
+                            if a ≡ 0 {
+                                cx ← c0[x]
+                            }
+                            elif a ≡ 1 {
+                                cx ← c1[x]
+                            }
+                            elif a ≡ 2 {
+                                cx ← c2[x]
+                            }
+                            elif a ≡ 3 {
+                                cx ← c3[x]
+                            }
+                            elif a ≡ 4 {
+                                cx ← c4[x]
+                            }
+                            else {
+                                cx ← c5[x]
+                            }
+                            mut f32 ct ← fzero
+                            if a ≡ 0 {
+                                ct ← c0[t]
+                            }
+                            elif a ≡ 1 {
+                                ct ← c1[t]
+                            }
+                            elif a ≡ 2 {
+                                ct ← c2[t]
+                            }
+                            elif a ≡ 3 {
+                                ct ← c3[t]
+                            }
+                            elif a ≡ 4 {
+                                ct ← c4[t]
+                            }
+                            else {
+                                ct ← c5[t]
+                            }
+                            mut f32 dx ← cy - cx
+                            if dx ≺ fzero {
+                                dx ← -dx
+                            }
+                            let f32 lwx ← Lu - dx
+                            if dx ≻ lwx {
+                                dx ← lwx
+                            }
+                            if dx ≻ chebx {
+                                chebx ← dx
+                            }
+                            if dx ≡ fone {
+                                onesx ← onesx + fone
+                            }
+                            mut f32 dt ← cy - ct
+                            if dt ≺ 0.0 {
+                                dt ← -dt
+                            }
+                            let f32 lwt ← Lu - dt
+                            if dt ≻ lwt {
+                                dt ← lwt
+                            }
+                            if dt ≻ chebt {
+                                chebt ← dt
+                            }
+                            if dt ≡ fone {
+                                onest ← onest + fone
+                            }
+                        }
+                    }
+                    if vn ≡ fzero {
+                        if y ≢ x {
+                            if not (chebx ≻ Ru) {
+                                touched ← fone
+                            }
+                        }
+                        if y ≢ t {
+                            if not (chebt ≻ Ru) {
+                                touched ← fone
+                            }
+                        }
+                    }
+                    else {
+                        if y ≢ x {
+                            if chebx ≡ fone {
+                                if onesx ≡ fone {
+                                    touched ← fone
+                                }
+                            }
+                        }
+                        if y ≢ t {
+                            if chebt ≡ fone {
+                                if onest ≡ fone {
+                                    touched ← fone
+                                }
+                            }
+                        }
                     }
                 }
                 if touched ≡ fone {
-                    {
-                        let i32 b ← who[y]
-                        if b ≢ imax {
-                            {
-                                let f32 occ ← cnt_a[y] + cnt_b[y]
-                                let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
-                                if occ ≡ fzero or like * den ≥ thr[b] * occ {
-                                    {
-                                        sat_c[y] ← fone
-                                    }
-                                }
-                                else {
-                                    sat_c[y] ← fzero
-                                }
-                            }
+                    let i32 b ← who[y]
+                    if b ≢ imax {
+                        let f32 occ ← cnt_a[y] + cnt_b[y]
+                        let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
+                        if occ ≡ fzero or like * den ≥ thr[b] * occ {
+                            sat_c[y] ← fone
+                        }
+                        else {
+                            sat_c[y] ← fzero
                         }
                     }
                 }
@@ -430,9 +821,6 @@ kernel update_sat<size C, size OFF, size A>(f32 den, tensor<i32, [C, OFF]> nbr, 
     }
 }
 
-# Sparse per-round logs (lane over the round's log rows: the lane whose
-# coordinate is this visit's k writes its own row; a scatter at a runtime
-# row does not decompose on the device image).
 @ public
 kernel write_log_to<size A>(tensor<i32, [1]> tgt, i32 k, mut tensor<i32, [A]> log_to) → void {
     let i32 imax ← 2147483647

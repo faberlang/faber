@@ -15,9 +15,13 @@ same source runs unchanged when the table describes 3..6 dimensions.
   `A = 9C/10` agents, colour 1 first `A/2`, colour 2 the rest.
 - Satisfaction compares integer counts in exact f32 (all values ≤ 2^24):
   an agent with threshold numerator `num` is satisfied at cell `y` iff
-  `occ(y) = 0` or `like(y) * 8 ≥ num * occ(y)`, where `like/occ` count
-  only occupied neighbours. The 30% rule is `num = 3`, the 50% rule
-  `num = 4`.
+  `occ(y) = 0` or `like(y) * OFF ≥ num * occ(y)`, where `OFF` is the
+  neighbourhood size (the denominator of the threshold fraction) and
+  `like/occ` count only occupied neighbours. On the 2D Moore board
+  (OFF = 8) the 30% rule is `num = 3` and the 50% rule `num = 4`.
+- A mover evaluates a candidate cell **as if it had already left**: a
+  candidate next to the mover's current cell does not count the mover
+  among its occupied/like neighbours.
 - Randomness: one host RNG — a 31-bit LCG
   (`st = (1103515245·st + 12345) mod 2^31`, output
   `h = mix(st)`, `mix = xorshift15, ×668265261, xorshift13`) — seeded
@@ -109,19 +113,32 @@ counter (the only scheduled sync). The initial counts pass and the
 per-move mask/argmin passes are lane-parallel board sweeps (thread-scaling
 material); the sequential visit order is the model's own.
 
-Perf notes live in `performance/PATTERNS.md` (P16 and A12 cite this
-simulation); the timing receipts are under `receipts/`:
+Perf notes live in `performance/PATTERNS.md` (A12 and section 5 item 13 cite
+this simulation); the timing receipts are under `receipts/`:
 
 | workload | reference | cpu 1t | cpu 4t (best) | metal |
 | --- | ---: | ---: | ---: | ---: |
-| 2D, 57121 cells, ~9.8k moves | oracle only | 395 s | 279 s | **14 s** |
-| 3D, 54872 cells, ~19k moves | oracle only | - | 375 s | **18 s** |
+| 2D, 57121 cells, ~9.8k moves | oracle only | 419 s | 302 s | **15 s** |
+| 3D, 54872 cells, ~19k moves | oracle only | - | 435 s | **19 s** |
 
-Strict engine on every timed run; transcripts identical across routes
-and threads (the 3a contract). The CPU device is launch-bound (16 small
-lane launches per visit; A12); Metal pipelines them and holds the whole
-state resident with one scheduled readback per round (103 submits /
-100 waits per run).
+The engineering pass (coordinate adjacency, no neighbour table) trades
+~1.4-1.6x of Metal time at these sizes for O(24 B/cell) memory — see
+`receipts/big-boards-2026-11-08/` for the trade and the 5D side-12
+block-forming runs it enables. The cpu columns are table-build
+measurements (re-measuring the CPU device costs ~7 min per sample; the
+launch-bound story is unchanged). Adjacency is now tested from
+coordinates (six f32 tensors; wrapped per-axis deltas, Chebyshev or
+the one-axis von Neumann test) — there is no neighbour table, and the
+initial counts pass moved to the host.
+
+Strict engine on every timed run (CPU engine line: clif-jit);
+transcripts identical across routes and threads (the 3a contract). The
+CPU device is launch-bound (16-17 small lane launches per visit; A12);
+Metal pipelines them and holds the whole state resident with one
+scheduled readback per round (9k submits / 100 waits per run, under 1%
+of wall). Raw transcripts for every sweep run are committed under
+`receipts/sweep-transcripts-2026-11-08/`; `reference/collect_stage2.py`
+regenerates the SCIENTIFIC_MODEL tables from them.
 
 ## Usage
 

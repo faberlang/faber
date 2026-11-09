@@ -1,36 +1,48 @@
-# Metal timings and route comparison (2026-11-08)
+# Metal timings and route comparison — re-measured on the reviewed model
+
+(2026-11-08, evening pass on the post-review build; the morning
+numbers were 14 s / 18 s medians on the pre-fix build.)
 
 Host: Apple M5 Max, AC power, GPU idle before the runs (no other GPU
-workload during the session). Fresh processes, `--strict-engine
---stats-file`, same workloads as the CPU matrix, 3 interleaved reps
-each. All runs transcript-identical to the oracle and to the CPU runs.
+workload during the session). Fresh processes, `--device metal
+--strict-engine --stats-file`, same workloads as the CPU matrix, 3
+interleaved reps each. All runs transcript-identical to the oracle and
+to the CPU-device runs.
 
-## Wall time (s)
+## Wall time (s), post-fix build
 
-| workload | metal samples | metal median | cpu best (4 threads) | metal advantage |
-| --- | --- | ---: | ---: | ---: |
-| 2D, 57121 cells, ~9.8k moves | 14, 13, 14 | 14 | 279 | 19.9x |
-| 3D, 54872 cells, ~19k moves | 18, 18, 18 | 18 | 375 | 20.8x |
+| workload | metal samples | metal median | cpu 1t | cpu 4t (best) | metal vs cpu 4t |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2D, 57121 cells, ~9.8k moves | 14, 15, 15 | 15 | 419 | 302 | 20.1x |
+| 3D, 54872 cells, ~19k moves | 19, 19, 20 | 19 | - | 435 | 22.9x |
 
-Metal stats (3D run): launch_count 9,234,809; command submits 9,032;
-blocking waits 100 (one per round readback, 296 ms total - 1.6% of the
-18 s wall); peak device allocation 17.9 MB. The board, counts,
-occupancy, cascade and satisfaction state stay resident for the whole
-run (P3); the host touches the device only for the per-round counter
-readback and the per-round order-table uploads.
+Metal stats (3D run): launch_count 9,234,809 (≈ visits × 17 — every
+visit pays the full board sweep whether or not it moves); command
+submits 9,032; blocking waits 100 (one per round readback, 176.8 ms
+total — under 1% of wall); peak device allocation 22.7 MB. The board,
+counts, occupancy, cascade and satisfaction state stays resident for
+the whole run (P3); the host only uploads the per-round order tables
+and reads the move counter and flip bookkeeping.
 
 ## Where each route wins
 
-- Metal wins the dynamics everywhere: the 16-launch per-visit sequence
+- Metal wins the dynamics everywhere: the per-visit launch sequence
   pipelines behind one command stream, and the board-wide lane passes
-  (mask/prio, argmin, counts, cascade, satisfaction - each a whole-board
-  sweep per move) run at GPU lane width. The 4D/5D/6D dimension sweeps
-  (OFF 80-728) are only practical on Metal at this compiler state.
-- The CPU device wins nothing here on time, but it holds the exactness
-  contract: transcript-identical to reference at 1/2/4/8 threads, which
-  is the 3a requirement, and it runs comfortably at corpus sizes.
+  run at GPU lane width. The 4D–6D sweeps (OFF 80–728) only run there.
+- The CPU device wins nothing on time, but it carries the exactness
+  parity claim: transcript-identical to reference at 1/4/8 threads
+  (the 3a requirement).
 - The reference runner is the oracle lane (interpreted; a 57k-cell run
-  would take hours) - correctness only, never a perf row (A2/P9).
-- Integer-only kernels mean the f64 Metal restriction (A10) never
-  applies: confirmed - every kernel value is i32 or exact-integer f32
-  (<= 2^24), and no kernel uses floats beyond exact multiplies/compares.
+  would take hours) — correctness only, never a perf row (A2/P9).
+- Integer-only kernels: the f64 Metal restriction never applies —
+  every kernel value is i32 or an exact-integer f32 below 2^24 (the
+  program now refuses C ≥ 2^24 with `error,cells,…` rather than
+  picking silently wrong ranks).
+
+## Ceiling
+
+Both routes pay the same architectural tax: ~visits × C lane-cell work
+per run regardless of how few visits move, plus a C×OFF i32 neighbour
+table (~190 MB at 6D side 6; ~188 GB at side 20). Removing that is
+the coordinate-adjacency engineering pass; the missing device feature
+(conditional launch / scatter to skip no-op visits) is GAPS.md 13.
