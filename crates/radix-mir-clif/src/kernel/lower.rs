@@ -153,6 +153,7 @@ struct LibmRefs {
     acosh: cranelift_codegen::ir::FuncRef,
     atanh: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
+    atan2: cranelift_codegen::ir::FuncRef,
 }
 
 /// Addresses of the libm functions a kernel body imports.
@@ -175,6 +176,7 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn acosh(value: f64) -> f64;
         fn atanh(value: f64) -> f64;
         fn fmod(left: f64, right: f64) -> f64;
+        fn atan2(y: f64, x: f64) -> f64;
     }
     vec![
         ("exp", exp as *const u8),
@@ -194,6 +196,7 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("acosh", acosh as *const u8),
         ("atanh", atanh as *const u8),
         ("fmod", fmod as *const u8),
+        ("atan2", atan2 as *const u8),
     ]
 }
 
@@ -233,6 +236,7 @@ fn declare_libm(
         acosh: import("acosh", &unary)?,
         atanh: import("atanh", &unary)?,
         fmod: import("fmod", &binary)?,
+        atan2: import("atan2", &binary)?,
     })
 }
 
@@ -1877,6 +1881,24 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     }
                 };
                 self.store_slot(destination, computed, computed_carrier)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::Atan2) => {
+                let [y, x] = call.args.as_slice() else {
+                    return Err("kernel atan2 arity".to_owned());
+                };
+                let (y, y_carrier) = self.eval_operand(y)?;
+                let (x, x_carrier) = self.eval_operand(x)?;
+                if !y_carrier.is_float() || !x_carrier.is_float() {
+                    return Err("kernel atan2 carrier".to_owned());
+                }
+                let destination = destination.ok_or("kernel atan2 without destination")?;
+                // Computed in f64 and rounded to the destination, like scalar math.
+                let y = self.widen_to_f64(y, y_carrier)?;
+                let x = self.widen_to_f64(x, x_carrier)?;
+                let call = self.builder.ins().call(self.libm.atan2, &[y, x]);
+                let computed = self.builder.inst_results(call)[0];
+                let (computed, carrier) = self.round_to_place(computed, destination)?;
+                self.store_slot(destination, computed, carrier)
             }
             MirIntrinsic::Collection(MirCollectionOp::Absolute) => {
                 let [operand] = call.args.as_slice() else {

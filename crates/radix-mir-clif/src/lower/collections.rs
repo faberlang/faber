@@ -418,6 +418,9 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Approximate, Rep::Float | Rep::Int) => {
                 self.collection_approximate_scalar(destination, args)
             }
+            (MirCollectionOp::Atan2, Rep::Float) => {
+                self.collection_atan2_scalar(destination, args, handle)
+            }
             _ => self.collection_pattern(destination, op, args, receiver, handle, rep),
         }
     }
@@ -811,6 +814,39 @@ impl FunctionLower<'_, '_> {
                 (_, false) => self.builder.ins().fmax(handle, other),
             };
             (Some(picked), rep)
+        };
+
+        self.finish_collection(destination, result)
+    }
+
+    /// `y.atan2(x)` through the runtime's libm call, rounded like scalar math.
+    pub(super) fn collection_atan2_scalar(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        y: Value,
+    ) -> Lowered<()> {
+        let result = {
+            let Some(destination) = destination else {
+                return Err(Decline::new("atan2 without destination"));
+            };
+            let [_, x] = args else {
+                return Err(Decline::new("atan2 arity"));
+            };
+            let (x, x_rep) = self.scalar(x)?;
+            if x_rep != Rep::Float {
+                return Err(Decline::new("atan2 operand representation"));
+            }
+            let computed = self
+                .call_runtime(&abi::FLOAT_ATAN2, &[y, x])?
+                .ok_or_else(|| Decline::new("atan2 result"))?;
+            let rounded = if self.float_narrow_place(destination) == 1 {
+                let narrow = self.builder.ins().fdemote(types::F32, computed);
+                self.builder.ins().fpromote(types::F64, narrow)
+            } else {
+                computed
+            };
+            (Some(rounded), Rep::Float)
         };
 
         self.finish_collection(destination, result)

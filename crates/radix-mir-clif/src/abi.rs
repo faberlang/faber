@@ -914,10 +914,17 @@ pub const SET_SUBSET: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I32],
     ret: Some(I8),
 };
-/// Scalar math: 0 exp, 1 ln, 2 log10, 3 sin, 4 cos, 5 tan, 6 cbrt.
+/// Scalar math: 0 exp, 1 ln, 2 log10, 3 sin, 4 cos, 5 tan, 6 cbrt, 7 asin,
+/// 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh, 13 asinh, 14 acosh, 15 atanh.
 pub const MATH_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_math_f64",
     params: &[I32, F64],
+    ret: Some(F64),
+};
+/// Quadrant-aware arctangent `atan2(y, x)` (libm).
+pub const FLOAT_ATAN2: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_float_atan2",
+    params: &[F64, F64],
     ret: Some(F64),
 };
 /// Float remainder with the sign of the dividend (`fmod`).
@@ -2066,6 +2073,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SET_ALGEBRA,
     SET_SUBSET,
     MATH_F64,
+    FLOAT_ATAN2,
     FLOAT_REM,
     LIST_ARG_EXTREMUM,
     APPROX_INT,

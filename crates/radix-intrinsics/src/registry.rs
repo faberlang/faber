@@ -966,6 +966,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Fractus, "sinus", 0, &[], SameAsReceiver, scalar_math Sin),
     intrinsic!(Fractus, "cosinus", 0, &[], SameAsReceiver, scalar_math Cos),
     intrinsic!(Fractus, "tangens", 0, &[], SameAsReceiver, scalar_math Tan),
+    intrinsic!(
+        Fractus,
+        "arcus_tangens_quadrantis",
+        1,
+        &[IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        collection Atan2
+    ),
     intrinsic!(Fractus, "arcus_sinus", 0, &[], SameAsReceiver, scalar_math Asin),
     intrinsic!(Fractus, "arcus_cosinus", 0, &[], SameAsReceiver, scalar_math Acos),
     intrinsic!(Fractus, "arcus_tangens", 0, &[], SameAsReceiver, scalar_math Atan),

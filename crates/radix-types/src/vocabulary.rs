@@ -440,6 +440,10 @@ pub enum MirCollectionOp {
     /// The runner uses exact integer-pair comparison for its default tolerances
     /// `(1e-9, 0)`; other tolerance/operand combinations take the floating path.
     Approximate,
+    /// Quadrant-aware arctangent of two float operands (`arcus_tangens_quadrantis`,
+    /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
+    /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
+    Atan2,
     /// Sum of a `lista`'s or tensor's elements (`summa`) in the result
     /// numeric carrier.
     Sum,

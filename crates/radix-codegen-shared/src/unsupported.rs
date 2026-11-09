@@ -250,6 +250,34 @@ pub fn scalar_math(
     }
 }
 
+/// Whether `method_name` is the two-operand float `atan2` (`arcus_tangens_quadrantis`)
+/// on a float receiver, following aliases and references as [`scalar_math`] does.
+///
+/// # Panics
+///
+/// Panics if a consulted type ID is outside `types`.
+#[must_use]
+pub fn scalar_atan2(
+    types: &radix_types::TypeTable,
+    receiver_ty: Option<radix_types::TypeId>,
+    method_name: &str,
+) -> bool {
+    if method_name != "arcus_tangens_quadrantis" {
+        return false;
+    }
+    let Some(mut id) = receiver_ty else {
+        return false;
+    };
+    loop {
+        match types.get(id) {
+            radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => id = *inner,
+            radix_types::Type::Primitive(radix_types::Primitive::Fractus)
+            | radix_types::Type::SizedNumeric(radix_types::Primitive::Fractus, _) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Construct a rejection for a scalar math function the caller cannot lower.
 ///
 /// Does not query capabilities. Carries `issue = scalar_math_function_unsupported`, the registry

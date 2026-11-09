@@ -3907,6 +3907,7 @@ tangens_hyperbolica = "अतिपरवलयिक_स्पर्शज्�
 area_sinus_hyperbolicus = "प्रतिलोम_अतिपरवलयिक_ज्या"
 area_cosinus_hyperbolicus = "प्रतिलोम_अतिपरवलयिक_कोज्या"
 area_tangens_hyperbolica = "प्रतिलोम_अतिपरवलयिक_स्पर्शज्या"
+arcus_tangens_quadrantis = "चतुर्थांश_प्रतिलोम_स्पर्शज्या"
 activatio_relu = "रेलू_सक्रियण"
 crux_entropia = "क्रॉस_एंट्रॉपी"
 activatio_softmax = "सॉफ्टमैक्स"

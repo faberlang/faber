@@ -1647,6 +1647,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::Split
             | MirCollectionOp::Minimum
             | MirCollectionOp::Maximum
+            | MirCollectionOp::Atan2
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorExpand
@@ -2357,6 +2358,34 @@ impl Validator<'_, '_> {
                     receiver_ty,
                     span,
                     "scalar math result type mismatch",
+                );
+            }
+            MirCollectionOp::Atan2 => {
+                let Some(receiver_ty) = first_arg_ty else {
+                    return;
+                };
+                if !matches!(
+                    self.type_kind(receiver_ty),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) {
+                    self.error(span, "atan2 receiver is not fractus");
+                    return;
+                }
+                if let Some(arg) = call.args.get(1)
+                    && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+                {
+                    self.require_assignable(
+                        actual_ty,
+                        receiver_ty,
+                        span,
+                        "atan2 operand type mismatch",
+                    );
+                }
+                self.require_exact(
+                    call.return_ty,
+                    receiver_ty,
+                    span,
+                    "atan2 result type mismatch",
                 );
             }
             MirCollectionOp::Absolute | MirCollectionOp::Signum => {
