@@ -300,6 +300,69 @@ fn min_class_c1_drops_c0_keeps_side_buckets() {
 }
 
 #[test]
+fn report_orders_all_representable_cost_classes_without_overflow() {
+    let sites = vec![
+        test_site(
+            1,
+            0,
+            CostTag::Class(CostClass::from_log10(u8::MAX)),
+            CostFamily::Cast,
+            CostSiteKind::Convert,
+            false,
+        ),
+        test_site(
+            2,
+            10,
+            CostTag::Class(CostClass::from_log10(254)),
+            CostFamily::Cast,
+            CostSiteKind::Convert,
+            false,
+        ),
+        test_site(
+            3,
+            20,
+            CostTag::Class(CostClass::from_log10(253)),
+            CostFamily::Cast,
+            CostSiteKind::Convert,
+            false,
+        ),
+        test_site(
+            4,
+            30,
+            CostTag::U,
+            CostFamily::UnknownExtern,
+            CostSiteKind::ExternCall,
+            false,
+        ),
+        test_site(
+            5,
+            40,
+            CostTag::F,
+            CostFamily::ConstantOperand,
+            CostSiteKind::Convert,
+            false,
+        ),
+    ];
+    let report = build_report(
+        &test_input_path(),
+        sites,
+        &BTreeMap::new(),
+        CostClass::C0,
+        None,
+        None,
+    );
+    assert_eq!(
+        report
+            .sites
+            .iter()
+            .map(|site| site.tag.as_str())
+            .collect::<Vec<_>>(),
+        ["C255", "C254", "C253", "U", "F"]
+    );
+    assert_eq!(report.functions[0].dominant.as_deref(), Some("C255"));
+}
+
+#[test]
 fn parse_min_class_accepts_c_forms() {
     assert_eq!(parse_min_class("C0").unwrap(), CostClass::C0);
     assert_eq!(parse_min_class("c1").unwrap(), CostClass::C1);
