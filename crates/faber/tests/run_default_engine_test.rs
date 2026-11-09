@@ -2714,6 +2714,169 @@ main {
     assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
 }
 
+/// Softmax, RMSNorm and LayerNorm at literal shapes run on the device and match an f64 host
+/// oracle within the kernel tolerance, at widths no SIMD group divides (40), that SIMD groups
+/// divide (96), and that the 128-lane workgroup divides (384, 2048). A literal shape takes the same
+/// shared-statistics softmax body a run-time width gets, and a literal RMSNorm takes the
+/// one-workgroup-per-row launch. Each line prints the out-of-tolerance counts for the returned
+/// softmax, the softmax copied into a `mut` output, RMSNorm and LayerNorm.
+#[test]
+fn literal_shaped_row_ops_run_on_metal() {
+    let source = r#"@ kernel
+@ public
+fn fill<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [h, c] thread lane let old {
+        f[[h, c]] ← (((h * 7 + c * 3) % 11) ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn weights<size C>(mut tensor<f32, [C]> w, mut tensor<f32, [C]> b) → void {
+    for from w at [c] thread lane let old {
+        w[[c]] ← ((c % 5) ↦ f32) * 0.25 + 0.5
+        b[[c]] ← ((c % 3) ↦ f32) * 0.125 - 0.125
+    }
+}
+
+@ kernel
+@ public
+fn rows<size R, size C>(tensor<f32, [R, C]> s) → tensor<f32, [R, C]> {
+    return s.softmax()
+}
+
+@ kernel
+@ public
+fn rows_into<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ s.softmax()
+}
+
+@ kernel
+@ public
+fn rms<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w) → tensor<f32, [R, C]> {
+    return s.norm_rms(axis 1, 0.00001, w)
+}
+
+@ kernel
+@ public
+fn lay<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w, tensor<f32, [C]> b) → tensor<f32, [R, C]> {
+    return s.norm_layer(axis 1, 0.00001, w, b)
+}
+
+fn score(int h, int c) → f64 {
+    return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+        return 1
+    }
+    return 0
+}
+
+fn check_softmax<size R, size C>(int rows, int width, tensor<f32, [R, C]> p) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 m ← score(h, 0)
+        for range 0 ‥ width let c {
+            if score(h, c) ≻ m {
+                m ← score(h, c)
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ width let c {
+            total ← total + (score(h, c) - m).exp()
+        }
+        for range 0 ‥ width let c {
+            bad ← bad + outside(p[[h, c]] ↦ f64, (score(h, c) - m).exp() / total)
+        }
+    }
+    return bad
+}
+
+fn check_rms<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 sq ← 0.0
+        for range 0 ‥ width let c {
+            sq ← sq + score(h, c) * score(h, c)
+        }
+        let f64 scale ← 1.0 / (sq / (width ↦ f64) + 0.00001).sqrt()
+        for range 0 ‥ width let c {
+            let f64 w ← ((c % 5) ↦ f64) * 0.25 + 0.5
+            bad ← bad + outside(y[[h, c]] ↦ f64, score(h, c) * scale * w)
+        }
+    }
+    return bad
+}
+
+fn check_layer<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 sum ← 0.0
+        for range 0 ‥ width let c {
+            sum ← sum + score(h, c)
+        }
+        let f64 mean ← sum / (width ↦ f64)
+        mut f64 var ← 0.0
+        for range 0 ‥ width let c {
+            var ← var + (score(h, c) - mean) * (score(h, c) - mean)
+        }
+        let f64 scale ← 1.0 / (var / (width ↦ f64) + 0.00001).sqrt()
+        for range 0 ‥ width let c {
+            let f64 w ← ((c % 5) ↦ f64) * 0.25 + 0.5
+            let f64 b ← ((c % 3) ↦ f64) * 0.125 - 0.125
+            bad ← bad + outside(y[[h, c]] ↦ f64, (score(h, c) - mean) * scale * w + b)
+        }
+    }
+    return bad
+}
+
+main {
+    mut tensor<f32, [3, 40]> s40 ← tf32[3, 40] {}
+    mut tensor<f32, [3, 40]> o40 ← tf32[3, 40] {}
+    mut tensor<f32, [40]> w40 ← tf32[40] {}
+    mut tensor<f32, [40]> b40 ← tf32[40] {}
+    fill(mut s40)
+    weights(mut w40, mut b40)
+    rows_into(s40, mut o40)
+    print check_softmax(3, 40, rows(s40)), check_softmax(3, 40, o40), check_rms(3, 40, rms(s40, w40)), check_layer(3, 40, lay(s40, w40, b40))
+
+    mut tensor<f32, [3, 96]> s96 ← tf32[3, 96] {}
+    mut tensor<f32, [3, 96]> o96 ← tf32[3, 96] {}
+    mut tensor<f32, [96]> w96 ← tf32[96] {}
+    mut tensor<f32, [96]> b96 ← tf32[96] {}
+    fill(mut s96)
+    weights(mut w96, mut b96)
+    rows_into(s96, mut o96)
+    print check_softmax(3, 96, rows(s96)), check_softmax(3, 96, o96), check_rms(3, 96, rms(s96, w96)), check_layer(3, 96, lay(s96, w96, b96))
+
+    mut tensor<f32, [2, 384]> s384 ← tf32[2, 384] {}
+    mut tensor<f32, [2, 384]> o384 ← tf32[2, 384] {}
+    mut tensor<f32, [384]> w384 ← tf32[384] {}
+    mut tensor<f32, [384]> b384 ← tf32[384] {}
+    fill(mut s384)
+    weights(mut w384, mut b384)
+    rows_into(s384, mut o384)
+    print check_softmax(2, 384, rows(s384)), check_softmax(2, 384, o384), check_rms(2, 384, rms(s384, w384)), check_layer(2, 384, lay(s384, w384, b384))
+
+    mut tensor<f32, [15, 2048]> s2k ← tf32[15, 2048] {}
+    mut tensor<f32, [15, 2048]> o2k ← tf32[15, 2048] {}
+    mut tensor<f32, [2048]> w2k ← tf32[2048] {}
+    mut tensor<f32, [2048]> b2k ← tf32[2048] {}
+    fill(mut s2k)
+    weights(mut w2k, mut b2k)
+    rows_into(s2k, mut o2k)
+    print check_softmax(15, 2048, rows(s2k)), check_softmax(15, 2048, o2k), check_rms(15, 2048, rms(s2k, w2k)), check_layer(15, 2048, lay(s2k, w2k, b2k))
+}
+"#;
+    let stdout = assert_strict_metal_jit_matches_reference(source, "literal_row_ops");
+    assert_eq!(
+        String::from_utf8_lossy(&stdout),
+        "0 0 0 0\n0 0 0 0\n0 0 0 0\n0 0 0 0\n"
+    );
+}
+
 /// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the
 /// device: its fresh result takes the source's run-time shape. The host checks every probability
 /// against an f64 softmax within the kernel tolerance, at widths that are not multiples of the
