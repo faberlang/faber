@@ -98,6 +98,38 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    halving of the cell (C16, C32, C64) and the seam rows are no worse than
    twice the interior. This measures the ghost-copy approximation; if it
    fails, report it with the numbers before changing the ghost scheme.
+   Velocity cause NAMED 2026-11-08 (reported before any ghost-scheme
+   change): the ghost fill copies the source cell's centre value, but the
+   source is not where the stencil assumes the ghost is. Adjacent panels'
+   equiangular grids share only the edge subdivision; a ghost's
+   continuation position sits up to 0.36 cells from its source's centre
+   (257 km at C16, halving per refinement -- first order), parabolically
+   along the edge (second order at the middle, worst toward the ends; up to
+   1.4 m/s in u and 47 m in h at C16). The O(dx) sample-position error
+   corrupts the seam-face Riemann states; the flux error enters each seam
+   cell's balance divided by the cell area, leaving a NON-CONVERGING
+   spurious acceleration of about 2.7e-4 m/s^2 on every seam-adjacent cell
+   (measured flat C16 -> C64 with unlimited slopes: ring 2.74/2.69/2.68e-4;
+   the deep interior is clean second order unlimited, 2.98e-6 -> 1.98e-7).
+   Over 5 days the seam forcing adjusts into the interior: perfect ghosts
+   (analytic at the continuation position) cut the day-5 velocity error
+   from 5.57e-2 to 1.63e-2 at C16 (interior 4.63e-2 -> 1.58e-2) and
+   RESTORE convergence -- 6.0x per halving (C16 1.63e-2, C32 2.70e-3,
+   still with the MC limiter) against 2.87x as shipped -- while
+   unlimited slopes alone only reach 4.01e-2 at C16: the error's
+   persistence under unlimited slopes was the seam ghosts, not the
+   interior. Two smaller terms remain, both named: a residual
+   first-order seam-ring term about 30x smaller that survives exact
+   ghost values (it sits in the seam-face flux/mirror machinery -- exact
+   fluxes kill it, the pressure pairing and the Coriolis are second
+   order at seams), and the MC limiter's interior first-order term at
+   smooth extrema (37% of the C16 single-step interior error).
+   Proposed fix direction, awaiting a ruling: interpolate the ghost fill
+   in the donor panel's coordinates (bilinear at the ghost's
+   continuation position; the four weights are static per ghost, so the
+   tables carry them and the fill keeps plain-copy cost -- measured on
+   the scratch twin: it removes the flat term but not the smaller
+   first-order one).
 7. **potential and the flip.** Port A2's centrifugal potential (cells and
    sills). Done when the C16 flip run agrees with the Python reference.
    Done 2026-11-08: the flip part of the potential over g (the change from

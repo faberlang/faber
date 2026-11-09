@@ -45,8 +45,26 @@ once-per-step rotation outside the stages) is gone with the Strang
 split above; the increment (R - I) q per-stage form was measured first
 order (1/2(I + R^2) carries a 1/2 A^2 dt^2 local error) and is recorded
 as a dead end. The remaining velocity error (5.6e-2 / 1.9e-2 / 5.8e-3,
-2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8%
--- converges below second order, and its cause is under investigation.
+2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8% --
+and its cause is named (no scheme change yet): the ghost fill copies the
+source cell's centre value, but adjacent panels' grids align only at the
+shared edge, so a ghost's continuation position sits up to 0.36 cells from
+its source (first order, worst toward the edge ends). The O(dx) sample
+error corrupts the seam-face Riemann states and leaves a non-converging
+spurious acceleration of about 2.7e-4 m/s^2 on every seam-adjacent cell
+(flat from C16 to C64), which five days of geostrophic adjustment spread
+into the interior. Perfect ghosts cut the day-5 C16 velocity error from
+5.57e-2 to 1.63e-2 and restore convergence (6.0x per halving, C32
+2.70e-3, still with the MC limiter; as shipped it is 2.87x); unlimited
+slopes alone only reached 4.01e-2 -- the persistence under unlimited
+slopes was the seam ghosts. Two smaller terms remain, both named: a
+residual first-order seam-ring term about 30x smaller that survives
+exact ghost values (in the seam-face flux/mirror machinery), and the MC
+limiter's interior first-order term at smooth extrema. Proposed fix,
+awaiting a ruling: ghost fill by bilinear interpolation in the donor
+panel's coordinates (static weights in the ghost tables; measured on a
+scratch twin -- it removes the flat term but not the smaller
+first-order one).
 The centrifugal potential (unit 7) moves the effective bed and sills
 every step right after the kinematics, measured from the STARTING
 rotation Omega_init = omega0 PRM_SPIN (the moving equatorial bulge the
@@ -55,7 +73,7 @@ factor gamma = 1 + k2 - h2 = 0.694 (IERS 2010; PRM_GAMMA, 1.0 the rigid
 bound): d = gamma (-1/2 R^2) [(|om|^2 - (om.n)^2) - (|om_init|^2 -
 (om_init.n)^2)] / g. Sills shift by the average of their two cells'
 potential, every cell read through its source, so both copies of a seam
-face are bit-identical. Oracles: the peak-window C16 flip compare 4.1e-13
+face are bit-identical. Oracles: the peak-window C16 flip compare 4.1e-12
 m, the post-flip potential bit-exact against gamma times the analytic
 bulge change (amplitude 7636 m = gamma * 11 km), the w2 rung bit-identical
 with the potential wired (d exactly 0 with the flip off). The frozen mid-flip
