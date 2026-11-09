@@ -573,6 +573,8 @@ struct Case {
     category: Option<String>,
     /// Domain assigned from the category by `DomainTable::tag_cases`; `None` without a table.
     domain: Option<String>,
+    /// True when this target's N/A pin was inherited from the suite's declared default group.
+    inherits_suite_group_not_applicable: bool,
     /// Working directory for every child process of the case: the manifest
     /// directory (the file's directory for a single-file case), or the input's own directory for
     /// a rooted input, so a program's relative file reads behave as they would for a user.
@@ -656,6 +658,15 @@ fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'s
     }
 }
 
+/// Check authorization after selection: every selected N/A pin must come from the suite's
+/// declared group, not from a case-local override or another group.
+fn selected_cases_inherit_group_noop(group_declares_not_applicable: bool, cases: &[Case]) -> bool {
+    group_declares_not_applicable
+        && cases
+            .iter()
+            .all(|case| case.inherits_suite_group_not_applicable)
+}
+
 /// A non-empty roundtrip suite may declare at group level that all cases are not applicable (as
 /// the product suite does for directory inputs). Treat that declared no-op as success without
 /// letting per-case N/A pins, an empty selection, or any failing row pass.
@@ -713,6 +724,8 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                 selection::SelectionError::Usage(message)
                 | selection::SelectionError::Empty(message) => fail_usage(&message),
             });
+        suite.group_target_not_applicable =
+            selected_cases_inherit_group_noop(suite.group_target_not_applicable, &suite.cases);
         suite
     } else {
         // A bare input has no recipe to drive a toolchain, so only the
@@ -949,7 +962,7 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
             .to_path_buf()
     };
     let spec = single_file_spec(id, input.to_path_buf(), dir, sections)?;
-    Ok(resolve_case(spec, target, &BTreeMap::new())?)
+    Ok(resolve_case(spec, target, &BTreeMap::new(), None)?)
 }
 
 /// The file whose sections declare a case's streams: a package's entry unit, otherwise the input.
@@ -1125,6 +1138,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         .and_then(|group| suite.expectations.get(group))
         .and_then(|expectations| expectations.get(target))
         .is_some_and(|expectation| matches!(expectation.outcome, Outcome::NotApplicable));
+    let suite_group = suite.group.as_deref();
     let roots = resolve_suite_roots(root, suite.roots)?;
     // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
     // upwards (`../../corpus/behavior`) so a suite can serve a case container that
@@ -1182,6 +1196,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
                 &roots,
                 &suite.expectations,
                 &overlay,
+                suite_group,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1422,6 +1437,7 @@ fn load_case(
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
     overlay: &CaseOverlay,
+    suite_group: Option<&str>,
 ) -> Result<Case, SuiteError> {
     let mut spec = if path.is_dir() {
         package_case_spec(path, cases_root)?
@@ -1441,10 +1457,11 @@ fn load_case(
             target,
             roots,
             expectations,
+            suite_group,
         )?);
     };
     overlay.apply(&mut spec)?;
-    Ok(resolve_case(spec, target, expectations)?)
+    Ok(resolve_case(spec, target, expectations, suite_group)?)
 }
 
 /// A case's id: its path relative to `cases_root`, with `/` separators.
@@ -1492,6 +1509,7 @@ fn parse_source_case(
         source_case_spec(source_path, cases_root)?,
         target,
         expectations,
+        None,
     )
 }
 
@@ -1641,6 +1659,7 @@ fn parse_case(
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let mut manifest: CaseManifest =
         parse_toml(text, &format!("invalid {}", manifest_path.display()))?;
@@ -1727,6 +1746,7 @@ fn parse_case(
         },
         target,
         expectations,
+        suite_group,
     )
 }
 
@@ -1748,6 +1768,7 @@ fn resolve_case(
     spec: CaseSpec,
     target: &str,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let CaseSpec {
         id,
@@ -1766,7 +1787,18 @@ fn resolve_case(
         frontmatter_category: _,
         sections,
     } = spec;
-    let expectation = targets
+    let group_expectation = group
+        .as_deref()
+        .and_then(|group| expectations.get(group))
+        .and_then(|group| {
+            group.get(target).or_else(|| {
+                (target == "clif-jit")
+                    .then(|| group.get("runner"))
+                    .flatten()
+            })
+        })
+        .cloned();
+    let case_expectation = targets
         .remove(target)
         .or_else(|| {
             // The `clif-jit` lane judges the runner's own expectations: a case
@@ -1797,20 +1829,14 @@ fn resolve_case(
                 rejects: true,
                 reject_tokens: diagnostics.clone(),
             })
-        })
-        .or_else(|| {
-            group
-                .as_deref()
-                .and_then(|group| expectations.get(group))
-                .and_then(|group| {
-                    group.get(target).or_else(|| {
-                        (target == "clif-jit")
-                            .then(|| group.get("runner"))
-                            .flatten()
-                    })
-                })
-                .cloned()
-        })
+        });
+    let inherits_suite_group_not_applicable = case_expectation.is_none()
+        && suite_group.is_some_and(|suite_group| group.as_deref() == Some(suite_group))
+        && group_expectation
+            .as_ref()
+            .is_some_and(|expectation| matches!(expectation.outcome, Outcome::NotApplicable));
+    let expectation = case_expectation
+        .or(group_expectation)
         .or_else(|| single_file.then(TargetExpectation::pass));
     let Some(mut expectation) = expectation else {
         return Err(format!(
@@ -2059,6 +2085,7 @@ fn resolve_case(
         id,
         category,
         domain,
+        inherits_suite_group_not_applicable,
         dir,
         input,
         args: case_args,
