@@ -323,7 +323,9 @@ fn import_words_name_source_languages_only() {
     }
     assert_eq!(Target::nearest_import_word("pyton"), Some("python"));
     assert_eq!(Target::nearest_import_word("goo"), Some("go"));
+    assert_eq!(Target::nearest_import_word("🦀"), Some("c"));
     assert_eq!(Target::nearest_import_word("zzzzzzzz"), None);
+    assert_eq!(Target::nearest_import_word(&"x".repeat(100_000)), None);
 }
 
 #[test]
