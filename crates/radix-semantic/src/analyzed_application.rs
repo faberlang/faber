@@ -704,10 +704,10 @@ pub fn qualify_for_target(
         ));
     }
 
-    let has_borrow_errors = borrow_diagnostics
-        .iter()
-        .any(super::error::SemanticError::is_error);
     if matches!(target, radix_target::Target::HirRust) {
+        let has_borrow_errors = borrow_diagnostics
+            .iter()
+            .any(super::error::SemanticError::is_error);
         if has_borrow_errors {
             gap_slugs.push("rust_target_borrow_lifetime_rejected");
             notes.push("rust borrow/lifetime qualification rejected the unit".to_owned());
