@@ -940,6 +940,15 @@ impl TypeChecker<'_> {
         }
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
+            // A math atom is an exact real: a decimal slot rounds its digits
+            // half-even at the store (`decimal_text_to_carrier`), where a
+            // written literal with excess digits is a precision error.
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(decimal_ty) = self.expected_decimal_slot_type(expected) =>
+            {
+                decimal_ty
+            }
             HirExpressionKind::Literal(lit) => {
                 let ty = self.literal_type(lit, expr.span, expected);
                 self.retype_integer_constant_as_float(lit, ty);

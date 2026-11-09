@@ -74,7 +74,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "33a6bede09b09457cf8064ae6d4954e509590cc4193a9a8db02ee2f686398bfe",
+                    "6bc43baf8dbb20bd467f09ba4981cd43cce25e1aace6463c316e4175e7b38b83",
                 ),
                 (
                     "metal-text",
@@ -100,7 +100,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "7f3a61df7ccca989c99a133ebefd6d5079e18f6ee5e836109755b316a5f8ad72",
+                    "bd10562fa60577e15f76270cf16b44a513cdd83e6443ac015fbafe1571ecb5d4",
                 ),
                 (
                     "metal-text",

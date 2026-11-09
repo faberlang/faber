@@ -567,8 +567,8 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                             phi_delta ← phi_delta + tau
                         }
                         sit f32 phi_hit ← phi_start + wall_fraction * phi_delta
-                        x ← wall_r * phi_hit.cosinus()
-                        y ← wall_r * phi_hit.sinus()
+                        x ← wall_r * phi_hit.cos()
+                        y ← wall_r * phi_hit.sin()
                         z ← wall_z
                         ux ← next_ux
                         uy ← next_uy
