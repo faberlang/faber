@@ -58,14 +58,27 @@ potential, every cell read through its source, so both copies of a seam
 face are bit-identical. Oracles: the peak-window C16 flip compare 4.1e-13
 m, the post-flip potential bit-exact against gamma times the analytic
 bulge change (amplitude 7636 m = gamma * 11 km), the w2 rung bit-identical
-with the potential wired (d exactly 0 with the flip off). The frozen
-mid-flip lake-at-rest oracle (restprobe phase 2) FAILS and is reported:
-1.78 m/s in the first step, saturating at 420 m/s with 5295 m of depth
-drift -- the imbalance appears only when the potential moves the bed (the
-same lake with the potential call removed holds at 2e-9 m/s), and the
-mechanism is not yet named. The full 24 h flip at C8 (1500 steps) with
-the bulge conserves mass to 0 ppb -- the bulge dries and floods ground
-but the clip creates no water. The flip duration is a run
+with the potential wired (d exactly 0 with the flip off). The frozen mid-flip
+lake-at-rest oracle (restprobe phase 2, theta pinned mid-flip, no Euler
+force) holds at 3.5e-13 m/s with zero depth drift over 1000 steps, seams
+included: the averaged sill shift is clamped so a shifted sill never
+falls below a side's effective bed where it started at or above that
+side's static bed (the well-balanced algebra needs z* >= z_side; a sill
+below a dry cell's bed gives that cell face depth and leaks water out of
+it -- measured 1.78 m/s in one step before the clamp). Sills that start
+below a side's bed (channels) keep their relation. The full 24 h flip at
+C8 (1500 steps) with the bulge conserves mass to 0 ppb -- the bulge dries
+and floods ground but the clip creates no water.
+
+Sill design decision for unit 8 (real terrain): the same failure happens
+without any potential whenever a real sill lies below a dry neighbour's
+mean bed -- a channel cutting through a mostly-land cell. Chosen:
+per-cell STORAGE CURVES (each cell stores water by level from its
+fine-scale terrain, so a mostly-land cell still holds a flooded channel;
+prep and solver work in unit 8), with the dry-side zero-face-depth guard
+as the stopgap until they exist. A2's clamp-to-max is rejected: it
+closes straits whose neighbouring cells are mostly land -- exactly the
+Bosphorus-type case the sills exist for. The flip duration is a run
 value since 2026-11-08 (flip_profile takes it; the Python twin takes
 --flip-duration), defaulting to an end-to-end 24 h flip: A2's 1.5 h
 profile peaked at ~12x Earth's spin and drove the potential by hundreds

@@ -641,8 +641,24 @@ class Solver:
         for r in range(g.rows):
             for c in range(g.cols):
                 self.bed[r][c] = self.bed_static[r][c] + d_at(r, c)
-                self.sill_x[r][c] = self.sill_static_x[r][c] + 0.5 * (d_at(r, c - 1) + d_at(r, c))
-                self.sill_y[r][c] = self.sill_static_y[r][c] + 0.5 * (d_at(r - 1, c) + d_at(r, c))
+                # The averaged shift, clamped: wherever the static sill sat
+                # at or above a side's static bed, the shifted sill stays at
+                # or above that side's effective bed (z* >= z_side; channels
+                # that started below a bed keep their relation).
+                dw, dh = d_at(r, c - 1), d_at(r, c)
+                sx = self.sill_static_x[r][c] + 0.5 * (dw + dh)
+                if self.sill_static_x[r][c] >= self.bed_static[r][c - 1]:
+                    sx = max(sx, self.bed_static[r][c - 1] + dw)
+                if self.sill_static_x[r][c] >= self.bed_static[r][c]:
+                    sx = max(sx, self.bed_static[r][c] + dh)
+                self.sill_x[r][c] = sx
+                ds = d_at(r - 1, c)
+                sy = self.sill_static_y[r][c] + 0.5 * (ds + dh)
+                if self.sill_static_y[r][c] >= self.bed_static[r - 1][c]:
+                    sy = max(sy, self.bed_static[r - 1][c] + ds)
+                if self.sill_static_y[r][c] >= self.bed_static[r][c]:
+                    sy = max(sy, self.bed_static[r][c] + dh)
+                self.sill_y[r][c] = sy
 
     def rotate_half(self, state, om):
         """Strang half-rotation: the exact turn of q about each cell centre

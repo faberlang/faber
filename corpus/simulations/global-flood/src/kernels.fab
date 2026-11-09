@@ -976,11 +976,14 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
     let f64 om2 ← om_x * om_x + om_y * om_y + om_z * om_z
     let f64 i2 ← ix * ix + iy * iy + iz * iz
     let f64 c2 ← gam * -0.5 * rad * rad / g
-    # Source tables of the west and south neighbours, for the sills.
+    # Source tables and static beds of the west and south neighbours, for
+    # the sills.
     let tensor<i32, [R, C]> srx ← src_row.shift([0, -1]).edge<clamp>()
     let tensor<i32, [R, C]> scx ← src_col.shift([0, -1]).edge<clamp>()
     let tensor<i32, [R, C]> sry ← src_row.shift([-1, 0]).edge<clamp>()
     let tensor<i32, [R, C]> scy ← src_col.shift([-1, 0]).edge<clamp>()
+    let tensor<f64, [R, C]> bsw ← bed_static.shift([0, -1]).edge<clamp>()
+    let tensor<f64, [R, C]> bss ← bed_static.shift([-1, 0]).edge<clamp>()
     for from bed at [i, j] thread lane let old {
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
@@ -1000,7 +1003,22 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         let f64 wod ← om_x * wx + om_y * wy + om_z * wz
         let f64 wid ← ix * wx + iy * wy + iz * wz
         let f64 dw ← c2 * (om2 - wod * wod - (i2 - wid * wid))
-        sill_x[[i, j]] ← sill_static_x[[i, j]] + 0.5 * (dw + dh)
+        # The averaged shift, then clamped: wherever the static sill sat at
+        # or above a side's static bed, the shifted sill stays at or above
+        # that side's effective bed -- the shift must never open a face
+        # below a dry cell's bed (water would flow out of a dry cell; the
+        # well-balanced algebra needs z* >= z_side). Sills that started
+        # below a side's bed (channels) keep their relation.
+        mut f64 sxl ← sill_static_x[[i, j]] + 0.5 * (dw + dh)
+        let f64 bw_s ← bsw[[i, j]]
+        if sill_static_x[[i, j]] ≥ bw_s {
+            sxl ← sxl.maximum(bw_s + dw)
+        }
+        let f64 bc_s ← bed_static[[i, j]]
+        if sill_static_x[[i, j]] ≥ bc_s {
+            sxl ← sxl.maximum(bc_s + dh)
+        }
+        sill_x[[i, j]] ← sxl
         # The y-face between the south cell and this one.
         let i32 nr ← sry[[i, j]]
         let i32 nc ← scy[[i, j]]
@@ -1010,7 +1028,15 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         let f64 sod ← om_x * sx + om_y * sy + om_z * sz
         let f64 sid ← ix * sx + iy * sy + iz * sz
         let f64 ds ← c2 * (om2 - sod * sod - (i2 - sid * sid))
-        sill_y[[i, j]] ← sill_static_y[[i, j]] + 0.5 * (ds + dh)
+        mut f64 syl ← sill_static_y[[i, j]] + 0.5 * (ds + dh)
+        let f64 bs_s ← bss[[i, j]]
+        if sill_static_y[[i, j]] ≥ bs_s {
+            syl ← syl.maximum(bs_s + ds)
+        }
+        if sill_static_y[[i, j]] ≥ bc_s {
+            syl ← syl.maximum(bc_s + dh)
+        }
+        sill_y[[i, j]] ← syl
     }
 }
 

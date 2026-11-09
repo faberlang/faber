@@ -107,7 +107,12 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    agreement 9.1e-13 m. The flip duration became a run value with a 24 h
    default (A2's 1.5 h peaked at ~12x Earth's spin and overwhelmed the
    dry clip).
-8. **Prep in Faber** (`prep/`, its own package). Input: `prep/convert.sh`
+8. **Prep in Faber** (`prep/`, its own package). Sill-vs-dry-cell design
+   DECIDED 2026-11-08: per-cell storage curves (water by level from the
+   fine terrain; a mostly-land cell holds a flooded channel), with the
+   dry-side zero-face-depth guard as the stopgap until curves exist;
+   A2's clamp-to-max rejected (closes mostly-land straits, the
+   Bosphorus-type case the sills exist for). (`prep/`, its own package). Input: `prep/convert.sh`
    output (`etopo15s.f32`, 86400 x 43200, row 0 at 90 N, column 0 at 180 W,
    1/240 degree). Output: the prepared format in `terrain.fab`. bed = mean of
    the fine samples whose centres fall in the cell; sill = the minimax
