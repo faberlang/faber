@@ -2,10 +2,11 @@
 //! carrier edges, and the guarded increment.
 
 use super::{
-    BreakableContext, DefId, FunctionBuilder, HirBlock, HirExpression, HirExpressionKind, HirRangeKind, HirVisitor,
-    LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
-    MirPlace, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind,
-    Primitive, RangeGuardParts, RangeIteraLowering, RangeProductAxis, Span, Symbol, Type, coordinate_type,
+    BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirRangeKind,
+    HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId,
+    MirOperand, MirPlace, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirUnOp,
+    MirValueKind, Primitive, RangeGuardParts, RangeIteraLowering, RangeProductAxis, Span, Symbol, Type,
+    coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
@@ -46,43 +47,30 @@ impl FunctionBuilder<'_> {
         }
 
         let cond_id = self.fresh_block(range.span);
+        let facts = self.range_facts(range.start, range.end, range.step, index_ty);
         // The increment guard's loop-invariant parts (the stride's sign and
         // the carrier brink) are computed once, before the walk, wherever the
         // guard applies: the stride settling falls into a guard setup block
         // rather than the walk's condition block, and the guard on every
         // back edge only reads the hoisted parts.
-        let carrier_edges = self.range_carrier_edges(index_ty);
+        let carrier_edges = if facts.needs_no_guard(range.kind) {
+            None
+        } else {
+            self.range_carrier_edges(index_ty)
+        };
         let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(range.span));
         let stride_settling_exit = guard_setup_id.unwrap_or(cond_id);
-        match range.step {
-            Some(step) => {
-                self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
-                if !self.current_is_open() {
-                    return None;
-                }
-                self.lower_range_stride(
-                    index,
-                    end_local,
-                    step_local,
-                    StrideFacts::of(range.start, range.end, step),
-                    stride_settling_exit,
-                    bivalens,
-                    index_ty,
-                    range.span,
-                );
-            }
-            None => {
-                self.lower_default_range_step(
-                    index,
-                    end_local,
-                    step_local,
-                    stride_settling_exit,
-                    bivalens,
-                    index_ty,
-                    range.span,
-                );
-            }
-        }
+        self.lower_range_step(
+            index,
+            end_local,
+            step_local,
+            range.step,
+            facts,
+            stride_settling_exit,
+            bivalens,
+            index_ty,
+            range.span,
+        )?;
         let guard = match (carrier_edges, guard_setup_id) {
             (Some((carrier_min, carrier_max)), Some(setup_id)) => {
                 self.switch_to(setup_id);
@@ -90,6 +78,7 @@ impl FunctionBuilder<'_> {
                     step_local,
                     carrier_min,
                     carrier_max,
+                    facts.ascending_walk(),
                     cond_id,
                     bivalens,
                     index_ty,
@@ -99,78 +88,21 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
 
-        let positive_check_id = self.fresh_block(range.span);
-        let negative_or_zero_id = self.fresh_block(range.span);
-        let negative_check_id = self.fresh_block(range.span);
         let body_id = self.fresh_block(range.body.span);
         let increment_id = self.fresh_block(range.span);
         let after_id = self.fresh_block(range.span);
-
-        self.switch_to(cond_id);
-        let step_is_positive = self.binary_temp(
-            MirBinOp::Gt,
-            MirOperand::Place(MirPlace::local(step_local)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            range.span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: step_is_positive,
-                then_block: positive_check_id,
-                else_block: negative_or_zero_id,
+        self.lower_range_admission(
+            RangeAdmission {
+                cond_id,
+                index,
+                bound: end_local,
+                step: step_local,
+                kind: range.kind,
+                ascending: facts.ascending_walk(),
+                body: body_id,
+                exit: after_id,
             },
-            range.span,
-        );
-
-        self.switch_to(positive_check_id);
-        let positive_op = match range.kind {
-            HirRangeKind::Exclusive => MirBinOp::Lt,
-            HirRangeKind::Inclusive => MirBinOp::LtEq,
-        };
-        let positive_continues = self.binary_temp(
-            positive_op,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Place(MirPlace::local(end_local)),
             bivalens,
-            range.span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: positive_continues, then_block: body_id, else_block: after_id },
-            range.span,
-        );
-
-        self.switch_to(negative_or_zero_id);
-        let step_is_negative = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(step_local)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            range.span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: step_is_negative,
-                then_block: negative_check_id,
-                else_block: after_id,
-            },
-            range.span,
-        );
-
-        self.switch_to(negative_check_id);
-        let negative_op = match range.kind {
-            HirRangeKind::Exclusive => MirBinOp::Gt,
-            HirRangeKind::Inclusive => MirBinOp::GtEq,
-        };
-        let negative_continues = self.binary_temp(
-            negative_op,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Place(MirPlace::local(end_local)),
-            bivalens,
-            range.span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: negative_continues, then_block: body_id, else_block: after_id },
             range.span,
         );
 
@@ -299,36 +231,25 @@ impl FunctionBuilder<'_> {
             // extents (the stride settles here, before the nested walk),
             // wherever the guard applies; the guard on every back edge only
             // reads them.
-            let carrier_edges = self.range_carrier_edges(index_ty);
+            let facts = self.range_facts(start, end, *step, index_ty);
+            let carrier_edges = if facts.needs_no_guard(*kind) {
+                None
+            } else {
+                self.range_carrier_edges(index_ty)
+            };
             let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(span));
             let stride_settling_exit = guard_setup_id.unwrap_or(exit);
-            match step {
-                Some(step) => {
-                    self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
-                    if !self.current_is_open() {
-                        return None;
-                    }
-                    self.lower_range_stride(
-                        start_local,
-                        bound,
-                        step_local,
-                        StrideFacts::of(start, end, step),
-                        stride_settling_exit,
-                        bivalens,
-                        index_ty,
-                        span,
-                    );
-                }
-                None => self.lower_default_range_step(
-                    start_local,
-                    bound,
-                    step_local,
-                    stride_settling_exit,
-                    bivalens,
-                    index_ty,
-                    span,
-                ),
-            }
+            self.lower_range_step(
+                start_local,
+                bound,
+                step_local,
+                *step,
+                facts,
+                stride_settling_exit,
+                bivalens,
+                index_ty,
+                span,
+            )?;
             let guard = match (carrier_edges, guard_setup_id) {
                 (Some((carrier_min, carrier_max)), Some(setup_id)) => {
                     self.switch_to(setup_id);
@@ -336,6 +257,7 @@ impl FunctionBuilder<'_> {
                         step_local,
                         carrier_min,
                         carrier_max,
+                        facts.ascending_walk(),
                         exit,
                         bivalens,
                         index_ty,
@@ -352,6 +274,7 @@ impl FunctionBuilder<'_> {
                 step: step_local,
                 guard,
                 kind: *kind,
+                ascending: facts.ascending_walk(),
                 index_ty,
             });
         }
@@ -380,9 +303,6 @@ impl FunctionBuilder<'_> {
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 
         let cond_id = self.fresh_block(span);
-        let positive_check_id = self.fresh_block(span);
-        let negative_or_zero_id = self.fresh_block(span);
-        let negative_check_id = self.fresh_block(span);
         let then_target = if innermost {
             self.fresh_block(body.span)
         } else {
@@ -400,79 +320,18 @@ impl FunctionBuilder<'_> {
         );
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
-        self.switch_to(cond_id);
-        let step_is_positive = self.binary_temp(
-            MirBinOp::Gt,
-            MirOperand::Place(MirPlace::local(range_axis.step)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: step_is_positive,
-                then_block: positive_check_id,
-                else_block: negative_or_zero_id,
+        self.lower_range_admission(
+            RangeAdmission {
+                cond_id,
+                index: range_axis.index,
+                bound: range_axis.bound,
+                step: range_axis.step,
+                kind: range_axis.kind,
+                ascending: range_axis.ascending,
+                body: then_target,
+                exit: loop_after_id,
             },
-            span,
-        );
-
-        self.switch_to(positive_check_id);
-        let positive_op = match range_axis.kind {
-            HirRangeKind::Exclusive => MirBinOp::Lt,
-            HirRangeKind::Inclusive => MirBinOp::LtEq,
-        };
-        let positive_continues = self.binary_temp(
-            positive_op,
-            MirOperand::Place(MirPlace::local(range_axis.index)),
-            MirOperand::Place(MirPlace::local(range_axis.bound)),
             bivalens,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: positive_continues,
-                then_block: then_target,
-                else_block: loop_after_id,
-            },
-            span,
-        );
-
-        self.switch_to(negative_or_zero_id);
-        let step_is_negative = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(range_axis.step)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: step_is_negative,
-                then_block: negative_check_id,
-                else_block: loop_after_id,
-            },
-            span,
-        );
-
-        self.switch_to(negative_check_id);
-        let negative_op = match range_axis.kind {
-            HirRangeKind::Exclusive => MirBinOp::Gt,
-            HirRangeKind::Inclusive => MirBinOp::GtEq,
-        };
-        let negative_continues = self.binary_temp(
-            negative_op,
-            MirOperand::Place(MirPlace::local(range_axis.index)),
-            MirOperand::Place(MirPlace::local(range_axis.bound)),
-            bivalens,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: negative_continues,
-                then_block: then_target,
-                else_block: loop_after_id,
-            },
             span,
         );
 
@@ -553,6 +412,272 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Settle the walk's stride in `step_local`, then continue to `exit`.
+    ///
+    /// A walk proven to ascend stores its unit stride directly. Otherwise the
+    /// default stride takes its sign from the bounds, and a written stride is
+    /// checked and oriented by [`Self::lower_range_stride`].
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_range_step(
+        &mut self,
+        start: MirLocalId,
+        end: MirLocalId,
+        step_local: MirLocalId,
+        step: Option<&HirExpression>,
+        facts: RangeFacts,
+        exit: MirBlockId,
+        bivalens: MirType,
+        index_ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        match step {
+            Some(step) => {
+                self.lower_expr_to_destination(step, MirPlace::local(step_local), index_ty)?;
+                if !self.current_is_open() {
+                    return None;
+                }
+                self.lower_range_stride(start, end, step_local, facts, exit, bivalens, index_ty, span);
+            }
+            None if facts.ascending_walk() => {
+                self.assign(
+                    MirPlace::local(step_local),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    index_ty,
+                    span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(exit), span);
+            }
+            None => self.lower_default_range_step(start, end, step_local, exit, bivalens, index_ty, span),
+        }
+        Some(())
+    }
+
+    /// Fill the walk's condition block: admit the counter into `body` or leave
+    /// to `exit`.
+    ///
+    /// A walk proven to ascend tests only `index < bound` (`≤` when inclusive).
+    /// Any other walk splits on the settled stride's sign first, with a zero
+    /// stride leaving at once.
+    pub(super) fn lower_range_admission(&mut self, walk: RangeAdmission, bivalens: MirType, span: Span) {
+        let positive_check_id = if walk.ascending {
+            walk.cond_id
+        } else {
+            let positive_check_id = self.fresh_block(span);
+            let negative_or_zero_id = self.fresh_block(span);
+            let negative_check_id = self.fresh_block(span);
+
+            self.switch_to(walk.cond_id);
+            let step_is_positive = self.binary_temp(
+                MirBinOp::Gt,
+                MirOperand::Place(MirPlace::local(walk.step)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                bivalens,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: step_is_positive,
+                    then_block: positive_check_id,
+                    else_block: negative_or_zero_id,
+                },
+                span,
+            );
+
+            self.switch_to(negative_or_zero_id);
+            let step_is_negative = self.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Place(MirPlace::local(walk.step)),
+                MirOperand::Constant(MirConstant::Int(0)),
+                bivalens,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: step_is_negative,
+                    then_block: negative_check_id,
+                    else_block: walk.exit,
+                },
+                span,
+            );
+
+            self.switch_to(negative_check_id);
+            let negative_op = match walk.kind {
+                HirRangeKind::Exclusive => MirBinOp::Gt,
+                HirRangeKind::Inclusive => MirBinOp::GtEq,
+            };
+            let negative_continues = self.binary_temp(
+                negative_op,
+                MirOperand::Place(MirPlace::local(walk.index)),
+                MirOperand::Place(MirPlace::local(walk.bound)),
+                bivalens,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: negative_continues,
+                    then_block: walk.body,
+                    else_block: walk.exit,
+                },
+                span,
+            );
+            positive_check_id
+        };
+
+        self.switch_to(positive_check_id);
+        let positive_op = match walk.kind {
+            HirRangeKind::Exclusive => MirBinOp::Lt,
+            HirRangeKind::Inclusive => MirBinOp::LtEq,
+        };
+        let positive_continues = self.binary_temp(
+            positive_op,
+            MirOperand::Place(MirPlace::local(walk.index)),
+            MirOperand::Place(MirPlace::local(walk.bound)),
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: positive_continues, then_block: walk.body, else_block: walk.exit },
+            span,
+        );
+    }
+
+    /// Compile-time facts about a range walk, read from its own expressions.
+    ///
+    /// The walk ascends when both bounds are literals in order, or when the
+    /// literal start is at most the least value the end can hold: a `size`
+    /// generic is never negative, and an integer type or the counter's carrier
+    /// bounds the end from below.
+    pub(super) fn range_facts(
+        &self,
+        start: &HirExpression,
+        end: &HirExpression,
+        step: Option<&HirExpression>,
+        index_ty: MirType,
+    ) -> RangeFacts {
+        let step = match step {
+            None => StepFact::Default,
+            Some(step) => radix_semantic::passes::const_int_value(step).map_or(StepFact::Unknown, StepFact::Literal),
+        };
+        let ascends = match (
+            radix_semantic::passes::const_int_value(start),
+            radix_semantic::passes::const_int_value(end),
+        ) {
+            (Some(start), Some(end)) => Some(start <= end),
+            (Some(start), None) => [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
+                .into_iter()
+                .flatten()
+                .max()
+                .and_then(|floor| (start <= floor).then_some(true)),
+            _ => None,
+        };
+        RangeFacts { step, ascends }
+    }
+
+    /// The least value a range end can hold, when its expression bounds it.
+    fn range_end_floor(&self, end: &HirExpression) -> Option<i128> {
+        let mut floors = Vec::new();
+        if let HirExpressionKind::Path(def_id) = &end.kind {
+            if self.size_params.contains_key(def_id) {
+                floors.push(0);
+            }
+            floors.extend(
+                self.guard_floors
+                    .iter()
+                    .filter(|(guarded, _)| guarded == def_id)
+                    .map(|(_, floor)| *floor),
+            );
+        }
+        floors.extend(end.ty.and_then(|ty| self.integer_floor(ty)));
+        floors.into_iter().max()
+    }
+
+    /// Record the floors an `si` condition proves for immutable bindings, for
+    /// the then-block that lowers next: `x ≥ c`, `x ≻ c`, `c ≤ x` and `c ≺ x`
+    /// with `c` an integer literal, joined by `and`.
+    pub(in crate::lower) fn record_guard_floors(&mut self, cond: &HirExpression) {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return;
+        };
+        let literal = radix_semantic::passes::const_int_value;
+        let (bound, floor) = match op {
+            HirBinOp::And => {
+                self.record_guard_floors(lhs);
+                self.record_guard_floors(rhs);
+                return;
+            }
+            HirBinOp::GtEq => (lhs, literal(rhs)),
+            HirBinOp::Gt => (lhs, literal(rhs).and_then(|c| c.checked_add(1))),
+            HirBinOp::LtEq => (rhs, literal(lhs)),
+            HirBinOp::Lt => (rhs, literal(lhs).and_then(|c| c.checked_add(1))),
+            _ => return,
+        };
+        if let (HirExpressionKind::Path(def_id), Some(floor)) = (&bound.kind, floor)
+            && bound.ty.is_some_and(|ty| self.is_integer_type(ty))
+            && self.binding_is_immutable(*def_id)
+        {
+            self.guard_floors.push((*def_id, floor));
+        }
+    }
+
+    /// Whether a type is an integer (`numerus` of any width).
+    fn is_integer_type(&self, ty: radix_types::TypeId) -> bool {
+        let (_, carrier) = self.types.peel_access_marker(ty);
+        matches!(
+            self.types.get(carrier),
+            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+        )
+    }
+
+    /// Give an immutable `let` the floor of its initializer, so a guard on a
+    /// binding still bounds a range over a copy of it (`if n ≥ 1 { let i32 m ←
+    /// n; for range 0 ‥ m … }`). A literal is its own floor; any other
+    /// initializer must have the binding's own type, since a store into a
+    /// narrower type may not keep the value.
+    pub(in crate::lower) fn record_copy_floor(&mut self, local: &radix_hir::HirLocal) {
+        let Some(init) = &local.init else {
+            return;
+        };
+        if local.mutable || !self.binding_is_immutable(local.def_id) {
+            return;
+        }
+        let floor = match radix_semantic::passes::const_int_value(init) {
+            Some(value) => Some(value),
+            None => {
+                let same_type = match (local.ty.or(init.ty), init.ty) {
+                    (Some(binding), Some(value)) => self.types.equals(binding, value),
+                    _ => false,
+                };
+                same_type.then(|| self.range_end_floor(init)).flatten()
+            }
+        };
+        if let Some(floor) = floor {
+            self.guard_floors.push((local.def_id, floor));
+        }
+    }
+
+    /// Whether a binding is an immutable local, so a fact proven about it
+    /// holds for as long as it is in scope.
+    fn binding_is_immutable(&self, def_id: DefId) -> bool {
+        if self.shared_bindings.contains(&def_id) {
+            return false;
+        }
+        self.bindings.get(&def_id).is_some_and(|binding| {
+            self.locals
+                .iter()
+                .find(|local| local.id == binding.local)
+                .is_some_and(|local| !local.mutable)
+        })
+    }
+
+    /// The least value of a sized integer type.
+    fn integer_floor(&self, ty: radix_types::TypeId) -> Option<i128> {
+        let (_, carrier) = self.types.peel_access_marker(ty);
+        match self.types.get(carrier) {
+            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().map(|(min, _)| min),
+            _ => None,
+        }
+    }
+
     /// Validate a positive explicit stride, negating it once for descending bounds.
     /// Emit a runtime panic for zero/negative strides. All locals use `index_ty`;
     /// normal paths jump to the preallocated `exit` block, not a new loop body.
@@ -566,13 +691,13 @@ impl FunctionBuilder<'_> {
         start: MirLocalId,
         end: MirLocalId,
         step: MirLocalId,
-        facts: StrideFacts,
+        facts: RangeFacts,
         exit: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
         span: Span,
     ) {
-        if !facts.positive_step {
+        if !facts.positive_step() {
             let positive = self.binary_temp(
                 MirBinOp::Gt,
                 MirOperand::Place(MirPlace::local(step)),
@@ -756,6 +881,32 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
             return;
         };
+        let Some(sign) = &guard.sign else {
+            // A walk proven to ascend only nears the carrier's top edge.
+            let advance_id = self.fresh_block(span);
+            let past_brink = self.binary_temp(
+                MirBinOp::Gt,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Place(MirPlace::local(guard.brink)),
+                bivalens,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: past_brink, then_block: exit_id, else_block: advance_id },
+                span,
+            );
+            self.switch_to(advance_id);
+            let next = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Place(MirPlace::local(step)),
+                index_ty,
+                span,
+            );
+            self.assign(MirPlace::local(index), next, index_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+            return;
+        };
         let ascending_id = self.fresh_block(span);
         let descending_id = self.fresh_block(span);
         let advance_id = self.fresh_block(span);
@@ -763,11 +914,7 @@ impl FunctionBuilder<'_> {
         // The stride's sign is loop-invariant and was computed once before
         // the walk; every back edge only reads it.
         self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: guard.sign.clone(),
-                then_block: ascending_id,
-                else_block: descending_id,
-            },
+            MirTerminatorKind::Branch { condition: sign.clone(), then_block: ascending_id, else_block: descending_id },
             span,
         );
 
@@ -821,12 +968,16 @@ impl FunctionBuilder<'_> {
     /// stride from `min` or a negative stride from `max`. The sign is a temp operand
     /// and the brink a local so both survive the setup blocks and every back edge.
     /// Ends with a goto to `continuation`; `lower_guarded_range_increment` later
-    /// reads the returned parts without changing them.
+    /// reads the returned parts without changing them. A walk proven to ascend
+    /// (`ascending`) has a positive stride, so its brink is `max - stride` and
+    /// no sign is tested.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_range_guard_parts(
         &mut self,
         step: MirLocalId,
         carrier_min: MirConstant,
         carrier_max: MirConstant,
+        ascending: bool,
         continuation: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
@@ -835,6 +986,19 @@ impl FunctionBuilder<'_> {
         let brink = self.next_local_id();
         self.locals
             .push(MirLocalDecl { id: brink, name: None, ty: index_ty, mutable: true, span });
+        if ascending {
+            self.assign(MirPlace::local(brink), MirOperand::Constant(carrier_max), index_ty, span);
+            let reduced = self.binary_temp(
+                MirBinOp::Sub,
+                MirOperand::Place(MirPlace::local(brink)),
+                MirOperand::Place(MirPlace::local(step)),
+                index_ty,
+                span,
+            );
+            self.assign(MirPlace::local(brink), reduced, index_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(continuation), span);
+            return RangeGuardParts { sign: None, brink };
+        }
         let sign = self.binary_temp(
             MirBinOp::Gt,
             MirOperand::Place(MirPlace::local(step)),
@@ -866,29 +1030,61 @@ impl FunctionBuilder<'_> {
         );
         self.assign(MirPlace::local(brink), reduced, index_ty, span);
         self.terminate_current(MirTerminatorKind::Goto(continuation), span);
-        RangeGuardParts { sign, brink }
+        RangeGuardParts { sign: Some(sign), brink }
     }
 }
 
-/// Compile-time facts about an explicit range stride, read from the range's own
-/// expressions: whether the step is a positive literal, and the direction when
-/// both bounds are literals.
+/// The walk's stride as far as compile time knows it.
 #[derive(Clone, Copy)]
-pub(super) struct StrideFacts {
-    positive_step: bool,
+pub(super) enum StepFact {
+    /// No written stride: unit, with its sign taken from the bounds.
+    Default,
+    /// A written literal stride.
+    Literal(i128),
+    /// A written stride known only at run time.
+    Unknown,
+}
+
+/// Compile-time facts about a range walk (see `FunctionBuilder::range_facts`):
+/// its stride, and its direction when the bounds prove it.
+#[derive(Clone, Copy)]
+pub(super) struct RangeFacts {
+    step: StepFact,
     ascends: Option<bool>,
 }
 
-impl StrideFacts {
-    fn of(start: &HirExpression, end: &HirExpression, step: &HirExpression) -> Self {
-        let positive_step = radix_semantic::passes::const_int_value(step).is_some_and(|step| step > 0);
-        let ascends = match (
-            radix_semantic::passes::const_int_value(start),
-            radix_semantic::passes::const_int_value(end),
-        ) {
-            (Some(start), Some(end)) => Some(start <= end),
-            _ => None,
-        };
-        Self { positive_step, ascends }
+impl RangeFacts {
+    /// A written stride is a positive literal, so it needs no run-time check
+    /// (and no panic path, which a device lane kernel cannot carry).
+    fn positive_step(self) -> bool {
+        matches!(self.step, StepFact::Literal(step) if step > 0)
     }
+
+    /// The walk ascends with a positive stride, so it needs no sign test and
+    /// no descending arm.
+    pub(super) fn ascending_walk(self) -> bool {
+        self.ascends == Some(true) && (matches!(self.step, StepFact::Default) || self.positive_step())
+    }
+
+    /// An exclusive ascending unit walk cannot overflow its carrier: the
+    /// admitted counter is below the bound, which fits the carrier, so the
+    /// next counter fits too.
+    pub(super) fn needs_no_guard(self, kind: HirRangeKind) -> bool {
+        self.ascending_walk()
+            && matches!(kind, HirRangeKind::Exclusive)
+            && matches!(self.step, StepFact::Default | StepFact::Literal(1))
+    }
+}
+
+/// One walk's condition block and its two successors, for
+/// `FunctionBuilder::lower_range_admission`.
+pub(super) struct RangeAdmission {
+    pub(super) cond_id: MirBlockId,
+    pub(super) index: MirLocalId,
+    pub(super) bound: MirLocalId,
+    pub(super) step: MirLocalId,
+    pub(super) kind: HirRangeKind,
+    pub(super) ascending: bool,
+    pub(super) body: MirBlockId,
+    pub(super) exit: MirBlockId,
 }
