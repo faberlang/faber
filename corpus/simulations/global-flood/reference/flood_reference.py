@@ -369,6 +369,7 @@ class Solver:
         self.steps = 0
         self.dump_bed = False
         self.open_y = [[1.0] * cols for _ in range(rows)]
+        self.build_interp()
         for r in range(rows):
             for c in range(cols):
                 self.h[r][c] = max(0.0, -self.bed[r][c])
@@ -390,6 +391,60 @@ class Solver:
                 if g.kind[r][c] != 0:
                     sr, sc = g.src[r][c]
                     plane[r][c] = plane[sr][sc]
+
+    def build_interp(self):
+        """The static interpolation stencil per edge ghost (the ghost-fill
+        ruling 2026-11-08): the ghost's continuation centre, mapped into the
+        donor panel's gnomonic coordinates, is filled bilinearly from the
+        four cells whose centres bracket it (containing cell plus the
+        half-cell side the point is on). Depth, the reconstruction bed and
+        momentum use the same weights, so the surface stays exactly flat at
+        rest; wherever any donor is dry the fill falls back to the plain
+        copy from src (a dry donor's surface is its bed, not sea level --
+        interpolating it would tilt the lake at a coastline across a seam)."""
+        g = self.g
+        self.interp = {}
+        for r in range(g.rows):
+            for c in range(g.cols):
+                if g.kind[r][c] != 1:
+                    continue
+                ctr = (g.nx[r][c], g.ny[r][c], g.nz[r][c])
+                dg = g.owner(ctr)
+                xa, yb = g.gnomonic(dg, ctr)
+                jc = g.cell_index(xa)
+                ic = g.cell_index(yb)
+                j0 = jc - 1 if xa < math.tan(g.line(jc + 0.5)) else jc
+                i0 = ic - 1 if yb < math.tan(g.line(ic + 0.5)) else ic
+                j0 = max(0, min(j0, g.n - 2))
+                i0 = max(0, min(i0, g.n - 2))
+                x0 = math.tan(g.line(j0 + 0.5))
+                x1 = math.tan(g.line(j0 + 1 + 0.5))
+                y0 = math.tan(g.line(i0 + 0.5))
+                y1 = math.tan(g.line(i0 + 1 + 0.5))
+                wx = min(1.0, max(0.0, (xa - x0) / (x1 - x0)))
+                wy = min(1.0, max(0.0, (yb - y0) / (y1 - y0)))
+                r0 = dg * g.p + GHOST + i0
+                c0 = GHOST + j0
+                donors = ((r0, c0), (r0, c0 + 1), (r0 + 1, c0), (r0 + 1, c0 + 1))
+                ws = ((1 - wx) * (1 - wy), wx * (1 - wy), (1 - wx) * wy, wx * wy)
+                self.interp[(r, c)] = (donors, ws)
+
+    def interp_ghost(self, plane_h, planes, r, c):
+        """Interpolate one ghost's planes from its four donors. Wherever any
+        donor in plane_h is dry, fall back to a plain copy from the FIRST
+        WET donor (the fixed order 00, 01, 10, 11; all dry -> the corner):
+        every fill of a ghost -- h, q, the reconstruction bed -- must take
+        the same branch against the same wetness, or the ghost surface
+        tilts; and a dry fallback would render wet ground across the seam
+        dry and half-close the face. Returns the values in plane order."""
+        donors, ws = self.interp[(r, c)]
+        if any(plane_h[dr][dc] < H_DRY for dr, dc in donors):
+            for dr, dc in donors:
+                if plane_h[dr][dc] >= H_DRY:
+                    return tuple(p[dr][dc] for p in planes)
+            dr, dc = donors[0]
+            return tuple(p[dr][dc] for p in planes)
+        return tuple(sum(w * p[dr][dc] for w, (dr, dc) in zip(ws, donors)) for p in planes)
 
     def wave(self):
         g = self.g
@@ -473,8 +528,16 @@ class Solver:
             zr = ec - 0.5 * se_r - hr
             ul = tuple(ub[k] + 0.5 * su_l[k] for k in range(3))
             ur = tuple(uc[k] - 0.5 * su_r[k] for k in range(3))
+            # The dry-side zero-face-depth guard (the unit-8 stopgap, applied
+            # with the interpolated ghosts): a dry side cell gets no face
+            # depth whatever the sill -- a shifted sill below a dry side's
+            # effective bed leaks water out of it.
             hls = max(0.0, hl + zl - sill)
             hrs = max(0.0, hr + zr - sill)
+            if at(h, b) < H_DRY:
+                hls = 0.0
+            if at(h, c) < H_DRY:
+                hrs = 0.0
             unl = dot(ul, nv)
             unr = dot(ur, nv)
             m = ffx = ffy = ffz = 0.0
@@ -593,16 +656,17 @@ class Solver:
                 outx[r][c] = qxn
                 outy[r][c] = qyn
                 outz[r][c] = qzn
-        # ghosts: an edge ghost holds its source cell's stage result, a
-        # corner copies its input.
+        # ghosts: an edge ghost interpolates its four donors' stage results
+        # (the ghost-fill ruling: same weights for h, bed and q, plain-copy
+        # fallback wherever any donor is dry); a corner copies its input.
         for r in range(g.rows):
             for c in range(g.cols):
                 if g.kind[r][c] == 1:
-                    sr, sc = g.src[r][c]
-                    out[r][c] = out[sr][sc]
-                    outx[r][c] = outx[sr][sc]
-                    outy[r][c] = outy[sr][sc]
-                    outz[r][c] = outz[sr][sc]
+                    hv, qv_x, qv_y, qv_z = self.interp_ghost(cur[0], (out, outx, outy, outz), r, c)
+                    out[r][c] = hv
+                    outx[r][c] = qv_x
+                    outy[r][c] = qv_y
+                    outz[r][c] = qv_z
                 elif g.kind[r][c] == 2:
                     out[r][c] = cur[0][r][c]
                     outx[r][c] = cur[1][r][c]
@@ -634,13 +698,32 @@ class Solver:
             idd = dot(init, n)
             return c2 * (om2 - od * od - (i2 - idd * idd))
 
-        # Every cell computes its own lane exactly as the kernel does:
-        # the bed by d at its source's centre, each sill by the average of
-        # its two cells' d through their sources -- no mirror knowledge, so
-        # both copies of a seam face agree bit-exactly by construction.
+        # Every cell computes its own lane exactly as the kernel does: the
+        # bed by d at its source's centre, each sill by the average of its
+        # two cells' d through their sources -- no mirror knowledge, so both
+        # copies of a seam face agree bit-exactly by construction. Ghost
+        # beds are the one exception (the ghost-fill ruling): an edge
+        # ghost's EFFECTIVE bed is interpolated from its four donors with
+        # the static weights and the dry fallback, so the reconstruction
+        # reads a surface that stays flat at rest; the sills and the clamp
+        # keep the src-shifted reads (seam copies stay bit-identical).
         for r in range(g.rows):
             for c in range(g.cols):
-                self.bed[r][c] = self.bed_static[r][c] + d_at(r, c)
+                if g.kind[r][c] == 1:
+                    donors, ws = self.interp[(r, c)]
+                    if any(self.h[dr][dc] < H_DRY for dr, dc in donors):
+                        cr, cc = donors[0]
+                        for dr, dc in donors:
+                            if self.h[dr][dc] >= H_DRY:
+                                cr, cc = dr, dc
+                                break
+                        self.bed[r][c] = self.bed_static[cr][cc] + d_at(cr, cc)
+                    else:
+                        self.bed[r][c] = sum(
+                            w * (self.bed_static[dr][dc] + d_at(dr, dc))
+                            for w, (dr, dc) in zip(ws, donors))
+                else:
+                    self.bed[r][c] = self.bed_static[r][c] + d_at(r, c)
                 # The averaged shift, clamped: wherever the static sill sat
                 # at or above a side's static bed, the shifted sill stays at
                 # or above that side's effective bed (z* >= z_side; channels
@@ -688,10 +771,13 @@ class Solver:
         for r in range(g.rows):
             for c in range(g.cols):
                 if g.kind[r][c] == 1:
-                    sr, sc = g.src[r][c]
-                    out1[r][c] = out1[sr][sc]
-                    out2[r][c] = out2[sr][sc]
-                    out3[r][c] = out3[sr][sc]
+                    # the rotated donors, interpolated with the static
+                    # weights (each donor turned about its own centre)
+                    hv, qv_x, qv_y, qv_z = self.interp_ghost(state[0], (out0, out1, out2, out3), r, c)
+                    out0[r][c] = hv
+                    out1[r][c] = qv_x
+                    out2[r][c] = qv_y
+                    out3[r][c] = qv_z
         return (out0, out1, out2, out3)
 
     def step(self):

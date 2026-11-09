@@ -29,6 +29,12 @@ main {
     mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_r0 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_r1 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_c0 ← tensor<i32, [R, C]> {}
+    mut tensor<i32, [R, C]> dr_c1 ← tensor<i32, [R, C]> {}
+    mut tensor<f64, [R, C]> wtx ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> wty ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
@@ -37,6 +43,7 @@ main {
     do device {
         sphere.cell_geometry(prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
         sphere.ghost_sources(prm, mut src_row, mut src_col, mut kind)
+        sphere.ghost_interp_tables(prm, mut dr_r0, mut dr_r1, mut dr_c0, mut dr_c1, mut wtx, mut wty)
     }
 
     # The clock alone, past the end of the flip: with no state the rate is
@@ -56,7 +63,7 @@ main {
         rounds ← rounds + 1
     }
     do device {
-        kernels.potential(prm, clock, src_row, src_col, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
+        kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, bed_static, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
     }
     catch err {
         print "potflip,fail,potential"

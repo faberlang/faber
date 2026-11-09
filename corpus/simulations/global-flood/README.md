@@ -44,27 +44,31 @@ every earlier oracle re-proved unchanged: flux identities 3.8e-16, rest
 once-per-step rotation outside the stages) is gone with the Strang
 split above; the increment (R - I) q per-stage form was measured first
 order (1/2(I + R^2) carries a 1/2 A^2 dt^2 local error) and is recorded
-as a dead end. The remaining velocity error (5.6e-2 / 1.9e-2 / 5.8e-3,
-2.9x and 3.35x per halving) is purely spatial -- CFL-invariant to 0.8% --
-and its cause is named (no scheme change yet): the ghost fill copies the
-source cell's centre value, but adjacent panels' grids align only at the
-shared edge, so a ghost's continuation position sits up to 0.36 cells from
-its source (first order, worst toward the edge ends). The O(dx) sample
-error corrupts the seam-face Riemann states and leaves a non-converging
-spurious acceleration of about 2.7e-4 m/s^2 on every seam-adjacent cell
-(flat from C16 to C64), which five days of geostrophic adjustment spread
-into the interior. Perfect ghosts cut the day-5 C16 velocity error from
-5.57e-2 to 1.63e-2 and restore convergence (6.0x per halving, C32
-2.70e-3, still with the MC limiter; as shipped it is 2.87x); unlimited
-slopes alone only reached 4.01e-2 -- the persistence under unlimited
-slopes was the seam ghosts. Two smaller terms remain, both named: a
-residual first-order seam-ring term about 30x smaller that survives
-exact ghost values (in the seam-face flux/mirror machinery), and the MC
-limiter's interior first-order term at smooth extrema. Proposed fix,
-awaiting a ruling: ghost fill by bilinear interpolation in the donor
-panel's coordinates (static weights in the ghost tables; measured on a
-scratch twin -- it removes the flat term but not the smaller
-first-order one).
+as a dead end. The velocity error's cause was the ghost COPY at the cube
+seams: adjacent panels' grids align only at the shared edge, so a
+ghost's continuation position sat up to 0.45 cells from its source
+(first order, worst toward the edge ends), and the O(dx) sample error
+left a non-converging spurious acceleration of about 2.7e-4 m/s^2 on
+every seam-adjacent cell, which five days of geostrophic adjustment
+spread into the interior. FIXED 2026-11-08 by the interpolated ghost
+fill (the approved ruling): each edge ghost bilinearly interpolates its
+four bracketing donor cells in the donor panel's coordinates (static
+weights in the ghost tables); h, the reconstruction bed and q use the
+same weights so the surface stays exactly flat at rest; the fallback is
+the first wet donor wherever any donor is dry; the sills and their
+clamp keep the copied src-shifted reads (seam copies bit-identical),
+with the dry-side zero-face-depth guard closing the leak class the
+clamp cannot see. Day-5 velocity now converges 5.54x / 4.74x per
+halving (1.60e-2 / 2.89e-3 / 6.09e-4 at C16/C32/C64; it was 2.87x),
+height 6.59x / 5.19x, seams within 1.12x of the interior, and every
+rest oracle holds: the ridge rest 1.31e-13 m/s, the frozen mid-flip
+bulge with coastlines across seams 3.31e-13, mass 2.5e-15, flux
+identities 3.8e-16, the 20-step Python agreement 4.5e-12 both devices
+byte-identical, the post-flip potential bit-exact. Two smaller named
+terms remain: the residual first-order seam-ring term about 30x smaller
+that survives exact ghost values (in the seam-face flux/mirror
+machinery; an open thread), and the MC limiter's interior first-order
+term at smooth extrema (the price of TVD; accepted for now).
 The centrifugal potential (unit 7) moves the effective bed and sills
 every step right after the kinematics, measured from the STARTING
 rotation Omega_init = omega0 PRM_SPIN (the moving equatorial bulge the

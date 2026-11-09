@@ -130,6 +130,38 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    tables carry them and the fill keeps plain-copy cost -- measured on
    the scratch twin: it removes the flat term but not the smaller
    first-order one).
+   LANDED 2026-11-08 under the ghost-fill ruling (approved with
+   conditions; all met). (1) The evidence: honest bilinear ghosts on the
+   scratch twin give day-5 velocity 1.60e-2 / 2.89e-3 / 6.09e-4 at
+   C16/C32/C64 (5.54x, 4.74x per halving -- the 3.5x gate cleared; the
+   ring acceleration drops to the defect-2 floor, 1.7e-5 halving, and
+   the twin matches the package to all printed digits at C64). Bilinear
+   sufficed; no quadratic escalation. (Reviewer's full-sweep offset
+   correction: worst ghost-to-source offsets are 0.45/0.46/0.47 cell
+   widths at C16/C32/C64, not the 0.36 of the west-seam sample.) (2) h,
+   the reconstruction bed and q interpolate with the same static weights
+   (ghost_interp_tables: donor block dr_r0..dr_c1, separable wtx/wty);
+   the surface stays exactly flat at rest -- the twin bisect proved the
+   pairing is mandatory (h alone or bed alone breaks the rest at 2.2
+   m/s, together 2.2e-13). (3) The potential's ghost BEDS interpolate
+   (d recomputed at each donor centre); the sills and the clamp keep the
+   src-shifted reads, bit-identical across seams. The fallback is the
+   FIRST WET donor in the fixed order 00/01/10/11 (all dry -> the
+   corner), taken by every fill of a ghost against the same wetness --
+   a corner-dry copy tilts the surface and half-closes the seam face
+   (the frozen-bulge oracle caught both). The clamp still cannot see
+   interpolated or fallback ghost beds, so the DRY-SIDE ZERO-FACE-DEPTH
+   GUARD (this unit-8 stopgap, applied early) closes that leak class in
+   both flux kernels (19 seam faces, worst 816 m, measured). (4) Cost:
+   a ghost lane runs the combine body for its four donors (the body
+   reads each donor's own rhs at its own coordinate); rhs_y now
+   accumulates into rhs_x's planes in the same order combine used to
+   sum, which freed four tensor slots for the donor tables under GF13's
+   31-buffer limit. Done-when met: day-5 velocity 5.54x/4.74x, height
+   6.59x/5.19x with seam/interior 1.12/1.01/0.86, every rest oracle
+   holds (phase 0 1.31e-13 m/s, phase 2 frozen bulge 3.31e-13, mass
+   2.5e-15), flux identities 3.8e-16, refcheck 4.5e-12 both devices
+   byte-identical, potflip bit-exact, smoke 1/1.
 7. **potential and the flip.** Port A2's centrifugal potential (cells and
    sills). Done when the C16 flip run agrees with the Python reference.
    Done 2026-11-08: the flip part of the potential over g (the change from
@@ -178,6 +210,11 @@ correctness bugs):
   pre and post rotation halves and the two stages) and no `copy_plane`
   at all -- no launch takes one tensor in two slots, so the GF14
   workaround is structurally gone (the gap itself stays filed).
+- Ghost lanes (8/N of lanes) run the combine body for FOUR donors each
+  since the interpolated ghost fill (the ghost-fill ruling's cost note):
+  roughly 12% extra combine work at C256, under 4% at C1000. rhs_y
+  accumulates into rhs_x's planes (same summation order, same bits) so
+  combine stays under GF13's 31-tensor limit with the four donor tables.
 - Each step is its own `do device` region on the host loop (the readback
   schedule wants fewer).
 - The smoke case runs the full 100-step solve on the corpus runner

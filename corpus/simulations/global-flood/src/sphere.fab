@@ -403,6 +403,75 @@ kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, 
     }
 }
 
+# The ghost-fill interpolation tables (the ghost-fill ruling 2026-11-08).
+# Per edge ghost: the four donor cells -- the 2x2 block of donor-panel cells
+# whose CENTRES bracket the ghost's continuation centre (the containing cell
+# plus the half-cell side the point is on) -- as two row tables (dr_r0,
+# dr_r1 = dr_r0 + 1) and two column tables (dr_c0, dr_c1 = dr_c0 + 1), and
+# the separable bilinear weights (wtx, wty). Depth, the reconstruction bed
+# and momentum are filled with the same weights, so the surface stays
+# exactly flat at rest; wherever any donor is dry the fill falls back to a
+# plain copy from the block-corner donor (a dry donor's surface is its bed,
+# not sea level). Interior and corner lanes get their own coordinate in
+# r0/c0 (so a plain read of [[dr_r0, dr_c0]] is the lane's own cell) and
+# inert r1/c1.
+@ public
+kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C]> dr_r0, mut tensor<i32, [R, C]> dr_r1, mut tensor<i32, [R, C]> dr_c0, mut tensor<i32, [R, C]> dr_c1, mut tensor<f64, [R, C]> wtx, mut tensor<f64, [R, C]> wty) → void {
+    for from dr_r0 at [i, j] thread lane let old {
+        let f64 n ← prm[params.PRM_N]
+        let f64 r ← i ↦ f64
+        let f64 c ← j ↦ f64
+        let f64 f ← face_of(prm, r)
+        let f64 lr ← local_row(prm, r)
+        let f64 lc ← local_col(prm, c)
+        let f64 row_out ← (lr ≺ 0.0 or lr ≥ n) ✓ 1.0 ✗ 0.0
+        let f64 col_out ← (lc ≺ 0.0 or lc ≥ n) ✓ 1.0 ✗ 0.0
+        mut f64 r0 ← r
+        mut f64 c0 ← c
+        mut f64 wx ← 0.0
+        mut f64 wy ← 0.0
+        if row_out + col_out ≡ 1.0 {
+            let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
+            let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
+            let f64 px ← point(f, gx, gy, 0.0)
+            let f64 py ← point(f, gx, gy, 1.0)
+            let f64 pz ← point(f, gx, gy, 2.0)
+            let f64 dg ← owner(px, py, pz)
+            let f64 delta ← prm[params.PRM_DELTA]
+            let f64 xa ← gnomonic_a(dg, px, py, pz)
+            let f64 yb ← gnomonic_b(dg, px, py, pz)
+            let f64 ka ← cell_index(xa, delta, n)
+            let f64 kb ← cell_index(yb, delta, n)
+            # the bracketing pair: the containing cell, or one earlier when
+            # the point sits in its lower half
+            mut f64 j0 ← ka
+            if xa ≺ tan_of(line_angle(prm, ka + 0.5)) {
+                j0 ← ka - 1.0
+            }
+            j0 ← j0.maximum(0.0).minimum(n - 2.0)
+            mut f64 i0 ← kb
+            if yb ≺ tan_of(line_angle(prm, kb + 0.5)) {
+                i0 ← kb - 1.0
+            }
+            i0 ← i0.maximum(0.0).minimum(n - 2.0)
+            let f64 x0 ← tan_of(line_angle(prm, j0 + 0.5))
+            let f64 x1 ← tan_of(line_angle(prm, j0 + 1.5))
+            let f64 y0 ← tan_of(line_angle(prm, i0 + 0.5))
+            let f64 y1 ← tan_of(line_angle(prm, i0 + 1.5))
+            wx ← ((xa - x0) / (x1 - x0)).maximum(0.0).minimum(1.0)
+            wy ← ((yb - y0) / (y1 - y0)).maximum(0.0).minimum(1.0)
+            r0 ← dg * prm[params.PRM_P] + prm[params.PRM_G] + i0
+            c0 ← prm[params.PRM_G] + j0
+        }
+        dr_r0[[i, j]] ← r0 ↦ i32 via Floor ⊥ 0
+        dr_c0[[i, j]] ← c0 ↦ i32 via Floor ⊥ 0
+        dr_r1[[i, j]] ← (r0 + 1.0) ↦ i32 via Floor ⊥ 0
+        dr_c1[[i, j]] ← (c0 + 1.0) ↦ i32 via Floor ⊥ 0
+        wtx[[i, j]] ← wx
+        wty[[i, j]] ← wy
+    }
+}
+
 # One part of the mirror of a seam face whose midpoint is the unit point
 # (px, py, pz), on a face whose own side is high (east/north) when high = 1;
 # (ox, oy, oz) is a point just outside that face. part 0: the mirror's panel
