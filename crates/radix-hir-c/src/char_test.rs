@@ -37,3 +37,13 @@ fn utf8_char_fixture_emits_a_char_printer_call() {
     assert!(code.contains("faber_text_next"), "{code}");
     assert!(code.contains("faber_char_text"), "{code}");
 }
+
+#[test]
+fn converting_a_char_to_text_encodes_its_unicode_scalar() {
+    let code =
+        emitted("main {\n    for from \"Ü\" let glyph {\n        print glyph ↦ string\n    }\n}");
+    assert!(
+        code.contains("faber_char_text(faber_a, (uint32_t)(l_glyph))"),
+        "{code}"
+    );
+}

@@ -1442,7 +1442,7 @@ static inline faber_text faber_char_text(faber_arena *arena, uint32_t value) {
         bytes[1] = (char)(0x80 | ((value >> 6) & 0x3F));
         bytes[2] = (char)(0x80 | (value & 0x3F));
         count = 3;
-    } else if (value <= 0x10FFFF) {
+    } else if (value >= 0x10000 && value <= 0x10FFFF) {
         bytes[0] = (char)(0xF0 | (value >> 18));
         bytes[1] = (char)(0x80 | ((value >> 12) & 0x3F));
         bytes[2] = (char)(0x80 | ((value >> 6) & 0x3F));

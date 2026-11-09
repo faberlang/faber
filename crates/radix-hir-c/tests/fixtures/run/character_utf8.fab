@@ -8,9 +8,13 @@ main {
     for from "aÜz" let c {
         print c
     }
+    for from "Ü" let glyph {
+        print glyph ↦ string
+    }
 }
 
 +++ text stdout
 a
 Ü
 z
+Ü

@@ -371,12 +371,17 @@ impl Emitter<'_> {
             return Err(unsupported(construct));
         }
         let source_effect = value.effect;
-        // Helpers can replace the operand with a fresh carrier and can discover an effectful
-        // fallback. Retain both facts: restoring only the source flag would lose ordering of
-        // sibling conversions whose failure branches call user code.
-        // Conversions that cannot fail ignore a recovery (typecheck allows
-        // one only where the conversion can fail).
-        let operand = self.bits_scalar_conversion(value, class, source_class, params, recovery)?;
+        // A character is already a validated Unicode scalar. Its text conversion encodes
+        // exactly that scalar rather than formatting its numeric code point.
+        let operand = if source_class == Some(Ty::Char) && class == Ty::Text {
+            self.support.need(Helper::TextAlloc);
+            Operand::new(
+                format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
+                Value::Text,
+            )
+        } else {
+            self.bits_scalar_conversion(value, class, source_class, params, recovery)?
+        };
         let effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store.
         let operand = match self.text_capacity(target) {
@@ -921,6 +926,7 @@ impl Emitter<'_> {
             (Value::Truth, Ty::Float32) => {
                 Operand::new(format!("(({}) ? 1.0f : 0.0f)", value.text), Value::Float32)
             }
+            _ if class == Ty::Char => return Err(unsupported("character type")),
             _ => return Err(unsupported("conversion between these value classes")),
         };
         Ok(operand)
