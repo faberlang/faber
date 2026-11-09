@@ -235,3 +235,50 @@ fn radical_glyph_tokens_are_operators_not_registered_keywords() {
         result.tokens[0].kind
     );
 }
+
+#[test]
+fn math_atoms_lex_as_their_own_tokens() {
+    use crate::MathAtom;
+    for (source, atom) in [("π", MathAtom::Pi), ("ℯ", MathAtom::E)] {
+        let result = crate::lex(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        assert_eq!(result.tokens[0].kind, TokenKind::MathAtom(atom));
+    }
+}
+
+#[test]
+fn script_e_never_normalizes_to_the_name_e() {
+    // NFKC maps U+212F to `e`; the atom is claimed before identifier scanning.
+    let result = crate::lex("ℯ e");
+    assert_eq!(
+        result.tokens[0].kind,
+        TokenKind::MathAtom(crate::MathAtom::E)
+    );
+    assert!(
+        matches!(result.tokens[1].kind, TokenKind::Ident(_)),
+        "{:?}",
+        result.tokens[1].kind
+    );
+}
+
+#[test]
+fn an_atom_glyph_inside_a_name_stays_part_of_the_name() {
+    let result = crate::lex("xπ");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
+    assert!(
+        !result
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::MathAtom(_)))
+    );
+}
+
+#[test]
+fn math_atom_digits_round_to_the_f64_constant() {
+    use crate::MathAtom;
+    for atom in [MathAtom::Pi, MathAtom::E] {
+        let parsed: f64 = atom.digits().parse().expect("digits parse");
+        assert_eq!(parsed.to_bits(), atom.value().to_bits(), "{atom:?}");
+    }
+}

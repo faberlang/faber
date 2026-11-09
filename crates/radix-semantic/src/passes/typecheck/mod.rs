@@ -616,6 +616,9 @@ pub(crate) struct TypeChecker<'a> {
     /// Locals declared `fixum T x = e`: their initializer is an `=`
     /// position, a compile-time store.
     compile_time_locals: FxHashSet<DefId>,
+    /// Authored glyph node ids from lowering. On a decimal literal the only
+    /// glyph is a math atom (`π`, `ℯ`), whose digits round into a `d64`.
+    glyph_ids: FxHashSet<HirId>,
     /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
@@ -992,6 +995,9 @@ pub(crate) fn typecheck_with_config(
         checker
             .compile_time_locals
             .extend(presentation.compile_time_locals.iter().copied());
+        checker
+            .glyph_ids
+            .extend(presentation.glyph_ids.iter().copied());
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1111,6 +1117,7 @@ impl<'a> TypeChecker<'a> {
             tensor_edge_policy_imported_requirements: FxHashMap::default(),
             tensor_edge_policy_runtime_params: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
+            glyph_ids: FxHashSet::default(),
             static_size_values: FxHashMap::default(),
             const_int_values: FxHashMap::default(),
             module_const_ints: FxHashSet::default(),
