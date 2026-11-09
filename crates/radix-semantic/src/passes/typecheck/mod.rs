@@ -1382,6 +1382,7 @@ impl<'a> TypeChecker<'a> {
         if let Some(entry) = &mut hir.entry {
             let prev_await_context = self.current_await_context;
             let prev_await_return_context = self.current_await_return_context;
+            let prev_main_frame = self.in_main_frame;
             self.current_await_context = hir.entry_is_async;
             self.current_await_return_context = false;
             self.in_main_frame = true;
@@ -1401,7 +1402,7 @@ impl<'a> TypeChecker<'a> {
                     );
                 }
             }
-            self.in_main_frame = false;
+            self.in_main_frame = prev_main_frame;
             self.current_await_context = prev_await_context;
             self.current_await_return_context = prev_await_return_context;
         }

@@ -511,11 +511,7 @@ fn default_engine_route(
             })
         };
         let rendering = package::FailureRendering {
-            mode: if args.no_diagnostics {
-                radix::services::DiagnosticMode::Normal
-            } else {
-                radix::services::DiagnosticMode::Diagnostics
-            },
+            mode: diagnostic_mode,
             pack: diagnostics_locale_pack.clone(),
         };
         let routing = package::KernelRouting {

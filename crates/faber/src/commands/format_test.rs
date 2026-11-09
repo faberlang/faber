@@ -2,7 +2,7 @@
 
 use super::format::{
     RewriteTally, RewriteVerb, converted_source_for_write, format_session,
-    formatted_source_for_write, normalize_trailing_newline, source_for_compare,
+    formatted_source_for_write, normalize_trailing_newline,
 };
 use faber_cli::exit_status;
 use radix::module::driver::faber_format::test_gate::{
@@ -836,17 +836,6 @@ fn format_legacy_format_table_fails_as_unknown_table() {
 }
 
 #[test]
-fn format_check_compare_keeps_frontmatter_in_baseline() {
-    let path = example_path("reference/keyword/incipit/salve-munde.fab");
-    let raw = fs::read_to_string(&path).expect("read");
-    let compare = source_for_compare(&path, &raw);
-    assert!(
-        compare.starts_with("+++"),
-        "compare baseline must be the full source, including frontmatter"
-    );
-}
-
-#[test]
 fn format_write_reprepends_exact_frontmatter_slice() {
     let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
@@ -1062,28 +1051,6 @@ fn formatted_source_for_write_rejects_bad_frontmatter() {
     let formatted_body = "incipit {\n    nota \"ok\"\n}\n";
     let result = formatted_source_for_write(path, raw, formatted_body);
     assert!(result.is_err());
-}
-
-// ── source_for_compare ────────────────────────────────────────────────────
-
-#[test]
-fn source_for_compare_returns_raw_source_unchanged() {
-    let path = Path::new("test.fab");
-    let raw = "incipit {}\n";
-    assert_eq!(source_for_compare(path, raw), raw);
-}
-
-#[test]
-fn source_for_compare_handles_source_with_frontmatter() {
-    let path = Path::new("test.fab");
-    let raw = "+++\nterm = \"test\"\n+++\nincipit {\n  nota \"ok\"\n}\n";
-    assert_eq!(source_for_compare(path, raw), raw);
-}
-
-#[test]
-fn source_for_compare_handles_empty_input() {
-    let path = Path::new("test.fab");
-    assert_eq!(source_for_compare(path, ""), "");
 }
 
 // ── normalize_trailing_newline edge cases ─────────────────────────────────
