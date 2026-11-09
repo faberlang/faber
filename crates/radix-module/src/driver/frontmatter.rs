@@ -532,7 +532,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
     } else {
         if !source[..first.start].trim().is_empty() {
             // EDGE: code before the first marker is the program; a later `+++ faber` duplicates it.
-            split.program = Some((0, content_end(source, 0, first.start), 1));
+            split.program = Some((0, content_end(source, 0, first.start)));
         }
         &markers[..]
     };
