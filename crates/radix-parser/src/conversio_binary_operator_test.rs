@@ -27,12 +27,12 @@ fn multiplicative_after_conversion_is_refused_by_name() {
 
 #[test]
 fn parenthesized_conversion_takes_the_operator() {
-    parse_ok_la("sit _ n ← (s ↦ fractus) / 2.0");
-    parse_ok_la("sit _ n ← (s ↦ fractus) + 2.0");
+    let _ = parse_ok_la("sit _ n ← (s ↦ fractus) / 2.0");
+    let _ = parse_ok_la("sit _ n ← (s ↦ fractus) + 2.0");
 }
 
 #[test]
 fn comparison_after_conversion_stays_legal() {
-    parse_ok_la("sit _ b ← (s ↦ int) ≻ 0");
-    parse_ok_la("sit _ b ← (s ↦ int) ≡ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ int) ≻ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ int) ≡ 0");
 }
