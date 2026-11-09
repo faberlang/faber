@@ -23,7 +23,7 @@ import from "§gf/kernels" kernels
 
 const int STEPS = 100
 
-# The device copy of the step's start state (GF14: stage 1 cannot take one
+# The device copy of the step's start state (GF14: first stage cannot take one
 # tensor as both base and cur).
 main {
     let int n ← params.CORPUS_N
@@ -183,13 +183,13 @@ main {
         do device {
             # Strang pre-half: hb = R(dt/2, Omega_start) ha.
             kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
-            # Stage 1 on the rotated state (u0 = hb): u1 -> ha.
+            # First stage on the rotated state (u0 = hb): u1 -> ha.
             kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
             kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
             kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
             kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
             kernels.combine(prm, clock, w1, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
-            # Stage 2 on u1: u2 -> hc.
+            # Second stage on u1: u2 -> hc.
             kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
             kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
             kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
@@ -247,6 +247,7 @@ main {
     print "global-flood,final-time-seconds,§"(ck2[params.CLK_T ↦ int] ↦ int via Floor)
     print "global-flood,final-mass-error-ppb,§"((final_mass_ppb + 0.5) ↦ int via Floor)
 }
+
 +++ text stdout
 global-flood,grid,C8,ghost,2,rows,72,cols,12
 global-flood,area-error-ppb,0

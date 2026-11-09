@@ -83,7 +83,7 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    pressure term it must cancel (residual below 1e-9 of the pressure) and
    every mass flux is 0.
 3. **update.** Stage update with ghost lanes, seam means, Euler force, and on
-   stage 2 friction and Coriolis; radial removal; dry clip. Done when an
+   second stage friction and Coriolis; radial removal; dry clip. Done when an
    ocean at rest over a non-flat bed (ridges and gaps crossing seams) stays
    at rest for 1000 steps with max |q| / h below 1e-12 m/s, and total water
    volume is conserved to 1e-13 relative over 1000 steps of a moving case.

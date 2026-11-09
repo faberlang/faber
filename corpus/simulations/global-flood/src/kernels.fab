@@ -862,9 +862,9 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
 
 # The SSP-RK2 stage combination (the update proper): out = a0 * base +
 # a1 * (cur + dt L(cur)) with (a0, a1) from weights[0], weights[1];
-# weights[2] is 1 on stage 2. L is rhs_x + rhs_y plus the Euler force of the
+# weights[2] is 1 on second stage. L is rhs_x + rhs_y plus the Euler force of the
 # turning frame, -R (alpha x n) on wet cells, alpha the frame angular
-# acceleration at the stage's half of the step. On stage 2, A2's `finish`:
+# acceleration at the stage's half of the step. On second stage, A2's `finish`:
 # Manning friction. Coriolis is the Cartesian-vector form, a rotation of q
 # about the cell centre n -- A2's u tan(lat) / R metric term of the
 # component form is replaced by the Cartesian momentum plus the radial
@@ -1208,7 +1208,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 qxn ← a0 * base_qx[[fr, fc]] + a1 * (cur_qx[[fr, fc]] + dt * r_x / cell_area)
                 mut f64 qyn ← a0 * base_qy[[fr, fc]] + a1 * (cur_qy[[fr, fc]] + dt * r_y / cell_area)
                 mut f64 qzn ← a0 * base_qz[[fr, fc]] + a1 * (cur_qz[[fr, fc]] + dt * r_z / cell_area)
-                # Stage 2: Manning friction (A2 finish).
+                # Second stage: Manning friction (A2 finish).
                 if stage2 ≡ 1.0 and hn ≥ h_dry {
                     let f64 vmag ← (qxn * qxn + qyn * qyn + qzn * qzn).sqrt() / hn
                     let f64 sf ← g * manning * manning * vmag / hn.power(4.0 ÷ 3.0)
