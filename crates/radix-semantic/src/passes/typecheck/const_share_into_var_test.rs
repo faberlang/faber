@@ -216,6 +216,19 @@ fn parameter_source_arg_is_parameter() {
 }
 
 #[test]
+fn immutable_await_binding_is_a_deep_const_source() {
+    let source = "functio fetch() fiet → lista<numerus> {\n    redde [1]\n}\nfunctio caller() fiet → vacuum {\n    sit lista<numerus> xs ↢ fetch()\n    varia lista<numerus> ys ← xs\n}\nincipit { }";
+    let result = test_support::analyze_source(source);
+    assert!(
+        result.diagnostics.iter().any(|err| err.is_error()
+            && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
+            && test_support::issue(err) == Some(ISSUE)),
+        "expected SEM065 {ISSUE}, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn const_local_source_arg_is_constant() {
     let source = "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
     let result = test_support::analyze_source(source);

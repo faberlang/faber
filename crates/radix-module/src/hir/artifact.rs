@@ -799,14 +799,6 @@ fn provider_units_live(
     Ok(crate::driver::ProviderUnitView { units })
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-#[path = "artifact_test.rs"]
-mod tests;
-
 /// Restore the original typed-body eligibility report without rerunning its checker.
 ///
 /// Proven, conditional, rejected, and unproven states remain distinct, with their dependency IDs
@@ -857,3 +849,11 @@ fn map_kernel_eligibility(
             .collect(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "artifact_test.rs"]
+mod tests;

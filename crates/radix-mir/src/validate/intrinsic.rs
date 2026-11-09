@@ -597,11 +597,11 @@ impl Validator<'_, '_> {
                     }
                 }
             }
-            // Reduction metadata determines the flat operand segments: source, extents,
-            // optional identity, then term and group helpers. Only the declared form requires
-            // a float result; grid/nested forms also admit integer and boolean scalars, and
-            // grouped grid sum/count admit tensors. These checks do not re-analyze term bodies
-            // or prove the runtime extents and keys stay within their declared domains.
+            // Numeric scalar reductions are valid in every filum form, including the
+            // declared host reduction used to preserve exact integer intermediates.
+            // Boolean results require a grid/nested lane form, and grouped grid
+            // sum/count are the only tensor-valued results. These checks do not
+            // re-analyze term bodies or prove runtime extents/keys stay in range.
             // Grid/nested term helpers are checked only for a function-constant operand here.
             // Group helpers also have their parameter count and result type checked, but their
             // capture argument types are not compared with parameters as they are for scans.
@@ -778,10 +778,9 @@ impl Validator<'_, '_> {
                     self.validate_operand(scope, arg, span);
                 }
                 let scalar_result = match self.type_kind(call.return_ty) {
-                    Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _) => true,
-                    Type::Primitive(Primitive::Numerus | Primitive::Bivalens)
-                    | Type::SizedNumeric(Primitive::Numerus, _) => {
+                    Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
+                    Type::Primitive(Primitive::Bivalens) => {
                         matches!(op.form, MirFilumForm::Grid | MirFilumForm::Nested)
                     }
                     Type::Tensor(_, _) if op.group.is_some() => {
@@ -1658,6 +1657,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::Split
             | MirCollectionOp::Minimum
             | MirCollectionOp::Maximum
+            | MirCollectionOp::Atan2
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorExpand
@@ -2368,6 +2368,34 @@ impl Validator<'_, '_> {
                     receiver_ty,
                     span,
                     "scalar math result type mismatch",
+                );
+            }
+            MirCollectionOp::Atan2 => {
+                let Some(receiver_ty) = first_arg_ty else {
+                    return;
+                };
+                if !matches!(
+                    self.type_kind(receiver_ty),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) {
+                    self.error(span, "atan2 receiver is not fractus");
+                    return;
+                }
+                if let Some(arg) = call.args.get(1)
+                    && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+                {
+                    self.require_assignable(
+                        actual_ty,
+                        receiver_ty,
+                        span,
+                        "atan2 operand type mismatch",
+                    );
+                }
+                self.require_exact(
+                    call.return_ty,
+                    receiver_ty,
+                    span,
+                    "atan2 result type mismatch",
                 );
             }
             MirCollectionOp::Absolute | MirCollectionOp::Signum => {

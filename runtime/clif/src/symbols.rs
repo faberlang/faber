@@ -36,6 +36,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_dyn_list),
         sym!(root, __faber_clif_v1_f16_from_bits),
         sym!(root, __faber_clif_v1_f16_to_bits),
+        sym!(root, __faber_clif_v1_float_atan2),
         sym!(root, __faber_clif_v1_float_rem),
         sym!(root, __faber_clif_v1_interval_combine),
         sym!(root, __faber_clif_v1_interval_materialize),

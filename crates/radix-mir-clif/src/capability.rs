@@ -1046,6 +1046,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Minimum
                 | MirCollectionOp::Maximum
                 | MirCollectionOp::Approximate
+                | MirCollectionOp::Atan2
                 | MirCollectionOp::ArgMax
                 | MirCollectionOp::ArgMin
                 | MirCollectionOp::ScalarMath(_)

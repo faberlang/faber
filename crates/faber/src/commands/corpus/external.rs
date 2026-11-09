@@ -1095,7 +1095,14 @@ fn run_case(
     } else {
         recipe.run.clone()
     };
-    run_recipe.extend(case.args.iter().cloned());
+    let file_output = match super::FileOutputs::prepare(case) {
+        Ok(outputs) => outputs,
+        Err(reason) => {
+            row["reason"] = json!(reason);
+            return row;
+        }
+    };
+    run_recipe.extend(file_output.args(case));
     let run = run_command_with_error(
         &run_recipe,
         &paths,
@@ -1122,6 +1129,7 @@ fn run_case(
     } else {
         judge_phase(case, "run", &output)
     };
+    let (status, reason) = file_output.judge(case, status, reason);
     row["status"] = json!(status);
     row["reason"] = json!(reason);
     lower_library_failure(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);

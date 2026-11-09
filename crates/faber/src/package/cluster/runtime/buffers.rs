@@ -438,8 +438,8 @@ impl ClusterRuntime {
     /// halo bytes are refilled by the triggering launch's halo plan before any consumer.
     ///
     /// # Errors
-    /// Returns identity exhaustion or worker allocate/read/write errors; a failed effect
-    /// leaves the new allocation in place for the caller's best-effort release.
+    /// Returns identity exhaustion or worker allocate/read/write errors; a failed read/write
+    /// releases the new allocation on a best-effort basis.
     fn allocate_grown_window(
         &mut self,
         partition: u32,
@@ -466,40 +466,46 @@ impl ClusterRuntime {
         self.endpoints[worker]
             .allocate(partition, remote, needed)
             .map_err(failure)?;
-        let owned_bytes = self.endpoints[previous.worker]
-            .read(
-                previous.remote,
-                previous.owned.start - previous.origin,
-                previous.owned.end - previous.owned.start,
-                previous.version,
-                previous.after,
-            )
-            .map_err(failure)?;
-        // The old owned bytes live at `owned.start * width`, which is never before the
-        // new window origin because the old radius was at most the new radius.
-        self.endpoints[worker]
-            .write(
+        let result = (|| {
+            let owned_bytes = self.endpoints[previous.worker]
+                .read(
+                    previous.remote,
+                    previous.owned.start - previous.origin,
+                    previous.owned.end - previous.owned.start,
+                    previous.version,
+                    previous.after,
+                )
+                .map_err(failure)?;
+            // The old owned bytes live at `owned.start * width`, which is never before the
+            // new window origin because the old radius was at most the new radius.
+            self.endpoints[worker]
+                .write(
+                    remote,
+                    previous.owned.start - origin,
+                    previous.version,
+                    &owned_bytes,
+                )
+                .map_err(failure)?;
+            Ok(Physical {
+                worker,
+                partition,
                 remote,
-                previous.owned.start - origin,
-                previous.version,
-                &owned_bytes,
-            )
-            .map_err(failure)?;
-        Ok(Physical {
-            worker,
-            partition,
-            remote,
-            origin,
-            bytes: needed,
-            owned: previous.owned.clone(),
-            version: previous.version,
-            after: 0,
-            halo_waits: vec![],
-            versions: vec![RangeVersion {
-                range: 0..needed,
+                origin,
+                bytes: needed,
+                owned: previous.owned.clone(),
                 version: previous.version,
-            }],
-        })
+                after: 0,
+                halo_waits: vec![],
+                versions: vec![RangeVersion {
+                    range: 0..needed,
+                    version: previous.version,
+                }],
+            })
+        })();
+        if result.is_err() {
+            drop(self.endpoints[worker].release(remote));
+        }
+        result
     }
 
     /// Write a checked logical byte range to staging or publish a new distributed version.

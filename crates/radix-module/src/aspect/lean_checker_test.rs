@@ -342,6 +342,23 @@ fn lean_checker_axiom_unresolved_import_never_classifies_allowed() {
 }
 
 #[test]
+fn lean_checker_axiom_wrapper_write_failure_is_unresolved() {
+    let temp_dir = crate::test_support::test_temp_dir("lean-axiom-wrapper-write-failure");
+    let temp = temp_dir.path().to_path_buf();
+    let module = temp.join("Module.lean");
+    std::fs::write(&module, "theorem checked : True := trivial\n").expect("write module");
+    // A directory at the deterministic wrapper path forces the wrapper write
+    // to fail without relying on platform-specific permission behavior.
+    std::fs::create_dir(temp.join("_axiom_audit_Module.lean")).expect("create wrapper blocker");
+
+    let checker = LeanAspectChecker::new(LeanAspectCheckerConfig::default(), temp);
+    let audit = checker.audit_axioms(&module);
+
+    assert!(audit.unresolved_import);
+    assert!(audit.dependencies.is_empty());
+}
+
+#[test]
 fn lean_checker_axiom_unresolved_wrapper_import_is_failure() {
     // End-to-end classification proof (no Lean toolchain needed): when the
     // wrapper import cannot resolve — here because `lean` is unavailable —

@@ -1,7 +1,9 @@
+use super::super::selected_cases_inherit_group_noop;
 use super::{
     judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
 };
 use crate::commands::corpus::fixture::Fixture;
+use crate::commands::corpus::selection::{Selectors, select};
 use crate::commands::corpus::{
     CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
 };
@@ -17,6 +19,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         id: "case".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
@@ -63,6 +66,71 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
 #[test]
 fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
     assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_group_noop_does_not_authorize_selected_individual_not_applicable_pins() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    let inherited = cases.join("inherited");
+    let overridden = cases.join("overridden");
+    fs::create_dir_all(&inherited).expect("inherited case directory");
+    fs::create_dir_all(&overridden).expect("overridden case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\ngroup = \"product\"\n\
+         [targets.roundtrip]\nmode = \"roundtrip\"\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\nreason = \"product input\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(inherited.join("main.fab"), "main {}\n").expect("inherited source");
+    fs::write(
+        overridden.join("case.toml"),
+        "version = 1\ngroup = \"other\"\ninput = \"main.fab\"\
+         \n[targets.roundtrip]\noutcome = \"not-applicable\"\nreason = \"case pin\"\n",
+    )
+    .expect("overridden case manifest");
+    fs::write(overridden.join("main.fab"), "main {}\n").expect("overridden source");
+
+    let loaded = load_suite(suite.path(), "roundtrip")
+        .unwrap_or_else(|error| panic!("suite loads: {}", error.message));
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "inherited/main.fab")
+            .is_some_and(|case| case.inherits_suite_group_not_applicable)
+    );
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "overridden")
+            .is_some_and(|case| !case.inherits_suite_group_not_applicable)
+    );
+    let selected = select(
+        loaded.cases,
+        loaded.domains.as_ref(),
+        &Selectors {
+            cases: vec!["overridden".to_owned()],
+            ..Selectors::default()
+        },
+    )
+    .unwrap_or_else(|error| match error {
+        super::super::selection::SelectionError::Usage(message)
+        | super::super::selection::SelectionError::Empty(message) => {
+            panic!("overridden case selection: {message}")
+        }
+    });
+    assert_eq!(selected.len(), 1);
+    assert!(matches!(selected[0].target.outcome, Outcome::NotApplicable));
+    let authorized =
+        selected_cases_inherit_group_noop(loaded.group_target_not_applicable, &selected);
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, authorized),
+        "no-applicable-cases",
+        "the suite default group must not authorize a case that overrides it and supplies its own N/A pin"
+    );
 }
 
 #[test]

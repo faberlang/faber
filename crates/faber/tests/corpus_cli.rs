@@ -736,6 +736,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
     assert_eq!(summary["failed"], 0);
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
     let suite = probe_suite(
@@ -1431,15 +1432,21 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
     let not_applicable = |target: &str| {
         format!("\n[targets.{target}]\noutcome = \"not-applicable\"\nreason = \"probe\"\n")
     };
-    let shapes = [
+    let shapes = vec![
         ("runner", String::new()),
         ("rust", runtime_recipe("rust")),
         ("canonical", runtime_recipe("canonical")),
-        (
+    ];
+    #[cfg(feature = "hir-faber")]
+    let shapes = {
+        let mut shapes = shapes;
+        shapes.push((
             "roundtrip",
             "\n[targets.roundtrip]\nmode = \"roundtrip\"\n".to_owned(),
-        ),
-    ];
+        ));
+        shapes
+    };
+
     for (target, suite_extra) in shapes {
         let suite = probe_suite(&suite_extra, &not_applicable(target));
         let output = run_corpus(suite.path(), target);
@@ -1454,6 +1461,7 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
     }
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn corpus_roundtrip_accepts_a_group_declared_all_inapplicable_product_suite() {
     let suite = probe_suite(

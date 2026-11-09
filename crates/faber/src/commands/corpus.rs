@@ -14,9 +14,11 @@
 //! after the section whitespace rule, so whitespace-only output passes and any visible character
 //! fails — while a missing section stays unchecked. There are no `.expected` sidecars and no
 //! `--expected` flag; `[expect].files` pins SHA-256 digests for named output files. A runner case
-//! passes such a path through an argument of the form `{file:relative/path}`; the runner resolves
-//! it inside a fresh per-run directory and hashes the output after execution. This currently
-//! applies to the in-memory `runner` target. The other `[expect]` keys include `stdout_contains`,
+//! passes such a path through an argument of the form `{file:relative/path}`; every lane that runs
+//! the program (`runner`, `clif-jit`, the external recipes, `rust` and `canonical`) resolves it
+//! inside a fresh per-run directory and hashes the output after execution. Lanes that never run
+//! the program (`roundtrip`, `mir`, `gpu`) leave file oracles unjudged, as they do stream
+//! sections. The other `[expect]` keys include `stdout_contains`,
 //! `stderr_contains`, `exit`, `exit_nonzero` and `check_only`.
 //!
 //! A suite holds two kinds of case. A directory with a `case.toml` is a case (`input`, pins and
@@ -29,9 +31,10 @@
 //! (operator decision 2026-11-04): the case is then refused with every token present on any
 //! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
 //! an explicit pin still overrides it. `[case.expect].stderr_contains` can additionally pin the
-//! rendered explanation. A `runner` target pin may set `device_mode = "explicit"`
-//! or `"eligible"`; the runner forwards that choice to `--device-mode` and leaves the CLI default
-//! untouched when omitted. Other header keys belong to the corpus and the compiler and are
+//! rendered explanation. A `runner` or `clif-jit` target pin may set `device_mode = "explicit"`
+//! or `"eligible"`; both in-memory lanes forward that choice to `--device-mode` (the `clif-jit`
+//! lane reading the runner pin when it has none of its own) and leave the CLI default untouched
+//! when omitted. Other header keys belong to the corpus and the compiler and are
 //! ignored. A bare input is judged the same way as a single-file case.
 //!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
@@ -393,7 +396,7 @@ struct RawExpected {
     stdout_contains: Option<String>,
     /// Fragment that must appear somewhere in stderr.
     stderr_contains: Option<String>,
-    /// SHA-256 oracles for named output files, relative to the runner's fresh output directory.
+    /// SHA-256 oracles for named output files, relative to the lane's fresh output directory.
     /// Each path must be passed as an argument using `{file:<path>}`.
     files: Option<Vec<FileOracle>>,
     /// Permit an exit-only pass without an output assertion. Normal run judging still compares
@@ -401,7 +404,7 @@ struct RawExpected {
     check_only: Option<bool>,
 }
 
-/// SHA-256 expectation for one output file produced by a runner case.
+/// SHA-256 expectation for one output file produced by a case's run.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileOracle {
@@ -462,8 +465,8 @@ struct TargetExpectation {
     observed_exit: Option<i32>,
     /// Program arguments replacing the case-wide list; `Some([])` deliberately clears it.
     args: Option<Vec<String>>,
-    /// Compiler device admission for runner executions; omitted leaves faber's explicit default.
-    /// This setting is only meaningful for the in-memory runner target.
+    /// Compiler device admission for in-memory executions; omitted leaves faber's explicit
+    /// default. This setting is only meaningful for the `runner` and `clif-jit` targets.
     device_mode: Option<crate::cli::DeviceMode>,
     /// Diagnostic fragment (or rustfmt/Clippy text) naming a diagnostic failure; required for
     /// diagnostic `known-fail`/`rejects` pins and expected emit rejection on a passing case.
@@ -573,6 +576,8 @@ struct Case {
     category: Option<String>,
     /// Domain assigned from the category by `DomainTable::tag_cases`; `None` without a table.
     domain: Option<String>,
+    /// True when this target's N/A pin was inherited from the suite's declared default group.
+    inherits_suite_group_not_applicable: bool,
     /// Working directory for every child process of the case: the manifest
     /// directory (the file's directory for a single-file case), or the input's own directory for
     /// a rooted input, so a program's relative file reads behave as they would for a user.
@@ -583,7 +588,7 @@ struct Case {
     /// any, else the manifest's. The in-memory lanes pass them after `--`;
     /// the external lane appends them to its run command.
     args: Vec<String>,
-    /// File oracles written in `[expect].files`, checked after the runner process exits.
+    /// File oracles written in `[expect].files`, checked after the program's run exits.
     file_oracles: Vec<FileOracle>,
     /// Stdin fixture piped to the run (the input's stdin section); `None` gives the child an
     /// empty, closed stdin.
@@ -656,6 +661,15 @@ fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'s
     }
 }
 
+/// Check authorization after selection: every selected N/A pin must come from the suite's
+/// declared group, not from a case-local override or another group.
+fn selected_cases_inherit_group_noop(group_declares_not_applicable: bool, cases: &[Case]) -> bool {
+    group_declares_not_applicable
+        && cases
+            .iter()
+            .all(|case| case.inherits_suite_group_not_applicable)
+}
+
 /// A non-empty roundtrip suite may declare at group level that all cases are not applicable (as
 /// the product suite does for directory inputs). Treat that declared no-op as success without
 /// letting per-case N/A pins, an empty selection, or any failing row pass.
@@ -713,6 +727,8 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                 selection::SelectionError::Usage(message)
                 | selection::SelectionError::Empty(message) => fail_usage(&message),
             });
+        suite.group_target_not_applicable =
+            selected_cases_inherit_group_noop(suite.group_target_not_applicable, &suite.cases);
         suite
     } else {
         // A bare input has no recipe to drive a toolchain, so only the
@@ -949,7 +965,7 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
             .to_path_buf()
     };
     let spec = single_file_spec(id, input.to_path_buf(), dir, sections)?;
-    Ok(resolve_case(spec, target, &BTreeMap::new())?)
+    Ok(resolve_case(spec, target, &BTreeMap::new(), None)?)
 }
 
 /// The file whose sections declare a case's streams: a package's entry unit, otherwise the input.
@@ -1125,6 +1141,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         .and_then(|group| suite.expectations.get(group))
         .and_then(|expectations| expectations.get(target))
         .is_some_and(|expectation| matches!(expectation.outcome, Outcome::NotApplicable));
+    let suite_group = suite.group.as_deref();
     let roots = resolve_suite_roots(root, suite.roots)?;
     // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
     // upwards (`../../corpus/behavior`) so a suite can serve a case container that
@@ -1182,6 +1199,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
                 &roots,
                 &suite.expectations,
                 &overlay,
+                suite_group,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1422,6 +1440,7 @@ fn load_case(
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
     overlay: &CaseOverlay,
+    suite_group: Option<&str>,
 ) -> Result<Case, SuiteError> {
     let mut spec = if path.is_dir() {
         package_case_spec(path, cases_root)?
@@ -1441,10 +1460,11 @@ fn load_case(
             target,
             roots,
             expectations,
+            suite_group,
         )?);
     };
     overlay.apply(&mut spec)?;
-    Ok(resolve_case(spec, target, expectations)?)
+    Ok(resolve_case(spec, target, expectations, suite_group)?)
 }
 
 /// A case's id: its path relative to `cases_root`, with `/` separators.
@@ -1492,6 +1512,7 @@ fn parse_source_case(
         source_case_spec(source_path, cases_root)?,
         target,
         expectations,
+        None,
     )
 }
 
@@ -1641,6 +1662,7 @@ fn parse_case(
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let mut manifest: CaseManifest =
         parse_toml(text, &format!("invalid {}", manifest_path.display()))?;
@@ -1727,6 +1749,7 @@ fn parse_case(
         },
         target,
         expectations,
+        suite_group,
     )
 }
 
@@ -1748,6 +1771,7 @@ fn resolve_case(
     spec: CaseSpec,
     target: &str,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let CaseSpec {
         id,
@@ -1766,7 +1790,18 @@ fn resolve_case(
         frontmatter_category: _,
         sections,
     } = spec;
-    let expectation = targets
+    let group_expectation = group
+        .as_deref()
+        .and_then(|group| expectations.get(group))
+        .and_then(|group| {
+            group.get(target).or_else(|| {
+                (target == "clif-jit")
+                    .then(|| group.get("runner"))
+                    .flatten()
+            })
+        })
+        .cloned();
+    let case_expectation = targets
         .remove(target)
         .or_else(|| {
             // The `clif-jit` lane judges the runner's own expectations: a case
@@ -1797,20 +1832,14 @@ fn resolve_case(
                 rejects: true,
                 reject_tokens: diagnostics.clone(),
             })
-        })
-        .or_else(|| {
-            group
-                .as_deref()
-                .and_then(|group| expectations.get(group))
-                .and_then(|group| {
-                    group.get(target).or_else(|| {
-                        (target == "clif-jit")
-                            .then(|| group.get("runner"))
-                            .flatten()
-                    })
-                })
-                .cloned()
-        })
+        });
+    let inherits_suite_group_not_applicable = case_expectation.is_none()
+        && suite_group.is_some_and(|suite_group| group.as_deref() == Some(suite_group))
+        && group_expectation
+            .as_ref()
+            .is_some_and(|expectation| matches!(expectation.outcome, Outcome::NotApplicable));
+    let expectation = case_expectation
+        .or(group_expectation)
         .or_else(|| single_file.then(TargetExpectation::pass));
     let Some(mut expectation) = expectation else {
         return Err(format!(
@@ -1845,9 +1874,9 @@ fn resolve_case(
     {
         return Err(format!("{id}: known_fail_why must not be empty"));
     }
-    if expectation.device_mode.is_some() && target != "runner" {
+    if expectation.device_mode.is_some() && !runs_program_in_memory(target) {
         return Err(format!(
-            "{id}: device_mode is supported only by the runner target"
+            "{id}: device_mode is supported only by the runner and clif-jit targets"
         ));
     }
     let target_expect = expectation.expect.clone();
@@ -1861,11 +1890,6 @@ fn resolve_case(
         .or_else(|| base_values.files.clone())
         .unwrap_or_default();
     validate_file_oracles(&id, &mut file_oracles)?;
-    if !file_oracles.is_empty() && target != "runner" {
-        return Err(format!(
-            "{id}: file oracles are supported only by the runner target"
-        ));
-    }
     let case_args = expectation.args.clone().unwrap_or(args);
     validate_file_arguments(&id, &case_args, &file_oracles)?;
     let expect = if rooted
@@ -2059,6 +2083,7 @@ fn resolve_case(
         id,
         category,
         domain,
+        inherits_suite_group_not_applicable,
         dir,
         input,
         args: case_args,
@@ -2231,7 +2256,21 @@ fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Ve
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {
         args.push("--".to_owned());
-        args.extend(case.args.iter().map(|arg| {
+        args.extend(program_args(case, output_dir));
+    }
+    args
+}
+
+/// The case's program arguments with every `{file:<path>}` oracle placeholder resolved inside
+/// `output_dir`. Without a directory, or for an argument that names no oracle, the argument is
+/// passed through unchanged. Every lane that runs the program builds its argv from this.
+pub(in crate::commands::corpus) fn program_args(
+    case: &Case,
+    output_dir: Option<&Path>,
+) -> Vec<String> {
+    case.args
+        .iter()
+        .map(|arg| {
             let Some(directory) = output_dir else {
                 return arg.clone();
             };
@@ -2240,9 +2279,70 @@ fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Ve
                 .find(|oracle| file_argument(oracle) == *arg)
                 .map(|oracle| directory.join(&oracle.path).display().to_string())
                 .unwrap_or_else(|| arg.clone())
-        }));
+        })
+        .collect()
+}
+
+/// The fresh output directory one run of a case writes its file-oracle outputs into.
+///
+/// A case without file oracles holds no directory, and its arguments and verdict pass through
+/// unchanged. Otherwise `prepare` creates a new temporary directory with every oracle's parent
+/// directory in place, `args` resolves the `{file:<path>}` placeholders inside it, and `judge`
+/// turns a passing verdict into a failure when an output file is missing or its digest differs.
+/// The directory is removed when the value drops, so each run starts from nothing.
+pub(in crate::commands::corpus) struct FileOutputs(Option<tempfile::TempDir>);
+
+impl FileOutputs {
+    /// Create the output directory for one run of `case`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a case-row reason when the directory or an oracle's parent cannot be created.
+    pub(in crate::commands::corpus) fn prepare(case: &Case) -> Result<Self, String> {
+        if case.file_oracles.is_empty() {
+            return Ok(Self(None));
+        }
+        let directory = tempfile::tempdir()
+            .map_err(|error| format!("cannot create file-oracle output directory: {error}"))?;
+        for oracle in &case.file_oracles {
+            if let Some(parent) = directory.path().join(&oracle.path).parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "cannot prepare file-oracle path {}: {error}",
+                        oracle.path.display()
+                    )
+                })?;
+            }
+        }
+        Ok(Self(Some(directory)))
     }
-    args
+
+    /// The output directory, when the case has file oracles.
+    pub(in crate::commands::corpus) fn dir(&self) -> Option<&Path> {
+        self.0.as_ref().map(tempfile::TempDir::path)
+    }
+
+    /// The case's program arguments with oracle placeholders resolved in this directory.
+    pub(in crate::commands::corpus) fn args(&self, case: &Case) -> Vec<String> {
+        program_args(case, self.dir())
+    }
+
+    /// Check the written files after a judged run. Only a `pass` is rechecked: a failing or
+    /// expected-fail verdict already says the run did not produce its oracle output.
+    pub(in crate::commands::corpus) fn judge(
+        &self,
+        case: &Case,
+        status: &'static str,
+        reason: Option<String>,
+    ) -> (&'static str, Option<String>) {
+        if status == "pass"
+            && let Some(directory) = self.dir()
+            && let Some(file_reason) = compare_file_oracles(&case.file_oracles, directory)
+        {
+            return ("fail", Some(file_reason));
+        }
+        (status, reason)
+    }
 }
 
 fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
@@ -2297,34 +2397,9 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
         .map(Fixture::read);
-    let file_output = if case.file_oracles.is_empty() {
-        None
-    } else {
-        let directory = match tempfile::tempdir() {
-            Ok(directory) => directory,
-            Err(error) => {
-                return case_error(
-                    case,
-                    &format!("cannot create file-oracle output directory: {error}"),
-                    started,
-                );
-            }
-        };
-        for oracle in &case.file_oracles {
-            if let Some(parent) = directory.path().join(&oracle.path).parent()
-                && let Err(error) = fs::create_dir_all(parent)
-            {
-                return case_error(
-                    case,
-                    &format!(
-                        "cannot prepare file-oracle path {}: {error}",
-                        oracle.path.display()
-                    ),
-                    started,
-                );
-            }
-        }
-        Some(directory)
+    let file_output = match FileOutputs::prepare(case) {
+        Ok(outputs) => outputs,
+        Err(reason) => return case_error(case, &reason, started),
     };
     let stdin = match stdin_stream(case.stdin.as_ref()) {
         Ok(stream) => stream,
@@ -2337,8 +2412,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         }
     };
     let read_ms = ms(reading);
-    let run_args =
-        runner_run_args_with_output_dir(case, file_output.as_ref().map(tempfile::TempDir::path));
+    let run_args = runner_run_args_with_output_dir(case, file_output.dir());
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
     let mut command = Command::new(faber);
@@ -2372,7 +2446,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     } else {
         None
     };
-    let (mut status, mut reason) = match (&library, outcome) {
+    let (status, reason) = match (&library, outcome) {
         (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
         (Some((_, lowered)), Judged::KnownFail) => {
             let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), lowered);
@@ -2389,13 +2463,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             (case.relabel_expected_fail(status), reason)
         }
     };
-    if status == "pass"
-        && let Some(directory) = file_output.as_ref()
-        && let Some(file_reason) = compare_file_oracles(&case.file_oracles, directory.path())
-    {
-        status = "fail";
-        reason = Some(file_reason);
-    }
+    let (status, reason) = file_output.judge(case, status, reason);
     let compare_ms = ms(comparing);
     let mut row = json!({
         "schema": 1,
@@ -2465,7 +2533,7 @@ pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String
     }
 }
 
-/// Compare every file oracle against a completed runner invocation. The returned reason names the
+/// Compare every file oracle against a completed run. The returned reason names the
 /// case-relative output path and expected/observed digest (or `<missing>`).
 fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
     for oracle in oracles {

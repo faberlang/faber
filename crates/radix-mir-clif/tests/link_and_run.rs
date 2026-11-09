@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{
+    FuncSig, NumericWidth, ParamType, Primitive, SemanticParamMode, Type, TypeTable,
+};
 
 /// The four tests in this executable run concurrently, and each one builds the
 /// same archive into the same profile directory. Holding this lock for the
@@ -457,6 +459,240 @@ fn build_and_run(
     Command::new(&executable)
         .output()
         .expect("run linked program")
+}
+
+#[test]
+fn collection_map_calls_a_function_value_held_in_a_local() {
+    let mut types = TypeTable::new();
+    let number_id = types.primitive(Primitive::Numerus);
+    let list_id = types.array(number_id);
+    let callback_id = types.function(FuncSig {
+        type_params: Vec::new(),
+        params: vec![ParamType {
+            ty: number_id,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: number_id,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let number = MirType::semantic(number_id);
+    let list = MirType::semantic(list_id);
+    let callback = MirType::semantic(callback_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+
+    let mapper = function(
+        0,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: number,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: number,
+            mutable: false,
+            span: span(),
+        }],
+        vec![temp(0, number)],
+        vec![block(
+            0,
+            vec![assign(
+                MirPlace::temp(MirTempId(0)),
+                0,
+                number,
+                binary(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ),
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        )],
+        number,
+    );
+    let source = MirPlace::local(MirLocalId(0));
+    let callback_place = MirPlace::local(MirLocalId(1));
+    let result = MirPlace::local(MirLocalId(2));
+    let index = MirPlace::local(MirLocalId(3));
+    let mut item = source.clone();
+    item.projections
+        .push(MirProjection::Index(MirOperand::Place(index.clone())));
+    let entry = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: callback,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: list,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: number,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![
+            temp(0, number),
+            temp(1, bivalens),
+            temp(2, number),
+            temp(3, number),
+        ],
+        vec![
+            block(
+                0,
+                vec![
+                    statement(MirStatementKind::Construct {
+                        destination: source.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    1,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    2,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    3,
+                                ))),
+                            ]),
+                        },
+                    }),
+                    assign(
+                        callback_place.clone(),
+                        1,
+                        callback,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                            MirFunctionId(0),
+                        ))),
+                    ),
+                    statement(MirStatementKind::Construct {
+                        destination: result.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(Vec::new()),
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        2,
+                        number,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    ),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                            args: vec![MirOperand::Place(source.clone())],
+                            return_ty: number,
+                        },
+                    }),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![assign(
+                    MirPlace::temp(MirTempId(1)),
+                    3,
+                    bivalens,
+                    binary(
+                        MirBinOp::Lt,
+                        MirOperand::Place(index.clone()),
+                        MirOperand::Temp(MirTempId(0)),
+                    ),
+                )],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(1)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        4,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(item)),
+                    ),
+                    statement(MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        callee: MirCallee::Value(MirOperand::Place(callback_place)),
+                        args: vec![MirOperand::Temp(MirTempId(2))],
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+                            args: vec![
+                                MirOperand::Place(result.clone()),
+                                MirOperand::Temp(MirTempId(3)),
+                            ],
+                            return_ty: vacuum,
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        5,
+                        number,
+                        binary(
+                            MirBinOp::Add,
+                            MirOperand::Place(index),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                3,
+                vec![nota(MirOperand::Place(result), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let program = MirProgram {
+        functions: vec![mapper, entry],
+    };
+    let run = build_and_run("map-function-value", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&run.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "[2, 3, 4]\n");
 }
 
 #[test]
