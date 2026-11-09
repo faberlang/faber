@@ -100,7 +100,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "6bb9e6c0bafd5bb1e5f38562be20f900dbe34093a94f421c0ea5b7197f7a7fcc",
+                    "d8cd0e9700951e794741f4185f86c5318f9fd53852f40d72b7c6038f974c0eca",
                 ),
                 (
                     "metal-text",
