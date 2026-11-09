@@ -384,7 +384,7 @@ pub fn classify_conversio_coverage(
         ConversioCoverageTarget::TypeScript => {
             // Keep the byte/tensor prediction asymmetric: TypeScript models
             // decoding but excludes encoding before the shared dedicated set.
-            if driver_modular_word_blocked(src, tgt)
+            if ts_modular_word_excluded(src, tgt)
                 || (src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Octeti)
             {
                 ConversioCoverage::NotEmitted
@@ -789,9 +789,8 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
 // excludes selected value representations. Remaining pairs receive Fallback.
 // ===========================================================================
 
-/// TypeScript-only modular-word exclusion used before dedicated-arm prediction.
-/// The helper's name is historical; it does not query driver policy or availability.
-fn driver_modular_word_blocked(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
+/// TypeScript-only modular-word exclusion applied before dedicated-arm prediction.
+fn ts_modular_word_excluded(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     src == ConversioTypeFamily::Modulus || tgt == ConversioTypeFamily::Modulus
 }
 
