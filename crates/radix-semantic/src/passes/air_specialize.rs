@@ -645,15 +645,14 @@ fn bindings_are_concrete(
 }
 
 /// Recognize literal/evaluable dimensions and tuples thereof, refusing symbolic/runtime indices.
-/// `seen` is shared across tuple siblings; any repeated index ID is refused, not just a cycle.
-/// Thus even an acyclic tuple reusing one literal handle in two axes returns `false`; equal
-/// values stored under distinct handles can pass. Affine/divide terms delegate evaluation and
-/// require a known value without an evaluation error; their child edges bypass `seen`.
+/// `seen` tracks the current recursion path, so repeated handles in separate tuple axes are
+/// accepted while cycles are rejected. Affine/divide terms delegate evaluation and require a
+/// known value without an evaluation error; their child edges bypass `seen`.
 fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexId>) -> bool {
     if !seen.insert(index) {
         return false;
     }
-    match types.get_index(index) {
+    let concrete = match types.get_index(index) {
         IndexExpr::Literal(_) => true,
         IndexExpr::Tuple(dims) => dims.iter().all(|dim| concrete_index(*dim, types, seen)),
         IndexExpr::Affine { .. } | IndexExpr::Divide { .. } => {
@@ -663,7 +662,9 @@ fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexI
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => false,
-    }
+    };
+    seen.remove(&index);
+    concrete
 }
 
 /// Search structural type children for holes/parameters and non-concrete capacity/shape indices.
