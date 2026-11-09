@@ -1596,7 +1596,7 @@ main {
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
 }
 
-fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));
     fs::write(&entry, source).expect("write kernel program");
@@ -1624,7 +1624,7 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
         .any(|line| line.starts_with(METAL_RECEIPT))
     {
         eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
-        return;
+        return reference.stdout;
     }
     assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
     assert!(
@@ -1635,6 +1635,7 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
         metal.stdout, reference.stdout,
         "{name}: Metal output differs from --device reference"
     );
+    reference.stdout
 }
 
 #[test]
@@ -1956,4 +1957,86 @@ main {
 "#,
         "kernel_range_literal_step",
     );
+}
+
+/// A kernel range whose bounds prove it ascends (a `size` generic end, or an end an enclosing
+/// guard holds at or above the start) walks one direction with no per-step sign test, and runs
+/// on the device with the same results as the reference. A guard too weak to prove the direction
+/// (`count ≥ -4` for a start of 0) keeps the walk that can count down, which it must here.
+#[test]
+fn kernel_ranges_with_proven_direction_run_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]] * (q ↦ f32)
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_up(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ 0 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_weak(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ -4 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e ← tf32[12] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    mut tensor<f32, [4]> d ← tf32[4] {}
+    fill(mut e, 0.5)
+    sized(e, mut a)
+    guarded_up(mut b, 5)
+    guarded_up(mut c, 0)
+    guarded_weak(mut d, -3)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+    print d[[0]]
+}
+"#,
+        "kernel_range_proven_direction",
+    );
+    // 0.5 · (0 + … + 11) + 1, (0 + … + 4) + 2, 0 + 3, and (0 - 1 - 2) + 0.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [34.0, 12.0, 3.0, -3.0]);
 }

@@ -2854,6 +2854,9 @@ pub struct FunctionBuilder<'a> {
     size_param_sources: FxHashMap<DefId, IndexId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
+    /// Least values that enclosing `si` conditions prove for immutable bindings
+    /// while their then-blocks lower; range lowering reads them as bound facts.
+    guard_floors: Vec<(DefId, i128)>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -2924,6 +2927,7 @@ impl<'a> FunctionBuilder<'a> {
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
             lane_region: None,
+            guard_floors: Vec::new(),
         }
     }
 
