@@ -5495,46 +5495,41 @@ fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_identity_term_lowers_to_a_fold() {
-    // Exact float sums now use the declared runtime recipe; the identity term
-    // is the binder itself, with the sum operator supplying its zero identity.
+fn sequential_reduction_sum_identity_term_uses_the_portable_fold() {
     let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s { redde s }
 }";
     let unit = analyze(source);
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect("declared sum recipe lowers");
-    let reduction = lowered
+        .expect("sequential sum fold lowers");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host sum must read elements in MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
         .validated
         .program()
         .functions
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.statements)
-        .find_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(reduction) => Some(reduction),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("sum must lower to a declared runtime reduction");
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
-    assert_eq!(reduction.op.name(), "sum");
-    assert_eq!(reduction.form.name(), "declared");
-    assert_eq!(reduction.coordinates.len(), 1);
-    assert_eq!(reduction.term_body.len(), 1, "identity body forwards its binder");
-    assert!(matches!(
-        &reduction.term_body[0].kind,
-        MirStatementKind::Assign { value, .. }
-            if matches!(
-                &value.kind,
-                MirValueKind::Operand(MirOperand::Place(place))
-                    if place.base == MirPlaceBase::Local(reduction.term_binder)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
             )
-    ));
-    assert_ne!(reduction.term_result, reduction.term_binder);
+        })
+        .count();
+    assert!(
+        additions >= 2,
+        "the fold must advance its index and accumulate the yielded element:\n{dump}"
+    );
 }
 
 #[test]
@@ -5563,9 +5558,7 @@ fn sequential_reduction_sum_integer_term_folds_int_zero() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
-    // Exact float sums carry their transformed term in the declared runtime
-    // reduction recipe; the captured term body must still perform `s + 1.0`.
+fn sequential_reduction_sum_transformed_term_runs_inside_the_portable_fold() {
     let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s {
         varia f32 t ← s
@@ -5576,32 +5569,33 @@ fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
     let unit = analyze(source);
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect("transformed sum recipe lowers");
-    let reduction = lowered
+        .expect("transformed sequential sum fold lowers");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host sum must read elements in MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
         .validated
         .program()
         .functions
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.statements)
-        .find_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(reduction) => Some(reduction),
-                _ => None,
-            },
-            _ => None,
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
+            )
         })
-        .expect("sum must lower to a declared runtime reduction");
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
-    assert_eq!(reduction.op.name(), "sum");
-    assert_eq!(reduction.form.name(), "declared");
+        .count();
     assert!(
-        reduction.term_body.iter().any(|statement| matches!(
-            &statement.kind,
-            MirStatementKind::Assign { value, .. }
-                if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
-        )),
-        "captured per-element body must add to its binder:\n{reduction:#?}"
+        additions >= 3,
+        "the fold must advance its index, transform the element, and accumulate it:\n{dump}"
     );
 }
 
