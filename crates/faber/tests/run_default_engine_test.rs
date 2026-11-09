@@ -2077,3 +2077,60 @@ main {
         .collect();
     assert_eq!(values, [34.0, 12.0, 3.0, -3.0, -149_393.0, -298.0]);
 }
+
+/// A kernel generic over `size Q` and instantiated at a literal shape reads `Q` as that literal
+/// on the device, not from a run-time extent buffer. Each instance keeps its own size: the same
+/// kernel at two literal sizes and at a size known only at run time (`let size`) gives each its
+/// own sum.
+#[test]
+fn a_size_generic_kernel_sees_each_instance_s_own_size_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]]
+        }
+        o[[p]] ← acc + 1000.0 * (Q ↦ f32) + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e12 ← tf32[12] {}
+    mut tensor<f32, [5]> e5 ← tf32[5] {}
+    let int width ← 7
+    let size W ← width
+    mut tensor<f32, [size W]> ew ← tf32[size W] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    fill(mut e12, 0.5)
+    fill(mut e5, 0.5)
+    fill(mut ew, 0.5)
+    sized(e12, mut a)
+    sized(e5, mut b)
+    sized(ew, mut c)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+}
+"#,
+        "size_generic_instances",
+    );
+    // 0.5 · Q + 1000 · Q + p for Q = 12, 5 and 7.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
+}
