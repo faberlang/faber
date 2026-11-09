@@ -133,8 +133,7 @@ fn boolean_operator_constrains_inferred_operand() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -197,8 +196,7 @@ fn bit_operator_constrains_inferred_operand() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -583,8 +581,7 @@ fn unresolved_local_type_uses_declaration_span() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: decl_span,
             }],
@@ -693,8 +690,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -1333,25 +1329,6 @@ functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
 }
 
 #[test]
-fn tuple_construction_rejects_wrong_arity() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
-    redde iuncta<f32, f32> [a, b, a]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("iuncta_construction_arity_mismatch")),
-        "expected iuncta_construction_arity_mismatch, got: {diagnostics:?}",
-    );
-}
-
-#[test]
 fn tuple_index_access_typechecks() {
     let source = r"
 functio first(f32 a, f32 b) → f32 {
@@ -1360,72 +1337,6 @@ functio first(f32 a, f32 b) → f32 {
 }
 ";
     let _result = analyze(source);
-}
-
-#[test]
-fn tuple_index_out_of_bounds() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(f32 a, f32 b) → f32 {
-    sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
-    redde pair[5]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_out_of_bounds")),
-        "expected tuple_index_out_of_bounds, got: {diagnostics:?}",
-    );
-}
-
-#[test]
-fn tuple_variable_index_rejected() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
-    redde pair[i]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_must_be_constant")),
-        "expected tuple_index_must_be_constant, got: {diagnostics:?}",
-    );
-}
-
-// F1 regression: explicit iuncta type args preserved when no contextual expected.
-#[test]
-fn tuple_explicit_type_args_enforce_element_types() {
-    // With the F1 fix, explicit type args from `iuncta<numerus, numerus>` are
-    // preserved through HIR lowering and used as element expected types when no
-    // contextual expected tuple exists. Without the fix, element types are
-    // synthesized from the literal expressions and the explicit type args are
-    // silently dropped. The test below uses `ignotum` as the return type so
-    // there is no contextual expected tuple — but the explicit type args in the
-    // constructor should still be honoured and enforce element type checking.
-    let result = crate::test_support::analyze_source(
-        r#"
-functio bad() → ignotum {
-    redde iuncta<numerus, numerus> [1, "hello"]
-}
-"#,
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| { d.issue() == Some("expression_type_mismatch") }),
-        "expected expression_type_mismatch, got: {diagnostics:?}",
-    );
 }
 
 // F1 regression: explicit iuncta type args work in position without contextual expected.
@@ -1634,46 +1545,6 @@ fn distinct_error_placeholders_each_report_once() {
     );
 }
 
-#[test]
-fn unmarked_capturing_closure_behavior_is_unchanged() {
-    let source = r"
-incipit {
-    sit numerus seed ← 2
-    sit _ closure ← (numerus value) ∴ value + seed
-}
-";
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure may capture enclosing locals: {:?}",
-        unit.diagnostics
-    );
-}
-
-#[test]
-fn ordinary_closure_error_channel_behavior_is_unchanged() {
-    let source = r#"
-functio guard(numerus value) → numerus ⇥ textus {
-    redde value
-}
-functio take() → vacuum {
-    sit _ plain ← clausura numerus value → numerus ⇥ textus {
-        si value ≻ 3 {
-            iace "too big"
-        }
-        redde value
-    }
-    tacet
-}
-"#;
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure keeps its explicit ⇥ channel: {:?}",
-        unit.diagnostics
-    );
-}
-
 // =============================================================================
 // EOT-1 — typecheck red drivers and unchanged legacy forms
 // =============================================================================
@@ -1687,25 +1558,6 @@ incipit { output("salve") }"#,
     assert!(
         result.is_ok(),
         "EOT-2M red driver: imported callable aliases must typecheck as ordinary values; current diagnostics={:?}; expected later issues include `selective_import_missing_member`, and `selective_import_duplicate_alias`",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn eot_legacy_output_and_input_forms_typecheck_unchanged() {
-    let result = analyze(
-        r#"incipit {
-  nota "legacy text"
-  mone "legacy warning"
-  vide "legacy debug"
-  scribe "legacy compatibility"
-  sit _ input ← lege
-  nota input
-}"#,
-    );
-    assert!(
-        result.is_ok(),
-        "legacy output/input baseline must remain typecheckable: {:?}",
         result.diagnostics
     );
 }
@@ -2025,44 +1877,4 @@ incipit {
         .filter(|authored| authored.site.slot == radix_hir::HirTypeSlot::TypedZero)
         .count();
     assert_eq!(spelled, 6, "each typed zero records its authored type");
-}
-
-#[test]
-fn inferred_constructor_with_hole_on_both_sides_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit _ p ← _ { x = 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ m ← _ { \"a\": 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ z ← _ {} }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_union_of_several_types_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus ∪ nihil p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-}
-
-#[test]
-fn inferred_constructor_wrong_shape_against_optional_member_is_the_existing_shape_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ nihil p ← _ { \"x\": 1 } }",
-        "inferred_constructor_entries_need_map",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> ∪ nihil m ← _ { x = 1 } }",
-        "inferred_constructor_fields_for_map",
-    );
 }

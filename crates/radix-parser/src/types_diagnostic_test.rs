@@ -5,10 +5,10 @@
 use super::Parser;
 use crate::{ParseError, ParseErrorKind, ParseOptions};
 use radix_diagnostics::DiagnosticArg;
-use radix_lexer::{TokenKind, lex};
+use radix_lexer::TokenKind;
 
 fn parser(source: &str) -> Parser {
-    let lexed = lex(source);
+    let lexed = crate::test_support::lex_source_la(source);
     assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
     Parser::new(lexed.tokens, lexed.interner, ParseOptions::default())
 }

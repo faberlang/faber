@@ -25,8 +25,20 @@ producer (`translation`, 16×16, two frames, seed 20261030). It is not captured
 or derived from third-party footage. SHA-256:
 
 - input fixture, 768 bytes: `75bfb868444b57a213f0c3045e631c92257b5b0836680f4047ad304f62a041f0`
-- expected Annex-B stream, 124 bytes: `6d6f0369081b483c441df72d97efb5af984b072bb5503f0fba77d5e9472b7b83`
-- expected reconstruction, 768 bytes: `aa3d797163a4308819f756ca4b09747e9609d63684423410260ebc07474f8cdb`
+- expected Annex-B stream, 216 bytes: `4118b4caa57312909ebe813bb271d2356bcc1f77a96d17989efbd41e724bda46`
+- expected reconstruction, 768 bytes: `ea59abf9ac5b8f1da347a42dc3d7b5c31eed62901449db5059a96e6cf1678e51`
+
+2026-11-08 (simulation completion campaign): the chroma residual moved from
+DC-only to full DC-plus-AC (constrained-baseline chroma 4×4 blocks, CAVLC
+maxNumCoeff 15, CBP 47), which re-pinned the expected stream and
+reconstruction above. The new artifacts were emitted by the Faber encoder
+from this source at QP 28 with four workers; workers 1/2/4/8/18 produce
+byte-identical output. FFmpeg independently decoded the new stream and its
+decoded pixels matched the checked reconstruction exactly; the pure-Python
+and Numba ports of the same process in `reference/` produce the same bytes at
+both the fixture and the 256×128×12 measurement clip. The prior DC-only
+artifacts (`6d6f0369…` stream, `aa3d7971…` reconstruction) remain recorded in
+the campaign history and the 2026-10-30 receipts.
 
 The expected stream and reconstruction were emitted by the Faber encoder from
 this source at QP 28 with four workers. FFmpeg independently decoded the stream;

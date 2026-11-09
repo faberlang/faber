@@ -476,6 +476,17 @@ pub(super) fn finish_device_run(
         } else {
             writeln!(out, "{peak_note}").ok();
         }
+        let launch_note = format!(
+            "device: launches cpu={} gpu={} total={}",
+            device.runtime.cpu_launch_count,
+            device.runtime.gpu_launch_count,
+            device.runtime.launch_count
+        );
+        if stats {
+            eprintln!("{launch_note}");
+        } else {
+            writeln!(out, "{launch_note}").ok();
+        }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
                 .with_engine("runner", None, kernel_engine)

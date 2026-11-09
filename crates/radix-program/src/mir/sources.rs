@@ -19,9 +19,9 @@
 
 use super::{
     DefId, HashSet, MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee,
-    MirClosureEnvironment, MirConstant, MirFunction, MirOperand, MirOptionChainLink, MirOptionOp,
-    MirPlace, MirProgram, MirProjection, MirStatement, MirStatementKind, MirTerminator,
-    MirTerminatorKind, MirValue, MirValueKind, Path, SourceRewrites,
+    MirClosureEnvironment, MirFunction, MirOperand, MirOptionChainLink, MirOptionOp, MirPlace,
+    MirProgram, MirProjection, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind,
+    MirValue, MirValueKind, Path, SourceRewrites,
 };
 
 /// Apply the function-source traversal to generic templates in their original unit namespace.
@@ -250,11 +250,8 @@ pub(super) fn rewrite_terminator_sources(
         MirTerminatorKind::Branch { condition, .. } => {
             rewrite_operand_sources(condition, unit_path, source_rewrites);
         }
-        MirTerminatorKind::Switch { value, cases, .. } => {
+        MirTerminatorKind::Switch { value, .. } => {
             rewrite_operand_sources(value, unit_path, source_rewrites);
-            for case in cases {
-                rewrite_constant_sources(&mut case.value, unit_path, source_rewrites);
-            }
         }
         MirTerminatorKind::Return(None)
         | MirTerminatorKind::ReturnThread
@@ -297,10 +294,7 @@ pub(super) fn rewrite_operand_sources(
 ) {
     match operand {
         MirOperand::Place(place) => rewrite_place_sources(place, unit_path, source_rewrites),
-        MirOperand::Constant(constant) => {
-            rewrite_constant_sources(constant, unit_path, source_rewrites);
-        }
-        MirOperand::Temp(_) | MirOperand::Value(_) => {}
+        MirOperand::Temp(_) | MirOperand::Value(_) | MirOperand::Constant(_) => {}
     }
 }
 
@@ -334,16 +328,6 @@ pub(super) fn rewrite_place_sources(
             }
         }
     }
-}
-
-/// Leave constants unchanged: function constants contain MIR function IDs, not source `DefIds`.
-///
-/// Kept as a traversal hook so callers need not distinguish constant payload shapes themselves.
-pub(super) fn rewrite_constant_sources(
-    _constant: &mut MirConstant,
-    _unit_path: &Path,
-    _source_rewrites: &SourceRewrites,
-) {
 }
 
 /// Rewrite definition-call sources or value-callee operands, preserving unmapped definitions.

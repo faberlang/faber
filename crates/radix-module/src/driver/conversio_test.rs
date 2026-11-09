@@ -666,7 +666,7 @@ fn assert_list_to_tensor_conversion_rust_emit(source: &str, must_contain: &[&str
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn list_to_tensor_conversion_emits_structa() {
+fn list_to_tensor_conversion_emits_structure() {
     assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit _ t ← [1, 2, 3] ↦ tensor<numerus, [3]> }",
         &["::structa(", "&[3]"],
@@ -686,10 +686,10 @@ fn shaped_list_to_tensor_conversion_emits_literal_shape() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rectangular_list_literal_to_tensor_conversion_emits_flat_structa() {
+fn rectangular_list_literal_to_tensor_conversion_emits_flat_structure() {
     assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit tf32[2, 2] t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2] }",
-        &["::structa(vec![1.0, 2.0, 3.0, 4.0], &[2, 2])"],
+        &["let f0 = vec![1.0, 2.0, 3.0, 4.0]", "::structa(f0, &[2, 2])"],
         &[],
     );
 }
@@ -786,7 +786,7 @@ fn tensor_element_width_lattice_codegen_matrix() {
                 continue;
             }
             let case = format!("{}_to_{}", from.label, to.label);
-            let source = crate::semantic::tensor_element_lattice::conversio_source(from, to);
+            let source = crate::semantic::tensor_element_lattice::conversion_source(from, to);
             let result = compile(&session, "test.fab", &source, ModuleCompileRequest::default());
             assert!(result.success(), "{case}: {:?}", result.diagnostics);
             let code = super::rust_output(result).code;

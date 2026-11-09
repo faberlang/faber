@@ -168,7 +168,7 @@ fn norma_sink_collector_operator_matches_method_on_runner() {
     fs::write(&probe, ALIASED_COLLECTOR_OPERATOR_PROBE).expect("write the aliased Collector probe");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .arg("run")
+        .args(["run", "--device", "reference"])
         .arg(&probe)
         .stdin(Stdio::null())
         .output()
@@ -196,7 +196,7 @@ fn norma_sink_collector_collects_reads_and_copies() {
     fs::write(&probe, COLLECTOR_PROBE).expect("write the Collector probe");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .arg("run")
+        .args(["run", "--device", "reference"])
         .arg(&probe)
         .stdin(Stdio::null())
         .output()

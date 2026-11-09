@@ -7,13 +7,16 @@ locale = "en"
 # manifest maps each contract route to a WGSL spelling.
 
 @ public
+@ annotation { target = fn }
 class Vertex {
 }
 
 @ public
+@ annotation { target = fn }
 class Fragment {
 }
 
 @ public
+@ annotation { target = field }
 class Position {
 }

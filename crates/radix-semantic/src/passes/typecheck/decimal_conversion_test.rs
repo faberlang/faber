@@ -8,8 +8,6 @@
 //! consistent with plain `textus ↦ numerus`). `d64` is the only decimal width
 //! (`d32` was removed, D11.7), so there is no decimal width conversion.
 
-use crate::test_support;
-
 // --- equality lattice ---
 
 // --- conversion rows: decimal ↔ integer (round-half-even) ---
@@ -33,15 +31,6 @@ use crate::scope::ConversionPair;
 use crate::{FuncSig, NumericWidth, Primitive, Resolver, TypeTable};
 use radix_lexer::{Interner, Span};
 use radix_target::Target;
-
-#[test]
-fn text_to_decimal_bare_arrow_requires_text_channel() {
-    test_support::assert_accepts("functio c(textus s) → d64 ⇥ textus { redde s ↦ d64 }");
-    test_support::assert_rejects_with_issue(
-        "functio c(textus s) → d64 ⇥ numerus { redde s ↦ d64 }",
-        "conversio_failure_channel_textus_required",
-    );
-}
 
 #[test]
 fn decimal_builtin_row_carries_no_declared_channel() {

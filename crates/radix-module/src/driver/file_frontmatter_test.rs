@@ -70,7 +70,7 @@ related = ["discretio", "casu"]
 }
 
 #[test]
-fn package_and_exempla_keys_coexist() {
+fn package_and_examples_keys_coexist() {
     let parsed = parse_file_frontmatter(
         r#"
 sectio = "smoke"
@@ -124,6 +124,15 @@ fn group_accessor_returns_none_for_non_string_value() {
 fn slice_accessor_returns_none_for_non_string_value() {
     let parsed = parse_file_frontmatter("sectio = [\"a\", \"b\"]").expect("parse");
     assert_eq!(parsed.sectio(), None);
+}
+
+#[test]
+fn probanda_first_tag_skips_non_strings_and_preserves_empty_strings() {
+    let parsed = parse_file_frontmatter("[probanda]\ntags = [42, \"first\", \"second\"]").expect("parse");
+    assert_eq!(parsed.probanda_first_tag().as_deref(), Some("first"));
+
+    let parsed = parse_file_frontmatter("[probanda]\ntags = [42, \"\"]").expect("parse");
+    assert_eq!(parsed.probanda_first_tag().as_deref(), Some(""));
 }
 
 #[test]

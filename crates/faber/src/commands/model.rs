@@ -85,7 +85,7 @@ struct SafetensorsHeader {
 /// Propagates header arithmetic/slicing panics and stdout write panics from inspection.
 pub(crate) fn cmd_model(command: ModelCommand) {
     match command {
-        ModelCommand::Inspect(args) => cmd_model_inspect(args),
+        ModelCommand::Inspect(args) => cmd_model_inspect(&args),
     }
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn cmd_model(command: ModelCommand) {
 /// # Panics
 ///
 /// Propagates parser arithmetic/slicing panics; printing can panic if stdout cannot be written.
-fn cmd_model_inspect(args: ModelInspectArgs) {
+fn cmd_model_inspect(args: &ModelInspectArgs) {
     let path = &args.path;
 
     if !path.is_file() {
@@ -188,7 +188,8 @@ fn parse_safetensors_metadata(data: &[u8]) -> Result<SafetensorsHeader, String> 
     // until the header byte range has been selected.
     let mut header_len_bytes = [0_u8; 8];
     header_len_bytes.copy_from_slice(&data[..8]);
-    let header_len = u64::from_le_bytes(header_len_bytes) as usize;
+    let header_len = usize::try_from(u64::from_le_bytes(header_len_bytes))
+        .map_err(|_| "header length does not fit this platform".to_string())?;
     if header_len == 0 {
         return Err("header length is zero".into());
     }

@@ -223,12 +223,10 @@ pub fn assert_canonical_reparses_with_session(session: &Session, code: &str, lab
 /// Resolve the raw source's pack once and store it for repeatable test passes.
 ///
 /// Uses development locale discovery, not a product-supplied embedded loader.
-/// Normal resolution chooses frontmatter or `en`; a resolver result of `None`
-/// uses the built-in Latin pack. Peeling and locale failures become strings.
-/// The resulting pack is marked explicit so frontmatter cannot change the reader
-/// between passes after the original declaration has been peeled away. Both
-/// branches install `Some(pack)`; the Latin branch does not leave the session
-/// pack-free or allow subsequent default-English resolution.
+/// Normal resolution chooses frontmatter or `en`; peeling and locale
+/// resolution failures become strings. The resulting pack is marked explicit so
+/// frontmatter cannot change the reader between passes after the original
+/// declaration has been peeled away.
 fn source_locale_session(name: &str, source: &str) -> Result<Session, String> {
     use crate::driver::Config;
     use crate::driver::peel_raw_source;
@@ -237,14 +235,10 @@ fn source_locale_session(name: &str, source: &str) -> Result<Session, String> {
     let peeled = peel_raw_source(name, source).map_err(|error| error.to_string())?;
     let mut diagnostics = Vec::new();
     let pack = crate::driver::resolve_peeled_lex_pack(&base, &peeled, &mut diagnostics)
-        .map_err(|()| format!("source locale pack resolution failed: {diagnostics:?}"))?;
-    let config = match pack {
-        Some(pack) => Config::default()
-            .with_dev_locale_root()
-            .with_resolved_locale_pack(pack),
-        None => Config::default()
-            .with_dev_locale_root()
-            .with_resolved_locale_pack(crate::locale::latin_locale_pack()),
-    };
+        .map_err(|()| format!("source locale pack resolution failed: {diagnostics:?}"))?
+        .ok_or_else(|| "default reader resolution returned no locale pack".to_owned())?;
+    let config = Config::default()
+        .with_dev_locale_root()
+        .with_resolved_locale_pack(pack);
     Ok(Session::new(config))
 }

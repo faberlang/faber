@@ -261,7 +261,7 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
 
     let text = diagnostic_display_text(diag, pack)?;
     let safe_text = SanitizedDiagnosticText::from_display_text(text.as_ref());
-    let mut output = expanded_header(severity, &label, diag.phase, file, &span, None);
+    let mut output = expanded_header(severity, &label, diag.phase, file, &span);
 
     if let Some(line) = &diag.source_line {
         write!(output, "\nsource: {}", bidi_isolate_code(&sanitize_snippet_text(line))).ok();
@@ -486,20 +486,8 @@ fn plain_header(severity: &str, label: Option<&str>, location: &str, message: Op
 }
 
 /// Build the developer header with explicit ownership fields, not inferred source locations.
-fn expanded_header(
-    severity: &str,
-    label: &str,
-    phase: impl std::fmt::Display,
-    file: &str,
-    span: &str,
-    message: Option<&str>,
-) -> String {
-    match message {
-        Some(message) => {
-            format!("{severity}[{label}] {phase} {file}: {message}\nphase: {phase}\nfile: {file}\nspan: {span}")
-        }
-        None => format!("{severity}[{label}] {phase} {file}\nphase: {phase}\nfile: {file}\nspan: {span}"),
-    }
+fn expanded_header(severity: &str, label: &str, phase: impl std::fmt::Display, file: &str, span: &str) -> String {
+    format!("{severity}[{label}] {phase} {file}\nphase: {phase}\nfile: {file}\nspan: {span}")
 }
 
 /// Isolate an already-sanitized plain/expanded snippet so its direction cannot affect the header.

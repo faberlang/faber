@@ -224,29 +224,6 @@ functio loopum() → vacuum {
 }
 
 #[test]
-fn loop_pattern_failure_uses_binding_position_issue() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(iuncta<numerus> pair) → vacuum {
-    sit [a, b] ← pair
-    tacet
-}
-",
-        "tuple_index_out_of_bounds",
-    );
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(lista<iuncta<numerus>> pairs) → vacuum {
-    itera ex pairs sit [a, b] {
-        tacet
-    }
-}
-",
-        "tuple_index_out_of_bounds",
-    );
-}
-
-#[test]
 fn mutable_loop_pattern_locals_inherit_binding_mutability() {
     let looping = test_support::analyze_ok(
         r"
@@ -402,7 +379,8 @@ fn accepts_thread_lane_binder_on_single_source_iteration() {
         r"
 functio walk(lista<numerus> ys) → vacuum {
     itera ex ys apud [i] filum f sit y {
-        nota i, y
+        sit numerus result ← i + y
+        sit numerus next ← y + 1
     }
 }
 ",

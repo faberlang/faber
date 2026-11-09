@@ -117,7 +117,7 @@ fn compile_en_empty_marker_rejected() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_la_vacua_marker_untouched() {
+fn compile_la_empty_marker_untouched() {
     let pack = crate::locale::latin_locale_pack();
     let config = Config::default()
         .with_latin_locale()
@@ -801,7 +801,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_accepts_exempla_metadata_in_frontmatter() {
+fn compile_accepts_examples_metadata_in_frontmatter() {
     let session = test_session_la(Target::HirRust);
     let source = "+++\n[exempla]\n\"test\" = \"./exempla/test.fab\"\n+++\n\nincipit {\n  nota 42\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -817,6 +817,7 @@ fn compile_strips_frontmatter_before_analysis() {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn compile_analyzes_only_the_faber_section() {
     let session = test_session_la(Target::HirRust);
@@ -856,6 +857,7 @@ fn compile_reports_named_file_section_rejections() {
     }
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn compile_warns_on_an_oversized_base64_section_and_still_succeeds() {
     let session = test_session_la(Target::HirRust);

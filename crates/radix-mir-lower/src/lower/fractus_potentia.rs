@@ -23,8 +23,11 @@
 //! operations and the transcendental path is not a correctly-rounded `pow` implementation;
 //! uniform error bounds and cross-backend rounding are not verified. Each intermediate
 //! arithmetic result carries the analyzed floating type, so narrow-width rounding can affect
-//! path selection and accuracy. `lower.rs` validates the produced MIR before it reaches
-//! interpreter, image, or native consumers.
+//! path selection and accuracy. Kernel functions retain their analyzed carrier in both host and
+//! device lowering, so the interpreter/reference route and device executors use the same power
+//! path. Ordinary host functions may use binary64 intermediates and round their result once to the
+//! receiver type. General powers still do not claim correctly-rounded results. `lower.rs` validates
+//! the produced MIR before it reaches interpreter, image, or native consumers.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
@@ -317,8 +320,31 @@ impl FunctionBuilder<'_> {
             this.assign(out_place.clone(), root, ty, span);
             this.terminate_current(MirTerminatorKind::Goto(done), span);
         });
-        let log = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Log, operand: a }, ty, span);
-        let t = self.binary_temp(MirBinOp::Mul, y, log, ty, span);
+        // Kernel bodies use the same narrow-power path in host/reference and device execution;
+        // only ordinary host functions widen narrow transcendental powers to binary64.
+        let widened = self.device_role.is_none() && self.pow_uses_narrow_float(ty);
+        let calculation_ty = if widened {
+            MirType::semantic(self.types.primitive(Primitive::Fractus))
+        } else {
+            ty
+        };
+        let calculation_a = if widened {
+            self.pow_convert(a.clone(), ty, calculation_ty, span)
+        } else {
+            a
+        };
+        let calculation_y = if widened {
+            self.pow_convert(y.clone(), ty, calculation_ty, span)
+        } else {
+            y
+        };
+
+        let log = self.assign_temp(
+            MirValueKind::Unary { op: MirUnOp::Log, operand: calculation_a },
+            calculation_ty,
+            span,
+        );
+        let t = self.binary_temp(MirBinOp::Mul, calculation_y, log, calculation_ty, span);
         let direct = self.fresh_block(span);
         let large = self.fresh_block(span);
         let split = self.fresh_block(span);
@@ -329,8 +355,13 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(direct);
-        let raised = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: t.clone() }, ty, span);
-        self.assign(out_place.clone(), raised, ty, span);
+        let raised = self.assign_temp(
+            MirValueKind::Unary { op: MirUnOp::Exp, operand: t.clone() },
+            calculation_ty,
+            span,
+        );
+        let rounded = self.pow_convert(raised, calculation_ty, ty, span);
+        self.assign(out_place.clone(), rounded, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
         self.switch_to(large);
         let overflows = self.pow_bool(MirBinOp::Gt, t.clone(), float(EXP_OVERFLOW_THRESHOLD), frame);
@@ -342,14 +373,48 @@ impl FunctionBuilder<'_> {
         self.assign(out_place.clone(), float(f64::INFINITY), ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
         self.switch_to(split);
-        let half_t = self.binary_temp(MirBinOp::Mul, t, float(0.5), ty, span);
-        let root = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: half_t }, ty, span);
-        let squared = self.binary_temp(MirBinOp::Mul, root.clone(), root, ty, span);
-        self.assign(out_place, squared, ty, span);
+        let half_t = self.binary_temp(MirBinOp::Mul, t, float(0.5), calculation_ty, span);
+        let root = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: half_t }, calculation_ty, span);
+        let squared = self.binary_temp(MirBinOp::Mul, root.clone(), root, calculation_ty, span);
+        let rounded = self.pow_convert(squared, calculation_ty, ty, span);
+        self.assign(out_place, rounded, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
 
         self.switch_to(done);
         MirOperand::Temp(out)
+    }
+
+    /// Whether the analyzed result carrier has less precision than binary64.
+    fn pow_uses_narrow_float(&self, ty: MirType) -> bool {
+        matches!(
+            self.normalized_type(ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
+                | Type::PolicyFloat(_, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
+        )
+    }
+
+    /// Convert one power-path operand between its explicit MIR carriers.
+    ///
+    /// Equal carriers pass through without introducing a conversion call. In particular, the
+    /// host narrow-float path widens its inputs and narrows only the completed transcendental result.
+    fn pow_convert(&mut self, value: MirOperand, source_ty: MirType, target_ty: MirType, span: Span) -> MirOperand {
+        if source_ty == target_ty {
+            return value;
+        }
+        self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![value],
+            target_ty,
+            span,
+        )
     }
 
     /// Emit a binary condition with the frame's boolean result carrier.

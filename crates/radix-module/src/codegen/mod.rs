@@ -406,6 +406,11 @@ pub fn generate_from_analyzed(
 /// Emit analyzed HIR with output-mode and generated-host worker policy.
 ///
 /// The worker option is target-neutral; only the selected leaf emitter interprets it.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
 pub fn generate_from_analyzed_with_worker_count(
     target: Target,
     analysis: &dyn CodegenAnalysis,
@@ -425,6 +430,11 @@ pub fn generate_from_analyzed_with_worker_count(
 }
 
 /// Compatibility entry point for analyzed HIR with output-mode options but no worker policy.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
 pub fn generate_from_analyzed_with_options(
     target: Target,
     analysis: &dyn CodegenAnalysis,
@@ -851,6 +861,54 @@ fn generate_go_from_analyzed(
         reads.found
     }
 
+    /// Full canonical signatures of the namespace-file functions call sites
+    /// reach as `module.member`, so argument emission can honor optional and
+    /// `mut` slots exactly as a same-module call does.
+    fn go_imported_function_sigs(
+        analysis: &dyn CodegenAnalysis,
+        hir: &HirModule,
+    ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), radix_types::FuncSig> {
+        use crate::hir::HirExpressionKind;
+        use crate::hir::visit::HirVisitor;
+        /// Inspect call sites in consumer identity space, never provider-owned HIR IDs.
+        struct Reads<'u> {
+            analysis: &'u dyn CodegenAnalysis,
+            found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), radix_types::FuncSig>,
+        }
+        impl Reads<'_> {
+            /// Only a resolved module path supplies namespace-interface function facts.
+            fn note(&mut self, object: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+                if let HirExpressionKind::Path(module) = &object.kind
+                    && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
+                    && namespace.kind == crate::semantic::SymbolKind::Module
+                    && let Some(sig) = self
+                        .analysis
+                        .resolver()
+                        .namespace_file_function_canonical(namespace.name, member)
+                {
+                    self.found.insert((*module, member), sig.clone());
+                }
+            }
+        }
+        impl HirVisitor for Reads<'_> {
+            fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+                match &expr.kind {
+                    HirExpressionKind::Call(callee, ..) => {
+                        if let HirExpressionKind::Field(object, member) = &callee.kind {
+                            self.note(object, *member);
+                        }
+                    }
+                    HirExpressionKind::MethodCall(receiver, method, ..) => self.note(receiver, *method),
+                    _ => {}
+                }
+                crate::hir::visit::walk_expr(self, expr);
+            }
+        }
+        let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
+        crate::hir::visit::walk_program(&mut reads, hir);
+        reads.found
+    }
+
     let mut r#gen = go::GoCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
@@ -863,6 +921,7 @@ fn generate_go_from_analyzed(
         r#gen.set_imported_ad_routes(go_imported_ad_routes(analysis)?);
     }
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
+    r#gen.set_imported_function_sigs(go_imported_function_sigs(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
     let mut statics = handroll::FxHashMap::default();
     let mut imported_structs = Vec::new();
@@ -1928,12 +1987,6 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
                     width.faber_marker()
                 ),
                 args: vec![DiagnosticArg::new("issue", issue)],
-            });
-        }
-        if matches!(types.get(ty), Type::Atomic(_)) {
-            return Err(CodegenError {
-                message: "Rust target does not support atomic types until a storage representation exists".to_owned(),
-                args: vec![DiagnosticArg::new("issue", "rust_target_atomic_unsupported")],
             });
         }
     }

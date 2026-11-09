@@ -178,6 +178,10 @@ pub(super) struct InputSections {
     /// The file's TOML header text (`+++ toml`, or the legacy pair), unparsed: only a
     /// single-file case reads it, for its `[case]` table.
     pub(super) header: Option<String>,
+    /// The file has a `+++ faber test` section, which `faber test` runs on the runner lane.
+    pub(super) has_tests: bool,
+    /// The file's only Faber section is its test section: there is no program to run.
+    pub(super) test_only: bool,
 }
 
 /// Read the stream sections and header of `input` when it is an existing `.fab` file.
@@ -200,6 +204,8 @@ pub(super) fn read_input_sections(input: &Path) -> Result<InputSections, String>
         split_frontmatter(&source).map_err(|error| format!("{}: {error}", input.display()))?;
     let mut sections = InputSections {
         header: split.frontmatter_text.map(str::to_owned),
+        has_tests: split.test.is_some(),
+        test_only: split.is_test_only(),
         ..InputSections::default()
     };
     for section in &split.sections {

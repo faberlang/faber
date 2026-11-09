@@ -101,6 +101,8 @@ axis = "अक्ष"
 lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "बैच"
 machina = "उपकरण"
 idonea = "योग्य"
 scriptum = "लिखित"
@@ -363,10 +365,6 @@ help = "comment को पूरी statement या opening brace के बा
 [diagnostics.CODEGEN001]
 message = "source को फिर से emit नहीं किया जा सका"
 help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format और convert अभी स्वीकार किए गए end-of-line comments सुरक्षित नहीं रख सकते"
-help = "जब तक comments सुरक्षित रखने वाला re-emission उपलब्ध न हो, source को अपरिवर्तित रखें"
 
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
@@ -773,8 +771,8 @@ message = "'{fac}' लूप में '{cape}' को '{dum}' से पहल�
 help = "हैंडलर को शर्त से पहले लिखें: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' ब्लॉक एक ही संशोधक शब्द लेता है, '{omnia}' और '{machina}' साथ नहीं"
-help = "'{machina}' ब्लॉक के अंत में सभी दोष एक बार पहले ही सौंप देता है; '{omnia}' हटाएँ"
+message = "'{fac}' ब्लॉक में केवल एक संशोधक हो सकता है; '{gregatim}' और पुराना '{omnia}' उसी एक स्थान का उपयोग करते हैं"
+help = "केवल एक संशोधक रखें: '{gregatim}' बैच का मानक संशोधक है, और पुराना '{omnia}' उसी स्थान में अब भी स्वीकार है"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "अब अल्पविराम '{discerne}' के विषयों को अलग नहीं करता"

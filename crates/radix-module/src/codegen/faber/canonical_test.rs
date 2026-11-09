@@ -258,8 +258,7 @@ fn renders_unresolved_infer_as_marker() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: span(),
             }],
@@ -299,8 +298,7 @@ fn renders_option_types_as_nullable_union() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: span(),
             }],
@@ -769,8 +767,7 @@ fn emits_canonical_operator_spellings_and_precedence() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: span(),
                 },
@@ -932,8 +929,7 @@ fn emits_shared_argument_spelling_for_optional_and_non_null_calls() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: span(),
                 },
@@ -982,8 +978,7 @@ fn emits_local_and_control_statement_forms() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: span(),
                 },
@@ -1492,12 +1487,12 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let code = generate_faber(&program, &types, &interner);
     assert!(
-        code.contains("@ futura { }"),
-        "canonical emit must use braced unit marker, got:\n{code}"
+        code.contains("@ futura\nfunctio"),
+        "canonical emit must use the bare unit marker, got:\n{code}"
     );
     assert!(
-        !code.contains("@ futura\nfunctio"),
-        "must not emit sugar-only @ futura line:\n{code}"
+        !code.contains("@ futura { }"),
+        "empty annotation braces canonicalize to the bare marker:\n{code}"
     );
 }
 

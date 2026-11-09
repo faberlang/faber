@@ -3,11 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn braced() → int {
+fn empty_annotation() → int {
     return 1
-}
-
-@ public
-fn compact() → int {
-    return 2
 }

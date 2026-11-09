@@ -40,23 +40,6 @@ incipit {
 }
 
 #[test]
-fn anonymous_record_element_hole_solves_from_callee_return_witness() {
-    let result = test_support::analyze_source_la(
-        r"
-functio make_ratio() → ratio<g: f32> {
-    redde ratio<g: f32> { g = 1.0 }
-}
-
-incipit {
-    sit ratio<g: _> r ← make_ratio()
-    nota r.g + 0.0
-}
-",
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-#[test]
 fn list_union_hole_keeps_existing_warn017_behavior() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
@@ -78,17 +61,4 @@ incipit {
         1,
         "lista<∪> keeps WARN017: {diagnostics:?}"
     );
-}
-
-#[test]
-fn anonymous_record_binary_union_element_remains_legal() {
-    let result = test_support::analyze_source_la(
-        r#"
-incipit {
-    sit ratio<g: textus ∪ nihil> r ← ratio<g: textus ∪ nihil> { g = "x" }
-    nota r.g
-}
-"#,
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }

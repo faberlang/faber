@@ -1,9 +1,10 @@
 //! `faber format` canonical pipeline: HIR re-emit at the source's own locale.
 
 use super::format::{
-    converted_source_for_write, format_session, formatted_source_for_write,
-    normalize_trailing_newline, source_for_compare,
+    RewriteTally, RewriteVerb, converted_source_for_write, format_session,
+    formatted_source_for_write, normalize_trailing_newline, source_for_compare,
 };
+use faber_cli::exit_status;
 use radix::module::driver::faber_format::test_gate::{
     assert_canonical_idempotent_with_session, assert_canonical_reparses_with,
     canonical_format_once_with_session,
@@ -64,6 +65,35 @@ pub(crate) fn code_only(code: &str) -> String {
         .filter(|line| !line.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn canonical_format_preserves_batch_and_legacy_all_spelling() {
+    let root = tempfile::tempdir().expect("create format fixture root");
+    let path = root.path().join("fac-modifiers.fab");
+    fs::write(
+        &path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write source");
+
+    let formatted = canonical_cli_pipeline(&path);
+    let code = code_only(&formatted);
+    assert!(
+        code.contains("do batch {"),
+        "batch spelling changed:\n{code}"
+    );
+    assert!(
+        code.contains("do all {"),
+        "legacy spelling changed:\n{code}"
+    );
 }
 
 #[test]
@@ -482,39 +512,6 @@ fn format_cli_comment_fixture_reparses() {
         .body;
     assert_canonical_reparses_with(body, "comment CLI --stdout", Some(&english_pack()))
         .expect("reparse");
-}
-
-#[test]
-fn format_cli_refuses_inline_comments_instead_of_dropping_them() {
-    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
-    let path = dir.path().join("inline-comment.fab");
-    let source =
-        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
-    fs::write(&path, source).expect("write inline-comment fixture");
-
-    let output = run_faber_capture(
-        &["format", "--stdout", path.to_str().expect("utf8 path")],
-        None,
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "format must refuse: {stderr}");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
-    assert!(
-        stderr.contains("CODEGEN001"),
-        "named refusal code: {stderr}"
-    );
-    assert!(
-        stderr.contains("inline_comment_not_preserved"),
-        "format must name the comment-preservation refusal: {stderr}"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "refusal must not emit source text"
-    );
-    assert_eq!(
-        fs::read_to_string(path).expect("read unchanged source"),
-        source
-    );
 }
 
 /// `--stdin` reads exactly one source document from stdin and prints the
@@ -1140,6 +1137,10 @@ const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int a
 /// The hook fixture without the hook: nothing is lost, so format succeeds.
 const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
 
+/// A hook in a suite with no test case cannot be represented in emitted HIR;
+/// re-emission must refuse instead of silently deleting the only suite member.
+const HOOK_ONLY_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n}\n\nmain {}\n";
+
 pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
     let mut child = Command::new(faber_binary())
         .args(args)
@@ -1223,6 +1224,51 @@ fn format_preserves_suite_hooks_in_every_mode() {
     assert_ne!(
         written, HOOK_SOURCE,
         "write mode applies the canonical layout"
+    );
+}
+
+#[test]
+fn format_refuses_hook_loss() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let path = dir.path().join("hook-only.fab");
+    let path_arg = path.to_str().expect("utf8 path");
+    fs::write(&path, HOOK_ONLY_SOURCE).expect("write fixture");
+
+    let mut session = format_session(&path, None, HOOK_ONLY_SOURCE).expect("format session");
+    session.config.preserve_imported_param_access_markers = true;
+    let emit_pack = session
+        .config
+        .locale_pack
+        .as_ref()
+        .expect("format emission locale pack");
+    let result = reemit_faber(&session, emit_pack, path_arg, HOOK_ONLY_SOURCE);
+    let refusal = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == Some("CODEGEN006")
+                && diagnostic.issue() == Some("ast_construct_dropped")
+        })
+        .expect("hook loss must have a structure-loss diagnostic");
+    let lost = refusal
+        .args
+        .iter()
+        .find(|fact| fact.name == "lost")
+        .expect("structure-loss diagnostic must include lost constructs");
+    assert!(
+        lost.value
+            .split(", ")
+            .any(|construct| construct.starts_with("/hooks hook:")),
+        "structured loss facts must identify the suite whose hook was dropped: {lost:?}"
+    );
+
+    let output = run_faber_capture(&["format", "--stdout", path_arg], None);
+    assert!(!output.status.success(), "format must refuse hook loss");
+    assert!(output.stdout.is_empty(), "refused output must not escape");
+
+    assert_eq!(
+        fs::read_to_string(&path).expect("read back"),
+        HOOK_ONLY_SOURCE
     );
 }
 
@@ -1513,61 +1559,6 @@ fn format_without_paths_reports_the_current_directory() {
     let written = run_faber_in(dir.path(), &["format", "--write"]);
     assert_eq!(written.status.code(), Some(0));
     assert_ne!(fs::read_to_string(&path).expect("read"), DRIFT_SOURCE);
-}
-
-#[test]
-fn format_write_counts_refused_files_and_never_writes_them() {
-    const INVALID_HEADER: &str = "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n";
-
-    let dir = tempfile::tempdir().expect("create scratch");
-    let refused = dir.path().join("a-invalid-header.fab");
-    let drift = dir.path().join("b-drift.fab");
-    fs::write(&refused, INVALID_HEADER).expect("write invalid header");
-    fs::write(&drift, DRIFT_SOURCE).expect("write drift");
-    assert_invalid_frontmatter_diagnostic(&refused, INVALID_HEADER);
-    let refused_arg = refused.to_str().expect("utf8 path");
-    let drift_arg = drift.to_str().expect("utf8 path");
-
-    let report = run_faber_capture(&["format", refused_arg, drift_arg], None);
-    assert_eq!(
-        report.status.code(),
-        Some(65),
-        "a refused source is a data error"
-    );
-    assert!(
-        !report.stderr.is_empty(),
-        "refusal diagnostics reach stderr"
-    );
-    assert_eq!(
-        stdout_lines(&report).last().map(String::as_str),
-        Some(
-            "1 of 2 files would be reformatted; rerun with --write to apply, 1 refused (nothing written)"
-        )
-    );
-
-    let written = run_faber_capture(&["format", "--write", refused_arg, drift_arg], None);
-    assert_eq!(
-        written.status.code(),
-        Some(65),
-        "a refused file fails the run as a data error"
-    );
-    assert!(
-        !written.stderr.is_empty(),
-        "refusal diagnostics reach stderr"
-    );
-    assert_eq!(
-        stdout_lines(&written),
-        vec![
-            format!("formatted {drift_arg}"),
-            "formatted 1 of 2 files, 1 refused (nothing written)".to_owned(),
-        ]
-    );
-    assert_eq!(fs::read_to_string(&refused).expect("read"), INVALID_HEADER);
-    assert_ne!(
-        fs::read_to_string(&drift).expect("read"),
-        DRIFT_SOURCE,
-        "the formattable file is still written"
-    );
 }
 
 #[test]
@@ -2218,5 +2209,189 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
     assert_eq!(
         again, stdout,
         "formatting a sectioned file is a fixed point"
+    );
+}
+
+#[test]
+fn rewrite_tally_without_refusals_reports_failure() {
+    let tally = RewriteTally::new(RewriteVerb::FORMAT);
+    assert_eq!(tally.refusal_status(), exit_status::FAILURE);
+}
+
+#[test]
+fn rewrite_tally_latches_failure_as_the_first_refusal() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.refuse(exit_status::FAILURE);
+    tally.refuse(exit_status::DATA_ERROR);
+    assert_eq!(tally.refusal_status(), exit_status::FAILURE);
+}
+
+#[test]
+fn rewrite_tally_refusal_precedes_header_only_status() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.refuse(exit_status::NO_INPUT);
+    tally.note_header_only();
+    assert_eq!(tally.refusal_status(), exit_status::NO_INPUT);
+}
+
+#[test]
+fn rewrite_tally_header_only_alone_reports_data_error() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.note_header_only();
+    assert_eq!(tally.refusal_status(), exit_status::DATA_ERROR);
+}
+
+#[test]
+fn format_cli_preserves_inline_comments_idempotently() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let first = run_faber_format_stdout(&path);
+    assert!(
+        first.contains("let int answer ← 1 # let comment"),
+        "format must keep the comment on its statement line:\n{first}"
+    );
+    assert!(first.contains("class Box { # class opener"));
+    assert!(first.contains("count # class field"));
+    assert!(first.contains("{ # body opener"));
+    assert!(first.contains("return answer # return comment"));
+    assert!(first.contains("} # function end"));
+    fs::write(&path, &first).expect("write first formatted document");
+    let second = run_faber_format_stdout(&path);
+    assert_eq!(first, second, "formatting twice must be idempotent");
+    assert!(second.contains("let int answer ← 1 # let comment"));
+}
+
+#[test]
+fn inline_comment_corpus_case_passes_format_check() {
+    let path = example_path("reference/feature/functio/inline-comment-statement.fab");
+    let output = run_faber_capture(
+        &["format", "--check", path.to_str().expect("utf8 path")],
+        None,
+    );
+    assert!(
+        output.status.success(),
+        "canonical end-of-line-comment corpus case failed format --check:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn format_write_counts_refused_files() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let refused = dir.path().join("a-lossy.fab");
+    let hook_loss = dir.path().join("b-hook-loss.fab");
+    let drift = dir.path().join("c-drift.fab");
+    fs::write(&refused, BESIDE_SOURCE).expect("write refused program");
+    fs::write(&hook_loss, HOOK_ONLY_SOURCE).expect("write hook-loss program");
+    fs::write(&drift, DRIFT_SOURCE).expect("write drift");
+    let refused_arg = refused.to_str().expect("utf8 path");
+    let hook_loss_arg = hook_loss.to_str().expect("utf8 path");
+    let drift_arg = drift.to_str().expect("utf8 path");
+
+    let report = run_faber_capture(&["format", refused_arg, hook_loss_arg, drift_arg], None);
+    assert_eq!(
+        report.status.code(),
+        Some(65),
+        "program refusal is a data error"
+    );
+    assert_eq!(
+        stdout_lines(&report).last().map(String::as_str),
+        Some(
+            "1 of 3 files would be reformatted; rerun with --write to apply, 2 header-formatted (program refused)"
+        )
+    );
+
+    let written = run_faber_capture(
+        &["format", "--write", refused_arg, hook_loss_arg, drift_arg],
+        None,
+    );
+    assert_eq!(
+        written.status.code(),
+        Some(65),
+        "a refused program fails the run as a data error"
+    );
+    assert_eq!(
+        stdout_lines(&written),
+        vec![
+            format!("formatted {drift_arg}"),
+            "formatted 1 of 3 files, 2 header-formatted (program refused)".to_owned(),
+        ]
+    );
+    assert_eq!(fs::read_to_string(&refused).expect("read"), BESIDE_SOURCE);
+    assert_eq!(
+        fs::read_to_string(&hook_loss).expect("read"),
+        HOOK_ONLY_SOURCE
+    );
+    assert_ne!(
+        fs::read_to_string(&drift).expect("read"),
+        DRIFT_SOURCE,
+        "the formattable file is still written"
+    );
+}
+
+#[test]
+fn format_check_resolves_a_package_files_import_templates() {
+    // A file inside a package formats with the manifest [paths] import
+    // templates: the isolated per-file analysis must not reject `§name/…`
+    // imports that the package check route resolves. Regression: format
+    // refused every template-form import with SEM006 because its session
+    // carried no template map.
+    let dir = tempfile::tempdir().expect("create scratch");
+    let package = dir.path().join("templated");
+    fs::create_dir_all(package.join("modules")).expect("create modules dir");
+    fs::create_dir_all(package.join("src")).expect("create src dir");
+    fs::write(
+        package.join("faber.toml"),
+        concat!(
+            "[package]\n",
+            "name = \"templated\"\n",
+            "version = \"0.1.0\"\n",
+            "edition = \"2026\"\n",
+            "\n",
+            "[paths]\n",
+            "source = \"src\"\n",
+            "entry = \"main.fab\"\n",
+            "\n",
+            "[paths.templates]\n",
+            "tmpl = \"modules\"\n",
+            "\n",
+            "[build]\n",
+            "kind = \"bin\"\n",
+            "\n",
+            "[locale]\n",
+            "locale = \"en\"\n",
+        ),
+    )
+    .expect("write manifest");
+    fs::write(
+        package.join("modules").join("dep.fab"),
+        "@ public\nfn value() → int {\n    return 7\n}\n",
+    )
+    .expect("write provider");
+    let main = package.join("src").join("main.fab");
+    fs::write(
+        &main,
+        "import from \"§tmpl/dep\" dep\n\nmain {\n    print dep.value()\n}\n",
+    )
+    .expect("write consumer");
+
+    let output = run_faber_capture(
+        &["format", "--check", main.to_str().expect("utf8 path")],
+        None,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "format --check must accept a package file's template imports: {stderr}"
+    );
+    // No error header at all (stricter than ruling out the old SEM006), read
+    // structurally: non-renderer tests do not search rendered diagnostic text.
+    assert!(
+        stderr.lines().all(|line| !line.starts_with("error[")),
+        "template-form imports must resolve from the manifest [paths]: {stderr}"
     );
 }

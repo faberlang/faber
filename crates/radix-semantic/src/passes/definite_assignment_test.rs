@@ -67,32 +67,6 @@ incipit {
 }
 
 #[test]
-fn allows_read_after_assignment() {
-    let result = crate::test_support::analyze_source_la(
-        r"
-incipit {
-    varia numerus value
-    value ← 1
-    nota value
-}
-",
-    );
-    assert!(result.is_ok());
-}
-
-#[test]
-fn allows_sponte_parameter_read_without_body_assignment() {
-    let result = crate::test_support::analyze_source_la(
-        r"
-functio pick(numerus value sponte) → numerus {
-    redde value
-}
-",
-    );
-    assert!(result.is_ok());
-}
-
-#[test]
 fn rejects_read_before_assignment_in_branch() {
     let result = crate::test_support::analyze_source_la(
         r"

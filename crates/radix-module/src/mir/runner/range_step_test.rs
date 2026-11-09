@@ -1,12 +1,13 @@
 //! Range step law (operator ruling 2026-10-02): the step is a positive
 //! stride, the bounds pick the direction, a zero or negative step is an
 //! error (compile error for a literal, runtime trap otherwise), and a `varia`
-//! range binder is a fresh per-iteration copy.
+//! range binder is a fresh per-iteration copy. The run-time traps and the
+//! walking behavior are proved by the corpus cases under
+//! `corpus/behavior/range-step/`; this file keeps the compile-time gates.
 
 use super::{BufferHost, RunSourceError, run_source};
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn session() -> Session {
     Session::new(Config::default().with_target(Target::HirRust))
@@ -47,30 +48,4 @@ fn nested_range_clause_is_refused_before_range_step_check() {
         "for range 10‥0 step -2, range 1‥3 let i, j {\nprint i\n}",
     );
     assert_eq!(found, ["itera_nested_clause_unsupported"]);
-}
-
-#[test]
-fn computed_zero_step_traps_at_run_time() {
-    let mut host = BufferHost::default();
-    let source = program(
-        "mut int s ← 1\nfor range 0‥2 step s let i {\nprint i\n}\ns ← 0\nfor range 0‥2 step s let j {\nprint j\n}",
-    );
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        run_source(&session(), "range-step-trap.fab", &source, &mut host)
-    }));
-    assert!(outcome.is_err(), "a zero step must trap, not return");
-    assert_eq!(host.stdout_lines, ["0", "1"]);
-    assert!(host.last_abort.is_some(), "the trap must abort through the host");
-}
-
-#[test]
-fn computed_negative_step_traps_at_run_time() {
-    let mut host = BufferHost::default();
-    let source = program("mut int s ← 2\ns ← s - 5\nfor range 0‥2 step s let i {\nprint i\n}\nprint \"unreached\"");
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        run_source(&session(), "range-step-negative-trap.fab", &source, &mut host)
-    }));
-    assert!(outcome.is_err(), "a negative step must trap, not return");
-    assert!(host.stdout_lines.is_empty());
-    assert!(host.last_abort.is_some());
 }

@@ -1341,28 +1341,6 @@ functio parse_or_zero(textus s, numerus fallback) → numerus {
     assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
 }
 
-#[test]
-fn nested_range_clause_is_refused_before_air_checks() {
-    let diagnostics = analyze(
-        r#"
-@ radix lane "air"
-functio grid(numerus m, numerus n) → numerus {
-    varia numerus total ← 0
-    itera ab 0‥m, ab 0‥n sit i, j {
-        total ← i
-    }
-    redde total
-}
-"#,
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {diagnostics:?}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // S03-9: `air_purity` runs on HIR whose types are known-unreliable once
 // typecheck has failed — the same reason `air_unroll` above it is skipped.

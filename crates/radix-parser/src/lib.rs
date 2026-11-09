@@ -1980,6 +1980,10 @@ impl Parser {
 pub mod test_support;
 
 #[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 
@@ -2274,3 +2278,7 @@ mod emitted_issue_rows_test;
 #[cfg(test)]
 #[path = "range_argument_test.rs"]
 mod range_argument_test;
+
+#[cfg(test)]
+#[path = "conversio_binary_operator_test.rs"]
+mod conversio_binary_operator_test;

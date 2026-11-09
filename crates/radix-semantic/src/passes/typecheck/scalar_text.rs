@@ -352,23 +352,27 @@ impl TypeChecker<'_> {
         {
             return true;
         }
-        if !self.is_text_family(lhs_ty) || !self.is_text_family(rhs_ty) {
+        let lhs_is_infer = self.is_infer(self.resolve_inferred_type(lhs_ty));
+        let rhs_is_infer = self.is_infer(self.resolve_inferred_type(rhs_ty));
+        if !(self.is_text_family(lhs_ty) || lhs_is_infer)
+            || !(self.is_text_family(rhs_ty) || rhs_is_infer)
+        {
             return false;
         }
-        // A whole `textus` cord and an `ascii`/`ascii<1>` char never order
-        // against each other: the runner has no such comparison row, so the
-        // mixed pair falls through to the numeric-operand rejection instead.
-        if self.is_text(lhs_ty) != self.is_text(rhs_ty) {
+        // An unresolved scalar-evidenced operand is provisionally treated as textus. Do not
+        // admit an inferred value against ASCII while it is still unknown; it will be unified
+        // with textus below, so its family must match the textus side here as well.
+        if (self.is_text(lhs_ty) || lhs_is_infer) != (self.is_text(rhs_ty) || rhs_is_infer) {
             return false;
         }
         if !self.is_provably_single_scalar_text(lhs) || !self.is_provably_single_scalar_text(rhs) {
             return false;
         }
-        if self.is_infer(self.resolve_inferred_type(lhs_ty)) {
+        if lhs_is_infer {
             let text = self.text_type();
             self.unify_assign_issue(lhs_ty, text, lhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }
-        if self.is_infer(self.resolve_inferred_type(rhs_ty)) {
+        if rhs_is_infer {
             let text = self.text_type();
             self.unify_assign_issue(rhs_ty, text, rhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }

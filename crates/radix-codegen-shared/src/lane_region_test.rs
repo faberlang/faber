@@ -78,8 +78,7 @@ fn local(def_id: DefId, init: HirExpression) -> HirLocal {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     }
 }
 

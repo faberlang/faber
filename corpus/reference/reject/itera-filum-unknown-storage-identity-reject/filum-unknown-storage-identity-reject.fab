@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+term = "itera-filum-unknown-storage-identity-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The owned parameter has no proven backing-storage identity; use a known mutable output parameter."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unknown_storage_identity"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The owned parameter has no proven backing-storage identity; use a known mutable output parameter.
+@ nucleum
+functio kernel(own tensor<numerus, [4]> out, de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value { out[i] ← value }
+}
+incipit {}

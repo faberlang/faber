@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn tensor_shape_helpers_cover_valid_and_invalid_shapes() {
+    assert!(tensor_dim_non_negative(0));
+    assert!(!tensor_dim_non_negative(-1));
+
+    assert_eq!(tensor_shape_element_count(&[]), Some(1));
+    assert_eq!(tensor_shape_element_count(&[2, 0, 3]), Some(0));
+    assert_eq!(tensor_shape_element_count(&[2, 3, 4]), Some(24));
+    assert_eq!(tensor_shape_element_count(&[-1, 4]), None);
+    assert_eq!(tensor_shape_element_count(&[i64::MAX, i64::MAX]), None);
+}
+
+#[test]
+fn tensor_flat_offset_checks_rank_bounds_and_row_major_order() {
+    assert_eq!(tensor_flat_offset(&[], &[]), Some(0));
+    assert_eq!(tensor_flat_offset(&[2, 3], &[1, 2]), Some(5));
+    assert_eq!(tensor_flat_offset(&[2, 3], &[2, 0]), None);
+    assert_eq!(tensor_flat_offset(&[2, 3], &[0]), None);
+    assert_eq!(tensor_flat_offset(&[2, 3], &[-1, 0]), None);
+    assert_eq!(tensor_flat_offset(&[2, 0], &[0, 0]), None);
+    assert_eq!(tensor_flat_offset(&[i64::MAX, i64::MAX], &[0, 0]), None);
+}
+
+#[test]
 fn err_shape_constants_have_correct_text() {
     assert_eq!(
         ERR_NEGATIVE_DIM,

@@ -8,7 +8,7 @@
 //! executable programs; content hashes, paths, spans, and analysis stamps are synthetic.
 //!
 //! Positive round trips and deliberately corrupted copies in the companion artifact, decode,
-//! MessagePack, package, and validation tests exercise the actual codec/validator boundaries.
+//! `MessagePack`, package, and validation tests exercise the actual codec/validator boundaries.
 //! Constructors do not run those checks themselves; the copy-into fixture deliberately panics if
 //! the base fixture stops placing a function first. Use `crate::encode` followed by `crate::decode`
 //! to exercise header and integrity gates: a direct serde round trip alone proves only field

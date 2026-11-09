@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+term = "itera-filum-recursive-call-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "Recursive helper expansion has no finite proof; rewrite it as a bounded, nonrecursive helper."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "recursive_call"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. Recursive helper expansion has no finite proof; rewrite it as a bounded, nonrecursive helper.
+@ nucleum
+functio spin(numerus x) → numerus { redde spin(x) }
+@ nucleum
+functio kernel(varia tensor<numerus, [4]> output, de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value { output[i] ← spin(value) }
+}
+incipit {}

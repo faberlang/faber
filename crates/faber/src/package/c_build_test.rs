@@ -293,7 +293,7 @@ fn output_directory_c_failures_fill_every_locale_template_field() {
             Path::new("/usr/bin/cc"),
             step,
             issue,
-            std::io::Error::other("permission denied"),
+            &std::io::Error::other("permission denied"),
         );
         let rendered = radix::module::diagnostics::render_plain_with_pack(&diagnostic, &pack)
             .unwrap_or_else(|error| panic!("{issue} must render: {error}"));

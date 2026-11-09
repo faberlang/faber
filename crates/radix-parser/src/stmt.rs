@@ -650,7 +650,7 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// fac-stmt := `fac` [`omnia` | `machina`] block [`cape` ident block] [`dum` expr]
+    /// fac-stmt := `fac` [`omnia` | `gregatim` | `machina` | `idonea`] block [`cape` ident block] [`dum` expr]
     /// ```
     ///
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
@@ -675,6 +675,8 @@ impl Parser {
 
         let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
             FacModifier::Omnia
+        } else if self.eat_keyword_ident(TokenKind::Gregatim) {
+            FacModifier::Batch
         } else if self.eat_keyword_ident(TokenKind::Machina) {
             FacModifier::Machina
         } else if self.eat_keyword_ident(TokenKind::Idonea) {
@@ -684,6 +686,7 @@ impl Parser {
         };
         if modifier != FacModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
+                || self.check_keyword_ident(TokenKind::Gregatim)
                 || self.check_keyword_ident(TokenKind::Machina)
                 || self.check_keyword_ident(TokenKind::Idonea))
         {

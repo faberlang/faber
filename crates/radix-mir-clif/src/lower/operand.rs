@@ -182,7 +182,9 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_pattern(operand)?;
         if rep == Rep::Int
             && !self.is_wide(value)
-            && (self.u64_word_operand(operand) || self.pattern_param_operand(operand))
+            && (self.u64_word_operand(operand)
+                || self.u64_sized_operand(operand)
+                || self.pattern_param_operand(operand))
         {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
@@ -228,6 +230,16 @@ impl FunctionLower<'_, '_> {
             Type::ModularWord(width) => Some(*width),
             _ => None,
         }
+    }
+
+    /// Whether the operand is statically a sized `u64`, including through aliases.
+    pub(super) fn u64_sized_operand(&self, operand: &MirOperand) -> bool {
+        self.operand_type(operand).is_ok_and(|ty| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            )
+        })
     }
 
     /// Whether the operand is statically a `wrapping<u64>`: an unsigned 64-bit pattern whose

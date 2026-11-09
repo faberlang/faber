@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+term = "itera-filum-unproved-call-effect-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The helper performs an effect for each lane; move it outside the loop or replace it with a pure helper."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unproved_call_effect"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The helper performs an effect for each lane; move it outside the loop or replace it with a pure helper.
+functio log_value(numerus x) → vacuum { nota x }
+incipit {
+    varia tensor<numerus, [4]> lanes ← vacua
+    itera ex lanes apud [i] filum lane sit value { log_value(value) }
+}

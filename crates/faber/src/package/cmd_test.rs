@@ -106,8 +106,8 @@ fn target_not_in_this_build_uses_canonical_spelling_for_every_gated_target() {
 fn emit_single_file_targets_keep_the_direct_compiler_route() {
     let dir = test_temp_dir("emit-direct-single-file");
     let source = dir.path().join("main.fab");
-    std::fs::write(&source, "main { }\n").expect("write source");
-    std::fs::write(
+    fs::write(&source, "main { }\n").expect("write source");
+    fs::write(
         dir.path().join("faber.toml"),
         "[package]\nname = \"routing\"\nversion = \"0.1.0\"\n",
     )
@@ -123,7 +123,7 @@ fn emit_single_file_targets_keep_the_direct_compiler_route() {
     ] {
         assert!(
             !super::use_package_compiler_for_emit_from_args(target, &input, false),
-            "{target} lone .fab emission must use the direct compiler route"
+            "{target} import-free lone .fab emission must use the direct compiler route"
         );
         assert!(
             super::use_package_compiler_for_emit_from_args(target, &input, true),
@@ -136,6 +136,37 @@ fn emit_single_file_targets_keep_the_direct_compiler_route() {
                 false,
             ),
             "directory emission must still use package compilation for {target}"
+        );
+    }
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_emit_routes_single_file_imports_through_package_discovery() {
+    let dir = test_temp_dir("emit-rust-import-routing");
+    let sibling = dir.path().join("sibling.fab");
+    let sibling_consumer = dir.path().join("sibling-consumer.fab");
+    let norma_consumer = dir.path().join("norma-consumer.fab");
+    fs::write(&sibling, "@ public\nconst int BASE = 5\n").expect("write sibling module");
+    fs::write(
+        &sibling_consumer,
+        "import from \"./sibling\" const BASE\nmain { print BASE }\n",
+    )
+    .expect("write sibling consumer");
+    fs::write(
+        &norma_consumer,
+        "import from \"norma:console\" const print\nmain { print(\"hello\") }\n",
+    )
+    .expect("write norma consumer");
+
+    for source in [&sibling_consumer, &norma_consumer] {
+        assert!(
+            super::use_package_compiler_for_emit_from_args(
+                Target::HirRust,
+                &[source.display().to_string()],
+                false,
+            ),
+            "Rust emission must use package discovery when imports need assembled modules"
         );
     }
 }

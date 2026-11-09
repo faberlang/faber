@@ -374,6 +374,12 @@ fn emit_snapshot_budgets(
         if interval_dt.length() ≡ 0 or interval_clock ≢ interval_end {
             throw "q1d.snapshot_interval_step_partition_mismatch"
         }
+        let f64 scaled_start_s ← interval_start * normalized.scales.time_s
+        let f64 scaled_end_s ← interval_end * normalized.scales.time_s
+        if scaled_end_s ≡ scaled_start_s {
+            print "budget_skipped,interval_index,§,accepted_steps,§,reason,vacuous_scaled_interval"(interval, interval_dt.length())
+            continue
+        }
         let report.StockTotals start ← stock_at_snapshot(result, interval, normalized)
         let report.StockTotals end ← stock_at_snapshot(result, interval + 1, normalized)
         let report.BudgetInterval budget ← report.interval_budget(

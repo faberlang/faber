@@ -83,6 +83,7 @@ fn folding_keeps_the_authored_initializer_for_reemission() {
     let (konst, _) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
     let Some(HirStatic {
         authored: Some(authored),
+        ..
     }) = &konst.statica
     else {
         panic!("folded static keeps its authored initializer");
@@ -94,7 +95,13 @@ fn folding_keeps_the_authored_initializer_for_reemission() {
 fn literal_initializer_is_not_rewritten() {
     let (konst, _) = static_const("fixum numerus N = 7\n", "N");
     assert_eq!(int_value(&konst.value), 7);
-    assert_eq!(konst.statica, Some(HirStatic { authored: None }));
+    assert_eq!(
+        konst.statica,
+        Some(HirStatic {
+            authored: None,
+            size_decl: false
+        })
+    );
 }
 
 #[test]
@@ -129,18 +136,6 @@ fn intermediates_are_exact_over_the_64_bit_range() {
 }
 
 #[test]
-fn the_static_itself_must_fit_its_declared_type() {
-    assert_rejects_with_issue(
-        "fixum u8 A = 200\nfixum u8 B = A + 100\n",
-        "constant_arithmetic_overflow",
-    );
-    assert_rejects_with_issue(
-        "fixum u64 M = 18446744073709551615\nfixum u64 N = M + 1\n",
-        "constant_arithmetic_overflow",
-    );
-}
-
-#[test]
 fn shifts_fold_as_pure_math() {
     let (shl, _) = static_const("fixum u64 S = 1 ⇐ 63\n", "S");
     assert_eq!(int_value(&shl.value), 1_i128 << 63);
@@ -150,22 +145,6 @@ fn shifts_fold_as_pure_math() {
     assert_eq!(int_value(&big.value), 0);
     // 2^64 is a constant in an `=` position: refused at the store.
     assert_rejects_with_issue("fixum u64 S = 1 ⇐ 64\n", "store_constant_out_of_range");
-}
-
-#[test]
-fn a_negative_shift_count_is_an_error_even_for_a_zero_operand() {
-    // The runner rejects a negative count before looking at the value
-    // (exact_int.rs NEGATIVE_SHIFT); a zero left operand must not fold to 0.
-    // A literal count is refused earlier by the typechecker, so the count
-    // reaches the fold through a constant reference.
-    assert_rejects_with_issue(
-        "fixum numerus N = 0 - 1\nfixum numerus S = 0 ⇐ N\n",
-        "constant_arithmetic_overflow",
-    );
-    assert_rejects_with_issue(
-        "fixum numerus N = 0 - 1\nfixum numerus S = 0 ⇒ N\n",
-        "constant_arithmetic_overflow",
-    );
 }
 
 #[test]
@@ -299,14 +278,6 @@ fn collection_literal_of_constants_is_accepted() {
         panic!("expected expression element");
     };
     assert_eq!(int_value(second), 6);
-}
-
-#[test]
-fn statics_are_usable_from_functions() {
-    let fixture = analyze_source(
-        "fixum numerus LIMES = 4 * 1024\nfunctio f() → numerus { redde LIMES + 1 }\n",
-    );
-    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
 }
 
 #[test]

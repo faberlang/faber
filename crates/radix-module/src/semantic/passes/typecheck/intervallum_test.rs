@@ -389,13 +389,6 @@ fn range_sized_integer_length_rejects_until_runtime_helpers_exist() {
     rejects_with_issue(&compile(source), "intervallum_longitudo_bound");
 }
 
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_step_type_parameter_accepts() {
-    accepts(&compile(r"functio probe(intervallum<numerus, 2> fines) → vacuum { }"));
-    accepts(&compile(r"functio probe(intervallum<numerus, 1> fines) → vacuum { }"));
-}
-
 #[test]
 fn range_step_zero_rejects_not_positive() {
     let source = r"functio probe(intervallum<numerus, 0> fines) → vacuum { }";

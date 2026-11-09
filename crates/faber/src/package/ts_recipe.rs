@@ -131,8 +131,7 @@ impl TsRecipe {
     /// The project `tsconfig.json` text for this recipe: the merged options
     /// as `compilerOptions`, plus `include = ["src"]`, pretty-printed with a
     /// trailing newline so the file behaves like a hand-written one. Other top-level tsconfig
-    /// keys cannot be overridden through this map. Serialization failure falls back to `{}`
-    /// plus a newline rather than returning an error.
+    /// keys cannot be overridden through this map. JSON values are always serializable to a string.
     pub(crate) fn tsconfig(&self) -> String {
         let mut config = Map::new();
         config.insert(
@@ -140,8 +139,7 @@ impl TsRecipe {
             Value::Object(self.compiler_options.clone()),
         );
         config.insert("include".to_owned(), Value::from(vec!["src"]));
-        let mut text = serde_json::to_string_pretty(&Value::Object(config))
-            .unwrap_or_else(|_| "{}".to_owned());
+        let mut text = serde_json::to_string_pretty(&Value::Object(config)).unwrap_or_default();
         text.push('\n');
         text
     }

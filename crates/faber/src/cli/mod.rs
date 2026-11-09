@@ -324,6 +324,11 @@ pub enum Command {
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
 
+    /// Replace legacy `fac all` modifiers with the reader locale's `batch` spelling (span-based;
+    /// report-only unless `--write` is given)
+    #[command(name = "fac-batch-codemod")]
+    FacBatchCodemod(FacBatchCodemodArgs),
+
     /// Insert `mut` before every unmarked class field (span-based, every
     /// other byte unchanged; report-only unless `--write`
     /// is given)
@@ -383,18 +388,30 @@ impl Command {
     /// and pre-installing fallback would make an embedded home appear configured. True only
     /// requests an installation attempt; existing configuration and materialization failure are
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
+    #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Check(_)
-            | Self::Emit(_)
+            Self::Check(args) => {
+                args.air
+                    || args.input.is_empty()
+                    || args.input.first().is_some_and(|input| input == "-")
+            }
+            Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
-            Self::Build(args) => build_runs_a_single_file_lane(args),
+            Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane that needs the standalone
+/// resolver's embedded-home setting. Package routes use their package resolver's own fallback.
+#[cfg(test)]
+pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool {
+    build_runs_a_single_file_lane(args)
 }
 
 /// Whether `faber build` runs its input through a single-file lane: the
@@ -409,6 +426,7 @@ impl Command {
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
+#[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {
@@ -596,6 +614,27 @@ pub struct ConvertArgs {
     /// either way.
     #[arg(long)]
     pub normalize_kernel_heads: bool,
+}
+
+/// Span-based fac modifier rewrite request; the reader locale controls the replacement spelling.
+/// Report mode is the default and writes no source files.
+#[derive(clap::Args, Debug)]
+pub struct FacBatchCodemodArgs {
+    /// Files or directories to codemod (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Print rewritten source instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Rewrite changed files in place (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
 }
 
 /// Span-based field-modifier rewrite request; no HIR re-emission is implied.
@@ -1209,15 +1248,14 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Refuse every slow engine fallback instead of announcing it. By default a run that
-    /// the JIT declines, or that uses an option only the interpreter serves
-    /// (`--shuffle-seed`, a zip archive, an `@ cli` entry), prints one
-    /// `ENGINE001` line and runs on the slow MIR interpreter; `--stats` on a kernel
-    /// package stays on the JIT host and reports device-runtime counters without
-    /// enabling per-launch GPU timing. A CPU kernel the native compiler declines prints one
-    /// `ENGINE002` line per kernel. With this flag each fallback is an error with the same reason
-    /// and exit status 69, before the program runs. `--device reference` is the interpreter by
-    /// request and is never refused. `[run] strict-engine = true` in `faber.toml` sets it for the
+    /// Refuse every non-reference interpreter landing instead of announcing it. A host compile-time decline by
+    /// clif-jit is already an `ENGINE001` error by default; use `--device reference` to run that
+    /// program on the MIR interpreter. Other host interpreter reasons (for example
+    /// `--shuffle-seed`, a zip archive, or `--stats` without a kernel device route) are `ENGINE001`
+    /// notes by default and errors with this flag. A CPU kernel the native compiler declines
+    /// prints an `ENGINE002` note per kernel by default and is refused with this flag. Errors exit
+    /// with status 69 before the program runs. `--device reference` is the interpreter by request
+    /// and is never refused. `[run] strict-engine = true` in `faber.toml` sets this policy for the
     /// package.
     #[arg(long = "strict-engine")]
     pub strict_engine: bool,
@@ -1329,6 +1367,12 @@ pub struct TestArgs {
     /// OS name.
     #[arg(long = "only-in", value_name = "NAME")]
     pub only_in: Option<String>,
+
+    /// Reject every `only` (`solum`) test instead of letting it focus the run,
+    /// so a focused test can never hide the others; the rest still run.
+    /// `faber corpus` passes it for committed cases.
+    #[arg(long = "forbid-only")]
+    pub forbid_only: bool,
 
     /// Promote all warning diagnostics to errors
     #[arg(long)]
@@ -1473,15 +1517,5 @@ pub struct ModelInspectArgs {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn plain_file_check_installs_embedded_library_fallback() {
-        let cli =
-            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
-        let command = cli.command.expect("check command");
-        assert!(command.installs_embedded_library_fallback());
-    }
-}
+#[path = "policy_test.rs"]
+mod policy_tests;

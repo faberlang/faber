@@ -101,6 +101,8 @@ axis = "trục"
 lege = "đọc"
 lineam = "dòng"
 omnia = "tất_cả"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "theo_lô"
 machina = "thiết_bị"
 idonea = "đủ_điều_kiện"
 scriptum = "văn_bản_hóa"
@@ -391,10 +393,6 @@ help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn
 [diagnostics.CODEGEN001]
 message = "không thể tái phát sinh mã nguồn"
 help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format và convert chưa thể giữ comment cuối dòng được chấp nhận"
-help = "giữ nguyên mã nguồn cho đến khi hỗ trợ tái phát sinh bảo toàn comment"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -801,8 +799,8 @@ message = "'{cape}' phải đứng trước '{dum}' trong vòng lặp '{fac}'"
 help = "viết trình xử lý trước điều kiện: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "khối '{fac}' chỉ nhận một từ bổ nghĩa, không dùng '{omnia}' cùng '{machina}'"
-help = "'{machina}' đã giao mọi lỗi một lần ở cuối khối; bỏ '{omnia}'"
+message = "khối '{fac}' chỉ nhận một từ bổ nghĩa; '{gregatim}' và '{omnia}' kiểu cũ dùng cùng một vị trí"
+help = "chỉ dùng một từ bổ nghĩa: '{gregatim}' là từ bổ nghĩa theo lô chuẩn; '{omnia}' kiểu cũ vẫn được chấp nhận ở cùng vị trí"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "dấu phẩy không còn ngăn cách các đối tượng của '{discerne}'"

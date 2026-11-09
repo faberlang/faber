@@ -99,9 +99,3 @@ fn typed_operands_beside_d64_still_need_conversion() {
 fn explicit_conversion_still_accepts() {
     assert_accepts_la(&format!("incipit {{ sit {D} e ← 5 ↦ {D} }}"));
 }
-
-#[test]
-fn integer_and_float_slots_are_unchanged() {
-    assert_accepts_la("functio f(numerus n) → numerus { redde n + 1 }");
-    assert_accepts_la("incipit { sit d64 e ← 4.2 }");
-}

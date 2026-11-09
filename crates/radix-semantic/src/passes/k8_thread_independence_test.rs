@@ -240,6 +240,24 @@ functio nested<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
 }
 
 #[test]
+fn direct_print_in_filum_lane_is_refused() {
+    // `nota` is the Latin reader spelling of `print`.
+    rejected(&body("nota value"), "unproved_call_effect");
+}
+
+#[test]
+fn print_after_filum_loop_and_in_plain_loop_is_admitted() {
+    accepted(
+        r"incipit {
+    varia tensor<numerus, [4]> grid ← vacua
+    itera ex grid apud [i] filum lane sit value { }
+    nota 1
+    itera ex grid apud [j] sit value { nota value }
+}",
+    );
+}
+
+#[test]
 fn non_own_coordinate_write_rejected() {
     rejected(&body("grid[0] ← value"), "write_not_own_coordinate");
     rejected(&body("grid.ponde([0], value)"), "write_not_own_coordinate");

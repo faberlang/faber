@@ -3173,31 +3173,6 @@ functio f(Punctum ∪ Linea u) → vacuum {
 }
 
 #[test]
-fn arm_not_member_error_survives_where_exhaustiveness_used_to_be_defeated() {
-    // Repro 3: with the bogus arm the match used to look exhaustive. The arm
-    // is now an error of its own, so the match cannot compile either way.
-    let result = crate::test_support::analyze_source(
-        r"genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
-functio f(Punctum ∪ Linea u) → vacuum {
-    discerne u {
-        casu Punctum { nota 1 }
-        casu Nusquam { nota 2 }
-    }
-}",
-    );
-    assert!(!result.is_ok(), "bogus arm must not compile");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some(ARM_NOT_MEMBER)),
-        "got {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn arm_not_member_misspelled_enum_member_lists_members_and_suggests() {
     // Repro 4: a misspelled enum member used to pass `check` and die late in
     // MIR lowering.

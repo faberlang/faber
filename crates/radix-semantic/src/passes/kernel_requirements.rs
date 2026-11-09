@@ -3173,9 +3173,11 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// The bounds a counted range gives its binder. Only a step of exactly
-    /// one (or no step) is modeled; any other step conservatively yields
-    /// unknown.
+    /// The bounds a counted range gives its binder. A positive step only skips
+    /// values: `a ‥ b step s` visits a subset of what `a ‥ b` visits, so the
+    /// unit-step bounds hold. Only a positive literal step is modeled, the form
+    /// device lowering admits (it needs no run-time step check); any other step
+    /// conservatively yields unknown.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
             start,
@@ -3188,7 +3190,7 @@ impl BodyFacts<'_> {
         };
         if step
             .as_deref()
-            .is_some_and(|step| crate::passes::const_int_value(step) != Some(1))
+            .is_some_and(|step| crate::passes::const_int_value(step).is_none_or(|step| step <= 0))
         {
             return AbstractRange::unknown();
         }

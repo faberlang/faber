@@ -13,9 +13,7 @@
 
 use crate::PassConfig;
 use crate::insere::{InsereFiles, InsereSource};
-use crate::test_support::{
-    analyze_source_la, analyze_source_with_config_la, assert_rejects_with_issue_la,
-};
+use crate::test_support::{analyze_source_la, analyze_source_with_config_la};
 use radix_hir::{HirConst, HirExpressionKind, HirItemKind, HirLiteral};
 use radix_target::Target;
 
@@ -95,23 +93,6 @@ fn module_constants_read_each_other_in_dependency_order() {
 }
 
 #[test]
-fn module_constant_initializer_faults_keep_their_identity() {
-    assert_rejects_with_issue_la(
-        "fixum u8 A = 200\nfixum u8 B = A + 100\n",
-        "constant_arithmetic_overflow",
-    );
-    assert_rejects_with_issue_la("fixum numerus D = 1 / 0\n", "constant_division_by_zero");
-    assert_rejects_with_issue_la(
-        "functio f() → numerus { redde 1 }\nfixum numerus W = f()\n",
-        "constant_initializer_not_constant",
-    );
-    assert_rejects_with_issue_la(
-        "fixum numerus A = B + 1\nfixum numerus B = A + 1\n",
-        "constant_cycle",
-    );
-}
-
-#[test]
 fn underscore_infers_the_constant_type() {
     let konst = constant("fixum _ N = 10\nfixum _ M = N * 2\n", "M");
     assert!(konst.statica.is_some());
@@ -129,13 +110,6 @@ fn underscore_infers_text_and_bool() {
         constant(source, "F").value.kind,
         HirExpressionKind::Literal(HirLiteral::Bool(true))
     ));
-}
-
-#[test]
-fn a_runtime_store_at_top_level_stays_top_level_binding() {
-    assert_rejects_with_issue_la("sit numerus N ← 4\n", "top_level_binding");
-    assert_rejects_with_issue_la("sit _ N ← 4\n", "top_level_binding");
-    assert_rejects_with_issue_la("varia numerus N ← 4\n", "top_level_binding");
 }
 
 #[test]

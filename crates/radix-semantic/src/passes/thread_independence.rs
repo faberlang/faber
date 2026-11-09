@@ -1718,7 +1718,7 @@ impl HirVisitor for BodyProof<'_> {
                 }
             }
             HirExpressionKind::Call(callee, _, args, _) => self.call(expr, callee, args),
-            HirExpressionKind::Scribe(..) if !self.frames.is_empty() => {
+            HirExpressionKind::Scribe(..) if !self.stack.is_empty() => {
                 self.decline(expr.span, "unproved_call_effect");
                 walk_expr(self, expr);
             }
@@ -2076,7 +2076,9 @@ fn prove(
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
                 }
                 if writes_for_root.lane_permutation.is_none() {
-                    writes_for_root.lane_permutation = lane_permutation.clone();
+                    writes_for_root
+                        .lane_permutation
+                        .clone_from(&lane_permutation);
                 }
                 if !writes_for_root.coordinates.contains(&physical) {
                     writes_for_root.coordinates.push(physical);

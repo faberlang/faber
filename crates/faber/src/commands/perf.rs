@@ -435,9 +435,9 @@ fn run_scenario(
         command.current_dir(repo_root);
         command.env("CARGO_TARGET_DIR", scratch.path().join("cargo-target"));
         let output = run_bounded(&mut command, Stdio::null(), Duration::from_secs(600)).map_err(
-            |error| describe_child(error, &format!("release build for {}", variant.name)),
+            |error| describe_child(&error, &format!("release build for {}", variant.name)),
         )?;
-        require_success(output, &format!("release build for {}", variant.name))?;
+        require_success(&output, &format!("release build for {}", variant.name))?;
         let cargo_toml = fs::read_to_string(package.join("target/faber/Cargo.toml"))
             .map_err(|error| format!("{} generated no Cargo manifest: {error}", variant.name))?;
         let cargo_value: toml::Value =
@@ -623,7 +623,7 @@ fn run_one(
     let child = execute_shell_raw(
         template, scenario, scratch, input, output, output, size_name, parameters, root,
     )?;
-    require_success(child, &format!("{label} run"))?;
+    require_success(&child, &format!("{label} run"))?;
     let elapsed = started.elapsed().as_secs_f64();
     if !output.is_file() {
         return Err(format!(
@@ -649,7 +649,7 @@ fn run_binary(
         .current_dir(scenario)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
     let result = run_bounded(&mut command, Stdio::null(), Duration::from_secs(120))
-        .map_err(|error| describe_child(error, &format!("variant {}", binary.display())))?;
+        .map_err(|error| describe_child(&error, &format!("variant {}", binary.display())))?;
     let elapsed = started.elapsed().as_secs_f64();
     if !result.status.success() {
         return Err(format!(
@@ -752,7 +752,7 @@ fn execute_shell_raw(
         .current_dir(cwd)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
     let result = run_bounded(&mut process, Stdio::null(), Duration::from_secs(120))
-        .map_err(|error| describe_child(error, &format!("command {command_text:?}")))?;
+        .map_err(|error| describe_child(&error, &format!("command {command_text:?}")))?;
     Ok(result)
 }
 
@@ -763,11 +763,11 @@ fn shell_quote_text(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn describe_child(error: ChildError, what: &str) -> String {
+fn describe_child(error: &ChildError, what: &str) -> String {
     error.describe(what)
 }
 
-fn require_success(output: Output, what: &str) -> Result<(), String> {
+fn require_success(output: &Output, what: &str) -> Result<(), String> {
     if output.status.success() {
         Ok(())
     } else {
@@ -956,7 +956,8 @@ fn host_load_average() -> Vec<f64> {
         // `getloadavg` is an observation only; an unavailable value is encoded as an empty list.
         let count = unsafe { libc::getloadavg(values.as_mut_ptr(), values.len() as libc::c_int) };
         if count > 0 {
-            return values[..count as usize].to_vec();
+            let count = count as usize;
+            return values[..count].to_vec();
         }
     }
     Vec::new()

@@ -32,10 +32,11 @@ use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
-    HirLiteral, HirModule, HirParamMode, HirStatementKind,
+    DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem,
+    HirItemKind, HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use radix_lexer::Symbol;
+use radix_types::{Type, TypeTable};
 use std::fmt::Write as _;
 
 /// Checked direct-call surface of a same-module function or genus method.
@@ -167,6 +168,70 @@ impl HirVisitor for ConstantDependencies<'_> {
         }
         walk_expr(self, expr);
     }
+}
+
+/// Collect function definitions referenced by any expression in the module.
+///
+/// This is intentionally syntactic, not an entry-reachability analysis: a reference from an
+/// otherwise-unused function still prevents omission. That conservative rule lets executable
+/// modules omit only declarations no HIR expression names at all, without overlooking function
+/// values or calls hidden in nested blocks.
+#[derive(Default)]
+struct FunctionReferences(FxHashSet<DefId>);
+
+impl HirVisitor for FunctionReferences {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Path(def_id) = &expr.kind {
+            self.0.insert(*def_id);
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Whether a function signature contains a deferred/stream carrier unsupported by C.
+///
+/// Aliases and ordinary containers are followed because `classify` reaches their element types
+/// while deciding the C representation. Function-value signatures and unrelated unsupported
+/// classes remain outside this predicate, so this never broadens omission beyond async/generator
+/// declarations.
+fn contains_deferred_type(types: &TypeTable, ty: radix_hir::TypeId) -> bool {
+    match types.get(ty) {
+        Type::Promissum(_)
+        | Type::PromissumFailable(..)
+        | Type::Cursor(_)
+        | Type::AsyncCursor(..) => true,
+        Type::Alias(_, inner)
+        | Type::Ref(_, inner)
+        | Type::Array(inner)
+        | Type::RangedArray { element: inner, .. }
+        | Type::BoundedArray { element: inner, .. }
+        | Type::Option(inner)
+        | Type::Set(inner)
+        | Type::Queue(inner)
+        | Type::Stack(inner)
+        | Type::BoundedQueue { element: inner, .. }
+        | Type::BoundedStack { element: inner, .. } => contains_deferred_type(types, *inner),
+        Type::Map(key, value) | Type::Ledger(key, value) => {
+            contains_deferred_type(types, *key) || contains_deferred_type(types, *value)
+        }
+        _ => false,
+    }
+}
+
+/// A top-level declaration whose signature asks for C's unsupported deferred-call representation.
+fn is_deferred_function(types: &TypeTable, function: &HirFunction) -> bool {
+    function.is_async
+        || function.is_generator
+        || function
+            .params
+            .iter()
+            .any(|param| contains_deferred_type(types, param.ty))
+        || function
+            .ret_ty
+            .is_some_and(|ty| contains_deferred_type(types, ty))
+        || function
+            .err_ty
+            .is_some_and(|ty| contains_deferred_type(types, ty))
 }
 
 /// File-scope fragments retained until entry emission finishes discovering calls and helpers.
@@ -368,27 +433,29 @@ impl Emitter<'_> {
     /// Panics if classification, name lookup, or body emission visits an out-of-range type ID
     /// or symbol. In-range identities from unrelated arenas are not detected here.
     pub(crate) fn items(&mut self, hir: &HirModule) -> Result<Items, CodegenError> {
+        let mut references = FunctionReferences::default();
+        references.visit_program(hir);
         let mut order = Vec::new();
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_genus(item.def_id, genus)?;
                     order.push(item.def_id);
                 }
                 HirItemKind::Enum(declaration) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_enum(item.def_id, declaration)?;
                     order.push(item.def_id);
@@ -402,25 +469,46 @@ impl Emitter<'_> {
         // driver analyzed; on the CLI route they are ignorable like visibility.
         let cli_ignores_annotations = self.cli.is_some();
         for item in &hir.items {
-            if item
+            if let Some(annotation) = item
                 .annotations
                 .iter()
-                .any(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
+                .find(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
             {
-                return Err(unsupported("annotation"));
+                return Err(self.annotation_refusal(annotation));
             }
             match &item.kind {
                 // A test function is not part of the program: `faber run`
                 // runs the entry block only, and `faber test` is another route.
                 HirItemKind::Function(function) if function.test.is_some() => {}
-                // A generic function has no C body until it is instantiated at
-                // a concrete type. One nothing calls contributes nothing to the
-                // program (`faber run` runs the entry only), so it is skipped;
-                // a call to one is refused where it is written.
+                // A generic function has no C body until a supported direct
+                // call instantiates it. Uncalled declarations contribute no text;
+                // unsupported called shapes are refused at their call sites.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     self.generics.insert(item.def_id);
+                    self.generic_functions.insert(item.def_id, (**function).clone());
                 }
                 HirItemKind::Function(function) => {
+                    let raw = self.names.resolve_symbol(function.name);
+                    let exported = self.exported_functions.contains(raw);
+                    let cli_referenced = self.cli.as_ref().is_some_and(|plan| {
+                        plan.commands
+                            .iter()
+                            .any(|command| command.def_id == item.def_id)
+                    });
+                    // `faber run` executes only the entry block. A top-level async/generator
+                    // declaration with no expression or CLI-command reference cannot affect that
+                    // program, so do not force the C backend to invent a deferred-value
+                    // representation for dead source. Keep module units and exports complete, and
+                    // retain every declaration that any HIR expression mentions (including
+                    // references in unused bodies).
+                    if !self.module_only
+                        && !exported
+                        && !cli_referenced
+                        && !references.0.contains(&item.def_id)
+                        && is_deferred_function(self.types, function)
+                    {
+                        continue;
+                    }
                     self.signature(item.def_id, function, None)?;
                     functions.push((item.def_id, &**function));
                 }
@@ -643,6 +731,15 @@ impl Emitter<'_> {
             },
         );
         Ok((declaration, initializer))
+    }
+
+    /// Return a construct-specific refusal for annotations whose semantics cannot be emitted.
+    fn annotation_refusal(&self, annotation: &HirAnnotation) -> CodegenError {
+        let construct = match self.names.resolve_symbol(annotation.family) {
+            "futura" | "future" => "futura annotation (async functions are not supported)",
+            _ => "annotation",
+        };
+        unsupported(construct)
     }
 
     /// Validate a function's implemented C call surface and record it by definition ID.

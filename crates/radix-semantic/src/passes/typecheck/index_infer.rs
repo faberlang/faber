@@ -81,10 +81,12 @@ impl TypeChecker<'_> {
     /// Both indices and `span` belong to this analysis. Call boundaries use
     /// `current_shape_call`, entry/return use `current_function_def`, and stores
     /// use `current_store_expr`. A missing owner silently drops the relation.
-    /// Exact duplicate rows (including span and boundary) are not appended;
-    /// no equality solving or diagnostic is performed here. Deduplication compares
-    /// the stored IDs, not structural equality of separately allocated index terms.
-    /// Rows retain insertion order within their owner's vector.
+    /// Call rows are deduplicated by boundary and resolved left/right terms,
+    /// ignoring span; the first row (and its span) is retained. Other rows use
+    /// exact equality, including span. Resolved-term comparison handles distinct
+    /// IDs allocated for the same index expression. No equality solving or
+    /// diagnostic is performed here. Rows retain insertion order within their
+    /// owner's vector.
     pub(crate) fn record_shape_relation(
         &mut self,
         left: IndexId,
@@ -98,10 +100,39 @@ impl TypeChecker<'_> {
             span,
             boundary,
         };
+        if boundary == ShapeRelationBoundary::Call {
+            let Some(site) = self.current_shape_call else {
+                return;
+            };
+            let existing = self
+                .shape_obligations
+                .calls
+                .get(&site)
+                .cloned()
+                .unwrap_or_default();
+            let left = self.canonicalize_index(left);
+            let right = self.canonicalize_index(right);
+            let duplicate = existing.iter().any(|row| {
+                if row.boundary != ShapeRelationBoundary::Call {
+                    return false;
+                }
+                let existing_left = self.canonicalize_index(row.left);
+                let existing_right = self.canonicalize_index(row.right);
+                self.types.index_equals(left, existing_left)
+                    && self.types.index_equals(right, existing_right)
+            });
+            if !duplicate {
+                self.shape_obligations
+                    .calls
+                    .entry(site)
+                    .or_default()
+                    .push(relation);
+            }
+            return;
+        }
+
         let rows = match boundary {
-            ShapeRelationBoundary::Call => self
-                .current_shape_call
-                .map(|site| self.shape_obligations.calls.entry(site).or_default()),
+            ShapeRelationBoundary::Call => return,
             ShapeRelationBoundary::FunctionEntry | ShapeRelationBoundary::FunctionReturn => self
                 .current_function_def
                 .map(|def_id| self.shape_obligations.functions.entry(def_id).or_default()),
@@ -573,10 +604,14 @@ impl TypeChecker<'_> {
                 // The same holds for a value-shape extent: a whole-figura
                 // `list<int>` value name is read by the producing
                 // conversion's runtime count check, never per axis.
-                let no_entry_equation = matches!(
-                    radix_types::evaluate_index_dimension(expected, self.types),
-                    Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
-                ) || self.extent_binding_is_value_shape(expected);
+                // Anonymous shape holes are unconstrained at a function boundary; the tensor's
+                // actual extent is supplied by its run-time shape rather than an equality check.
+                let no_entry_equation =
+                    matches!(
+                        radix_types::evaluate_index_dimension(expected, self.types),
+                        Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
+                    ) || matches!(self.types.get_index(expected), IndexExpr::Infer(_))
+                        || self.extent_binding_is_value_shape(expected);
                 if !self.current_device_function
                     && !no_entry_equation
                     && !self.types.index_equals(actual, expected)

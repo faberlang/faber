@@ -28,7 +28,7 @@ use crate::{
     MirValidationContext, MirValue, MirValueId, MirValueKind,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{IndexExpr, NumericWidth, Primitive, RuntimeExtentId, Type, TypeTable};
 
 fn test_span() -> Span {
     Span::default()
@@ -2434,8 +2434,8 @@ fn transformer_subchain_signature_binds_operand_and_output() {
         "sum over axis 1 of [4,4] yields 4 elements"
     );
     assert_eq!(signature.output.binding, 1);
-    assert!(signature.extra_inputs.is_empty());
-    assert!(signature.extra_outputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
+    assert_eq!(signature.extra_outputs.len(), 0);
     // The transformer-shaped signature carries the recipe's counts, so the
     // shared plan pass resolves the same plan from it.
     let plan = CollectionKernelPlan::from_transformer_op(
@@ -2547,6 +2547,94 @@ fn layer_norm_affine_emission_signature_binds_the_affine_peers() {
         "the output binds after both affine peers"
     );
     assert_eq!(signature.output.source_local, Some(MirLocalId(3)));
+}
+
+#[test]
+fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
+    let mut types = TypeTable::new();
+    let mut function = layer_norm_affine_function(&mut types);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let rows = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 0,
+    }));
+    let columns = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 1,
+    }));
+    let input_shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
+    let input = MirType::semantic(types.intern(Type::Tensor(f32_ty, input_shape)));
+    let affine_shape =
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 1,
+        }));
+    let affine = MirType::semantic(types.intern(Type::Tensor(f32_ty, affine_shape)));
+
+    for param in &mut function.params {
+        param.ty = if param.local == MirLocalId(0) {
+            input
+        } else {
+            affine
+        };
+    }
+    for local in &mut function.locals {
+        local.ty = if local.id == MirLocalId(0) || local.id == MirLocalId(3) {
+            input
+        } else {
+            affine
+        };
+    }
+    function.return_ty = input;
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("layer-norm fixture begins with its runtime call");
+    };
+    call.return_ty = input;
+
+    let validation = MirValidationContext::new(&types);
+    let signature = transformer_subchain_signature_for_emission(
+        &function,
+        MirCollectionOp::TensorLayerNorm,
+        &validation,
+        &[MirLocalId(3)],
+    )
+    .expect("runtime affine layer-norm signature resolves");
+    let mut bindings = vec![signature.input.binding, signature.output.binding];
+    bindings.extend(
+        signature
+            .extra_inputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
+    bindings.extend(
+        signature
+            .extra_outputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
+    let binding_count = bindings.len();
+    bindings.sort_unstable();
+    bindings.dedup();
+    assert_eq!(
+        bindings.len(),
+        binding_count,
+        "resource bindings must be unique"
+    );
+    let extent_bindings: Vec<_> = signature
+        .extra_inputs
+        .iter()
+        .filter(|resource| {
+            matches!(
+                resource.kind,
+                MirKernelResourceKind::TensorAxisExtent { .. }
+            )
+        })
+        .map(|resource| resource.binding)
+        .collect();
+    assert_eq!(extent_bindings, [4, 5]);
+    assert_eq!(signature.output.binding, 3);
 }
 
 #[test]
@@ -3313,7 +3401,7 @@ fn subchain_additional_outputs_resolve_in_emission_signature() {
     let single =
         subchain_signature_for_emission(&synthetic, &contract, &validation, &[MirLocalId(2)])
             .expect("a single-output subchain keeps the existing shape");
-    assert!(single.extra_outputs.is_empty());
+    assert_eq!(single.extra_outputs.len(), 0);
     assert_eq!(single.output.binding, 2);
 }
 
@@ -5304,6 +5392,7 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
 
     let mut types = TypeTable::new();
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Err(1)]);
+    let extent_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
     let mut function = matmul_function_over(runtime, runtime, runtime);
     // The matmul destination local (2) must be declared for the output local
     // type resolution, exactly as a decomposed subchain declares it.
@@ -5325,21 +5414,45 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
         elementwise_subchain_signature_for_emission(&function, &validation, &[MirLocalId(2)])
             .expect("runtime-shaped elementwise subchain resolves");
 
-    // Params bind in declaration order: a at binding 0, bias at binding 1.
+    // The primary and secondary data inputs bind in declaration order.
     assert_eq!(signature.input.binding, 0);
     assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
     assert_eq!(signature.input.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
-    assert_eq!(signature.extra_inputs.len(), 1);
     assert_eq!(signature.extra_inputs[0].binding, 1);
     assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
     assert_eq!(
         signature.extra_inputs[0].element_count,
         RUNTIME_SHAPED_ELEMENT_COUNT
     );
-    // The primary output binds at the next binding (2).
     assert_eq!(signature.output.binding, 2);
     assert_eq!(signature.output.source_local, Some(MirLocalId(2)));
     assert_eq!(signature.output.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
+    let extent_resources = signature
+        .resources_by_binding()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::RuntimeExtent => Some((resource.binding, None)),
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((resource.binding, Some((tensor_binding, axis)))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(extent_resources.len(), 7);
+    assert_eq!(extent_resources[0], (3, None));
+    assert_eq!(
+        extent_resources[1..]
+            .iter()
+            .map(|(_, axis)| axis.expect("tensor-axis extent resource"))
+            .collect::<Vec<_>>(),
+        vec![(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]
+    );
+    assert!(extent_resources.iter().all(|(binding, _)| {
+        signature
+            .resources_by_binding()
+            .find(|resource| resource.binding == *binding)
+            .is_some_and(|resource| resource.element_ty == extent_ty && resource.element_count == 1)
+    }));
     // The launch geometry of a runtime-shaped kernel is a per-call fact.
     assert_eq!(signature.workgroup, MirWorkgroupSize { x: 1, y: 1, z: 1 });
     assert_eq!(

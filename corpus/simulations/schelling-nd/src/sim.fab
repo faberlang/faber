@@ -1,0 +1,781 @@
+# The simulation driver: shared by the CLI entry (main.fab) and the corpus
+# smoke package. Prints the transcript that the Python oracle mirrors.
+#
+# The dimension sweep generalizes the dimension: the device kernels are untouched
+# (they are dimension-blind - flat board plus a host-built neighbour
+# table); this driver builds d-dimensional geometry, calibrates the
+# threshold to a ~15% initial unhappy share when asked, and computes the
+# d-dimensional metrics on the host.
+
+import from "./kernels" kernels
+
+class Rng {
+    mut i64 st
+}
+
+fn draw_key(mut Rng r) → i64 {
+    let i64 a ← 1103515245
+    let i64 c ← 12345
+    let i64 mask31 ← 2147483647
+    r.st ← r.st * a + c ∧ mask31
+    mut i64 h ← r.st ⊻ r.st ⇒ 15
+    h ← h * 668265261 ∧ mask31
+    h ← h ⊻ h ⇒ 13
+    return h
+}
+
+class KV {
+    let i64 k
+    let i32 v
+}
+
+class VR {
+    let i32 cell
+    let f32 rank
+}
+
+# A seeded permutation of 0 ‥ n: sort fresh draws as keys (stable), then
+# invert into a rank table. The visit order (agents) and the cell
+# preference order (cells) both come from this.
+fn permuted_ranks(mut Rng r, int n) → list<i32> {
+    mut list<KV> kvs ← []
+    for range 0 ‥ n let i {
+        kvs.append(KV { k = draw_key(mut r), v = i ↦ i32 ⊥ 0 })
+    }
+    let list<KV> sorted ← sort via asc from kvs let kv {
+        return kv.k
+    }
+    mut list<VR> vr ← []
+    for from sorted at [i] let kv {
+        vr.append(VR { cell = kv.v, rank = i ↦ f32 })
+    }
+    let list<VR> by_cell ← sort via asc from vr let q {
+        return q.cell
+    }
+    mut list<i32> ranks ← []
+    for from by_cell let q {
+        ranks.append(q.rank ↦ i32 via Floor ⊥ 0)
+    }
+    return ranks
+}
+
+fn powi(int base, int exp) → int {
+    mut int acc ← 1
+    for range 0 ‥ exp let t {
+        acc ← acc * base
+    }
+    return acc
+}
+
+class Offsets {
+    let list<i32> flat
+    let int count
+}
+
+# The neighbour offset table for one geometry, as flat index deltas are
+# NOT usable (wrap depends on position): each entry is a d-vector of
+# coordinate offsets; the driver converts per cell with torus wrap.
+#
+#   mode 0: Moore          - all of {-1,0,1}^d minus zero, OFF = 3^d - 1
+#   mode 1: von Neumann    - the 2d unit vectors, OFF = 2d
+#   mode 2: 2D square      - Chebyshev ball of radius r, OFF = (2r+1)^2 - 1
+#                            (the equal-neighbour-count control family)
+fn build_offsets(int d, int mode, int radius) → Offsets {
+    mut list<i32> offs ← []
+    if mode ≡ 2 {
+        {
+            for range -radius ‥ radius + 1 let dy {
+                for range -radius ‥ radius + 1 let dx {
+                    if not (dy ≡ 0 and dx ≡ 0) {
+                        {
+                            offs.append(dy)
+                            offs.append(dx)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else {
+        # walk the d-dimensional offset cube by recursion-free odometer:
+        # enumerate 3^d vectors, skip the zero vector; for von Neumann
+        # keep only vectors with exactly one nonzero component.
+        let int total ← powi(3, d)
+        for range 0 ‥ total let code {
+            mut list<i32> vec ← []
+            mut int rem ← code
+            mut int nonzero ← 0
+            for range 0 ‥ d let axis {
+                let int digit ← rem % 3 - 1
+                rem ← rem / 3
+                if digit ≢ 0 {
+                    {
+                        nonzero ← nonzero + 1
+                    }
+                }
+                vec.append(digit)
+            }
+            mut int keep ← 1
+            if mode ≡ 1 and nonzero ≢ 1 {
+                {
+                    keep ← 0
+                }
+            }
+            if nonzero ≢ 0 and keep ≡ 1 {
+                {
+                    for from vec let o {
+                        offs.append(o)
+                    }
+                }
+            }
+        }
+    }
+    return Offsets { flat = offs, count = offs.length() / d }
+}
+
+# Chebyshev distance on the d-dimensional torus between two cells given
+# their flat coordinates.
+fn torus_chebyshev(int a, int b, int L, int d) → int {
+    mut int far ← 0
+    mut int ra ← a
+    mut int rb ← b
+    for range 0 ‥ d let axis {
+        let int ca ← ra % L
+        let int cb ← rb % L
+        ra ← ra / L
+        rb ← rb / L
+        mut int delta ← (ca - cb) % L
+        if delta ≺ 0 {
+            {
+                delta ← -delta
+            }
+        }
+        if delta ≻ L - delta {
+            {
+                delta ← L - delta
+            }
+        }
+        if delta ≻ far {
+            {
+                far ← delta
+            }
+        }
+    }
+    return far
+}
+
+# Neighbour of a cell one step along an axis on the torus.
+fn face_neighbor(int cell, int axis, int step, int L) → int {
+    mut int p ← 1
+    for range 0 ‥ axis let t {
+        p ← p * L
+    }
+    let int low ← cell % p
+    let int mid ← cell / p % L
+    let int high ← cell / (p * L)
+    let int nmid ← (mid + step + L) % L
+    return high * p * L + nmid * p + low
+}
+
+@ public
+fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) → void ⇥ string {
+    # --- Geometry ------------------------------------------------------------
+    let int C ← powi(L, d)
+    let int A ← C * 9 / 10
+    let int col_a ← A / 2
+    let Offsets offs ← build_offsets(d, mode, radius)
+    let int OFF ← offs.count
+    let f32 den ← OFF ↦ f32
+    let size SC ← C
+    let size SA ← A
+    let size SOFF ← OFF
+    let int ROWS ← cap * A
+
+    print "params,§,§,§,§,§,§,§"(d, L, C, A, OFF, mode, seed_in)
+    print "memory,§,§,§"(C, C * 24 + A * 28, num_in)
+    # f32 order ranks and every device count are exact only below 2^24
+    # cells; refuse instead of producing a silently wrong pick.
+    if C ≥ 16777216 {
+        print "error,cells,§,§"(C, 16777216)
+        return
+    }
+
+    # --- Placement -----------------------------------------------------------
+    let i32 d32 ← d ↦ i32 ⊥ 0
+    mut Rng rng ← Rng { st = seed_in ∧ 2147483647 }
+    let list<i32> place ← permuted_ranks(mut rng, C)
+    mut list<i32> board_list ← []
+    mut list<i32> pos_list ← []
+    mut list<i32> who_list ← []
+    for range 0 ‥ C let i {
+        board_list.append(0)
+        who_list.append(2147483647)
+    }
+    for range 0 ‥ A let i {
+        pos_list.append(0)
+    }
+    for from place at [cell] let rank {
+        if rank ≺ A {
+            {
+                if rank ≺ col_a {
+                    {
+                        board_list[cell] ← 1
+                    }
+                }
+                else {
+                    board_list[cell] ← 2
+                }
+                pos_list[rank] ← cell
+                who_list[cell] ← rank
+            }
+        }
+    }
+
+    # --- Coordinate tensors and host-side initial counts -----------------------
+    # The device kernels test adjacency from coordinates (six f32 tensors;
+    # unused axes are zero); no C x OFF neighbour table exists anymore.
+    # consts = {L, R, vN}: R is the Chebyshev radius (1 for Moore, radius
+    # for the square control), vN = 1 exactly for the von Neumann family.
+    mut list<f32> cl0 ← []
+    mut list<f32> cl1 ← []
+    mut list<f32> cl2 ← []
+    mut list<f32> cl3 ← []
+    mut list<f32> cl4 ← []
+    mut list<f32> cl5 ← []
+    mut list<f32> cah ← []
+    mut list<f32> cbh ← []
+    for range 0 ‥ C let cell {
+        mut int rem ← cell
+        mut f32 x0 ← 0.0
+        mut f32 x1 ← 0.0
+        mut f32 x2 ← 0.0
+        mut f32 x3 ← 0.0
+        mut f32 x4 ← 0.0
+        mut f32 x5 ← 0.0
+        if d ≻ 0 {
+            x0 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 1 {
+            x1 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 2 {
+            x2 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 3 {
+            x3 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 4 {
+            x4 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        if d ≻ 5 {
+            x5 ← rem % L ↦ f32
+            rem ← rem / L
+        }
+        cl0.append(x0)
+        cl1.append(x1)
+        cl2.append(x2)
+        cl3.append(x3)
+        cl4.append(x4)
+        cl5.append(x5)
+        # initial colour counts from the placement board over the offsets
+        mut f32 na ← 0.0
+        mut f32 nb ← 0.0
+        for range 0 ‥ OFF let j {
+            mut int target ← 0
+            mut int trem ← cell
+            mut int tbase ← 1
+            for range 0 ‥ d let axis {
+                let int coord ← trem % L
+                trem ← trem / L
+                let int off ← offs.flat[j * d + axis]
+                mut int nc ← coord + off
+                if nc ≺ 0 {
+                    nc ← nc + L
+                }
+                elif nc ≥ L {
+                    nc ← nc - L
+                }
+                target ← target + nc * tbase
+                tbase ← tbase * L
+            }
+            let i32 ncol ← board_list[target]
+            if ncol ≡ 1 {
+                na ← na + 1.0
+            }
+            elif ncol ≡ 2 {
+                nb ← nb + 1.0
+            }
+        }
+        cah.append(na)
+        cbh.append(nb)
+    }
+    let f32 Rsq ← mode ≡ 2 ✓ (radius ↦ f32) ✗ 1.0
+    let f32 Rcon ← mode ≡ 1 ✓ 0.0 ✗ Rsq
+    let f32 Vcon ← mode ≡ 1 ✓ 1.0 ✗ 0.0
+    mut list<f32> constsl ← [L ↦ f32]
+    constsl.append(Rcon)
+    constsl.append(Vcon)
+
+    # Face-neighbour offsets (von Neumann of the true dimension) for the
+    # unlike-pair and block metrics.
+    mut list<i32> face_delta ← []
+    mut list<int> face_axis ← []
+    for range 0 ‥ d let axis {
+        mut int base ← 1
+        for range 0 ‥ axis let t {
+            base ← base * L
+        }
+        face_delta.append(base)
+        face_delta.append(-base)
+        face_axis.append(axis)
+        face_axis.append(axis)
+    }
+
+    # --- Upload and initialize device state ------------------------------------
+    let tensor<i32, [size SC]> board ← board_list ↦ tensor<i32, [size SC]>
+    let tensor<i32, [size SC]> who0 ← who_list ↦ tensor<i32, [size SC]>
+    let tensor<i32, [size SA]> pos ← pos_list ↦ tensor<i32, [size SA]>
+    let tensor<f32, [size SC]> cord0 ← cl0 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord1 ← cl1 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord2 ← cl2 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord3 ← cl3 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord4 ← cl4 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cord5 ← cl5 ↦ tensor<f32, [size SC]>
+    let tensor<f32, [3]> consts ← constsl ↦ tensor<f32, [3]>
+    let tensor<f32, [size SC]> cnt_a0 ← cah ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cnt_b0 ← cbh ↦ tensor<f32, [size SC]>
+    mut tensor<i32, [size SC]> boardm ← copy board
+    mut tensor<i32, [size SC]> whom ← copy who0
+    mut tensor<i32, [size SA]> posm ← copy pos
+    mut tensor<f32, [size SC]> cnt_a ← copy cnt_a0
+    mut tensor<f32, [size SC]> cnt_b ← copy cnt_b0
+    let list<f32> ca0 ← cah
+    let list<f32> cb0 ← cbh
+
+    # --- Thresholds: fixed numerator, or calibrated to ~15% initially unhappy --
+    mut list<f32> thr_list ← []
+    let int calib ← num_in ≤ 0 ✓ 1 ✗ 0
+    mut f32 num ← num_in ↦ f32
+    mut int unhappy0 ← 0
+    mut f64 share_k ← 0.0
+    mut f64 share_k1 ← 0.0
+    mut f64 q_mix ← 0.0
+    if calib ≡ 1 {
+        {
+            # Measure the initial unhappy share for every uniform threshold
+            # numerator, then mix k and k+1 so the expectation hits 15%.
+            # kk is the largest threshold numerator whose uniform share stays
+            # at or below 15% (shares are monotone in the numerator); kk+1 is
+            # the first above it.
+            mut int kk ← 0
+            share_k ← 0.0
+            share_k1 ← -1.0
+            for range 1 ‥ OFF + 1 let cand {
+                mut int cnt ← 0
+                for range 0 ‥ C let i {
+                    let i32 col ← board_list[i]
+                    if col ≢ 0 {
+                        {
+                            let f32 occ ← ca0[i] + cb0[i]
+                            let f32 like ← col ≡ 1 ✓ ca0[i] ✗ cb0[i]
+                            let f32 tnum ← cand ↦ f32
+                            let f32 fzero_c ← 0.0
+                            if not (occ ≡ fzero_c or like * den ≥ tnum * occ) {
+                                {
+                                    cnt ← cnt + 1
+                                }
+                            }
+                        }
+                    }
+                }
+                let f64 share ← (cnt ↦ f64) / (A ↦ f64)
+                if share ≤ 0.15 {
+                    {
+                        kk ← cand
+                        share_k ← share
+                    }
+                }
+                elif share_k1 ≺ 0.0 {
+                    {
+                        share_k1 ← share
+                    }
+                }
+            }
+            # kk is the largest numerator whose share is <= 15% (share_k), and
+            # kk+1 measures share_k1 > 15%; mix so the expectation is 15%.
+            if share_k1 ≻ share_k {
+                {
+                    q_mix ← (0.15 - share_k) / (share_k1 - share_k)
+                }
+            }
+            num ← kk ↦ f32
+            # Per-agent mix drawn from the same stream, right after placement.
+            for range 0 ‥ A let i {
+                let i64 key ← draw_key(mut rng)
+                let i64 scaled ← q_mix * 10000.0 ↦ i64 via Floor ⊥ 0
+                if key % 10000 ≺ scaled {
+                    {
+                        thr_list.append((kk + 1) ↦ f32)
+                    }
+                }
+                else {
+                    thr_list.append(kk ↦ f32)
+                }
+            }
+            print "calib,§,§,§,§,§"(kk, kk + 1, share_k, share_k1, q_mix)
+        }
+    }
+    if calib ≡ 0 {
+        {
+            for range 0 ‥ A let i {
+                thr_list.append(num)
+            }
+        }
+    }
+    let tensor<f32, [size SA]> thr ← thr_list ↦ tensor<f32, [size SA]>
+
+    # Initial satisfaction and cascade roots from the readback counts.
+    mut list<f32> sat_list ← []
+    mut list<f32> cid_list ← []
+    for range 0 ‥ C let i {
+        let f32 occ ← ca0[i] + cb0[i]
+        let i32 col ← board_list[i]
+        let f32 like ← col ≡ 1 ✓ ca0[i] ✗ cb0[i]
+        if col ≢ 0 {
+            {
+                let i32 b ← who_list[i]
+                let f32 fzero_i ← 0.0
+                if occ ≡ fzero_i or like * den ≥ thr_list[b] * occ {
+                    {
+                        sat_list.append(1.0)
+                        cid_list.append(-1.0)
+                    }
+                }
+                else {
+                    sat_list.append(0.0)
+                    cid_list.append(i ↦ f32)
+                    unhappy0 ← unhappy0 + 1
+                }
+            }
+        }
+        else {
+            sat_list.append(1.0)
+            cid_list.append(-1.0)
+        }
+    }
+    let tensor<f32, [size SC]> sat0 ← sat_list ↦ tensor<f32, [size SC]>
+    let tensor<f32, [size SC]> cid0 ← cid_list ↦ tensor<f32, [size SC]>
+    mut tensor<f32, [size SC]> sat_cm ← copy sat0
+    mut tensor<f32, [size SC]> cid_cm ← copy cid0
+    mut tensor<f32, [size SC]> cid_prev ← tensor<f32, [size SC]> {}
+    mut tensor<f32, [size SC]> prio ← tensor<f32, [size SC]> {}
+    mut tensor<i32, [3]> info_u ← tensor<i32, [3]> {}
+    mut tensor<f32, [1]> info_f ← tensor<f32, [1]> {}
+    mut tensor<i32, [1]> tgt ← tensor<i32, [1]> {}
+    mut tensor<f32, [1]> ctr ← tensor<f32, [1]> {}
+    mut list<f32> flipm_init ← []
+    mut list<i32> flipf_init ← []
+    for range 0 ‥ C let i {
+        flipm_init.append(0.0)
+        flipf_init.append(0)
+    }
+    mut list<i32> logto_init ← []
+    mut list<f32> logcid_init ← []
+    for range 0 ‥ A let i {
+        logto_init.append(-1)
+        logcid_init.append(-1.0)
+    }
+    print "init,§"(unhappy0)
+
+    # --- Rounds ------------------------------------------------------------------
+    mut int rounds_run ← 0
+    mut int cap_hit ← 0
+    mut int total_moves ← 0
+    mut int keep_going ← 1
+    mut f64 tip_dist_sum ← 0.0
+    mut int tip_dist_cnt ← 0
+    mut int total_flips ← 0
+    mut list<i32> row_visit ← []
+    for range 0 ‥ ROWS let i {
+        row_visit.append(0)
+    }
+    mut list<i32> all_log_to ← []
+    mut list<f32> all_log_cid ← []
+    for range 0 ‥ ROWS let i {
+        all_log_to.append(-1)
+        all_log_cid.append(-1.0)
+    }
+    while keep_going ≡ 1 {
+        let int r ← rounds_run
+        let list<i32> visit_ranks ← permuted_ranks(mut rng, A)
+        mut list<i32> visit_list ← []
+        for range 0 ‥ A let i {
+            visit_list.append(0)
+        }
+        for from visit_ranks at [agent] let rank {
+            visit_list[rank] ← agent
+        }
+        let list<i32> order_ranks ← permuted_ranks(mut rng, C)
+        mut list<f32> order_list ← []
+        for from order_ranks let rk {
+            order_list.append(rk ↦ f32)
+        }
+        let list<f32> ctr_before ← ctr.flatten()
+        let f64 moves_before ← ctr_before[0] ↦ f64
+        let tensor<i32, [size SA]> visit ← visit_list ↦ tensor<i32, [size SA]>
+        let tensor<f32, [size SC]> order ← order_list ↦ tensor<f32, [size SC]>
+        mut tensor<f32, [size SC]> flip_mark ← flipm_init ↦ tensor<f32, [size SC]>
+        mut tensor<i32, [size SC]> flip_from ← flipf_init ↦ tensor<i32, [size SC]>
+        let tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
+        let tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
+        for range 0 ‥ A let i {
+            row_visit[r * A + i] ← visit_list[i]
+        }
+
+        do device {
+            for range 0 ‥ A let k {
+                let u32 ku ← k ↦ u32 ⊥ 0
+                let i32 k32 ← k ↦ i32 ⊥ 0
+                kernels.probe_u(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u)
+                kernels.probe_f(visit, posm, thr, ku, mut info_f)
+                kernels.mask_prio(den, boardm, cnt_a, cnt_b, order, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, info_u, info_f, mut prio)
+                kernels.argmin_pick(prio, mut tgt)
+                kernels.decide(prio, mut tgt)
+                kernels.apply_board(visit, posm, tgt, info_u, ku, mut boardm)
+                kernels.update_counts(tgt, info_u, boardm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cnt_a, mut cnt_b)
+                kernels.update_who(visit, posm, tgt, ku, mut whom)
+                kernels.snap_cid(cid_cm, mut cid_prev)
+                kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)
+                kernels.flip_cid(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_from)
+                kernels.update_sat(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut sat_cm)
+                kernels.write_log_to(tgt, k32, mut log_to)
+                kernels.write_log_cid(tgt, cid_cm, k32, mut log_cid)
+                kernels.update_pos(visit, tgt, ku, mut posm)
+                kernels.bump_ctr(tgt, mut ctr)
+            }
+        }
+        catch err {
+            print err
+        }
+
+        let list<f32> fmr ← flip_mark.flatten()
+        let list<i32> ffr ← flip_from.flatten()
+        mut int flips_round ← 0
+        let f32 fzero_fm ← 0.0
+        for range 0 ‥ C let i {
+            if fmr[i] ≢ fzero_fm {
+                let int cnt ← fmr[i] ↦ i32 via Floor ⊥ 0
+                flips_round ← flips_round + cnt
+                let int site ← ffr[i]
+                tip_dist_sum ← tip_dist_sum + (torus_chebyshev(i, site, L, d) ↦ f64) * (cnt ↦ f64)
+                tip_dist_cnt ← tip_dist_cnt + cnt
+            }
+        }
+        print "flips,§,§"(r, flips_round)
+        total_flips ← total_flips + flips_round
+        let list<i32> ltr ← log_to.flatten()
+        let list<f32> lcr ← log_cid.flatten()
+        for range 0 ‥ A let i {
+            all_log_to[r * A + i] ← ltr[i]
+            all_log_cid[r * A + i] ← lcr[i]
+        }
+        let list<f32> ctr_now ← ctr.flatten()
+        let f64 moves_now ← ctr_now[0] ↦ f64
+        let int moved_this_round ← (moves_now - moves_before) ↦ i32 via Floor ⊥ 0
+        total_moves ← total_moves + moved_this_round
+        print "round,§,§"(r, moved_this_round)
+        rounds_run ← rounds_run + 1
+        if moved_this_round ≡ 0 {
+            {
+                keep_going ← 0
+            }
+        }
+        elif rounds_run ≥ cap {
+            {
+                cap_hit ← 1
+                keep_going ← 0
+            }
+        }
+    }
+    print "stop,§,§"(rounds_run, cap_hit)
+
+    # --- Final readbacks and metrics -------------------------------------------
+    let list<i32> bf ← boardm.flatten()
+    let list<f32> caf ← cnt_a.flatten()
+    let list<f32> cbf ← cnt_b.flatten()
+    let list<i32> pf ← posm.flatten()
+    let list<i32> ltf ← all_log_to
+    let list<f32> lcf ← all_log_cid
+
+    mut f64 like_sum ← 0.0
+    mut f64 occ_sum ← 0.0
+    for range 0 ‥ A let a {
+        let int cell ← pf[a]
+        let f64 occ ← (caf[cell] + cbf[cell]) ↦ f64
+        let f64 like ← (bf[cell] ≡ 1 ✓ caf[cell] ✗ cbf[cell]) ↦ f64
+        like_sum ← like_sum + like
+        occ_sum ← occ_sum + occ
+    }
+
+    # Unlike face-adjacent pairs and total face pairs (2d faces per cell);
+    # face_neighbor steps one axis on the torus.
+    mut int unlike ← 0
+    mut int face_pairs ← 0
+    for range 0 ‥ C let i {
+        if bf[i] ≢ 0 {
+            {
+                for range 0 ‥ d let axis {
+                    for range 0 ‥ 2 let s {
+                        let int step ← s ≡ 0 ✓ 1 ✗ -1
+                        let int n ← face_neighbor(i, axis, step, L)
+                        if bf[n] ≢ 0 {
+                            {
+                                face_pairs ← face_pairs + 1
+                                if bf[i] ≢ bf[n] {
+                                    {
+                                        unlike ← unlike + 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # Face-connected same-colour blocks (host flood fill).
+    mut list<i32> seen ← []
+    for range 0 ‥ C let i {
+        seen.append(0)
+    }
+    mut list<i32> stack ← []
+    for range 0 ‥ C let i {
+        stack.append(0)
+    }
+    mut int blocks ← 0
+    mut f64 block_sum ← 0.0
+    mut int block_max ← 0
+    for range 0 ‥ C let start_cell {
+        if seen[start_cell] ≡ 0 and bf[start_cell] ≢ 0 {
+            {
+                blocks ← blocks + 1
+                mut int bsize ← 0
+                mut int top ← 0
+                stack[0] ← start_cell
+                top ← 1
+                seen[start_cell] ← 1
+                while top ≻ 0 {
+                    top ← top - 1
+                    let int cell ← stack[top]
+                    bsize ← bsize + 1
+                    for range 0 ‥ d let axis {
+                        for range 0 ‥ 2 let s {
+                            let int step ← s ≡ 0 ✓ 1 ✗ -1
+                            let int n ← face_neighbor(cell, axis, step, L)
+                            if seen[n] ≡ 0 and bf[n] ≡ bf[cell] {
+                                {
+                                    seen[n] ← 1
+                                    stack[top] ← n
+                                    top ← top + 1
+                                }
+                            }
+                        }
+                    }
+                }
+                block_sum ← block_sum + (bsize ↦ f64)
+                if bsize ≻ block_max {
+                    {
+                        block_max ← bsize
+                    }
+                }
+            }
+        }
+    }
+
+    # Moves per initially unhappy agent, cascade sizes, spread from roots.
+    mut list<i32> moved ← []
+    for range 0 ‥ A let i {
+        moved.append(0)
+    }
+    mut list<i32> casc_count ← []
+    for range 0 ‥ C let i {
+        casc_count.append(0)
+    }
+    mut int ever_moved ← 0
+    mut int logged_moves ← 0
+    for range 0 ‥ ROWS let k {
+        if ltf[k] ≥ 0 {
+            {
+                logged_moves ← logged_moves + 1
+                let int agent ← row_visit[k]
+                if moved[agent] ≡ 0 {
+                    {
+                        moved[agent] ← 1
+                        ever_moved ← ever_moved + 1
+                    }
+                }
+                let int cid ← lcf[k] ↦ i32 via Floor ⊥ 0
+                if cid ≥ 0 {
+                    {
+                        casc_count[cid] ← casc_count[cid] + 1
+                    }
+                }
+            }
+        }
+    }
+    mut int cascades ← 0
+    mut f64 casc_sum ← 0.0
+    mut int casc_max ← 0
+    for range 0 ‥ C let i {
+        if casc_count[i] ≻ 0 {
+            {
+                cascades ← cascades + 1
+                casc_sum ← casc_sum + (casc_count[i] ↦ f64)
+                if casc_count[i] ≻ casc_max {
+                    {
+                        casc_max ← casc_count[i]
+                    }
+                }
+            }
+        }
+    }
+
+    let f64 like_share ← like_sum / occ_sum
+    let f64 mean_block ← block_sum / (blocks ↦ f64)
+    let f64 mean_casc ← casc_sum / (cascades ↦ f64)
+    let f64 flips_per_move ← (total_flips ↦ f64) / (total_moves ↦ f64)
+    let f64 mean_tip_dist ← tip_dist_sum / (tip_dist_cnt ↦ f64)
+    let f64 moves_per_unhappy ← (total_moves ↦ f64) / (unhappy0 ↦ f64)
+    print "metrics_like,§,§,§,§"(like_sum, occ_sum, like_share, mean_block)
+    print "metrics_pairs,§,§"(unlike, face_pairs)
+    print "metrics_moves,§,§,§,§"(total_moves, logged_moves, ever_moved, moves_per_unhappy)
+    print "metrics_blocks,§,§"(blocks, cascades)
+    print "metrics_casc,§,§"(mean_casc, casc_max)
+    print "metrics_flips,§,§"(flips_per_move, mean_tip_dist)
+    print "block_max,§"(block_max)
+
+    # Board checksum (always) and 2D rows (d = 2 only).
+    mut i64 h ← 0
+    for range 0 ‥ C let i {
+        h ← h * 1000003 + bf[i] ∧ 2147483647
+    }
+    print "boardhash,§"(h)
+
+    if d ≡ 2 {
+        {
+            for range 0 ‥ L let y {
+                mut list<i32> row ← []
+                for range 0 ‥ L let x {
+                    row.append(bf[y * L + x])
+                }
+                print "board,§"(row)
+            }
+        }
+    }
+}

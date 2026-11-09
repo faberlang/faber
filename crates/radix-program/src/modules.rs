@@ -1,30 +1,32 @@
 //! Derive logical package module identities and reject multiple claimants before graph insertion.
 //!
-//! Source loading in `analyze` supplies a source root, file path, and optional frontmatter group.
-//! Naming returns ordered, sanitized segments; empty segments identify the source-root module.
-//! Group metadata can override the path, but neither route guarantees uniqueness. After loading
-//! the complete file set, `detect_module_name_collisions` checks every identity, including the
-//! entry's, so inserting graph nodes cannot silently replace a source module.
+//! Source loading in `analyze` supplies a source root, file path, optional frontmatter group,
+//! and manifest template table. Naming returns ordered, sanitized segments; empty segments identify
+//! the source-root module. Group metadata can override the path, but neither route guarantees
+//! uniqueness. After loading the complete file set, `detect_module_name_collisions` checks every
+//! identity, including the entry's, so inserting graph nodes cannot silently replace a source module.
 //!
-//! Paths are interpreted lexically and may be outside the source root. This is naming, not file
-//! discovery, import resolution, or containment validation. No files are accessed and diagnostics
-//! are returned rather than emitted. The shared sanitizer also serves import rendering; target
-//! assemblers remain responsible for keywords and output-filename restrictions beyond these keys.
+//! Paths are interpreted lexically after canonicalization when possible. This is naming, not file
+//! discovery, import resolution, or containment validation. No files are accessed except by the
+//! canonicalization probes; diagnostics are returned rather than emitted. The shared sanitizer also
+//! serves import rendering; target assemblers remain responsible for keywords and output-filename
+//! restrictions beyond these keys.
 
-use std::path::{Component, Path};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use radix_module::driver::FileFrontmatter;
 
-/// Derive a module's ordered path segments without filesystem access.
+/// Derive a module's ordered path segments without relying on its absolute location.
 ///
 /// A frontmatter group with at least one nonempty dot-separated component overrides the file
-/// path; each component is sanitized by `sanitize_rust_module_ident`. Otherwise, use the path
-/// relative to `source_root`, or all normal components of `file` if it is outside that root.
-/// Non-UTF-8 components are decoded lossily. `main.fab` and `mod.fab` name their containing
-/// module, other `.fab` stems name a child, and `.proba` stems gain `_proba` to distinguish
-/// tests from product sources. These suffix rules are case-sensitive and run before
-/// sanitization; unrecognized suffixes are kept as part of the final component and sanitized
-/// along with it.
+/// path; each component is sanitized by `sanitize_rust_module_ident`. Otherwise a file under a
+/// declared template base is named `[template alias, path relative to that base...]`; a file under
+/// `source_root` uses its source-relative path. A file under neither root falls back to its
+/// basename, never its absolute path. Non-UTF-8 components are decoded lossily. `main.fab` and
+/// `mod.fab` name their containing module, other `.fab` stems name a child, and `.proba` stems gain
+/// `_proba` to distinguish tests from product sources. These suffix rules are case-sensitive and
+/// run before sanitization; unrecognized suffixes are kept as part of the final component.
 ///
 /// An empty result denotes the source-root module. This does not prove uniqueness or keyword
 /// validity; callers must check the resulting identities before inserting them into a package
@@ -35,6 +37,7 @@ pub fn module_segments_for_file(
     source_root: &Path,
     file: &Path,
     frontmatter: Option<&FileFrontmatter>,
+    templates: &BTreeMap<String, PathBuf>,
 ) -> Vec<String> {
     if let Some(group) = frontmatter.and_then(|fm| fm.group()) {
         let segments = group
@@ -47,13 +50,53 @@ pub fn module_segments_for_file(
         }
     }
 
-    module_segments(source_root, file)
+    let file_key = canonical_or_normalized(file);
+    if let Some((alias, base)) = matching_template_base(&file_key, templates) {
+        let relative = file_key.strip_prefix(&base).unwrap_or(Path::new(""));
+        let mut segments = vec![sanitize_rust_module_ident(&alias)];
+        segments.extend(segments_from_relative(relative));
+        return segments;
+    }
+
+    let source_key = canonical_or_normalized(source_root);
+    if let Ok(relative) = file_key.strip_prefix(&source_key) {
+        return segments_from_relative(relative);
+    }
+
+    // An undeclared external file still needs a stable module identity. Its leaf module name is
+    // useful and location-independent; package-wide collision checking handles duplicate leaves.
+    segments_from_relative(file.file_name().map_or(Path::new(""), Path::new))
 }
 
-/// Path-derived fallback; inspect only normal components so roots and traversal markers are not
-/// emitted as module names. This is naming, not path containment validation.
-fn module_segments(source_root: &Path, file: &Path) -> Vec<String> {
-    let relative = file.strip_prefix(source_root).unwrap_or(file);
+/// Select the most-specific canonical template base containing `file`. Ties are resolved by the
+/// manifest map's alias order, making overlapping declarations deterministic.
+fn matching_template_base(
+    file: &Path,
+    templates: &BTreeMap<String, PathBuf>,
+) -> Option<(String, PathBuf)> {
+    templates
+        .iter()
+        .filter_map(|(alias, base)| {
+            let base = canonical_or_normalized(base);
+            file.starts_with(&base).then(|| (alias.clone(), base))
+        })
+        .max_by(|(alias_a, base_a), (alias_b, base_b)| {
+            base_a
+                .components()
+                .count()
+                .cmp(&base_b.components().count())
+                // max_by prefers Greater; reverse aliases so the first lexical alias wins.
+                .then_with(|| alias_b.cmp(alias_a))
+        })
+}
+
+/// Canonicalize existing package paths, retaining lexical behavior for synthetic/nonexistent paths.
+fn canonical_or_normalized(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| crate::paths::normalize_path(path))
+}
+
+/// Apply source suffix rules to a relative path and sanitize each module component.
+fn segments_from_relative(relative: &Path) -> Vec<String> {
     let mut parts: Vec<String> = relative
         .components()
         .filter_map(|component| match component {
@@ -106,8 +149,7 @@ pub use radix_codegen_shared::sanitize_rust_module_ident;
 pub fn detect_module_name_collisions(
     files: &[super::PackageFile],
 ) -> Vec<radix_module::diagnostics::Diagnostic> {
-    let mut owners: std::collections::BTreeMap<&[String], &Path> =
-        std::collections::BTreeMap::new();
+    let mut owners: BTreeMap<&[String], &Path> = BTreeMap::new();
     let mut collisions = Vec::new();
     for file in files {
         let Some(prior) = owners.get(file.module_segments.as_slice()) else {

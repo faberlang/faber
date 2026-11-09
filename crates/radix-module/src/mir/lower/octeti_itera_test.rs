@@ -1,9 +1,13 @@
 //! Byte-value iteration over `octeti` (`lista<b8>`): the binding is a `b8`, the
 //! number comes from an explicit `↦ u8`.
+//!
+//! The run-side rows (in-order decode, the empty list, `perge`/`rumpe`)
+//! live in corpus/behavior/octeti-itera/; what stays here is the
+//! analysis/lowering/validation shape the corpus cannot express.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session};
-use crate::mir::{BufferHost, MirLoweringOptions, lower_analyzed_unit, run_source};
+use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
 
 fn session() -> Session {
     Session::new(
@@ -28,52 +32,6 @@ fn byte_iteration_validates_binding_and_runtime_bound() {
         .expect("byte iteration must lower through the existing byte index row");
     crate::mir::validate_program(lowered.validated.program(), lowered.validated.validation())
         .expect("the byte carrier and binding types must pass MIR validation");
-}
-
-#[test]
-fn byte_iteration_runs_decoder_in_order_and_handles_empty() {
-    let source = r"functio byte_list(lista<b8> input) → lista<u8> {
-    varia lista<u8> out ← vacua
-    itera ex input sit byte {
-        out.appende(byte ↦ u8)
-    }
-    redde out
-}
-
-incipit {
-    sit lista<b8> input ← |00 7f 80 ff 00|
-    sit lista<u8> copied ← byte_list(input)
-    nota copied.longitudo()
-    itera ex copied sit byte {
-        nota byte
-    }
-    nota input[3] ↦ u8
-    nota byte_list(||).longitudo()
-}";
-    let mut host = BufferHost::default();
-    run_source(&session(), "byte-list-run.fab", source, &mut host)
-        .unwrap_or_else(|error| panic!("decoder byte iteration must execute: {error:?}"));
-    assert_eq!(host.stdout_lines, ["5", "0", "127", "128", "255", "0", "255", "0"]);
-}
-
-#[test]
-fn byte_iteration_preserves_continue_and_break() {
-    let source = r"incipit {
-    sit lista<b8> input ← |00 7f 80 ff|
-    itera ex input sit byte {
-        si byte ≡ 0 {
-            perge
-        }
-        si byte ≡ 255 {
-            rumpe
-        }
-        nota byte ↦ u8
-    }
-}";
-    let mut host = BufferHost::default();
-    run_source(&session(), "byte-loop-flow.fab", source, &mut host)
-        .unwrap_or_else(|error| panic!("byte iteration control flow must execute: {error:?}"));
-    assert_eq!(host.stdout_lines, ["127", "128"]);
 }
 
 #[test]

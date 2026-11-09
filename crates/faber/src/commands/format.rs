@@ -117,7 +117,7 @@ pub(super) fn effective_width(
 /// Reads source/package/locale context, prints diagnostics, and may update ambient library-home
 /// selection per file. Stdout never rewrites files; write mode skips byte-identical results and
 /// writes changed ones directly. No files exits with `NO_INPUT`; multiple stdout files with
-/// `USAGE`. Per-file failures do not stop later files. A classed refusal takes final precedence,
+/// `USAGE`. Per-file failures do not stop later files. The first refusal status takes final precedence,
 /// followed by drift (report mode, exit 1) or write failure (`CANT_CREATE`). Stdin/stdout success
 /// prints only the document, without a summary. Invalid input is reported rather than returned as
 /// a `Result`; this command can terminate the process through the exit-status helpers.
@@ -130,6 +130,7 @@ pub fn cmd_format(command: &FormatCommand) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
         }
+        super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
         // No package context on stdin: only the flag applies.
         match format_single_doc(
@@ -144,7 +145,7 @@ pub fn cmd_format(command: &FormatCommand) {
                 return;
             }
             // Stdout and stdin carry only fully formatted documents; a refused
-            // program keeps the refusal contract (nothing printed, classed exit).
+            // program keeps the refusal contract (nothing printed, refusal status).
             Ok(FormatDoc::HeaderOnly { .. }) => std::process::exit(exit_status::DATA_ERROR),
             Err(status) => std::process::exit(status),
         }
@@ -180,13 +181,6 @@ pub fn cmd_format(command: &FormatCommand) {
     let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
 
     for path in &files {
-        // Each file resolves its own library home: several inputs may sit
-        // under different manifests whose `[paths] library_home` values
-        // disagree, and the process-wide setting installed by dispatch (the
-        // first input's) must not decide a later file's imports. Format is a
-        // gated command, so a file whose manifest selects no home keeps the
-        // embedded Norma home a single-input run would use.
-        faber_cli::library::reconfigure_library_home_for_input(path, true);
         let source = match fs::read_to_string(path) {
             Ok(source) => source,
             Err(err) => {
@@ -195,6 +189,9 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
+        // Each admitted file resolves its own library home. This happens only after discovery and
+        // source I/O succeeded, so invalid roots and unreadable files do not extract the fallback.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
 
         let width = match effective_width(command, path) {
             Ok(width) => width,
@@ -214,7 +211,7 @@ pub fn cmd_format(command: &FormatCommand) {
             Ok(FormatDoc::HeaderOnly { document, reason }) => {
                 // The program was refused; the header still formats. `--stdout` carries
                 // only fully formatted documents, so it keeps the refusal contract:
-                // nothing printed, classed exit status.
+                // nothing printed, refusal status.
                 if command.stdout {
                     tally.note_header_only();
                     continue;
@@ -275,7 +272,7 @@ pub fn cmd_format(command: &FormatCommand) {
 
     if command.stdout {
         if tally.refused > 0 || tally.header_only > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         return;
     }
@@ -284,7 +281,7 @@ pub fn cmd_format(command: &FormatCommand) {
     if report_only {
         println!("{}", tally.report_summary(total));
         if tally.refused > 0 || tally.header_only > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         if tally.changed > 0 {
             // Drift is a report, not a classed failure.
@@ -294,7 +291,7 @@ pub fn cmd_format(command: &FormatCommand) {
     }
     println!("{}", tally.write_summary(total));
     if tally.refused > 0 || tally.header_only > 0 {
-        std::process::exit(tally.refusal_status);
+        std::process::exit(tally.refusal_status());
     }
     if tally.write_failed > 0 {
         exit_status::exit_cant_create();
@@ -350,47 +347,52 @@ pub(super) struct RewriteTally {
     pub(super) changed: usize,
     /// Files refused during reading/configuration/rewriting; never written by the caller.
     pub(super) refused: usize,
-    /// Exit status for the refusals: the first classed refusal's status, else
-    /// `exit_status::FAILURE` (the unclassed refusal sentinel).
-    pub(super) refusal_status: i32,
+    /// Exit status of the first refusal or header-only outcome, or `exit_status::FAILURE` when
+    /// neither has been recorded.
+    refusal_status: Option<i32>,
     /// Files that rewrote but could not be written.
     pub(super) write_failed: usize,
     /// Files whose program section was refused while their header was formatted (or was
     /// already canonical). These are partial outcomes: the counter feeds its own summary
-    /// clause and, like refusals, a classed exit status (`DATA_ERROR` unless a classed
-    /// refusal chose one first).
+    /// clause and, like refusals, an exit status (`DATA_ERROR` unless an earlier refusal
+    /// already chose one).
     pub(super) header_only: usize,
 }
 
 impl RewriteTally {
-    /// Start an empty tally with an unclassed refusal status; no files have been processed yet.
+    /// Start an empty tally with no refusal status; no files have been processed yet.
     pub(super) fn new(verb: RewriteVerb) -> Self {
         Self {
             verb,
             changed: 0,
             refused: 0,
-            refusal_status: exit_status::FAILURE,
+            refusal_status: None,
             write_failed: 0,
             header_only: 0,
         }
     }
 
-    /// Count one refusal, retaining the first status other than the `FAILURE` sentinel.
-    /// Passing `FAILURE` leaves a later classed refusal free to choose the final status.
+    /// Return the first refusal/header-only status, or `FAILURE` when neither was recorded.
+    pub(super) fn refusal_status(&self) -> i32 {
+        self.refusal_status.unwrap_or(exit_status::FAILURE)
+    }
+
+    /// Count one refusal, retaining its status if this is the first refusal, even when it is
+    /// `FAILURE`.
     pub(super) fn refuse(&mut self, status: i32) {
         self.refused += 1;
-        if self.refusal_status == exit_status::FAILURE {
-            self.refusal_status = status;
+        if self.refusal_status.is_none() {
+            self.refusal_status = Some(status);
         }
     }
 
     /// Count one header-only outcome (program refused, header formatted). Like a refusal
     /// this is a partial outcome, so it claims the classed exit status (`DATA_ERROR`)
-    /// when no classed refusal has yet; a later classed refusal cannot override it.
+    /// when no status has yet; a later refusal cannot override it.
     pub(super) fn note_header_only(&mut self) {
         self.header_only += 1;
-        if self.refusal_status == exit_status::FAILURE {
-            self.refusal_status = exit_status::DATA_ERROR;
+        if self.refusal_status.is_none() {
+            self.refusal_status = Some(exit_status::DATA_ERROR);
         }
     }
 
@@ -680,6 +682,19 @@ pub(super) fn format_single_doc(
     session.config.preserve_imported_param_access_markers = true;
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
+    }
+    // A file inside a package formats with that package's import-template
+    // names: `§name/…` imports validate against the manifest [paths] table
+    // exactly as the package check route resolves them. Without this, the
+    // isolated per-file analysis rejects every template-form import.
+    if let Ok(spec) = faber_cli::package::discover_package(path)
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
     }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this
@@ -1297,7 +1312,7 @@ fn canonical_header_blank_lines(toml: &str, kinds: &[HeaderLineKind]) -> String 
                 let separator_ending = if run > 0 {
                     header_line_ending(&out[out.len() - run]).to_owned()
                 } else {
-                    header_line_ending(out.last().expect("nonempty output")).to_owned()
+                    header_line_ending(out.last().map_or("", |line| line)).to_owned()
                 };
                 if run > 0 {
                     out.truncate(out.len() - run);

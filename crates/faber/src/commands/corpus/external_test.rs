@@ -1,4 +1,6 @@
-use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use super::{
+    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
+};
 use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{
     CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
@@ -18,6 +20,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -36,6 +39,8 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -56,6 +61,26 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
 }
 
 #[test]
+fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
+    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, false),
+        "no-applicable-cases"
+    );
+    assert_eq!(
+        roundtrip_summary_status(0, 0, 0, 0, 0, true),
+        "no-applicable-cases"
+    );
+    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
+    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
+}
+
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
+#[test]
 fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     let suite = tempfile::tempdir().expect("suite directory");
     let cases = suite.path().join("cases");
@@ -66,9 +91,9 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     )
     .expect("suite manifest");
     fs::write(
-        cases.join("test-only.fab"),
-        "+++ toml\ndiagnostics = [\"PKG001:test_only_source\"]\n+++ faber test\n\
-         test \"only test section\" { assert 1 ≡ 1 }\n",
+        cases.join("refused.fab"),
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"SEM001:unknown_identifier\"]\n+++ faber\n\
+         main {\n    print missing\n}\n",
     )
     .expect("single-file source");
 
@@ -78,12 +103,12 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
         .unwrap_or_else(|error| panic!("rust target case: {error}"));
     for case in [&external.cases[0], &rust.cases[0]] {
         assert!(case.target.rejects, "header oracle supplies the reject pin");
-        assert_eq!(case.target.reject_tokens, ["PKG001:test_only_source"]);
+        assert_eq!(case.target.reject_tokens, ["SEM001:unknown_identifier"]);
     }
 
-    let refusal = exited(65, "error[PKG001:test_only_source] no program to check\n");
+    let refusal = exited(65, "error[SEM001:unknown_identifier] unknown identifier\n");
     assert_eq!(
-        super::judge_api_emit_failure(&external.cases[0], "error[PKG001:test_only_source]"),
+        super::judge_api_emit_failure(&external.cases[0], "error[SEM001:unknown_identifier]"),
         ("rejected", None),
         "the external API judge honors the resolved header oracle"
     );
@@ -92,6 +117,74 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
         Some(("rejected", None)),
         "the rust emit judge honors the same header oracle"
     );
+}
+
+#[test]
+fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
+    use super::{Paths, RecipeCommandError, record_run_error, result, run_command_with_error};
+    use std::time::Instant;
+
+    let temp = tempfile::tempdir().expect("temporary command directory");
+    let root = temp.path();
+    let source = root.join("source");
+    let artifact = root.join("artifact");
+    let paths = Paths {
+        suite: root,
+        workspace: root,
+        runtime: None,
+        case_dir: root,
+        source: &source,
+        artifact: &artifact,
+    };
+    let mut pinned = case(Outcome::KnownFail, Some("run"));
+    pinned.target.failure_kind = Some("timeout".to_owned());
+    pinned.target.diagnostic_contains = None;
+    pinned.target.timeout_secs = Some(1);
+    pinned.target.known_fail_why = Some("map updates are slow in the runtime".to_owned());
+    pinned.timeout = Duration::from_secs(1);
+
+    let run = run_command_with_error(
+        &[
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "while :; do :; done".to_owned(),
+        ],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    );
+    let error = run.expect_err("the loop exceeds the pinned run bound");
+    assert!(error.timed_out);
+    let mut row = result(&pinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&pinned, error, &mut row);
+    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["reason"], "map updates are slow in the runtime");
+
+    let (_, output) = run_command_with_error(
+        &["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    )
+    .expect("the program completes within the pin's run bound");
+    let (status, reason) = super::judge_phase(&pinned, "run", &output);
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("unexpected pass; update target expectation")
+    );
+
+    let no_timeout = RecipeCommandError {
+        reason: "timeout: test did not finish within 1s".to_owned(),
+        timed_out: true,
+    };
+    let mut unpinned = case(Outcome::Pass, Some("run"));
+    unpinned.target.diagnostic_contains = None;
+    let mut failure = result(&unpinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&unpinned, no_timeout, &mut failure);
+    assert_eq!(failure["status"], "fail");
 }
 
 #[test]
@@ -570,6 +663,53 @@ esac
     assert_eq!(reject_row["phase"], "emit", "{reject_row}");
     assert!(reject_row.get("lower_command").is_none(), "{reject_row}");
     assert_eq!(reject_log, ["emit"]);
+}
+
+#[test]
+fn c_check_only_library_cases_get_an_empty_corpus_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary C corpus case");
+    let input = dir.path().join("input.fab");
+    fs::write(&input, r#"test "future" todo "later" {}"#).expect("write input");
+    let fake_faber = dir.path().join("fake-faber");
+    fs::write(
+        &fake_faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}' >&2\nexit 1\n",
+            radix_mir::names::NO_ENTRY_FUNCTION
+        ),
+    )
+    .expect("write stand-in faber");
+    fs::set_permissions(&fake_faber, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let c = r#"int main(void) {
+    faber_trap_class("no entry function in MIR program", 70);
+}
+"#;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        "int main(void) {\n    return 0;\n}\n"
+    );
+
+    test_case.expect.as_mut().expect("expectation").check_only = false;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        c
+    );
 }
 
 #[test]

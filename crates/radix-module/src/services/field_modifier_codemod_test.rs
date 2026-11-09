@@ -62,7 +62,7 @@ fn codemod_is_idempotent() {
 }
 
 #[test]
-fn latin_file_gets_varia() {
+fn latin_file_gets_mut_marker() {
     let source = "genus Punctum {\n    numerus x\n    sit numerus y\n}\n";
     let result = insert_field_modifiers(&pack("la"), source).expect("codemod");
     assert_eq!(result.inserted, 1);

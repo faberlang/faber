@@ -71,9 +71,23 @@ pub fn run_python(
     args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
+    let target = registered_target("python");
+    let requirement = match super::target_recipe::interpreter_requirement(target.as_str()) {
+        Some(requirement) => requirement,
+        None => {
+            eprintln!("error: target recipe has no interpreter requirement");
+            crate::exit_status::exit_software();
+        }
+    };
+    let interpreter = match super::python_version::check_interpreter_requirement(&requirement) {
+        Ok(interpreter) => interpreter,
+        Err(diag) => crate::package::build_recipe::report_and_exit_mode(
+            std::slice::from_ref(&diag),
+            None,
+            diagnostic_mode,
+        ),
+    };
     let input = super::absolutize_path(input);
-    let target = super::target_gate::target_for_cli_spelling("python")
-        .expect("Python CLI target is registered");
     let (config, pack) = config(
         target,
         &input,
@@ -109,12 +123,21 @@ pub fn run_python(
             diagnostic_mode,
         ),
     };
-    launch(
-        "python3",
-        &entry,
-        args,
-        &std::env::current_dir().unwrap_or_else(|_| layout.package_root.clone()),
-    )
+    match Command::new(&interpreter)
+        .arg(&entry)
+        .args(args)
+        .current_dir(&std::env::current_dir().unwrap_or_else(|_| layout.package_root.clone()))
+        .status()
+    {
+        Ok(status) => std::process::exit(crate::package::build_recipe::exit_code_of(status)),
+        Err(error) => {
+            eprintln!(
+                "error: faber python target failed to run '{}': {error}",
+                interpreter.display()
+            );
+            crate::exit_status::exit_unavailable();
+        }
+    }
 }
 
 /// Build and run the C package emitter.
@@ -129,8 +152,7 @@ pub fn run_c(
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
     let input = super::absolutize_path(input);
-    let target =
-        super::target_gate::target_for_cli_spelling("c").expect("C CLI target is registered");
+    let target = registered_target("c");
     let (config, pack) = config(
         target,
         &input,
@@ -188,8 +210,7 @@ pub fn run_swift(
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
     let input = super::absolutize_path(input);
-    let target = super::target_gate::target_for_cli_spelling("swift")
-        .expect("Swift CLI target is registered");
+    let target = registered_target("swift");
     let (config, pack) = config(
         target,
         &input,
@@ -265,7 +286,15 @@ pub fn run_swift(
 
 #[allow(dead_code)]
 fn unavailable(name: &str) -> ! {
-    let target =
-        super::target_gate::target_for_cli_spelling(name).expect("CLI target is registered");
-    crate::package::target_gate::exit_target_not_in_this_build(target)
+    crate::package::target_gate::exit_target_not_in_this_build(registered_target(name))
+}
+
+fn registered_target(name: &str) -> Target {
+    match super::target_gate::target_for_cli_spelling(name) {
+        Some(target) => target,
+        None => {
+            eprintln!("error: Faber has no `{name}` target registered");
+            crate::exit_status::exit_unavailable();
+        }
+    }
 }
