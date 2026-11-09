@@ -756,6 +756,39 @@ fn clif_jit_tensor_method_refusal(
     {
         return None;
     }
+    clif_jit_tensor_method_diagnostic(input, validated, None)
+}
+
+/// Name a whole-tensor method when the host-only emitter reports its unsupported runtime call.
+/// The capability pre-pass records the intrinsic in the refusal shape, so unrelated CLIF subset
+/// failures retain their original diagnostic.
+fn clif_jit_host_tensor_emission_refusal(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    error: &radix_mir_clif::ClifError,
+) -> Diagnostic {
+    let method_shape = match error.shape.as_str() {
+        shape if shape.contains("TensorMatMul") => Some("TensorMatMul"),
+        shape if shape.contains("TensorMean") => Some("TensorMean"),
+        _ => None,
+    };
+    if error.category == "clif-subset"
+        && let Some(method_shape) = method_shape
+        && let Some(diagnostic) =
+            clif_jit_tensor_method_diagnostic(input, validated, Some(method_shape))
+    {
+        return diagnostic;
+    }
+    clif_refusal_diagnostic(input, error)
+}
+
+/// Build a target-specific diagnostic for an unsupported whole-tensor operation. When
+/// `expected_shape` is set, only the operation named by the emitter's refusal is considered.
+fn clif_jit_tensor_method_diagnostic(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    expected_shape: Option<&str>,
+) -> Option<Diagnostic> {
     let types = validated.validation().types.as_table();
     let operation = validated
         .program()
@@ -769,17 +802,18 @@ fn clif_jit_tensor_method_refusal(
             };
             match call.intrinsic {
                 radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
-                    if matches!(
-                        types.get(call.return_ty.semantic_id()),
-                        radix_types::Type::Tensor(element, _)
-                            if matches!(
-                                types.get(*element),
-                                radix_types::Type::SizedNumeric(
-                                    radix_types::Primitive::Fractus,
-                                    radix_types::NumericWidth::F32,
+                    if expected_shape.is_none_or(|shape| shape == "TensorMatMul")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::Tensor(element, _)
+                                if matches!(
+                                    types.get(*element),
+                                    radix_types::Type::SizedNumeric(
+                                        radix_types::Primitive::Fractus,
+                                        radix_types::NumericWidth::F32,
+                                    )
                                 )
-                            )
-                    ) =>
+                        ) =>
                 {
                     Some((
                         "matmul",
@@ -788,13 +822,14 @@ fn clif_jit_tensor_method_refusal(
                     ))
                 }
                 radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMean)
-                    if matches!(
-                        types.get(call.return_ty.semantic_id()),
-                        radix_types::Type::SizedNumeric(
-                            radix_types::Primitive::Fractus,
-                            radix_types::NumericWidth::F32,
-                        )
-                    ) =>
+                    if expected_shape.is_none_or(|shape| shape == "TensorMean")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::SizedNumeric(
+                                radix_types::Primitive::Fractus,
+                                radix_types::NumericWidth::F32,
+                            )
+                        ) =>
                 {
                     Some(("mean", "TensorMean", "clif_jit_tensor_mean_unsupported"))
                 }
@@ -804,14 +839,14 @@ fn clif_jit_tensor_method_refusal(
     let (method, shape, issue) = operation;
     Some(
         Diagnostic::codegen_error(&format!(
-            "clif-jit does not support tensor {method} on its CPU device route"
+            "clif-jit does not support tensor {method} on its current execution route"
         ))
         .with_arg("issue", issue.to_owned())
         .with_arg("category", format!("tensor {method}"))
         .with_arg("shape", shape.to_owned())
         .with_arg(
             "detail",
-            format!("the clif-jit CPU device image has no tensor {method} kernel facility"),
+            format!("the selected clif-jit image has no tensor {method} facility"),
         )
         .with_file(input.display().to_string()),
     )
@@ -946,9 +981,9 @@ fn run_bound_host_tensors(
         match radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route) {
             Ok(program) => program,
             Err(error) => {
-                return DeviceJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(
-                    input, &error,
-                )]);
+                return DeviceJitOutcome::HostDeclined(vec![
+                    clif_jit_host_tensor_emission_refusal(input, validated, &error),
+                ]);
             }
         };
     if matches!(route, Route::Default { .. }) {
