@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 570 | 573 | 99% |
-| go | 514 | 573 | 90% |
-| ts | 573 | 573 | 100% |
-| faber | 573 | 573 | 100% |
+| rust | 571 | 574 | 99% |
+| go | 514 | 574 | 90% |
+| ts | 574 | 574 | 100% |
+| faber | 574 | 574 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 534 | 577 | 93% |
-| wasm-text | 450 | 577 | 78% |
-| wasm | 448 | 577 | 78% |
-| metal-text | 5 | 577 | 1% |
-| wgsl-text | 5 | 577 | 1% |
-| sexp-struct | 528 | 577 | 92% |
-| sexp | 524 | 577 | 91% |
-| runner | 503 | 577 | 87% |
+| llvm-text | 535 | 578 | 93% |
+| wasm-text | 451 | 578 | 78% |
+| wasm | 449 | 578 | 78% |
+| metal-text | 6 | 578 | 1% |
+| wgsl-text | 5 | 578 | 1% |
+| sexp-struct | 529 | 578 | 92% |
+| sexp | 525 | 578 | 91% |
+| runner | 504 | 578 | 87% |
 
 ## Keywords — application lane
 
@@ -377,7 +377,7 @@ pages of the documentation site.
 | <a id="list-t-size-lo-hi"></a>`list<T, size lo ‥ hi>` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="modulus-u16"></a>`modulus<u16>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="modulus-u32"></a>`modulus<u32>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="modulus-u64"></a>`modulus<u64>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="modulus-u64"></a>`modulus<u64>` | ✓ | ✓ | ✓ | ◐ | ✕ | ✓ | ✓ | ✓ |
 | <a id="modulus-u8"></a>`modulus<u8>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="non-est"></a>`non est` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |

@@ -1,4 +1,6 @@
-use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use super::{
+    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
+};
 use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{
     CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
@@ -56,6 +58,25 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
+    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, false),
+        "no-applicable-cases"
+    );
+    assert_eq!(
+        roundtrip_summary_status(0, 0, 0, 0, 0, true),
+        "no-applicable-cases"
+    );
+    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
+    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
 }
 
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]

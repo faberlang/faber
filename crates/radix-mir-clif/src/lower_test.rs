@@ -92,6 +92,193 @@ fn runtime_call(
     }
 }
 
+fn list_access_program(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: &MirProjection,
+) -> MirProgram {
+    let vacuum = ty(types, Primitive::Vacuum);
+    let (initial, stored) = match types.get(element.semantic_id()) {
+        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            (MirConstant::Int(-7), MirConstant::Int(-4))
+        }
+        Type::Primitive(Primitive::Bivalens) => (MirConstant::Bool(false), MirConstant::Bool(true)),
+        _ => (MirConstant::Float(1.0), MirConstant::Float(9.0)),
+    };
+    let projected = || MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![projection.to_owned()],
+    };
+    single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, list), local(1, element)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Constant(initial),
+                        )]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(projected())),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: projected(),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Operand(MirOperand::Constant(stored)),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    })
+}
+
+fn emit_list_access(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: &MirProjection,
+) -> Vec<u8> {
+    emit_program(
+        &list_access_program(types, list, element, projection),
+        types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("list access lowers")
+    .bytes
+}
+
+fn names(object: &[u8], symbol: &str) -> bool {
+    object
+        .windows(symbol.len())
+        .any(|window| window == symbol.as_bytes())
+}
+
+#[test]
+fn proven_flat_f64_list_accesses_use_typed_cells() {
+    let mut types = TypeTable::new();
+    let element = ty(&types, Primitive::Fractus);
+    let list = MirType::semantic(types.array(element.semantic_id()));
+    let object = emit_list_access(
+        &types,
+        list,
+        element,
+        &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+    );
+    assert!(names(&object, "__faber_clif_v1_list_f64_cell"));
+    assert!(!names(&object, "__faber_clif_v1_list_get"));
+    assert!(!names(&object, "__faber_clif_v1_list_set"));
+}
+
+#[test]
+fn flat_i64_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let integer = ty(&types, Primitive::Numerus);
+    let explicit =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I64));
+    for element in [integer, explicit] {
+        let list = MirType::semantic(types.array(element.semantic_id()));
+        let object = emit_list_access(
+            &types,
+            list,
+            element,
+            &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+        );
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+    }
+}
+
+#[test]
+fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let f64 = ty(&types, Primitive::Fractus);
+    let integer = ty(&types, Primitive::Numerus);
+    let boolean = ty(&types, Primitive::Bivalens);
+    let flat = MirType::semantic(types.array(f64.semantic_id()));
+    let integers = MirType::semantic(types.array(integer.semantic_id()));
+    let bools = MirType::semantic(types.array(boolean.semantic_id()));
+    let index = || MirOperand::Constant(MirConstant::Int(0));
+    for (list, element) in [(flat, f64), (integers, integer), (bools, boolean)] {
+        let object = emit_list_access(&types, list, element, &MirProjection::Index(index()));
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
+    }
+    let proven_bool =
+        emit_list_access(&types, bools, boolean, &MirProjection::ProvenIndex(index()));
+    assert!(names(&proven_bool, "__faber_clif_v1_list_get"));
+    assert!(names(&proven_bool, "__faber_clif_v1_list_set"));
+    assert!(!names(&proven_bool, "__faber_clif_v1_list_bool_cell"));
+}
+
+#[test]
+fn other_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let f64 = ty(&types, Primitive::Fractus);
+    let f32 =
+        MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32));
+    let i32 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32));
+    let u64 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U64));
+    let narrow = MirType::semantic(types.array(f32.semantic_id()));
+    let i32s = MirType::semantic(types.array(i32.semantic_id()));
+    let u64s = MirType::semantic(types.array(u64.semantic_id()));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector = MirType::semantic(types.intern(Type::Vector(f64.semantic_id(), extent)));
+    let bounded = MirType::semantic(types.bounded_array(f64.semantic_id(), extent));
+    let index = || MirOperand::Constant(MirConstant::Int(0));
+    for (list, element, projection) in [
+        (narrow, f32, MirProjection::ProvenIndex(index())),
+        (i32s, i32, MirProjection::ProvenIndex(index())),
+        (u64s, u64, MirProjection::ProvenIndex(index())),
+        (vector, f64, MirProjection::ProvenIndex(index())),
+        (bounded, f64, MirProjection::ProvenIndex(index())),
+    ] {
+        let object = emit_list_access(&types, list, element, &projection);
+        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+    }
+}
+
 #[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
@@ -164,6 +351,15 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
                 vacuum,
             ),
             runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCopyInto),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
                 MirIntrinsic::Collection(MirCollectionOp::Sum),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(2))),
@@ -194,6 +390,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
         crate::abi::device::TENSOR_GET.name,
         crate::abi::device::TENSOR_GET_OPT.name,
         crate::abi::device::TENSOR_SET.name,
+        crate::abi::device::TENSOR_COPY_INTO.name,
         crate::abi::device::TENSOR_SUM.name,
     ] {
         assert!(
@@ -547,7 +744,7 @@ fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     let map = MirType::semantic(types.map(text, text));
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, value), local(1, map.clone())],
+        locals: vec![local(0, value), local(1, map)],
         temps: Vec::new(),
         statements: vec![
             MirStatement {

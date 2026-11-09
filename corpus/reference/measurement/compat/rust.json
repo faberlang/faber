@@ -5,8 +5,8 @@
   "lane": "hir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 570,
-    "analyzable": 573
+    "capable": 571,
+    "analyzable": 574
   },
   "terms": [
     {
@@ -546,8 +546,8 @@
     {
       "term": "modulus<u64>",
       "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 4
     },
     {
       "term": "modulus<u8>",

@@ -63,8 +63,11 @@
 //! execution, unreadable stdin fixtures and child errors become failing rows rather than aborting
 //! later cases; a timeout matches only a run-phase `failure_kind = "timeout"` pin. Worker panics are
 //! resumed on the main thread, not converted to verdicts.
-//! A completed summary returns normally only when at least one case was judged and none failed;
-//! all-not-applicable or failing runs exit 1. Executor-wide setup failures may exit earlier.
+//! A completed runner summary returns normally only when at least one case was judged and none
+//! failed; all-not-applicable or failing runner runs exit 1. The roundtrip executor treats a
+//! non-empty suite with a group-level target expectation of `not-applicable` as a successful
+//! no-op when every selected case is not applicable; an empty selection or all-N/A per-case pins
+//! still fail. Executor-wide setup failures may exit earlier.
 
 pub(super) mod shared;
 
@@ -267,6 +270,10 @@ struct SuiteTarget {
 struct LoadedSuite {
     /// Case records sorted by manifest path; selection retains their relative order.
     cases: Vec<Case>,
+    /// True only when the suite's group-level expectation explicitly marks this target N/A.
+    /// Roundtrip uses this to distinguish a declared suite-level no-op from an accidental
+    /// selection containing only per-case N/A pins.
+    group_target_not_applicable: bool,
     /// Selected recipe with resolved runtime context; `None` for `runner` and `clif-jit`.
     recipe: Option<SuiteTarget>,
     /// Validated category partition, or `None` when the suite declares no domains.
@@ -649,6 +656,24 @@ fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'s
     }
 }
 
+/// A non-empty roundtrip suite may declare at group level that all cases are not applicable (as
+/// the product suite does for directory inputs). Treat that declared no-op as success without
+/// letting per-case N/A pins, an empty selection, or any failing row pass.
+fn roundtrip_summary_status(
+    cases: usize,
+    passed: usize,
+    expected_failures: usize,
+    not_applicable: usize,
+    failed: usize,
+    group_declares_not_applicable: bool,
+) -> &'static str {
+    if group_declares_not_applicable && cases > 0 && not_applicable == cases && failed == 0 {
+        "pass"
+    } else {
+        summary_status(passed, expected_failures, failed)
+    }
+}
+
 /// Load and select cases, dispatch the selected executor, or execute the runner lane here.
 ///
 /// `args.input` is made absolute. Bare source/package inputs support only `runner` and `clif-jit`
@@ -709,6 +734,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         }
         LoadedSuite {
             cases: vec![single_case(&input, &args.target).unwrap_or_else(|error| error.exit())],
+            group_target_not_applicable: false,
             recipe: None,
             domains: None,
         }
@@ -798,6 +824,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                 .recipe
                 .as_ref()
                 .unwrap_or_else(|| fail_config("external target requires a suite target recipe")),
+            suite.group_target_not_applicable,
             &faber,
             discover_ms,
             started,
@@ -1092,6 +1119,12 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
             format!("suite has no [targets.{target}] recipe"),
         ));
     }
+    let suite_group_target_not_applicable = suite
+        .group
+        .as_deref()
+        .and_then(|group| suite.expectations.get(group))
+        .and_then(|expectations| expectations.get(target))
+        .is_some_and(|expectation| matches!(expectation.outcome, Outcome::NotApplicable));
     let roots = resolve_suite_roots(root, suite.roots)?;
     // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
     // upwards (`../../corpus/behavior`) so a suite can serve a case container that
@@ -1267,6 +1300,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     };
     Ok(LoadedSuite {
         cases,
+        group_target_not_applicable: suite_group_target_not_applicable,
         recipe,
         domains,
     })

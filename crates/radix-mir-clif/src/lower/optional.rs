@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee, MirOperand,
+    MirOptionChainLink, MirOptionOp, MirPlaceBase, MirType, Primitive, Rep, Slot, Type, Value, abi,
+    rep_of, resolve, types,
+};
 
 impl FunctionLower<'_, '_> {
     /// Choose an already-computed fallback on none, unboxing as needed.

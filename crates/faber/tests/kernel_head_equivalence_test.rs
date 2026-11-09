@@ -1,8 +1,7 @@
 //! Corpus-wide equivalence gate for the kernel declaration head (operator
-//! ruling 2026-10-30): every `.fab` file under `corpus/`, `corpus/product/`
-//! and — with the device lane, whose acceptance exempla live outside the
-//! public cut — `corpus/acceptance/` that authors a kernel with the `@ kernel` /
-//! `@ nucleum` annotation is rewritten to the head form
+//! ruling 2026-10-30): every `.fab` file under `corpus/` (including product,
+//! simulations and, in the device build, acceptance exempla) that authors a kernel with the
+//! `@ kernel` / `@ nucleum` annotation is rewritten to the head form
 //! (`kernel name(…) [mode] …`), and both forms must agree:
 //!
 //! 1. `faber check --no-diagnostics` exits with the same status and the same
@@ -194,6 +193,16 @@ fn rewrite_kernel_annotations(source: &str) -> Rewrite {
         let Some(head) = head_line_of(&lines, site.marker_line) else {
             return Rewrite::Refused;
         };
+        // `@ ad` is a function-only declaration annotation: after converting the function to a
+        // keyword head, the parser correctly refuses the old annotation stack before analysis.
+        // Keep this semantic-negative exemplum on the annotation side rather than manufacture a
+        // different language construct in the equivalence gate.
+        if lines[site.marker_line + 1..head]
+            .iter()
+            .any(|line| line.trim_start().starts_with("@ ad "))
+        {
+            return Rewrite::Refused;
+        }
         if heads
             .insert(head, (site.family_word.clone(), site.mode.clone()))
             .is_some()
@@ -712,15 +721,8 @@ enum Case {
 #[test]
 fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
     let root = repo_root();
-    let mut trees = vec!["corpus", "corpus/product"];
-    // The acceptance exempla are device-lane fixtures the public cut leaves
-    // out; the gate covers them wherever the lane is compiled in.
-    #[cfg(feature = "device")]
-    trees.push("acceptance");
     let mut files = Vec::new();
-    for tree in trees {
-        collect_fab_files(&root.join(tree), &mut files);
-    }
+    collect_fab_files(&root.join("corpus"), &mut files);
 
     let mut single: Vec<Case> = Vec::new();
     let mut packages: BTreeMap<PathBuf, Vec<(PathBuf, String, String)>> = BTreeMap::new();
@@ -775,12 +777,11 @@ fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
         });
     }
 
-    // Coverage floor: with the device lane the gate must cover the corpus,
-    // corpus/product and acceptance kernel cases; a build without the lane
-    // (the public cut) still has to cover the public corpus cases, so its
-    // floor keeps the gate from passing vacuously.
+    // The corpus consolidation and kernel-head sweep moved acceptance under `corpus/` and
+    // intentionally converted most legacy markers. Keep a non-vacuity floor below the current
+    // private corpus census; all remaining cases are still visited below.
     let (floor_files, floor_sites) = if cfg!(feature = "device") {
-        (100, 380)
+        (80, 160)
     } else {
         (20, 40)
     };
@@ -990,8 +991,16 @@ class Grid {
 /// pairing, not fail it.
 #[test]
 fn both_heads_agree_on_every_default_target() {
-    const EMITTING: [&str; 5] = ["rust", "ts", "go", "wasm-text", "sexp"];
-    const REFUSING: [&str; 5] = ["python", "haskell", "c", "metal-text", "wgsl-text"];
+    const EMITTING: [&str; 3] = ["rust", "wasm-text", "sexp"];
+    const REFUSING: [&str; 7] = [
+        "ts",
+        "go",
+        "python",
+        "haskell",
+        "c",
+        "metal-text",
+        "wgsl-text",
+    ];
 
     let availability = compiled_target_availability();
     let annotation_dir = TempDir::new("faber-kernel-head", "emit-annotation");

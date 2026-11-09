@@ -72,6 +72,7 @@ mod wide;
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
     numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -998,6 +999,27 @@ enum Slot {
     Temp(MirTempId),
 }
 
+/// Whether a scalar return needs the runner's binary32 store rounding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnRounding {
+    Preserve,
+    F32,
+}
+
+/// Function body mode selected by the MIR signature.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FunctionKind {
+    Ordinary,
+    Generator,
+}
+
+/// Open-data versus other alternate-exit semantics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorChannel {
+    OpenData,
+    Other,
+}
+
 /// Per-function SSA and semantic/physical slots. Value IDs require definition-before-use;
 /// unit has no CLIF value.
 struct FunctionLower<'f, 'a> {
@@ -1010,11 +1032,11 @@ struct FunctionLower<'f, 'a> {
     /// Semantic slot types for projection and conversion decisions.
     slot_tys: FxHashMap<Slot, MirType>,
     ret_rep: Rep,
-    ret_narrow: bool,
+    return_rounding: ReturnRounding,
     /// Alternate-exit carrier; `None` means an infallible function.
     error_rep: Option<Rep>,
     /// Whether the alternate exit is `ignotum`, the open-data channel that carries failure text.
-    error_ignotum: bool,
+    error_channel: Option<ErrorChannel>,
     /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
     refs: FxHashMap<&'static str, FuncRef>,
@@ -1022,7 +1044,7 @@ struct FunctionLower<'f, 'a> {
     /// Hidden first argument; `None` only before entry binding, never a null-arena default.
     arena: Option<Value>,
     collector: Option<Value>,
-    generator: bool,
+    function_kind: FunctionKind,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
@@ -1089,16 +1111,25 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         return Err(Decline::new("failable generator function"));
     }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
-    let ret_narrow = ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty);
+    let return_rounding =
+        if ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty) {
+            ReturnRounding::F32
+        } else {
+            ReturnRounding::Preserve
+        };
     let error_rep = function
         .error_ty
         .map(|error_ty| rep_of(state.input.types, error_ty))
         .transpose()?;
-    let error_ignotum = function.error_ty.is_some_and(|error_ty| {
-        matches!(
+    let error_channel = function.error_ty.map(|error_ty| {
+        if matches!(
             resolve(state.input.types, error_ty.semantic_id()),
             Type::Primitive(Primitive::Ignotum)
-        )
+        ) {
+            ErrorChannel::OpenData
+        } else {
+            ErrorChannel::Other
+        }
     });
     let mut context = state.module.make_context();
     context.func.signature = signature;
@@ -1112,14 +1143,18 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             slots: FxHashMap::default(),
             slot_tys: FxHashMap::default(),
             ret_rep,
-            ret_narrow,
+            return_rounding,
             error_rep,
-            error_ignotum,
+            error_channel,
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
             collector: None,
-            generator: function.is_generator,
+            function_kind: if function.is_generator {
+                FunctionKind::Generator
+            } else {
+                FunctionKind::Ordinary
+            },
             cells: handroll::FxHashSet::default(),
             scratch_floor: 0,
             pointer_params: Vec::new(),
@@ -1425,7 +1460,7 @@ impl FunctionLower<'_, '_> {
             self.trap_pending_shape_error()?;
         }
         match &terminator.kind {
-            MirTerminatorKind::Return(_) if self.generator => {
+            MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
                 self.leave_tensor_roots()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
@@ -1440,7 +1475,7 @@ impl FunctionLower<'_, '_> {
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = self.coerce(value, have, self.ret_rep)?;
-                    let value = if self.ret_narrow {
+                    let value = if self.return_rounding == ReturnRounding::F32 {
                         self.round_f32(value)
                     } else {
                         value

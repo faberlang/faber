@@ -8,9 +8,11 @@ canonical = false
 summary = "A host print directly inside a `thread` lane is refused; store lane results and print after the loop."
 no_expected = "rejects"
 diagnostic = "SEM010:filum_independence_unproven"
+diagnostics = ["SEM010:filum_independence_unproven"]
 
 [case.expect]
 check_only = true
+stderr_contains = "unproved_call_effect"
 
 +++ faber
 

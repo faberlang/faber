@@ -383,6 +383,31 @@ fn multi_input_return_buffer_kernel_synthesizes_signature() {
 }
 
 #[test]
+fn mutable_multi_input_scalar_return_keeps_state_readwrite_and_other_inputs_readonly() {
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let scalar_ty = MirType::semantic(u64_ty);
+    let shape = types.intern_index(IndexExpr::Literal(1));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(u64_ty, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = multi_input_return_kernel_function(tensor_ty, tensor_ty, scalar_ty);
+    function.params[0].mode = MirParamMode::MutRef;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::UInt(17))));
+
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("mut tensor state and read-only input may return a scalar");
+
+    assert_eq!(signature.input.access, MirKernelResourceAccess::ReadWrite);
+    assert_eq!(signature.extra_inputs.len(), 1);
+    assert_eq!(
+        signature.extra_inputs[0].access,
+        MirKernelResourceAccess::Read
+    );
+    assert_eq!(signature.output.access, MirKernelResourceAccess::Write);
+}
+
+#[test]
 fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
@@ -422,6 +447,32 @@ fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
         reflection.workgroup_count,
         MirKernelWorkgroupCount { x: 1, y: 1, z: 1 }
     );
+}
+
+#[test]
+fn mutable_single_input_scalar_return_kernel_preserves_readwrite_state_access() {
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let scalar_ty = MirType::semantic(u64_ty);
+    let shape = types.intern_index(IndexExpr::Literal(1));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(u64_ty, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = scalar_kernel_function(scalar_ty);
+    function.params[0].ty = tensor_ty;
+    function.params[0].mode = MirParamMode::MutRef;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::UInt(17))));
+
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("mut tensor input with scalar return has a read-write state resource");
+
+    assert_eq!(signature.input.role, MirKernelResourceRole::Input);
+    assert_eq!(signature.input.access, MirKernelResourceAccess::ReadWrite);
+    assert_eq!(signature.input.element_ty, scalar_ty);
+    assert_eq!(signature.input.element_count, 1);
+    assert_eq!(signature.output.access, MirKernelResourceAccess::Write);
+    assert_eq!(signature.output.element_ty, scalar_ty);
+    assert_eq!(signature.output.element_count, 1);
 }
 
 #[test]

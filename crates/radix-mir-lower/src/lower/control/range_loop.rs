@@ -640,15 +640,14 @@ impl FunctionBuilder<'_> {
         if local.mutable || !self.binding_is_immutable(local.def_id) {
             return;
         }
-        let floor = match radix_semantic::passes::const_int_value(init) {
-            Some(value) => Some(value),
-            None => {
-                let same_type = match (local.ty.or(init.ty), init.ty) {
-                    (Some(binding), Some(value)) => self.types.equals(binding, value),
-                    _ => false,
-                };
-                same_type.then(|| self.range_end_floor(init)).flatten()
-            }
+        let floor = if let Some(value) = radix_semantic::passes::const_int_value(init) {
+            Some(value)
+        } else {
+            let same_type = match (local.ty.or(init.ty), init.ty) {
+                (Some(binding), Some(value)) => self.types.equals(binding, value),
+                _ => false,
+            };
+            same_type.then(|| self.range_end_floor(init)).flatten()
         };
         if let Some(floor) = floor {
             self.guard_floors.push((local.def_id, floor));

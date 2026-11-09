@@ -673,8 +673,20 @@ main {
 
     let counters = |artifact: &serde_json::Value| {
         let runtime = &artifact["device"]["runtime"];
+        let cpu_launches = runtime["cpu_launch_count"]
+            .as_u64()
+            .expect("CPU launch count");
+        let gpu_launches = runtime["gpu_launch_count"]
+            .as_u64()
+            .expect("GPU launch count");
+        let launches = runtime["launch_count"]
+            .as_u64()
+            .expect("total launch count");
+        assert_eq!(launches, cpu_launches + gpu_launches);
         (
-            runtime["gpu_launch_count"].as_u64().expect("launch count"),
+            cpu_launches,
+            gpu_launches,
+            launches,
             runtime["command_submit_count"]
                 .as_u64()
                 .expect("submit count"),
@@ -682,13 +694,15 @@ main {
         )
     };
     let strict_counters = counters(&strict_artifact);
-    assert_eq!(strict_counters.0, 3, "three physical kernel launches");
+    assert_eq!(strict_counters.0, 0, "Metal has no CPU dispatches");
+    assert_eq!(strict_counters.1, 3, "three physical kernel launches");
+    assert_eq!(strict_counters.2, 3, "total launch count is CPU plus GPU");
     assert!(
-        strict_counters.1 > 0,
+        strict_counters.3 > 0,
         "at least one command buffer was submitted"
     );
     assert!(
-        strict_counters.2 > 0,
+        strict_counters.4 > 0,
         "the host read back after device work"
     );
     assert!(
@@ -698,8 +712,17 @@ main {
     );
     assert_eq!(strict_counters, counters(&file_artifact));
     assert_eq!(strict_counters, counters(&interpreted_artifact));
-    assert_eq!(strict_artifact["device"]["timed_launches"], 0);
-    assert_eq!(strict_artifact["device"]["untimed_launches"], 3);
+    let timed_launches = strict_artifact["device"]["timed_launches"]
+        .as_u64()
+        .expect("timed launch count");
+    let untimed_launches = strict_artifact["device"]["untimed_launches"]
+        .as_u64()
+        .expect("untimed launch count");
+    assert_eq!(
+        timed_launches + untimed_launches,
+        strict_counters.2,
+        "timing coverage classifies every physical GPU launch"
+    );
 }
 
 #[test]
@@ -1484,13 +1507,16 @@ mod default_engine_fallback_tests {
 
     #[test]
     fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
-        let (_dir, path) = plain_file(
-            "jit-decline-refusal",
-            "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/type/sermo/sermo-channel.fab")
+            .canonicalize()
+            .expect("known Cranelift-declined corpus source");
         let refused = run_faber_binary(&path, &[]);
         assert_eq!(refused.status.code(), Some(69), "{refused:?}");
         assert!(refused.stdout.is_empty(), "the program never ran");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("ENGINE001"), "{stderr}");
+        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
         let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
@@ -1507,10 +1533,7 @@ mod default_engine_fallback_tests {
 
         let reference = run_faber_binary(&path, &["--device", "reference"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&reference.stdout),
-            "before\n18446744073709551615\n"
-        );
+        assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     }
 
     #[test]

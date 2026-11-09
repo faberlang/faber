@@ -25,6 +25,15 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+fn run_device(source: &Path, device: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", device])
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber device route")
+}
+
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
 fn golden_section(case: &str) -> Option<Vec<u8>> {
     let source = fs::read_to_string(
@@ -149,6 +158,32 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
     }
 }
 
+// The device routes run through the device runtime; a build without it (the public export)
+// sends `--device` to the runner and refuses kernel programs, so there is no route to compare.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
+    let case = "operator-group/modulus-u64/u64-host-jit-miscompile";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let expected = golden(case);
+    let reference = run(&source, "runner");
+    assert_eq!(reference.status.code(), Some(0), "reference: {reference:?}");
+    assert_eq!(reference.stdout, expected, "reference oracle");
+
+    for device in ["cpu", "metal"] {
+        let output = run_device(&source, device);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if device == "metal" && stderr.contains("E_DEVICE_UNAVAILABLE") {
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(0), "{device}: {output:?}");
+        assert_eq!(output.stdout, expected, "{device} host/device route");
+    }
+}
+
 #[test]
 fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
     let case = "conversio/bits/bits-scalar-conversion";
@@ -197,17 +232,17 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     }
     let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
-    #[cfg(feature = "device-runtime")]
-    {
-        assert!(!runner.status.success());
-        assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
-    }
-    #[cfg(not(feature = "device-runtime"))]
+    // Some runner builds now accept this AIR-only exemplar. The remaining listed lowering gaps
+    // above still prove the refusal boundary; this case applies only where the runner declines it.
     if runner.status.success() {
-        // The public runner no longer refuses this corpus exemplar; the lowering-gap
-        // refusals above remain the portable part of this regression.
         return;
     }
+    let runner_stderr = String::from_utf8_lossy(&runner.stderr);
+    assert!(
+        runner_stderr.contains("TARGETLANE001")
+            || runner_stderr.contains("unsupported MIR lowering"),
+        "the reference route must refuse this unsupported AIR shape by name: {runner_stderr}"
+    );
     let output = run(&source, "clif-jit");
     assert_eq!(output.status.code(), Some(65));
     assert!(

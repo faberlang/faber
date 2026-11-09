@@ -6,6 +6,7 @@ use super::{
     MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
     abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
     rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -154,6 +155,24 @@ impl FunctionLower<'_, '_> {
             self.builder.def_var(variable, exact);
             return Ok(());
         }
+        if conversion.store.is_none()
+            && wrapping_u64_to_u64(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            if !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("wrapping u64 to u64 without exact flow"));
+            }
+            let (value, rep) = self.scalar_wide(argument)?;
+            if rep != Rep::Int || !self.is_wide(value) {
+                return Err(Decline::new("wrapping u64 exact conversion carrier"));
+            }
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
         if bytes_u64_read(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -175,7 +194,8 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             return self.wide_u64_to_int_convert(conversion, value, to, variable);
         }
-        let value = if rep == Rep::Int {
+        let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
+        let value = if rep == Rep::Int && target_rep != Rep::Text {
             self.conversion_source_int(conversion, value)?
         } else {
             value
@@ -357,7 +377,7 @@ impl FunctionLower<'_, '_> {
         }
         self.refuse_nested_tuple_display(argument)?;
         let narrow = self.float_narrow(argument);
-        let rendered = self.render_text_at(value, rep, narrow)?;
+        let rendered = self.render_text_operand(value, rep, argument, narrow, false)?;
         self.builder.def_var(variable, rendered);
         Ok(())
     }

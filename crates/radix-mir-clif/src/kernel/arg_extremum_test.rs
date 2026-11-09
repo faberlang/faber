@@ -228,9 +228,8 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
         recoverable: Vec::new(),
         checked_slots: Vec::new(),
     };
-    let jit = compile_lane_kernel(&request)
-        .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"));
-    jit
+    compile_lane_kernel(&request)
+        .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"))
 }
 
 fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
@@ -245,19 +244,19 @@ fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
             element: 0,
         },
         PackedArgRepr {
-            read: (&output as *const i32).cast(),
-            scratch: (&mut output as *mut i32).cast(),
+            read: (&raw const output).cast(),
+            scratch: (&raw mut output).cast(),
             len: std::mem::size_of_val(&output),
             element: CellCodec::I32.width(),
         },
         PackedArgRepr {
-            read: (&source_extent as *const u32).cast(),
+            read: (&raw const source_extent).cast(),
             scratch: std::ptr::null_mut(),
             len: std::mem::size_of::<u32>(),
             element: 0,
         },
         PackedArgRepr {
-            read: (&output_extent as *const u32).cast(),
+            read: (&raw const output_extent).cast(),
             scratch: std::ptr::null_mut(),
             len: std::mem::size_of::<u32>(),
             element: 0,

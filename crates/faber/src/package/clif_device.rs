@@ -46,7 +46,8 @@ use radix_mir_runner::{
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_PONDE_INVALID_INDEX, tensor_flat_offset, tensor_shape_element_count,
+    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
+    tensor_shape_element_count,
 };
 
 use super::clif_jit::{FailureRendering, run_image};
@@ -204,7 +205,7 @@ pub(super) fn run_default_kernel_package(
     }
 }
 
-type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>)>;
+type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
@@ -496,9 +497,17 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         "engine: runner (clif-jit declined: {})",
         crate::engine_route::one_line(&reason)
     );
-    crate::engine_route::note_host_interpreter(
-        &crate::engine_route::HostFallback::KernelHostDeclined(reason),
+    let fallback = crate::engine_route::HostFallback::KernelHostDeclined(reason);
+    let diagnostic = crate::engine_route::host_interpreter_diagnostic(
+        &fallback,
+        crate::engine_route::is_strict(),
     );
+    if diagnostic.issue().is_some() {
+        // Engine refusals must be returned to the command route instead of exiting here. Besides
+        // preserving the caller's normal diagnostic handling, this keeps the refusal testable.
+        return Err(vec![diagnostic]);
+    }
+    crate::engine_route::note_host_interpreter(&fallback);
     before_interpreter();
     eprintln!("{}", resume.receipt);
     eprintln!(
@@ -754,6 +763,39 @@ fn clif_jit_tensor_method_refusal(
     {
         return None;
     }
+    clif_jit_tensor_method_diagnostic(input, validated, None)
+}
+
+/// Name a whole-tensor method when the host-only emitter reports its unsupported runtime call.
+/// The capability pre-pass records the intrinsic in the refusal shape, so unrelated CLIF subset
+/// failures retain their original diagnostic.
+fn clif_jit_host_tensor_emission_refusal(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    error: &radix_mir_clif::ClifError,
+) -> Diagnostic {
+    let method_shape = match error.shape.as_str() {
+        shape if shape.contains("TensorMatMul") => Some("TensorMatMul"),
+        shape if shape.contains("TensorMean") => Some("TensorMean"),
+        _ => None,
+    };
+    if error.category == "clif-subset"
+        && let Some(method_shape) = method_shape
+        && let Some(diagnostic) =
+            clif_jit_tensor_method_diagnostic(input, validated, Some(method_shape))
+    {
+        return diagnostic;
+    }
+    clif_refusal_diagnostic(input, error)
+}
+
+/// Build a target-specific diagnostic for an unsupported whole-tensor operation. When
+/// `expected_shape` is set, only the operation named by the emitter's refusal is considered.
+fn clif_jit_tensor_method_diagnostic(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    expected_shape: Option<&str>,
+) -> Option<Diagnostic> {
     let types = validated.validation().types.as_table();
     let operation = validated
         .program()
@@ -767,17 +809,18 @@ fn clif_jit_tensor_method_refusal(
             };
             match call.intrinsic {
                 radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
-                    if matches!(
-                        types.get(call.return_ty.semantic_id()),
-                        radix_types::Type::Tensor(element, _)
-                            if matches!(
-                                types.get(*element),
-                                radix_types::Type::SizedNumeric(
-                                    radix_types::Primitive::Fractus,
-                                    radix_types::NumericWidth::F32,
+                    if expected_shape.is_none_or(|shape| shape == "TensorMatMul")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::Tensor(element, _)
+                                if matches!(
+                                    types.get(*element),
+                                    radix_types::Type::SizedNumeric(
+                                        radix_types::Primitive::Fractus,
+                                        radix_types::NumericWidth::F32,
+                                    )
                                 )
-                            )
-                    ) =>
+                        ) =>
                 {
                     Some((
                         "matmul",
@@ -786,13 +829,14 @@ fn clif_jit_tensor_method_refusal(
                     ))
                 }
                 radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMean)
-                    if matches!(
-                        types.get(call.return_ty.semantic_id()),
-                        radix_types::Type::SizedNumeric(
-                            radix_types::Primitive::Fractus,
-                            radix_types::NumericWidth::F32,
-                        )
-                    ) =>
+                    if expected_shape.is_none_or(|shape| shape == "TensorMean")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::SizedNumeric(
+                                radix_types::Primitive::Fractus,
+                                radix_types::NumericWidth::F32,
+                            )
+                        ) =>
                 {
                     Some(("mean", "TensorMean", "clif_jit_tensor_mean_unsupported"))
                 }
@@ -802,14 +846,14 @@ fn clif_jit_tensor_method_refusal(
     let (method, shape, issue) = operation;
     Some(
         Diagnostic::codegen_error(&format!(
-            "clif-jit does not support tensor {method} on its CPU device route"
+            "clif-jit does not support tensor {method} on its current execution route"
         ))
         .with_arg("issue", issue.to_owned())
         .with_arg("category", format!("tensor {method}"))
         .with_arg("shape", shape.to_owned())
         .with_arg(
             "detail",
-            format!("the clif-jit CPU device image has no tensor {method} kernel facility"),
+            format!("the selected clif-jit image has no tensor {method} facility"),
         )
         .with_file(input.display().to_string()),
     )
@@ -944,9 +988,9 @@ fn run_bound_host_tensors(
         match radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route) {
             Ok(program) => program,
             Err(error) => {
-                return DeviceJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(
-                    input, &error,
-                )]);
+                return DeviceJitOutcome::HostDeclined(vec![
+                    clif_jit_host_tensor_emission_refusal(input, validated, &error),
+                ]);
             }
         };
     if matches!(route, Route::Default { .. }) {
@@ -1230,6 +1274,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
@@ -1273,6 +1318,15 @@ fn trap(arena: &Arena, message: &str) -> ! {
 fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::RunnerError) -> ! {
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
+    }
+    // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
+    // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    if let (Some(reporter), Some(dispatcher)) =
+        (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+        && let Ok(dispatcher) = dispatcher.try_borrow()
+    {
+        let receipt = dispatcher.receipt();
+        emit_jit_device_stats(reporter, &receipt, error.exit_status());
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
@@ -1959,6 +2013,46 @@ unsafe extern "C" fn tensor_set(
     })
 }
 
+/// Copy tensor cells into the destination's existing backing.
+///
+/// # Safety
+///
+/// `destination` and `source` are live tensor handles in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_copy_into(arena: *const Arena, destination: i64, source: i64) {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let destination = lookup_tensor(arena, state, destination);
+        let source = lookup_tensor(arena, state, source);
+        if Rc::ptr_eq(&destination, &source) {
+            return;
+        }
+        let (source_shape, values) = {
+            let source = source.borrow();
+            let Some(values) = source.logical_values() else {
+                match source.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor copy into source layout"),
+                }
+            };
+            (source.shape.clone(), values)
+        };
+        let destination = destination.borrow().clone();
+        if destination.shape != source_shape {
+            trap(arena, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH);
+        }
+        for (index, value) in values.into_iter().enumerate() {
+            if destination.set_value_at(index, value).is_none() {
+                match destination.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor copy into destination layout"),
+                }
+            }
+        }
+    })
+}
+
 /// Sum a dense tensor's logical cells using the scalar carrier expected by its element type.
 ///
 /// # Safety
@@ -2487,22 +2581,27 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .ok()
                 .flatten()
         });
-        if let Some(fault) = leftover {
-            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
-        }
         if let Some(reporter) = state.stats_reporter.clone() {
             let receipt = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(&reporter, &receipt);
+            let exit = if leftover.is_some() { 70 } else { 0 };
+            emit_jit_device_stats(&reporter, &receipt, exit);
+        }
+        if let Some(fault) = leftover {
+            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(
+    reporter: &JitStatsReporter,
+    receipt: &super::device::DispatcherReceipt,
+    exit: i32,
+) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
@@ -2529,7 +2628,7 @@ fn emit_jit_device_stats(reporter: &JitStatsReporter, receipt: &super::device::D
         gpu_timing,
         span_avoidable: Vec::new(),
     };
-    reporter(device_receipt, None);
+    reporter(device_receipt, None, exit);
 }
 
 /// The process argument vector as one fresh list of text cells.

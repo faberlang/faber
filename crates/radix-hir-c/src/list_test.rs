@@ -186,3 +186,44 @@ fn reduce_carries_the_accumulator_and_cumulate_collects_the_runs() {
         "{code}"
     );
 }
+
+#[test]
+fn constant_integer_list_reads_join_the_checked_narrow_arithmetic_path() {
+    let code = emitted(
+        "main {\n    let list<int> xs ← [2, 3]\n    let int total ← xs[0] + xs[1]\n    print total\n}",
+    );
+    assert!(
+        code.contains("faber_add_o(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_o ? faber_store_i64(faber_add(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+
+    let dynamic = emitted(
+        "main {\n    let list<int> xs ← [2, 3]\n    mut int i ← 0\n    let int total ← xs[i] + xs[i + 1]\n    print total\n}",
+    );
+    assert!(
+        !dynamic.contains("faber_add_o(faber_list_i64_at"),
+        "{dynamic}"
+    );
+}
+
+#[test]
+fn effectful_and_modular_list_reads_stay_exact() {
+    let effectful = emitted(
+        "fn source() → list<int> {\n    print \"source\"\n    return [2, 3]\n}\nmain {\n    mut int i ← 0\n    let int total ← source()[i] + 1\n    print total\n}",
+    );
+    assert!(!effectful.contains("faber_add_o"), "{effectful}");
+    assert!(effectful.contains("faber_add("), "{effectful}");
+
+    let modular = emitted(
+        "main {\n    let list<wrapping<u8>> xs ← [255]\n    let wrapping<u8> total ← xs[0] + 2\n    print total\n}",
+    );
+    assert!(!modular.contains("faber_add_o"), "{modular}");
+    assert!(
+        modular.contains("faber_store_wrapping_u8(faber_add_wide(faber_list_u8_at"),
+        "{modular}"
+    );
+}
