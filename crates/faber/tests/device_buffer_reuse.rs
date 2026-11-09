@@ -104,6 +104,45 @@ main {
 }
 "#;
 
+const U64_UNSIGNED_FORMAT: &str = r#"@ public
+kernel advance(mut tensor<u64, [1]> state) → u64 {
+    mut wrapping<u64> z ← state[0] ↦ wrapping<u64>
+    z ← z + 0x9e3779b97f4a7c15
+    state[0] ← z ↦ u64
+    mut wrapping<u64> x ← z
+    x ← (x ⊻ (x ⇒ 30)) * 0xbf58476d1ce4e5b9
+    x ← (x ⊻ (x ⇒ 27)) * 0x94d049bb133111eb
+    x ← x ⊻ (x ⇒ 31)
+    return x ↦ u64
+}
+
+@ public
+kernel read_state(tensor<u64, [1]> state, mut tensor<u64, [1]> out) → void {
+    out[0] ← state[0]
+}
+
+main {
+    mut tensor<u64, [1]> rng ← tensor<u64, [1]> {}
+    mut tensor<u64, [1]> snap ← tensor<u64, [1]> {}
+    let u64 a ← advance(mut rng)
+    read_state(rng, mut snap)
+    let u64 s1 ← snap[0]
+    let u64 b ← advance(mut rng)
+    read_state(rng, mut snap)
+    let u64 s2 ← snap[0]
+    let u64 literal ← 11400714819323198485
+    print "draw1,§"(a)
+    print s1
+    print "state1,§"(s1)
+    print "draw2,§"(b)
+    print "state2,§"(s2)
+    let string text ← literal ↦ string
+    print text
+    print "literal,§"(literal)
+    print literal
+}
+"#;
+
 const ONE_STEP_EXPECTED: &str = "4.0\n6.0\n8.0\n10.0\n";
 const THREE_STEP_EXPECTED: &str = "22.0\n30.0\n38.0\n46.0\n";
 const INDEPENDENT_ROOTS_EXPECTED: &str = "2.0\n3.0\n4.0\n5.0\n99.0\n99.0\n99.0\n99.0\n";
@@ -157,6 +196,15 @@ fn assert_cpu_matches_reference(label: &str, source: &str, expected: &str) {
         );
         assert_eq!(cpu_stdout, expected, "{label}: CPU result");
     }
+}
+
+#[test]
+fn cpu_device_u64_tensor_readback_and_literal_format_as_unsigned() {
+    assert_cpu_matches_reference(
+        "u64-unsigned-format",
+        U64_UNSIGNED_FORMAT,
+        "draw1,16294208416658607535\n11400714819323198485\nstate1,11400714819323198485\ndraw2,7960286522194355700\nstate2,4354685564936845354\n11400714819323198485\nliteral,11400714819323198485\n11400714819323198485\n",
+    );
 }
 
 #[test]

@@ -660,8 +660,8 @@ impl FunctionLower<'_, '_> {
                 let [argument] = call.args.as_slice() else {
                     return Err(Decline::new("panic arity"));
                 };
-                let (value, rep) = self.scalar(argument)?;
-                let message = self.render_text(value, rep)?;
+                let (value, rep) = self.scalar_wide(argument)?;
+                let message = self.render_text_operand(value, rep, argument, 0, false)?;
                 // The abort message is observable output: a pending device fault comes first.
                 self.device_barrier()?;
                 self.abort_with(message)?;
@@ -789,9 +789,34 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Vec<(StackSlot, usize, Rep)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
-            // A parameter that takes an exact `u64` as its pattern receives the pattern of the
-            // exact value, which no `i64` narrowing could carry.
-            let (value, have) = if callee.is_some_and(|id| self.state.patterns.param(id, position))
+            let u64_parameter = callee
+                .and_then(|id| {
+                    self.state
+                        .input
+                        .program
+                        .functions
+                        .iter()
+                        .find(|function| function.id == id)
+                        .and_then(|function| {
+                            function
+                                .params
+                                .get(position)
+                                .map(|param| self.state.param_type(id, position, param.ty))
+                        })
+                })
+                .is_some_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    )
+                });
+            let u64_argument = u64_parameter
+                && (self.u64_sized_operand(arg)
+                    || matches!(arg, MirOperand::Constant(MirConstant::UInt(_))));
+            // U64 arguments cross the native ABI as bit patterns; the callee zero-extends on
+            // reads that need their exact mathematical value.
+            let (value, have) = if u64_argument
+                || callee.is_some_and(|id| self.state.patterns.param(id, position))
             {
                 let (value, have) = self.scalar_wide(arg)?;
                 if have == Rep::Int {
