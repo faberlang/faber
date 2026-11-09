@@ -545,6 +545,7 @@ fn map_kernel_requirements(
                 def_id: kernel.def_id,
                 name: kernel.name,
                 tier: radix_hir::KernelTier::Default,
+                carried_intermediates: kernel.carried_intermediates,
                 target_reports: kernel
                     .target_reports
                     .into_iter()

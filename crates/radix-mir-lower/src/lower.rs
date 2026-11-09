@@ -71,6 +71,7 @@ use std::sync::{Arc, Mutex};
 mod aggregate;
 mod async_surface;
 mod callable;
+mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
 
@@ -659,6 +660,18 @@ pub fn lower_analyzed_unit(
                 &program,
                 &mut device_function_metadata,
             ));
+        }
+        if kernel_lowering == KernelLowering::Device {
+            // Math happens without width until the store: give the intermediates the semantic
+            // pass flagged the 64-bit carrier and check where they narrow.
+            let spans: FxHashSet<(u32, u32)> = unit
+                .kernel_requirements
+                .kernels
+                .iter()
+                .flat_map(|kernel| kernel.carried_intermediates.iter())
+                .map(|span| (span.start, span.end))
+                .collect();
+            carriers::carry_flagged_intermediates(&spans, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.

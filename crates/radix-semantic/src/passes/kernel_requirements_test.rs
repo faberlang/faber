@@ -297,9 +297,9 @@ main {}
 fn wrapping_word_intermediates_observed_before_store_live_in_the_64_bit_range() {
     // Ruling 2026-10-28: a wrapping word reduces once, at the store; the exact
     // value an observer reads lives in the host's 64-bit intermediate range.
-    // Beyond the portable 32-bit envelope it needs a 64-bit lane, which no
-    // device emitter computes yet: every target row refuses it by name, and it
-    // is never a check error.
+    // Beyond the portable 32-bit envelope it needs a 64-bit lane: Metal
+    // computes it in its carrier (`radix_mir::wide_carriers`), and the targets
+    // without one refuse it by name. It is never a check error.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -345,6 +345,14 @@ main {}
     ] {
         for target in Target::DEVICE_TARGETS {
             let report = target_row(&fixture, name, target);
+            if target.supports_wide_kernel_values() {
+                assert!(
+                    report.admitted,
+                    "{target:?} carries {name} in 64 bits: {:?}",
+                    report.failures
+                );
+                continue;
+            }
             assert!(
                 !report.admitted,
                 "{target:?} admitted {name}: {:?}",
@@ -1468,8 +1476,8 @@ main {}
 #[test]
 fn exact_intermediate_beyond_32_bits_is_a_per_target_fact() {
     // `(left + right) / 2` over wrapping<i32> is 33 bits wide: exact in the
-    // ether (ruling 17), so legal Faber; it needs a 64-bit lane, which every
-    // target row refuses by name until its emitter computes one.
+    // ether (ruling 17), so legal Faber; it needs a 64-bit lane, which Metal
+    // computes in its carrier and every other target row refuses by name.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1483,6 +1491,10 @@ main {}
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     for target in Target::DEVICE_TARGETS {
         let row = target_row(&fixture, "half", target);
+        if target.supports_wide_kernel_values() {
+            assert!(row.admitted, "{target:?}: {:?}", row.failures);
+            continue;
+        }
         assert!(
             row.failures.iter().any(|failure| matches!(
                 failure,
@@ -1525,10 +1537,14 @@ main {}
         let row = target_row(&fixture, "sum", target);
         assert!(!row.admitted, "{target:?} admitted a 64-bit lane");
     }
-    // A narrow expression holding a 48-bit intermediate needs a widening no
-    // emitter performs: every row, Metal included, refuses it by name.
+    // A narrow expression holding a 48-bit intermediate needs a widening:
+    // Metal computes it in its 64-bit carrier, the other rows refuse it by name.
     for target in Target::DEVICE_TARGETS {
         let row = target_row(&fixture, "narrow", target);
+        if target.supports_wide_kernel_values() {
+            assert!(row.admitted, "{target:?}: {:?}", row.failures);
+            continue;
+        }
         assert!(
             row.failures.iter().any(|failure| matches!(
                 failure,
@@ -1655,21 +1671,23 @@ fn bad(i32 x) → i32 {
         [] as [crate::passes::kernel_requirements::KernelRequirementFailure; 0]
     );
     // `((x ⤒ 0) + 1) * 3` is 33 bits: legal Faber, so it is no longer an
-    // out-of-range intermediate; it needs a 64-bit lane (refused by name per
-    // target) and its i32 return store is checked at run time.
+    // out-of-range intermediate; it needs a 64-bit lane (Metal carries it, the
+    // other targets refuse it by name) and its i32 return store is checked at
+    // run time.
     let bad = target_row(&fixture, "bad", Target::MirMetal);
-    assert!(!bad.admitted);
+    assert!(bad.admitted, "{:?}", bad.failures);
     assert!(
         bad.trapping_stores
             .iter()
             .any(|store| store.width == NumericWidth::I32),
         "{bad:?}"
     );
-    assert!(bad.failures.iter().any(|failure| matches!(
+    let wgsl = target_row(&fixture, "bad", Target::MirWgsl);
+    assert!(wgsl.failures.iter().any(|failure| matches!(
         failure,
         KernelRequirementFailure::UnsupportedIntegerWidth { .. }
     )));
-    assert!(!bad.failures.iter().any(|failure| matches!(
+    assert!(!wgsl.failures.iter().any(|failure| matches!(
         failure,
         KernelRequirementFailure::IntermediateOutOfRange { .. }
     )));

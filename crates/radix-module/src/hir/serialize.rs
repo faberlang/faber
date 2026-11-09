@@ -313,6 +313,7 @@ fn kernel_requirements_wire(
             .map(|kernel| KernelRequirementWire {
                 def_id: kernel.def_id,
                 name: kernel.name.clone(),
+                carried_intermediates: kernel.carried_intermediates.clone(),
                 target_reports: kernel
                     .target_reports
                     .iter()
