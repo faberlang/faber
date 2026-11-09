@@ -756,8 +756,10 @@ pub(super) fn region_facts(
         .filter_map(|def_id| facts_scan.captured.get(def_id).map(|ty| (*def_id, *ty)))
         .collect();
     for def_id in facts_scan.order {
-        let (Some(name), Some(ty)) = (outer.get(&def_id), facts_scan.captured.get(&def_id).copied())
-        else {
+        let (Some(name), Some(ty)) = (
+            outer.get(&def_id),
+            facts_scan.captured.get(&def_id).copied(),
+        ) else {
             continue;
         };
         let binding = RegionBinding {
