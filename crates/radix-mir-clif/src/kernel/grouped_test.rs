@@ -32,7 +32,11 @@ fn a_float_sum_bucket_is_the_exact_sum_rounded_once() {
 
 #[test]
 fn an_extremum_bucket_seeds_with_its_first_term_and_a_number_beats_nan() {
-    let max = fold_f64(OP_MAX, 3, &[(0, f64::NAN), (0, -2.0), (1, 3.0), (1, f64::NAN), (1, 5.0)]);
+    let max = fold_f64(
+        OP_MAX,
+        3,
+        &[(0, f64::NAN), (0, -2.0), (1, 3.0), (1, f64::NAN), (1, 5.0)],
+    );
     assert_eq!(max[0], Some(-2.0));
     assert_eq!(max[1], Some(5.0));
     assert_eq!(max[2], None, "an untouched bucket takes the identity");
@@ -60,7 +64,11 @@ fn integer_sums_check_overflow_and_counts_add_one_per_true_term() {
         assert_eq!(out, 3);
         assert_eq!(faber_grouped_result_i64(state, 0, &raw mut out), OK);
         assert_eq!(out, 0);
-        assert_eq!(faber_grouped_add_i64(state, 2, 1), INVALID, "a bucket past the end");
+        assert_eq!(
+            faber_grouped_add_i64(state, 2, 1),
+            INVALID,
+            "a bucket past the end"
+        );
         faber_grouped_free(state);
     }
 }

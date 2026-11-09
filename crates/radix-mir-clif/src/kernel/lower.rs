@@ -305,7 +305,13 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let captured = helper_tensor_bindings(function, request);
     let mut term_ids = FxHashMap::<
         radix_mir::MirFunctionId,
-        (cranelift_module::FuncId, bool, Vec<Option<Carrier>>, Carrier, bool),
+        (
+            cranelift_module::FuncId,
+            bool,
+            Vec<Option<Carrier>>,
+            Carrier,
+            bool,
+        ),
     >::default();
     for term_id in &collector.functions {
         let Some(term_function) = program.functions.iter().find(|f| f.id == *term_id) else {
@@ -2578,7 +2584,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         use super::grouped::{OP_COUNT, OP_MAX, OP_MIN, OP_SUM};
         use radix_mir::MirReduceOp;
         let group = op.group.as_ref().ok_or("kernel grouped reduce metadata")?;
-        let grouped = self.grouped.ok_or("kernel grouped reduce outside a chunk entry")?;
+        let grouped = self
+            .grouped
+            .ok_or("kernel grouped reduce outside a chunk entry")?;
         let op_code = match op.op {
             MirReduceOp::Sum => OP_SUM,
             MirReduceOp::Count => OP_COUNT,
@@ -2594,7 +2602,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             })
             .ok_or("kernel grouped reduce result is not stored into a tensor binding")?;
         let rank = op.coordinates.len();
-        let term_operands = op.term_captures.map_or(0, |count| usize_from_u32_saturating(count) + 1);
+        let term_operands = op
+            .term_captures
+            .map_or(0, |count| usize_from_u32_saturating(count) + 1);
         let group_operands = group
             .keys
             .iter()
@@ -2621,7 +2631,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let mut total = self.builder.ins().iconst(types::I64, 1);
         for extent in &extents {
             let zero = self.builder.ins().iconst(types::I64, 0);
-            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, *extent, zero);
+            let negative = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThan, *extent, zero);
             self.branch_if(negative, self.fatal_arithmetic);
             let (product, overflow) = self.builder.ins().umul_overflow(total, *extent);
             let zero8 = self.builder.ins().iconst(types::I8, 0);
@@ -2714,8 +2727,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.ins().jump(walk_head, &[]);
         self.builder.switch_to_block(walk_head);
         let index = self.builder.use_var(index_variable);
-        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, total);
-        self.builder.ins().brif(more, walk_body, &[], walk_done, &[]);
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, total);
+        self.builder
+            .ins()
+            .brif(more, walk_body, &[], walk_done, &[]);
         self.builder.switch_to_block(walk_body);
         self.builder.seal_block(walk_body);
         let index = self.builder.use_var(index_variable);
@@ -2758,21 +2776,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 return Err("kernel grouped reduce key carrier".to_owned());
             }
             let key = self.call_helper(callee, call_args)?;
-            let dimension = self
-                .builder
-                .ins()
-                .iconst(types::I64, i64::try_from(*dimension).map_err(|_| "kernel group extent")?);
+            let dimension = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(*dimension).map_err(|_| "kernel group extent")?,
+            );
             // A negative key fails the unsigned compare, like the interpreter's index refusal.
-            let outside = self
-                .builder
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, key, dimension);
+            let outside =
+                self.builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, key, dimension);
             self.branch_if(outside, self.fatal_bounds);
             let scaled = self.builder.ins().imul(bucket, dimension);
             bucket = self.builder.ins().iadd(scaled, key);
         }
         let state = self.builder.use_var(self.grouped_state);
-        let add = if float { grouped.add_f64 } else { grouped.add_i64 };
+        let add = if float {
+            grouped.add_f64
+        } else {
+            grouped.add_i64
+        };
         let call = self.builder.ins().call(add, &[state, bucket, value]);
         let status = self.builder.inst_results(call)[0];
         let zero32 = self.builder.ins().iconst(types::I32, 0);
@@ -2813,14 +2835,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(store_head);
         let bucket = self.builder.use_var(bucket_variable);
         let last = self.builder.ins().iconst(types::I64, bucket_count);
-        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, bucket, last);
-        self.builder.ins().brif(more, store_body, &[], store_done, &[]);
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, bucket, last);
+        self.builder
+            .ins()
+            .brif(more, store_body, &[], store_done, &[]);
         self.builder.switch_to_block(store_body);
         self.builder.seal_block(store_body);
         let bucket = self.builder.use_var(bucket_variable);
         let state = self.builder.use_var(self.grouped_state);
         let address = self.builder.ins().stack_addr(self.pointer, slot, 0);
-        let read = if float { grouped.result_f64 } else { grouped.result_i64 };
+        let read = if float {
+            grouped.result_f64
+        } else {
+            grouped.result_i64
+        };
         let call = self.builder.ins().call(read, &[state, bucket, address]);
         let status = self.builder.inst_results(call)[0];
         let invalid = self.builder.ins().iconst(types::I32, 2);
@@ -2846,7 +2877,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 loaded
             }
         };
-        let value = self.coerce(value, if float { Carrier::Float } else { Carrier::Int }, cell)?;
+        let value = self.coerce(
+            value,
+            if float { Carrier::Float } else { Carrier::Int },
+            cell,
+        )?;
         self.store_tensor_cell(&target, bucket, value);
         let one = self.builder.ins().iconst(types::I64, 1);
         let next = self.builder.ins().iadd(bucket, one);
@@ -2883,7 +2918,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Call a compiled internal helper (a reduce term or a group key) with its carrier arguments,
     /// relaying a fault the helper reports under this chunk's lane. A float result is widened to
     /// f64.
-    fn call_helper(&mut self, callee: &TermRef, mut call_args: Vec<Value>) -> Result<Value, String> {
+    fn call_helper(
+        &mut self,
+        callee: &TermRef,
+        mut call_args: Vec<Value>,
+    ) -> Result<Value, String> {
         // The fault-status word lives in a stack slot the helper writes on a
         // guard; zero it before every call and relay a nonzero word.
         let slot = self
@@ -3672,7 +3711,9 @@ fn helper_tensor_bindings(
         };
         let args = &call.args;
         let rank = op.coordinates.len();
-        let term_operands = op.term_captures.map_or(0, |count| usize_from_u32_saturating(count) + 1);
+        let term_operands = op
+            .term_captures
+            .map_or(0, |count| usize_from_u32_saturating(count) + 1);
         let group_operands = op.group.as_ref().map_or(0, |group| {
             group
                 .keys

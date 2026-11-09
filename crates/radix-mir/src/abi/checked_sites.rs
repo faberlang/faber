@@ -66,9 +66,12 @@ impl CheckedSite {
 /// refuses that body, and a device emitter refuses the conversion by name).
 #[must_use]
 pub fn checked_sites(function: &MirFunction, types: &TypeTable) -> Vec<CheckedSite> {
-    let text_errors = function
-        .error_ty
-        .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::Textus)));
+    let text_errors = function.error_ty.is_some_and(|ty| {
+        matches!(
+            types.get(ty.semantic_id()),
+            Type::Primitive(Primitive::Textus)
+        )
+    });
     let mut sites = Vec::new();
     for (block, data) in function.blocks.iter().enumerate() {
         for (statement, data) in data.statements.iter().enumerate() {

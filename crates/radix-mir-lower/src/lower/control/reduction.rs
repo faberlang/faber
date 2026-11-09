@@ -43,7 +43,12 @@ impl FunctionBuilder<'_> {
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
-        if group.is_some() && filum.is_none() && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
+        if group.is_some()
+            && filum.is_none()
+            && grouped_grid_op
+            && self.is_device_lowering()
+            && self.is_lane_region(expr)
+        {
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,

@@ -116,4 +116,3 @@ fn exact_float_sum_to_f64(value: &handroll::Magnus) -> Option<f64> {
     let rounded = (significand as f64) * 2.0_f64.powi(exponent);
     Some(if negative { -rounded } else { rounded })
 }
-
