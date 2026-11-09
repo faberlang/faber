@@ -728,8 +728,24 @@ impl Validator<'_, '_> {
                 if index == 0 && self.receiver_is_instance_of_self(expected.ty, arg_ty) {
                     continue;
                 }
+                // An access-marked semantic parameter accepts a place carrying its payload:
+                // the access mode is an ABI property, not an extra stored value wrapper. Keep
+                // the wrapper when the operand is itself a reference value, preserving the
+                // by-reference value case; only synthesize the payload witness for place args.
+                let types = self.context.types.as_table();
+                let (expected_marker, expected_payload) =
+                    types.peel_access_marker(expected.ty.semantic_id());
+                let (actual_marker, _) = types.peel_access_marker(arg_ty.semantic_id());
+                let expected_ty = if expected_marker.is_some()
+                    && actual_marker.is_none()
+                    && matches!(arg, MirOperand::Place(_))
+                {
+                    MirType::semantic(expected_payload)
+                } else {
+                    expected.ty
+                };
                 self.bind_generic_type_witness(
-                    expected.ty,
+                    expected_ty,
                     arg_ty,
                     generic_bindings,
                     shape_bindings,
@@ -737,12 +753,12 @@ impl Validator<'_, '_> {
                     call_argument_mismatch(
                         self.context.types.as_table(),
                         index,
-                        expected.ty,
+                        expected_ty,
                         arg_ty,
                     ),
                 );
                 if let Some(expected_ty) = self.instantiate_generic_type(
-                    expected.ty,
+                    expected_ty,
                     generic_bindings,
                     shape_bindings,
                     span,
