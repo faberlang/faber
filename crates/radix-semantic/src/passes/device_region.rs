@@ -749,7 +749,7 @@ pub(super) fn region_facts(
         guards: 0,
         facts: RegionFacts::default(),
     };
-    scan_facts(&mut scan, body);
+    scan(&mut scan, body);
     scan.facts.captured = scan
         .order
         .iter()
@@ -771,11 +771,6 @@ pub(super) fn region_facts(
         }
     }
     scan.facts
-}
-
-/// Route reporting through the same body-only view as legality checking.
-fn scan_facts(scan: &mut FactsScan<'_>, body: &RegionBody<'_>) {
-    scan.scan_body(body);
 }
 
 /// Reporting-only walk: definitions distinguish internal names, `order` makes output deterministic,
@@ -801,11 +796,6 @@ struct FactsScan<'a> {
 }
 
 impl FactsScan<'_> {
-    /// Reuse ordinary HIR traversal for statements and the optional tail, including nested bodies.
-    fn scan_body(&mut self, body: &RegionBody<'_>) {
-        scan(self, body);
-    }
-
     /// Record only the first typed use of an outer, nonlocal definition. Missing types do not
     /// reserve an order slot, so a later typed use can still supply the capture.
     fn capture(&mut self, def_id: DefId, ty: Option<TypeId>) {
