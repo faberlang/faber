@@ -343,9 +343,9 @@ pub fn missing_package_path_diagnostic(path: &Path) -> Box<Diagnostic> {
     let error = std::io::Error::from_raw_os_error(2);
     Box::new(
         crate::package_diagnostic_error(format!(
-            "cannot read manifest at resolved against '{}' (path '{}'): {error}",
-            base.display(),
-            path.display()
+            "cannot read manifest at '{}' resolved against '{}': {error}",
+            path.display(),
+            base.display()
         ))
         .with_phase(radix::module::diagnostics::DiagnosticPhase::Io)
         .with_file(path.display().to_string())
