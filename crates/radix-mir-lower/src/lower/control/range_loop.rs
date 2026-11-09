@@ -66,6 +66,7 @@ impl FunctionBuilder<'_> {
             step_local,
             range.step,
             facts,
+            range.kind,
             stride_settling_exit,
             bivalens,
             index_ty,
@@ -127,6 +128,7 @@ impl FunctionBuilder<'_> {
             after_id,
             bivalens,
             index_ty,
+            facts.needs_no_guard(range.kind),
             range.span,
         );
 
@@ -245,6 +247,7 @@ impl FunctionBuilder<'_> {
                 step_local,
                 *step,
                 facts,
+                *kind,
                 stride_settling_exit,
                 bivalens,
                 index_ty,
@@ -275,6 +278,7 @@ impl FunctionBuilder<'_> {
                 guard,
                 kind: *kind,
                 ascending: facts.ascending_walk(),
+                unit_increment: facts.needs_no_guard(*kind),
                 index_ty,
             });
         }
@@ -362,6 +366,7 @@ impl FunctionBuilder<'_> {
             loop_after_id,
             bivalens,
             numerus,
+            range_axis.unit_increment,
             span,
         );
 
@@ -425,6 +430,7 @@ impl FunctionBuilder<'_> {
         step_local: MirLocalId,
         step: Option<&HirExpression>,
         facts: RangeFacts,
+        kind: HirRangeKind,
         exit: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
@@ -437,6 +443,11 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
                 self.lower_range_stride(start, end, step_local, facts, exit, bivalens, index_ty, span);
+            }
+            None if facts.needs_no_guard(kind) => {
+                // The exclusive ascending unit walk uses a literal back-edge
+                // increment, so it has no run-time stride value to settle.
+                self.terminate_current(MirTerminatorKind::Goto(exit), span);
             }
             None if facts.ascending_walk() => {
                 self.assign(
@@ -864,15 +875,21 @@ impl FunctionBuilder<'_> {
         exit_id: MirBlockId,
         bivalens: MirType,
         index_ty: MirType,
+        unit_increment: bool,
         span: Span,
     ) {
         let Some(guard) = guard else {
-            // No guard was requested for this carrier. Keep the plain add rather than
-            // pretending the admission test also proves headroom for the next stride.
+            // Exclusive ascending unit walks do not need a materialized stride:
+            // emit their increment as an immediate for every backend to consume.
+            let increment = if unit_increment {
+                MirOperand::Constant(MirConstant::Int(1))
+            } else {
+                MirOperand::Place(MirPlace::local(step))
+            };
             let next = self.binary_temp(
                 MirBinOp::Add,
                 MirOperand::Place(MirPlace::local(index)),
-                MirOperand::Place(MirPlace::local(step)),
+                increment,
                 index_ty,
                 span,
             );

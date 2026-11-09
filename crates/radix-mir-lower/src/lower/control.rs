@@ -310,6 +310,8 @@ struct RangeProductAxis {
     /// The axis is proven to ascend with a positive stride, so it walks one
     /// direction only: no per-iteration sign test, no descending arm.
     ascending: bool,
+    /// The exclusive unit-step form uses a literal add and has no overflow guard.
+    unit_increment: bool,
     /// Shared counter/bound/step carrier selected from analyzed uses or bound types.
     index_ty: MirType,
 }

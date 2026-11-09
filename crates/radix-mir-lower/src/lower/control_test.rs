@@ -200,6 +200,56 @@ fn advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId, MirLocalI
     (index, counter, stride)
 }
 
+/// The walk's direct unit increment: one `counter + 1` stored back into the
+/// same counter. Exclusive ascending walks use a MIR constant rather than a
+/// local stride load on each back edge.
+fn unit_advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId) {
+    let mut found = Vec::new();
+    for (index, block) in builder.blocks.iter().enumerate() {
+        for statement in &block.statements {
+            let MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Local(counter), projections },
+                value: MirValue { kind: MirValueKind::Operand(MirOperand::Temp(sum)), .. },
+            } = &statement.kind
+            else {
+                continue;
+            };
+            if !projections.is_empty() {
+                continue;
+            }
+            let adds_one = block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        place: MirPlace { base: MirPlaceBase::Temp(defined), projections },
+                        value: MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(lhs),
+                                    projections: lhs_projections,
+                                }),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                            ..
+                        },
+                    } if defined == sum
+                        && lhs == counter
+                        && projections.is_empty()
+                        && lhs_projections.is_empty()
+                )
+            });
+            if adds_one {
+                found.push((index, *counter));
+            }
+        }
+    }
+    let [(index, counter)] = found[..] else {
+        panic!("the exclusive unit walk adds literal one to its counter, got {found:?}");
+    };
+    (index, counter)
+}
+
 /// One guard predecessor of the advance block: its branch condition tests
 /// the counter strictly past the shared brink local (`Gt` when the stride is
 /// positive, `Lt` when negative), and its other successor leaves the loop.
@@ -557,10 +607,29 @@ fn an_exclusive_ascending_unit_walk_is_unguarded() {
     for step in [None, Some(1)] {
         let walk = lower_range_walk(&types, 0, 4, step, HirRangeKind::Exclusive, None, true);
         assert_unguarded_walk(&walk);
-        let (_, _, stride) = advance_block(&walk);
+        let _ = unit_advance_block(&walk);
         assert!(
-            !tests_stride_sign(&walk, stride),
-            "an ascending walk never tests its stride's sign"
+            !walk
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::Assign {
+                            value: MirValue {
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Gt | MirBinOp::Lt,
+                                    rhs: MirOperand::Constant(MirConstant::Int(0)),
+                                    ..
+                                },
+                                ..
+                            },
+                            ..
+                        }
+                    )
+                }),
+            "an exclusive ascending unit walk does not test a run-time stride sign"
         );
     }
 }
@@ -645,8 +714,7 @@ fn mentions_i64_edge(builder: &FunctionBuilder<'_>) -> bool {
 /// Assert the walk's advance add is unguarded: every predecessor of the
 /// advance block reaches it by a plain `goto` (no carrier-headroom branch).
 fn assert_unguarded_walk(builder: &FunctionBuilder<'_>) {
-    let (advance, counter, stride) = advance_block(builder);
-    assert_ne!(counter, stride, "the counter and stride are distinct locals");
+    let (advance, _counter) = unit_advance_block(builder);
     let advance_id = MirBlockId(u32::try_from(advance).expect("block id fits u32"));
     for (index, block) in builder.blocks.iter().enumerate() {
         if !block_successors(block).contains(&advance_id) {
