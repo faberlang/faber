@@ -914,6 +914,16 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) trace_kernels: bool,
 }
 
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+impl AdmittedDeviceSession {
+    /// Ask the driver to time every launch on the GPU, as the interpreted device route does when
+    /// run statistics were requested. Takes effect for launches encoded after the call; a driver
+    /// without timestamp support ignores it.
+    pub(crate) fn arm_gpu_timing(&mut self, enabled: bool) {
+        self.session.set_gpu_timing(enabled);
+    }
+}
+
 /// Open the selected device and print its discovery receipt before package preparation.
 ///
 /// Consumes an admitted runtime from `registry`; opening errors can also change the registry.

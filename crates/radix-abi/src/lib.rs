@@ -229,10 +229,13 @@ abi_string_family! {
         // Opaque collection formatting needs host knowledge of the handle; the pointer spelling
         // alone does not authorize dereferencing arbitrary memory.
         SYMBOL_FORMAT_1_PTR_TO_PTR = "__faber_rt_v1_format_1_ptr_to_ptr",
-        // One option (`T ∪ none`) argument plus its payload value kind: the null-encoded option
-        // carries no kind, so the call site supplies it (the format twin of
-        // `__faber_rt_v1_diagnostic_nota_option`).
+        // A single option (`T ∪ none`) argument plus payload value kind. The LLVM
+        // compiler now emits the generic descriptor entry below; this fixed row remains a
+        // compatibility entry for already-generated LLVM modules.
         SYMBOL_FORMAT_OPTION = "__faber_rt_v1_format_option",
+        // Generic typed descriptor slice used by newly emitted template calls; its argument
+        // count and kinds travel in one flat array rather than in shape-specific symbols.
+        SYMBOL_FORMAT_ARGS = "__faber_rt_v1_format_args",
         // Text and ASCII have distinct carriers: text uses a byte-slice descriptor, ASCII a
         // NUL-terminated payload. Equality symbols compare contents, not pointer identities.
         SYMBOL_TEXT_LENGTH = "__faber_rt_v1_text_length",

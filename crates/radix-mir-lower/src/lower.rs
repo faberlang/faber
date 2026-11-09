@@ -613,7 +613,7 @@ pub fn lower_analyzed_unit(
     if lowering_errors.is_empty() {
         let monomorphize::MonomorphizeOutput {
             monomorphizations,
-            templates: generic_templates,
+            templates: mut generic_templates,
             generic_params,
             tensor_limes_templates,
         } = lowerer.monomorphize();
@@ -649,7 +649,7 @@ pub fn lower_analyzed_unit(
                 &mut program,
                 &monomorphizations,
                 &device_function_metadata,
-                &generic_templates,
+                &mut generic_templates,
                 air_lanes_as_host,
             )?;
         } else if infer_kernel_helpers {
@@ -782,7 +782,7 @@ fn apply_device_form_lowering(
     program: &mut MirProgram,
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
-    generic_templates: &[MirFunction],
+    generic_templates: &mut [MirFunction],
     air_lanes_as_host: bool,
 ) -> Result<(), Vec<MirError>> {
     // Composition needs all device roles, including private helpers; public entry selection is
@@ -793,8 +793,13 @@ fn apply_device_form_lowering(
     }
     // `⇇` on a device function lowers as the output-buffer store the recipes already write; the
     // host keeps the storage-preserving copy. Host kernel lowering keeps the host copy for every
-    // function.
-    for function in &mut program.functions {
+    // function. A generic device function is still a template here: a consumer package
+    // instantiates it later from this body, so the template takes the device form too.
+    for function in program
+        .functions
+        .iter_mut()
+        .chain(generic_templates.iter_mut())
+    {
         if function
             .source
             .is_some_and(|source| roles.contains_key(&source))
@@ -838,7 +843,8 @@ fn apply_device_form_lowering(
         super::fragment_composition::active_budget(),
         Some(interner),
         &launch_entries,
-        generic_templates,
+        &*generic_templates,
+        Some(types),
     );
     if !composition_errors.is_empty() {
         return Err(composition_errors
@@ -2848,6 +2854,9 @@ pub struct FunctionBuilder<'a> {
     size_param_sources: FxHashMap<DefId, IndexId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
+    /// Least values that enclosing `si` conditions prove for immutable bindings
+    /// while their then-blocks lower; range lowering reads them as bound facts.
+    guard_floors: Vec<(DefId, i128)>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -2918,6 +2927,7 @@ impl<'a> FunctionBuilder<'a> {
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
             lane_region: None,
+            guard_floors: Vec::new(),
         }
     }
 

@@ -18,6 +18,7 @@ fn case(args: &[&str]) -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -468,6 +469,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
         "runner",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
 }
 

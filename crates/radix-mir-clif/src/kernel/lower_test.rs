@@ -404,11 +404,11 @@ fn execute_decimal_kernel(op: MirBinOp, lhs: &[i64], rhs: &[i64]) -> (Vec<i64>, 
     unsafe {
         (jit.entry())(
             0,
-            lhs.len() as u32,
+            u32::try_from(lhs.len()).expect("fixture lane count fits u32"),
             args.as_ptr(),
             args.len(),
             status.as_mut_ptr(),
-        )
+        );
     };
     (output, status)
 }
@@ -438,9 +438,8 @@ fn rhe(numerator: i128, denominator: i128) -> i128 {
 
 #[test]
 fn d64_lane_intermediates_decline_with_a_named_reason() {
-    let error = match compile_decimal_kernel(MirBinOp::Mul, false) {
-        Ok(_) => panic!("a scale-carrying intermediate must not be rounded early"),
-        Err(error) => error,
+    let Err(error) = compile_decimal_kernel(MirBinOp::Mul, false) else {
+        panic!("a scale-carrying intermediate must not be rounded early");
     };
     assert_eq!(error, "d64 intermediate scale retention");
 }
@@ -473,7 +472,11 @@ fn d64_lane_products_rescale_fractional_and_negative_carriers() {
     for index in 0..lhs.len() {
         assert_eq!(
             got[index],
-            rhe(i128::from(lhs[index]) * i128::from(rhs[index]), 100_000_000) as i64,
+            i64::try_from(rhe(
+                i128::from(lhs[index]) * i128::from(rhs[index]),
+                100_000_000
+            ))
+            .expect("fixture product fits i64"),
             "product lane {index}"
         );
     }
@@ -526,7 +529,11 @@ fn d64_lane_quotients_prescale_and_round_half_even() {
     for index in 0..lhs.len() {
         assert_eq!(
             got[index],
-            rhe(i128::from(lhs[index]) * 100_000_000, i128::from(rhs[index])) as i64,
+            i64::try_from(rhe(
+                i128::from(lhs[index]) * 100_000_000,
+                i128::from(rhs[index])
+            ))
+            .expect("fixture quotient fits i64"),
             "quotient lane {index}"
         );
     }
@@ -558,7 +565,7 @@ fn kernel_u64_constant_lowers_as_its_full_bit_pattern() {
 
 #[test]
 fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
-    let signed_shl = compile_probe_kernel(
+    let signed_left_shift = compile_probe_kernel(
         ProbeElement::I64,
         Some(ProbeElement::I64),
         ProbeElement::I64,
@@ -575,7 +582,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [-2, 16, 0, i64::MIN]);
@@ -589,11 +596,11 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
     );
 
-    let signed_shr = compile_probe_kernel(
+    let signed_right_shift = compile_probe_kernel(
         ProbeElement::I64,
         Some(ProbeElement::I64),
         ProbeElement::I64,
@@ -610,12 +617,12 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shr, &mut args),
+        invoke_probe(&signed_right_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [-3, -1, -1, 0]);
 
-    let unsigned_shl = compile_probe_kernel(
+    let unsigned_left_shift = compile_probe_kernel(
         ProbeElement::U64,
         Some(ProbeElement::I64),
         ProbeElement::U64,
@@ -632,12 +639,12 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&unsigned_shl, &mut args),
+        invoke_probe(&unsigned_left_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [0, 1_u64 << 63, 2, 3]);
 
-    let unsigned_shr = compile_probe_kernel(
+    let unsigned_right_shift = compile_probe_kernel(
         ProbeElement::U64,
         Some(ProbeElement::I64),
         ProbeElement::U64,
@@ -654,7 +661,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&unsigned_shr, &mut args),
+        invoke_probe(&unsigned_right_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [1_u64 << 62, 0, 1, 0]);
@@ -693,7 +700,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
     );
 }

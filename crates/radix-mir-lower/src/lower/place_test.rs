@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn only_checker_recorded_access_ids_lower_to_proven_indexes() {
+    let mut types = TypeTable::new();
+    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let index_def = DefId(17);
+    let mut builder = FunctionBuilder::new(&types);
+    let index_local = builder.add_test_binding(index_def, MirType::semantic(int_ty), false);
+    let index = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(index_def),
+        ty: Some(int_ty),
+        span: Span::default(),
+    };
+    Arc::make_mut(&mut builder.context.proven_indexes).insert(HirId(2));
+
+    let base = MirPlace::local(MirLocalId(0));
+    let proven = builder
+        .lower_index_projection(&base, None, &index, HirId(2))
+        .expect("proven index lowers");
+    let checked = builder
+        .lower_index_projection(&base, None, &index, HirId(3))
+        .expect("ordinary index lowers");
+    let operand = MirOperand::Place(MirPlace::local(index_local));
+    assert_eq!(proven, MirProjection::ProvenIndex(operand.clone()));
+    assert_eq!(checked, MirProjection::Index(operand));
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+}
+
+#[test]
 fn host_kernel_tensor_view_index_list_lowers_to_its_scalar_coordinate() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);

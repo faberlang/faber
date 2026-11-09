@@ -9,6 +9,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
         id: id.to_owned(),
         category: category.map(str::to_owned),
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),

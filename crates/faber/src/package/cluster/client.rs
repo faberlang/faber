@@ -136,8 +136,8 @@ impl ClusterConfig {
 
 /// Ownership guard for one spawned worker and its serialized temporary configuration.
 ///
-/// Drop best-effort kills and reaps a still-running child, then removes the JSON file. The
-/// containing directory and stderr log are retained for inspection.
+/// Drop best-effort kills and reaps a still-running child, then removes its temporary directory
+/// and the serialized configuration and stderr log it contains.
 pub(crate) struct WorkerProcess {
     child: Child,
     _directory: tempfile::TempDir,
@@ -190,7 +190,7 @@ impl WorkerProcess {
 }
 
 impl Drop for WorkerProcess {
-    /// Reap owned children without requiring a successful protocol shutdown; retain the log.
+    /// Reap owned children before the temporary directory (including its stderr log) is removed.
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
             self.child.kill().ok();

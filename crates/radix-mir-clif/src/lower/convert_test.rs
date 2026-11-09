@@ -57,34 +57,34 @@ fn integer_lists_widen_by_copy_only_when_every_value_fits() {
     let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
     let i32_ = f.sized(Primitive::Numerus, NumericWidth::I32);
     let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     let list = |f: &mut Fixture, element| f.types.array(element);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
-    let (of_u8, of_i8, of_u32, of_i32) = (
+    let (list_unsigned_byte, list_signed_byte, list_unsigned_word, list_signed_word) = (
         list(&mut f, u8_),
         list(&mut f, i8_),
         list(&mut f, u32_),
         list(&mut f, i32_),
     );
-    let (of_int, of_u64, of_wrapping) = (
+    let (list_int, list_unsigned_64, list_wrapping_byte) = (
         list(&mut f, int),
         list(&mut f, u64_),
-        list(&mut f, wrapping_u8),
+        list(&mut f, wrapping_unsigned_byte),
     );
     let copy = Some(Seq::Copy { capacity: None });
     // Every `u8`, `i8`, `u32` and `i32` is an `int`, and a `u8` is an `i32`.
-    assert_eq!(plan(&f, of_u8, of_int), copy);
-    assert_eq!(plan(&f, of_i8, of_int), copy);
-    assert_eq!(plan(&f, of_u32, of_int), copy);
-    assert_eq!(plan(&f, of_i32, of_int), copy);
-    assert_eq!(plan(&f, of_u8, of_i32), copy);
+    assert_eq!(plan(&f, list_unsigned_byte, list_int), copy);
+    assert_eq!(plan(&f, list_signed_byte, list_int), copy);
+    assert_eq!(plan(&f, list_unsigned_word, list_int), copy);
+    assert_eq!(plan(&f, list_signed_word, list_int), copy);
+    assert_eq!(plan(&f, list_unsigned_byte, list_signed_word), copy);
     // Narrowing, a sign change, a policy word, and the unrepresentable `u64` stay element
     // conversions with their own range checks.
-    assert_eq!(plan(&f, of_int, of_u8), None);
-    assert_eq!(plan(&f, of_i8, of_u32), None);
-    assert_eq!(plan(&f, of_u8, of_wrapping), None);
-    assert_eq!(plan(&f, of_u32, of_u64), None);
-    assert_eq!(plan(&f, of_u64, of_int), None);
+    assert_eq!(plan(&f, list_int, list_unsigned_byte), None);
+    assert_eq!(plan(&f, list_signed_byte, list_unsigned_word), None);
+    assert_eq!(plan(&f, list_unsigned_byte, list_wrapping_byte), None);
+    assert_eq!(plan(&f, list_unsigned_word, list_unsigned_64), None);
+    assert_eq!(plan(&f, list_unsigned_64, list_int), None);
 }
 
 #[test]
@@ -93,27 +93,27 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     let int = f.primitive(Primitive::Numerus);
     let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
     let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
-    let wrapping_i8 = f.modular(NumericWidth::I8);
-    let wrapping_u64 = f.modular(NumericWidth::U64);
+    let wrapping_signed_byte = f.modular(NumericWidth::I8);
+    let wrapping_unsigned_64 = f.modular(NumericWidth::U64);
     let saturating_u8 = f.saturating(NumericWidth::U8);
     assert!(f.supported(int, u8_));
     assert!(f.supported(u8_, int));
     assert!(f.supported(i8_, u8_));
-    assert!(f.supported(int, wrapping_i8));
+    assert!(f.supported(int, wrapping_signed_byte));
     assert!(f.supported(int, saturating_u8));
     // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: an integer wraps into
     // it, and it converts out only where the full unsigned value is read (a range-checked
     // integer, a narrower word, the unbounded integer), never through a signed narrowing.
     let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
     let float = f.primitive(Primitive::Fractus);
-    let wrapping_u8 = f.modular(NumericWidth::U8);
-    assert!(f.supported(int, wrapping_u64));
-    assert!(f.supported(wrapping_u64, int));
-    assert!(f.supported(wrapping_u64, wrapping_u8));
-    assert!(f.supported(wrapping_u64, wrapping_u64));
-    assert!(f.supported(wrapping_u64, inf));
-    assert!(!f.supported(wrapping_u64, float));
-    assert!(!f.supported(wrapping_u64, saturating_u8));
+    let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
+    assert!(f.supported(int, wrapping_unsigned_64));
+    assert!(f.supported(wrapping_unsigned_64, int));
+    assert!(f.supported(wrapping_unsigned_64, wrapping_unsigned_byte));
+    assert!(f.supported(wrapping_unsigned_64, wrapping_unsigned_64));
+    assert!(f.supported(wrapping_unsigned_64, inf));
+    assert!(!f.supported(wrapping_unsigned_64, float));
+    assert!(!f.supported(wrapping_unsigned_64, saturating_u8));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn float_text_and_bool_pairs() {
     let text = f.primitive(Primitive::Textus);
     let boolean = f.primitive(Primitive::Bivalens);
     let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(float, int));
     assert!(f.supported(text, int));
     assert!(f.supported(text, float));
@@ -135,7 +135,7 @@ fn float_text_and_bool_pairs() {
     assert!(!f.supported(float, u64_));
     assert!(!f.supported(text, u64_));
     // Float and text sources never feed a policy word here.
-    assert!(!f.supported(float, wrapping_u8));
+    assert!(!f.supported(float, wrapping_unsigned_byte));
     assert!(!f.supported(int, text));
 }
 
@@ -160,7 +160,7 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     assert!(f.supported(u64_, b64));
     assert!(f.supported(b64, u64_));
     assert!(matches!(
-        numeric_conversion(&f.types, i32_, b32).map(|plan| plan.target()),
+        numeric_conversion(&f.types, i32_, b32).map(super::Plan::target),
         Some(Num::Bits(BitsWidth::B32))
     ));
 }
@@ -333,7 +333,7 @@ fn letters_convert_to_and_from_numbers_and_texts() {
     let text = f.primitive(Primitive::Textus);
     let int = f.primitive(Primitive::Numerus);
     let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
-    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(text, letter));
     assert!(f.supported(int, letter));
     assert!(f.supported(letter, int));
@@ -341,7 +341,7 @@ fn letters_convert_to_and_from_numbers_and_texts() {
     // A letter becomes text through the display path, not a plan.
     assert!(!f.supported(letter, text));
     // A policy word target stays declined.
-    assert!(!f.supported(letter, wrapping_u8));
+    assert!(!f.supported(letter, wrapping_unsigned_byte));
     assert_eq!(
         rep_of(&f.types, MirType::semantic(letter)),
         Ok(super::Rep::Char)

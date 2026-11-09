@@ -8,10 +8,11 @@ import from "norma:toml/cursor" cursor
 
 @ public
 fn parse(string wire) → value ⇥ string {
+    let int wire_size ← wire.length()
     mut map<string, value> root ← empty
     mut list<string> current ← empty
     mut int index ← skip_ignored(wire, 0)
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         if (wire.slice(index, index + 1) ⊥ "") ≡ "[" {
             let cursor.Scan header ← parse_header(wire, index)
             let map<string, value> mark ↤ header.payload ⊥ empty
@@ -82,17 +83,19 @@ fn is_bare(string c) → bool {
 }
 
 fn skip_space(string wire, int start) → int {
+    let int wire_size ← wire.length()
     mut int index ← start
-    while index ≺ wire.length() and is_space(wire.slice(index, index + 1) ⊥ "") {
+    while index ≺ wire_size and is_space(wire.slice(index, index + 1) ⊥ "") {
         index ← index + 1
     }
     return index
 }
 
 fn skip_comment(string wire, int start) → int {
+    let int wire_size ← wire.length()
     mut int index ← start
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "#" {
-        while index ≺ wire.length() and not is_newline(wire.slice(index, index + 1) ⊥ "") {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "#" {
+        while index ≺ wire_size and not is_newline(wire.slice(index, index + 1) ⊥ "") {
             index ← index + 1
         }
     }
@@ -100,8 +103,9 @@ fn skip_comment(string wire, int start) → int {
 }
 
 fn skip_ignored(string wire, int start) → int {
+    let int wire_size ← wire.length()
     mut int index ← start
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if is_space(c) or is_newline(c) {
             index ← index + 1
@@ -137,16 +141,17 @@ fn unescape(string letter) → string ∪ none {
 }
 
 fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut string out ← ""
     mut int index ← start + 1
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if c ≡ «"» then return result(out ↦ value, index + 1)
         if c ≡ "\n" {
             throw "norma:toml.parse: unterminated string"
         }
         if c ≡ "\\" {
-            if index + 1 ≥ wire.length() {
+            if index + 1 ≥ wire_size {
                 throw "norma:toml.parse: truncated escape"
             }
             let string letter ← wire.slice(index + 1, index + 2) ⊥ ""
@@ -174,7 +179,8 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
-    if start + 4 ≻ wire.length() {
+    let int wire_size ← wire.length()
+    if start + 4 ≻ wire_size {
         throw "norma:toml.parse: truncated unicode escape"
     }
     mut int code ← 0
@@ -194,9 +200,10 @@ fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_literal_string(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut string out ← ""
     mut int index ← start + 1
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if c ≡ "'" then return result(out ↦ value, index + 1)
         if c ≡ "\n" {
@@ -209,8 +216,9 @@ fn parse_literal_string(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
-    if index ≥ wire.length() {
+    if index ≥ wire_size {
         throw "norma:toml.parse: expected key"
     }
     let string c ← wire.slice(index, index + 1) ⊥ ""
@@ -220,13 +228,14 @@ fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
         throw "norma:toml.parse: expected key"
     }
     mut int end ← index
-    while end ≺ wire.length() and is_bare(wire.slice(end, end + 1) ⊥ "") {
+    while end ≺ wire_size and is_bare(wire.slice(end, end + 1) ⊥ "") {
         end ← end + 1
     }
     return result((wire.slice(index, end) ⊥ "") ↦ value, end)
 }
 
 fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut list<string> keys ← empty
     mut int index ← start
     mut bool more ← true
@@ -235,7 +244,7 @@ fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
         let string name ↤ key.payload ⊥ ""
         keys.append(name)
         index ← skip_space(wire, key.index)
-        if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "." {
+        if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "." {
             index ← index + 1
         }
         else {
@@ -246,21 +255,22 @@ fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut list<value> items ← empty
     mut int index ← skip_ignored(wire, start + 1)
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
-    while index ≺ wire.length() {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
+    while index ≺ wire_size {
         let cursor.Scan item ← parse_value(wire, index)
         items.append(item.payload)
         index ← skip_ignored(wire, item.index)
-        if index ≥ wire.length() {
+        if index ≥ wire_size {
             throw "norma:toml.parse: unterminated array"
         }
         let string delim ← wire.slice(index, index + 1) ⊥ ""
         if delim ≡ "]" then return result(items ↦ value, index + 1)
         if delim ≡ "," {
             index ← skip_ignored(wire, index + 1)
-            if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
+            if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "]" then return result(items ↦ value, index + 1)
         }
         else {
             throw "norma:toml.parse: expected ',' or ']'"
@@ -270,20 +280,21 @@ fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut map<string, value> fields ← empty
     mut int index ← skip_space(wire, start + 1)
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "}" then return result(fields ↦ value, index + 1)
-    while index ≺ wire.length() {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "}" then return result(fields ↦ value, index + 1)
+    while index ≺ wire_size {
         let cursor.Scan path ← parse_key_path(wire, index)
         index ← skip_space(wire, path.index)
-        if index ≥ wire.length() or (wire.slice(index, index + 1) ⊥ "") ≢ "=" {
+        if index ≥ wire_size or (wire.slice(index, index + 1) ⊥ "") ≢ "=" {
             throw "norma:toml.parse: expected '=' in inline table"
         }
         let cursor.Scan scanned ← parse_value(wire, index + 1)
         let list<string> keys ↤ path.payload ⊥ empty
         fields ← put_path(fields, keys, scanned.payload)
         index ← skip_space(wire, scanned.index)
-        if index ≥ wire.length() {
+        if index ≥ wire_size {
             throw "norma:toml.parse: unterminated inline table"
         }
         let string delim ← wire.slice(index, index + 1) ⊥ ""
@@ -297,17 +308,18 @@ fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn take_digits(string wire, int start) → int ⇥ string {
+    let int wire_size ← wire.length()
     mut int index ← start
-    if index ≥ wire.length() or not is_digit(wire.slice(index, index + 1) ⊥ "") {
+    if index ≥ wire_size or not is_digit(wire.slice(index, index + 1) ⊥ "") {
         throw "norma:toml.parse: expected digit"
     }
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if is_digit(c) {
             index ← index + 1
         }
         elif c ≡ "_" {
-            if index + 1 ≥ wire.length() or not is_digit(wire.slice(index + 1, index + 2) ⊥ "") {
+            if index + 1 ≥ wire_size or not is_digit(wire.slice(index + 1, index + 2) ⊥ "") {
                 throw "norma:toml.parse: underscore must be between digits"
             }
             index ← index + 2
@@ -320,15 +332,17 @@ fn take_digits(string wire, int start) → int ⇥ string {
 }
 
 fn looks_like_datetime(string wire, int start) → bool {
-    if start + 10 ≻ wire.length() then return false
+    let int wire_size ← wire.length()
+    if start + 10 ≻ wire_size then return false
     let string token ← wire.slice(start, start + 10) ⊥ ""
     if (token.slice(4, 5) ⊥ "") ≢ "-" or (token.slice(7, 8) ⊥ "") ≢ "-" then return false
     return is_digit(token.slice(0, 1) ⊥ "")
 }
 
 fn parse_datetime(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut int index ← start
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if is_space(c) or is_newline(c) or c ≡ "#" or c ≡ "," or c ≡ "]" or c ≡ "}" {
             break
@@ -346,27 +360,28 @@ fn parse_datetime(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_number(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut int index ← start
-    if index ≺ wire.length() and ((wire.slice(index, index + 1) ⊥ "") ≡ "+" or (wire.slice(index, index + 1) ⊥ "") ≡ "-") {
+    if index ≺ wire_size and ((wire.slice(index, index + 1) ⊥ "") ≡ "+" or (wire.slice(index, index + 1) ⊥ "") ≡ "-") {
         index ← index + 1
     }
     if looks_like_datetime(wire, index) then return parse_datetime(wire, start)
     mut bool is_float ← false
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "0" and index + 1 ≺ wire.length() {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "0" and index + 1 ≺ wire_size {
         let string mark ← wire.slice(index + 1, index + 2) ⊥ ""
         if mark ≡ "x" or mark ≡ "o" or mark ≡ "b" then return parse_prefixed_int(wire, start, index + 2, mark)
     }
     index ← take_digits(wire, index)
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "." {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "." {
         is_float ← true
         index ← take_digits(wire, index + 1)
     }
-    if index ≺ wire.length() {
+    if index ≺ wire_size {
         let string exp ← wire.slice(index, index + 1) ⊥ ""
         if exp ≡ "e" or exp ≡ "E" {
             is_float ← true
             index ← index + 1
-            if index ≺ wire.length() and ((wire.slice(index, index + 1) ⊥ "") ≡ "+" or (wire.slice(index, index + 1) ⊥ "") ≡ "-") {
+            if index ≺ wire_size and ((wire.slice(index, index + 1) ⊥ "") ≡ "+" or (wire.slice(index, index + 1) ⊥ "") ≡ "-") {
                 index ← index + 1
             }
             index ← take_digits(wire, index)
@@ -378,6 +393,7 @@ fn parse_number(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_prefixed_int(string wire, int token_start, int digits_start, string mark) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut int index ← digits_start
     mut int radix ← 16
     if mark ≡ "o" {
@@ -388,7 +404,7 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
     }
     mut int acc ← 0
     mut bool any ← false
-    while index ≺ wire.length() {
+    while index ≺ wire_size {
         let string c ← wire.slice(index, index + 1) ⊥ ""
         if c ≡ "_" {
             index ← index + 1
@@ -416,16 +432,18 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
 }
 
 fn parse_keyword(string wire, int start, string word, value payload) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     let int end ← start + word.length()
-    if end ≻ wire.length() or (wire.slice(start, end) ⊥ "") ≢ word {
+    if end ≻ wire_size or (wire.slice(start, end) ⊥ "") ≢ word {
         throw "norma:toml.parse: invalid keyword"
     }
     return result(payload, end)
 }
 
 fn parse_value(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
-    if index ≥ wire.length() {
+    if index ≥ wire_size {
         throw "norma:toml.parse: expected value"
     }
     let string c ← wire.slice(index, index + 1) ⊥ ""
@@ -440,9 +458,10 @@ fn parse_value(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_keyval(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     let cursor.Scan path ← parse_key_path(wire, start)
     let int eq ← skip_space(wire, path.index)
-    if eq ≥ wire.length() or (wire.slice(eq, eq + 1) ⊥ "") ≢ "=" {
+    if eq ≥ wire_size or (wire.slice(eq, eq + 1) ⊥ "") ≢ "=" {
         throw "norma:toml.parse: expected '='"
     }
     let cursor.Scan scanned ← parse_value(wire, eq + 1)
@@ -453,20 +472,21 @@ fn parse_keyval(string wire, int start) → cursor.Scan ⇥ string {
 }
 
 fn parse_header(string wire, int start) → cursor.Scan ⇥ string {
+    let int wire_size ← wire.length()
     mut bool array ← false
     mut int index ← start + 1
-    if index ≺ wire.length() and (wire.slice(index, index + 1) ⊥ "") ≡ "[" {
+    if index ≺ wire_size and (wire.slice(index, index + 1) ⊥ "") ≡ "[" {
         array ← true
         index ← index + 1
     }
     let cursor.Scan path ← parse_key_path(wire, index)
     index ← skip_space(wire, path.index)
-    if index ≥ wire.length() or (wire.slice(index, index + 1) ⊥ "") ≢ "]" {
+    if index ≥ wire_size or (wire.slice(index, index + 1) ⊥ "") ≢ "]" {
         throw "norma:toml.parse: expected ']'"
     }
     index ← index + 1
     if array {
-        if index ≥ wire.length() or (wire.slice(index, index + 1) ⊥ "") ≢ "]" {
+        if index ≥ wire_size or (wire.slice(index, index + 1) ⊥ "") ≢ "]" {
             throw "norma:toml.parse: expected ']]'"
         }
         index ← index + 1

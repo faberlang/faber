@@ -93,6 +93,51 @@ pub struct Symbol(pub u32);
 /// normalized; empty payloads are ordinary values where a delimiter pair allows
 /// them. A literal token alone does not prove termination or valid escapes:
 /// scanners can retain partial payloads alongside `LexResult` errors.
+/// A math constant glyph: an exact real number, not a binary float.
+///
+/// The parser reads it as a literal carrying [`Self::digits`], so each store
+/// rounds it once into the receiving width, like any decimal literal; a `d64`
+/// store rounds it to eight places. The glyphs are claimed before the
+/// identifier scan, so `ℯ` never normalizes to the name `e`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MathAtom {
+    /// `π` (U+03C0), the circle constant.
+    Pi,
+    /// `ℯ` (U+212F), Euler's number.
+    E,
+}
+
+impl MathAtom {
+    /// The source glyph.
+    #[must_use]
+    pub const fn glyph(self) -> char {
+        match self {
+            Self::Pi => 'π',
+            Self::E => 'ℯ',
+        }
+    }
+
+    /// The nearest `f64`.
+    #[must_use]
+    pub const fn value(self) -> f64 {
+        match self {
+            Self::Pi => std::f64::consts::PI,
+            Self::E => std::f64::consts::E,
+        }
+    }
+
+    /// Thirty significant decimal digits: enough that rounding them once to
+    /// any supported width gives the correctly rounded constant, and few
+    /// enough that the scaled decimal mantissa fits an `i128`.
+    #[must_use]
+    pub const fn digits(self) -> &'static str {
+        match self {
+            Self::Pi => "3.14159265358979323846264338328",
+            Self::E => "2.71828182845904523536028747135",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TokenKind {
     // === Identifiers and literals ===
@@ -113,6 +158,8 @@ pub enum TokenKind {
     BigInteger(Symbol),
     /// Floating value without a digit-text companion; the scanner uses this for the `∞` glyph.
     Float(f64),
+    /// A math constant glyph (`π`, `ℯ`), always this token and never a name.
+    MathAtom(MathAtom),
     /// Decimal float carrying both an `f64` approximation and exact cleaned source text.
     ///
     /// The scanner rejects decimal overflow to infinity and a nonzero significand
@@ -676,8 +723,9 @@ pub enum TokenKind {
 impl TokenKind {
     /// Return whether this token carries source comment text.
     ///
-    /// True only for `LineComment`, even when its stored payload is empty.
-    /// Newline trivia is not a comment; payload handles are not resolved here.
+    /// True for `LineComment` and `InlineLineComment`, even when the stored
+    /// payload is empty. Newline trivia is not a comment; payload handles are
+    /// not resolved here.
     #[must_use]
     pub fn is_comment(&self) -> bool {
         matches!(
@@ -688,9 +736,10 @@ impl TokenKind {
 
     /// Classify comment or newline trivia without resolving any payload.
     ///
-    /// True only for `LineComment` and `Newline`. EOF and recovery tokens are not
-    /// trivia. Parser navigation may retain trivia at structural boundaries even
-    /// when grammar lookahead skips it; this predicate does not attach ownership.
+    /// True for line comments (including inline comments) and `Newline`.
+    /// EOF and recovery tokens are not trivia. Parser navigation may retain
+    /// trivia at structural boundaries even when grammar lookahead skips it;
+    /// this predicate does not attach ownership.
     #[must_use]
     pub fn is_trivia(&self) -> bool {
         matches!(

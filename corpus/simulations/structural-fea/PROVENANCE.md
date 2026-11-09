@@ -1,6 +1,6 @@
 # Structural FEA provenance
 
-The Faber and Python implementations are original code for this spike. No
+The Faber and Python implementations are original code for this solver. No
 vendor solver source or reference output is embedded in the Faber solver.
 
 - [MFEM Example 2](https://mfem.org/examples/#example-2-linear-elasticity)
@@ -8,7 +8,7 @@ vendor solver source or reference output is embedded in the Faber solver.
   sigma = lambda tr(epsilon) I + 2 mu epsilon.
 - [FEniCS numerical tour: 2D linear elasticity](https://comet-fenics.readthedocs.io/en/latest/demo/elasticity/2D_elasticity.py.html)
   documents strain, constitutive constants, virtual work, and comparison with
-  beam theory. Its particular self-weight load is not this spike's end load.
+  beam theory. Its particular self-weight load is not this solver's end load.
 - The Hex8 shape functions are N_a=(1+s_ax*xi)(1+s_ay*eta)(1+s_az*zeta)/8.
   Both implementations use full tensor-product two-point Gauss quadrature.
   Faber integrates the componentwise isotropic stiffness identity; the

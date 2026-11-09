@@ -20,8 +20,9 @@ fn is_whitespace(string c) → bool {
 # Advance over whitespace; returns the next non-whitespace index.
 @ public
 fn skip_whitespace(string s, int i) → int {
+    let int s_size ← s.length()
     mut int pos ← i
-    while pos ≺ s.length() {
+    while pos ≺ s_size {
         if is_whitespace(s.slice(pos, pos + 1) ⊥ "") {
             pos ← pos + 1
         }

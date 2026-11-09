@@ -473,6 +473,12 @@ fn default_engine_route(
                         });
                         artifact = artifact.with_engine("clif-jit", None, kernel_engine);
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
+                        let launch_note = format!(
+                            "device: launches cpu={} gpu={} total={}",
+                            device.runtime.cpu_launch_count,
+                            device.runtime.gpu_launch_count,
+                            device.runtime.launch_count
+                        );
                         let peak_note = format!(
                             "device: peak allocated {} bytes",
                             device.runtime.peak_allocated_bytes
@@ -481,9 +487,11 @@ fn default_engine_route(
                             let mut stdout = io::stdout().lock();
                             drop(writeln!(stdout, "device: dispatched (measured)"));
                             drop(stdout.flush());
+                            eprintln!("{launch_note}");
                             eprintln!("{peak_note}");
                         } else {
                             println!("device: dispatched (measured)");
+                            println!("{launch_note}");
                             println!("{peak_note}");
                         }
                         if let Err(error) =

@@ -668,7 +668,9 @@ pub(super) fn check_reduction_expr(
     let expected_group = expected.and_then(|ty| {
         // Keys select buckets but cannot determine their extents. Only a tensor expectation
         // supplies that shape; its element is not used to override the operator's result.
+        // A store into a `mut` tensor parameter expects the parameter's access-marked type.
         let ty = checker.resolve_inferred_type(ty);
+        let (_, ty) = checker.types.peel_access_marker(ty);
         match checker.types.get(ty) {
             Type::Tensor(element, shape) => Some((*element, *shape)),
             _ => None,

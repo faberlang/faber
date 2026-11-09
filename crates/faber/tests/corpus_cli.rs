@@ -546,9 +546,13 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     )
     .expect("write case");
     fs::write(case.join("main.fab"), hello_with_stdout("Salve, Munde!\n")).expect("write source");
+    // Corpus suites can inherit the workspace's shared Cargo target directory. Keep this
+    // generated crate private to the test so parallel corpus tests cannot race on its artifact.
+    let cargo_target = temp.path().join("cargo-target");
     let first = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build first binary");
     assert!(
@@ -568,6 +572,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     let changed = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build changed binary");
     assert!(
@@ -731,6 +736,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
     assert_eq!(summary["failed"], 0);
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
     let suite = probe_suite(
@@ -1426,15 +1432,21 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
     let not_applicable = |target: &str| {
         format!("\n[targets.{target}]\noutcome = \"not-applicable\"\nreason = \"probe\"\n")
     };
-    let shapes = [
+    let shapes = vec![
         ("runner", String::new()),
         ("rust", runtime_recipe("rust")),
         ("canonical", runtime_recipe("canonical")),
-        (
+    ];
+    #[cfg(feature = "hir-faber")]
+    let shapes = {
+        let mut shapes = shapes;
+        shapes.push((
             "roundtrip",
             "\n[targets.roundtrip]\nmode = \"roundtrip\"\n".to_owned(),
-        ),
-    ];
+        ));
+        shapes
+    };
+
     for (target, suite_extra) in shapes {
         let suite = probe_suite(&suite_extra, &not_applicable(target));
         let output = run_corpus(suite.path(), target);
@@ -1447,6 +1459,28 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
         assert_eq!(summary["not_applicable"], 1, "{target}");
         assert_eq!(summary["status"], "no-applicable-cases", "{target}");
     }
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn corpus_roundtrip_accepts_a_group_declared_all_inapplicable_product_suite() {
+    let suite = probe_suite(
+        "group = \"product\"\n\n[targets.roundtrip]\nmode = \"roundtrip\"\n\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\n\
+         reason = \"packages are not single-file roundtrip inputs\"\n",
+        "group = \"product\"\n",
+    );
+    let output = run_corpus(suite.path(), "roundtrip");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(rows[0]["status"], "not-applicable");
+    let summary = rows.last().expect("summary");
+    assert_eq!(summary["not_applicable"], 1);
+    assert_eq!(summary["status"], "pass");
 }
 
 /// A runner-only suite case with no output assertions, for filter tests.

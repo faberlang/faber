@@ -115,6 +115,38 @@ impl FunctionLower<'_, '_> {
         rendered.ok_or_else(|| Decline::new("text rendering result"))
     }
 
+    /// Render a statically unsigned `u64` from its full bit pattern; other values keep the
+    /// ordinary representation-selected renderer.
+    pub(super) fn render_text_operand(
+        &mut self,
+        value: Value,
+        rep: Rep,
+        operand: &MirOperand,
+        narrow: i64,
+        dynamic: bool,
+    ) -> Lowered<Value> {
+        if rep == Rep::Int && self.u64_sized_operand(operand) {
+            let exact = if self.is_wide(value) {
+                value
+            } else {
+                self.builder.ins().uextend(types::I128, value)
+            };
+            return self
+                .text_from_wide(exact)?
+                .ok_or_else(|| Decline::new("wide text result"));
+        }
+        self.render_text_in(value, rep, narrow, dynamic)
+    }
+
+    /// Zero-extend a narrow cell when its declared type is unsigned `u64`.
+    fn unsigned_u64_value(&mut self, value: Value) -> Value {
+        if self.is_wide(value) {
+            value
+        } else {
+            self.builder.ins().uextend(types::I128, value)
+        }
+    }
+
     /// Render operands in order; assemble `§` pieces. Invalid indices stay literal, empty
     /// templates give empty text.
     pub(super) fn format_string(
@@ -138,7 +170,7 @@ impl FunctionLower<'_, '_> {
             let narrow = self.float_narrow(arg);
             // A hole shows its argument exactly as `print` does, `value` data included.
             let dynamic = self.dynamic_display(arg);
-            rendered.push(self.render_text_in(value, rep, narrow, dynamic)?);
+            rendered.push(self.render_text_operand(value, rep, arg, narrow, dynamic)?);
         }
         let mut parts: Vec<Part> = Vec::new();
         let mut literal = String::new();
@@ -215,6 +247,10 @@ impl FunctionLower<'_, '_> {
         let dynamic = self.dynamic_display(argument);
         match rep {
             Rep::Int if self.is_wide(value) => self.print_wide(stream, value)?,
+            Rep::Int if self.u64_sized_operand(argument) => {
+                let value = self.unsigned_u64_value(value);
+                self.print_wide(stream, value)?;
+            }
             Rep::Int => {
                 let reference = self.runtime_ref(&abi::PRINT_I64)?;
                 self.builder.ins().call(

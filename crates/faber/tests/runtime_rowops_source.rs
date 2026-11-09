@@ -101,7 +101,7 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
             .expect("device stats JSON");
     // A matching stdout alone must not certify a run that did no device work.
     assert_eq!(
-        stats["device"]["runtime"]["launch_count"].as_u64(),
+        stats["device"]["runtime"]["gpu_launch_count"].as_u64(),
         Some(
             u64::try_from(SHAPES.len() * METHODS.len() * FORMS.len())
                 .expect("launch count fits u64")
@@ -113,9 +113,9 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
         .expect("device peak allocation counter");
     assert!(peak > 0, "{device}: output requires device allocation");
 
-    // The CLI's human receipt can be routed to either stream. Require the
-    // marker and matching peak note exactly once, while removing them from the
-    // program stream if a CLI version writes them there.
+    // The CLI's human receipts can be routed to either stream. Require the
+    // marker and matching runtime counters exactly once, while removing them
+    // from the program stream if a CLI version writes them there.
     let report = format!("{stdout}\n{stderr}");
     assert_eq!(
         report.matches(DEVICE_STATS_MARKER).count(),
@@ -128,9 +128,27 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
         1,
         "{device}: missing/duplicate peak receipt\n{report}"
     );
+    let runtime = &stats["device"]["runtime"];
+    let launch_note = format!(
+        "device: launches cpu={} gpu={} total={}",
+        runtime["cpu_launch_count"]
+            .as_u64()
+            .expect("device CPU launch counter"),
+        runtime["gpu_launch_count"]
+            .as_u64()
+            .expect("device GPU launch counter"),
+        runtime["launch_count"]
+            .as_u64()
+            .expect("device launch counter")
+    );
+    assert_eq!(
+        report.matches(&launch_note).count(),
+        1,
+        "{device}: missing/duplicate launch receipt\n{report}"
+    );
     stdout
         .lines()
-        .filter(|line| *line != DEVICE_STATS_MARKER && *line != peak_note)
+        .filter(|line| *line != DEVICE_STATS_MARKER && *line != peak_note && *line != launch_note)
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"

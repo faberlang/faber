@@ -403,6 +403,23 @@ static inline faber_i128 faber_range_advance(faber_i128 current, faber_i128 end,
     return ascending ? faber_add(current, step) : faber_sub(current, step);
 }
 
+/* The all-i64 form computes the candidate with checked builtins. Overflow is
+ * necessarily terminal: the endpoint is also an int64_t and the positive step
+ * moves away from it. Holding the current value matches the exact helper. */
+static inline int64_t faber_range_advance_i64(int64_t current, int64_t end,
+                                              int64_t step, bool ascending,
+                                              bool inclusive, bool *done) {
+    int64_t next;
+    bool overflow = ascending ? __builtin_add_overflow(current, step, &next)
+                              : __builtin_sub_overflow(current, step, &next);
+    if (overflow || (ascending ? (inclusive ? next > end : next >= end)
+                               : (inclusive ? next < end : next <= end))) {
+        *done = true;
+        return current;
+    }
+    return next;
+}
+
 static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
     faber_i128 product;
     if (__builtin_mul_overflow(a, b, &product)) {
@@ -1188,12 +1205,11 @@ static inline const char *faber_f32_text(float value, char *buffer) {
 /* The 64-bit fast path                                                     */
 /* ------------------------------------------------------------------------ */
 
-/* Each operation computes the wrapped `int64_t` result, which the builtins
- * define, and records an overflow in the caller's flag. When the flag stays
- * clear every exact intermediate equals its `int64_t` value, so the fast
- * result is the exact result; when it is set, the caller re-evaluates the
- * same pure expression through the exact helpers, which give the exact value,
- * trap and trap text. */
+/* Checked operations record overflow or another exact-retry case in the
+ * caller's flag. When the flag stays clear every exact intermediate equals its
+ * `int64_t` value, so the fast result is the exact result; when it is set, the
+ * caller re-evaluates the same pure expression through the exact helpers, which
+ * give the exact value, trap and trap text. */
 static inline int64_t faber_add_o(int64_t a, int64_t b, int *overflow) {
     int64_t sum;
     *overflow |= __builtin_add_overflow(a, b, &sum);
@@ -1231,6 +1247,17 @@ static inline int64_t faber_fmod_i64(int64_t a, int64_t b) {
         remainder += b;
     }
     return remainder;
+}
+
+/* A dynamic divisor can be zero, and INT64_MIN % -1 is undefined in C even
+ * though its mathematical remainder is zero. Ask the caller for the exact
+ * fallback in either case rather than trapping before earlier exact arithmetic. */
+static inline int64_t faber_fmod_o(int64_t a, int64_t b, int *overflow) {
+    if (b == 0 || (a == INT64_MIN && b == -1)) {
+        *overflow = 1;
+        return 0;
+    }
+    return faber_fmod_i64(a, b);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2695,7 +2722,55 @@ static inline int32_t faber_f32_total_key(float value) {
 #define FABER_LIST_LT_F64(a, b) (faber_f64_total_key(a) < faber_f64_total_key(b))
 #define FABER_LIST_LT_F32(a, b) (faber_f32_total_key(a) < faber_f32_total_key(b))
 
-#define FABER_LIST_OPS(NAME, TYPE, EQ, LT, ZERO)                                       \
+#define FABER_LIST_QSORT(LIST, COMPARE)                                                 \
+    qsort((LIST)->items, (size_t)(LIST)->len, sizeof *(LIST)->items, COMPARE)
+
+/* Direct comparisons avoid qsort's indirect comparator on hot integer lists.
+ * Recurse into the smaller partition so even a bad pivot needs logarithmic stack. */
+static inline void faber_list_i64_sort_items(int64_t *items, int64_t len) {
+    while (len > 16) {
+        int64_t pivot = items[len / 2];
+        int64_t low = 0;
+        int64_t high = len - 1;
+        while (low <= high) {
+            while (items[low] < pivot) {
+                low++;
+            }
+            while (items[high] > pivot) {
+                high--;
+            }
+            if (low <= high) {
+                int64_t swap = items[low];
+                items[low] = items[high];
+                items[high] = swap;
+                low++;
+                high--;
+            }
+        }
+        if (high + 1 < len - low) {
+            faber_list_i64_sort_items(items, high + 1);
+            items += low;
+            len -= low;
+        } else {
+            faber_list_i64_sort_items(items + low, len - low);
+            len = high + 1;
+        }
+    }
+    for (int64_t at = 1; at < len; at++) {
+        int64_t item = items[at];
+        int64_t position = at;
+        while (position > 0 && item < items[position - 1]) {
+            items[position] = items[position - 1];
+            position--;
+        }
+        items[position] = item;
+    }
+}
+
+#define FABER_LIST_I64_SORT(LIST, COMPARE)                                              \
+    faber_list_i64_sort_items((LIST)->items, (LIST)->len)
+
+#define FABER_LIST_OPS(NAME, TYPE, EQ, LT, ZERO, SORT)                                  \
     /* `xs.get(i)` / `first` / `last`: false when there is no such element. */          \
     static inline bool faber_list_##NAME##_get(const faber_list_##NAME *list,           \
                                                faber_i128 index, TYPE *out) {           \
@@ -2795,8 +2870,7 @@ static inline int32_t faber_f32_total_key(float value) {
         faber_arena *arena, const faber_list_##NAME *list) {                            \
         faber_list_##NAME *out = faber_list_##NAME##_range(arena, list, 0, list->len);  \
         if (out->len > 1) {                                                             \
-            qsort(out->items, (size_t)out->len, sizeof *out->items,                     \
-                  faber_list_##NAME##_compare);                                         \
+            SORT(out, faber_list_##NAME##_compare);                                     \
         }                                                                               \
         return out;                                                                     \
     }                                                                                   \
@@ -2804,8 +2878,7 @@ static inline int32_t faber_f32_total_key(float value) {
     /* `ordina` sorts in place, where `ordinata` yields a new list. */                   \
     static inline void faber_list_##NAME##_sort(faber_list_##NAME *list) {              \
         if (list->len > 1) {                                                            \
-            qsort(list->items, (size_t)list->len, sizeof *list->items,                  \
-                  faber_list_##NAME##_compare);                                         \
+            SORT(list, faber_list_##NAME##_compare);                                    \
         }                                                                               \
     }                                                                                   \
                                                                                         \
@@ -2836,22 +2909,22 @@ static inline int32_t faber_f32_total_key(float value) {
         return true;                                                                    \
     }
 
-FABER_LIST_OPS(i64, int64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(text, faber_text, FABER_LIST_EQ_TEXT, FABER_LIST_LT_TEXT, faber_text_empty.s)
-FABER_LIST_OPS(bool, bool, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, false)
-FABER_LIST_OPS(f64, double, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F64, 0.0)
-FABER_LIST_OPS(f32, float, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F32, 0.0)
-FABER_LIST_OPS(i8, int8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(i16, int16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(i32, int32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(u8, uint8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(u16, uint16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(u32, uint32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(u64, uint64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(b8, uint8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(b16, uint16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(b32, uint32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
-FABER_LIST_OPS(b64, uint64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0)
+FABER_LIST_OPS(i64, int64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_I64_SORT)
+FABER_LIST_OPS(text, faber_text, FABER_LIST_EQ_TEXT, FABER_LIST_LT_TEXT, faber_text_empty.s, FABER_LIST_QSORT)
+FABER_LIST_OPS(bool, bool, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, false, FABER_LIST_QSORT)
+FABER_LIST_OPS(f64, double, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F64, 0.0, FABER_LIST_QSORT)
+FABER_LIST_OPS(f32, float, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F32, 0.0, FABER_LIST_QSORT)
+FABER_LIST_OPS(i8, int8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(i16, int16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(i32, int32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(u8, uint8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(u16, uint16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(u32, uint32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(u64, uint64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(b8, uint8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(b16, uint16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(b32, uint32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
+FABER_LIST_OPS(b64, uint64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
 
 /* Sets (`copia<T>`): the list storage under the set contract, plus an
  * open-addressing index over the element positions so membership stays

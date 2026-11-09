@@ -1011,7 +1011,7 @@ fn constructor_binds_the_final_subchain_to_the_explicit_output_parameter() {
 /// matmul's subchain holds it, the second returns `e`) fails closed at the
 /// constructor with a named refusal instead of dropping the store.
 #[test]
-fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
+fn constructor_refuses_an_output_subchain_that_also_feeds_a_later_one() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let x = rank2_tensor_ty(&mut types, [4, 3]);
@@ -1055,9 +1055,9 @@ fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
         0,
         &fixture_metadata(&validated.program().functions),
     )
-    .expect_err("the early store to the output parameter has no kernel to carry it");
+    .expect_err("the subchain storing `y` also produces `c` for the second matmul");
     assert!(
-        error.to_string().contains("only the final subchain"),
+        error.to_string().contains("has no second output"),
         "named refusal: {error}"
     );
 }
