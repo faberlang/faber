@@ -419,7 +419,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [204] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'trước' | 'tới') unary_expr ('qua' unary_expr)?
 # [205] unary_expr
-unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [206] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [207] gradient_expr
@@ -572,57 +572,59 @@ fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expressio
 fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
 # [281] IDENTIFIER
 IDENTIFIER ::=
-# [282] NUMBER
+# [282] MATH_WORD
+MATH_WORD ::=
+# [283] NUMBER
 NUMBER ::=
-# [283] NATURAL
+# [284] NATURAL
 NATURAL ::=
-# [284] STRING
+# [285] STRING
 STRING ::=
-# [285] ASCII_STRING
+# [286] ASCII_STRING
 ASCII_STRING ::=
-# [286] BACKTICK_STRING
+# [287] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [287] OCTETI_STRING
+# [288] OCTETI_STRING
 OCTETI_STRING ::=
-# [288] REGEX_TYPE_WORD
+# [289] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [289] REGEX_BODY
+# [290] REGEX_BODY
 REGEX_BODY ::=
-# [290] NEWLINE
+# [291] NEWLINE
 NEWLINE ::=
-# [291] WIDTH_MARKER
+# [292] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [292] LISTA_WIDTH_SUGAR
+# [293] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [293] TENSOR_WIDTH_SUGAR
+# [294] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [294] SPARSA_WIDTH_SUGAR
+# [295] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [295] VECTOR_WIDTH_SUGAR
+# [296] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [296] MATRIX_WIDTH_SUGAR
+# [297] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [297] FRONTMATTER_DELIMITER
+# [298] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [298] TOML_LINES
+# [299] TOML_LINES
 TOML_LINES ::=
-# [299] TOML_MARKER
+# [300] TOML_MARKER
 TOML_MARKER ::=
-# [300] FABER_MARKER
+# [301] FABER_MARKER
 FABER_MARKER ::=
-# [301] FABER_TEST_MARKER
+# [302] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [302] STREAM_MARKER
+# [303] STREAM_MARKER
 STREAM_MARKER ::=
-# [303] STREAM_LINES
+# [304] STREAM_LINES
 STREAM_LINES ::=
-# [304] ANNOTATION_NAME
+# [305] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [305] ANNOTATION_FIELD_NAME
+# [306] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [306] NON_NEWLINE_TOKEN
+# [307] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [307] NO_NEWLINE
+# [308] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -631,6 +633,7 @@ NO_NEWLINE ::=
 | ID | Anchor | Status |
 |---|---|---|
 | [`IDENTIFIER`](#identifier) | `#identifier` | capture-pending |
+| [`MATH_WORD`](#math-word) | `#math-word` | capture-pending |
 | [`NUMBER`](#number) | `#number` | capture-pending |
 | [`NATURAL`](#natural) | `#natural` | capture-pending |
 | [`STRING`](#string) | `#string` | capture-pending |
@@ -946,6 +949,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | Terminal | Status | Capture notes |
 |---|---|---|
 | `IDENTIFIER` | `capture-pending` | Lexical tier. Empty RHS; status is capture-pending. radix-lexer / driver / parser is the authority (crates/radix-lexer/src/). Not a second lexer spec. scan.rs scan_identifier; Unicode XID_Start or '_' then XID_Continue or '_'; NFKC intern; TokenKind::Ident (keywords also lex as identifiers) |
+| `MATH_WORD` | `capture-pending` | not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (sinus cosinus tangens, their arcus_ inverses, the _hyperbolicus/_hyperbolica forms and their area_ inverses; en sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved |
 | `NUMBER` | `capture-pending` | scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when the value fits u64, TokenKind::BigInteger(text) when an integer literal is longer (no upper bound on length; inf track, F9 ruling 34) or Float(f64); a BigInteger is legal only where an expression literal or a `trường_hợp` constant pattern stands (its value must then fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); scan.rs also lexes the glyph '∞' as Float(+inf), never an `inf` value |
 | `NATURAL` | `capture-pending` | not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `kiểm_thử` modifier (`thời_gian`, `lặp_lại`, `mong_manh`; a float is `test_modifier_integer`), and as a function's `thoát` code (no fraction/exponent) |
 | `STRING` | `capture-pending` | scan.rs scan_string / scan_guillemet_block_string; double-quoted or guillemet block; TokenKind::String |
@@ -2706,6 +2710,22 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 **Hadamard divide (`⊘`):** `a ⊘ b` is element-wise division, the divide
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
+
+**Prefix math words (`nếukhôngthì x`):** the twelve trigonometric functions read as
+prefix words that bind like the radicals, so `nếukhôngthì x * y` is `(nếukhôngthì x) * y` and
+`nếukhôngthì (x * y)` takes the parenthesized operand. A word is sugar for the method
+of the same name exactly where that method is legal: `nếukhôngthì x` is `x.nếukhôngthì()`,
+`atanh x` is `x.atanh()`. The set is closed: `nếukhôngthì cos tan`, the inverses
+`asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
+`asinh acosh atanh` (Latin `sinus cosinus tangens`, `arcus_sinus …`,
+`sinus_hyperbolicus …`, `area_sinus_hyperbolicus …`). Each word is the code
+locale's method name, so it follows the locale like the method does. A word is
+a prefix only in a unary operand slot, when whitespace separates it from a
+token on the same line that can only start an operand: a non-keyword name, a
+number, `(`, a radical or a rounding opener. It is never reserved, so a
+binding named `nếukhôngthì` keeps working: `nếukhôngthì(x)` with no space is a call, and
+`nếukhôngthì -x` is `nếukhôngthì - x` (write `nếukhôngthì (-x)` for the math form). `atan2` takes two
+operands and stays the method `y.atan2(x)`.
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for

@@ -2031,6 +2031,9 @@ pub enum UnOp {
     RadicalCbrt, // ∛ x
     /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
+    /// A prefix math word (`sin x`), carrying the canonical method key it
+    /// lowers to; one of `radix_lexer::MATH_PREFIX_KEYS`.
+    MathWord(&'static str), // sin x
 }
 
 /// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.

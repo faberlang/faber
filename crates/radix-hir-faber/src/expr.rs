@@ -417,6 +417,20 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr_prec(receiver, 12, names, surface, writer);
             }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && self.glyph_ids.contains(&expr.id)
+                    && let Some(word) = self.math_prefix_word(*name, surface) =>
+            {
+                // Authored `sin x`: lowering recorded the node id with the
+                // glyph ids; the word is the output pack's method spelling.
+                // It binds like a radical, so a looser operand keeps its
+                // parentheses.
+                writer.write(&word);
+                writer.write(" ");
+                self.write_expr_prec(receiver, 12, names, surface, writer);
+            }
             HirExpressionKind::MethodCall(receiver, _, type_args, args, _)
                 if type_args.is_empty() && args.is_empty() && self.glyph_ids.contains(&expr.id) =>
             {
@@ -2541,6 +2555,20 @@ impl super::FaberCodegen<'_> {
             (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))
                 .then_some(glyph)
         })
+    }
+
+    /// The output spelling of a math prefix word (`sin`, la `sinus`) when
+    /// `name` is one of `radix_lexer::MATH_PREFIX_KEYS`, as authored canonical
+    /// or in the output pack's spelling; a pack without a row keeps the key.
+    fn math_prefix_word(&self, name: Symbol, surface: &impl KeywordSurface) -> Option<String> {
+        let spelling = self.symbol_to_string(name);
+        radix_lexer::MATH_PREFIX_KEYS
+            .into_iter()
+            .find_map(|canonical| {
+                let localized = surface.intrinsic_surface(canonical);
+                (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))
+                    .then(|| localized.unwrap_or_else(|| canonical.to_owned()))
+            })
     }
 
     /// `receiver.method(argument)` for an authored numeric twin call, in the

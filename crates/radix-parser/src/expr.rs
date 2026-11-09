@@ -1069,8 +1069,11 @@ impl Parser {
     ///
     /// ```text
     ///   unary := unary-op unary | postfix
-    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜'
+    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
+    ///
+    /// A math word (`sin`, la `sinus`, …) is a prefix only under the rule of
+    /// [`Self::math_prefix_word`]; anywhere else it is an ordinary identifier.
     ///
     /// EDGE: `finge` is a unary-position variant constructor, not a prefix operator.
     fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
@@ -1079,6 +1082,7 @@ impl Parser {
         self.reject_retired_literal_prefix_predicate()?;
 
         let op = match self.peek().kind {
+            _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
             TokenKind::Minus => Some(UnOp::Neg),
             TokenKind::BitwiseNot => Some(UnOp::BitNot),
             TokenKind::RadicalSqrt => Some(UnOp::RadicalSqrt),
@@ -1117,6 +1121,48 @@ impl Parser {
         }
 
         self.parse_postfix_inner()
+    }
+
+    /// The canonical key when the current word is a math prefix word (`sin x`).
+    ///
+    /// GRAMMAR: a reader spelling of one of `radix_lexer::MATH_PREFIX_KEYS`
+    /// is a prefix operator only when (1) it stands in this unary slot,
+    /// (2) whitespace separates it from what follows (`sin(x)` is a call),
+    /// (3) the next token on the same line can only start an operand: a
+    /// non-keyword identifier, a number, `(`, a radical or a rounding opener.
+    /// A token that could also be a binary operator (`-`, `+`) never counts,
+    /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
+    /// `sin (-x)`. The word is never reserved.
+    fn math_prefix_word(&self) -> Option<&'static str> {
+        let current = self.peek();
+        let TokenKind::Ident(sym) = current.kind else {
+            return None;
+        };
+        let key = *self
+            .reader_math_prefix_keys
+            .get(self.interner.resolve(sym))?;
+        let next = self.peek_at(1);
+        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+            return None;
+        }
+        let operand_only = match next.kind {
+            TokenKind::Ident(next_sym) => self
+                .keyword_claim_key(next_sym)
+                .and_then(lookup_keyword_spec)
+                .is_none(),
+            TokenKind::Integer(_)
+            | TokenKind::BigInteger(_)
+            | TokenKind::Float(_)
+            | TokenKind::FloatText { .. }
+            | TokenKind::LParen
+            | TokenKind::RadicalSqrt
+            | TokenKind::RadicalCbrt
+            | TokenKind::RadicalFourth
+            | TokenKind::FloorOpen
+            | TokenKind::CeilOpen => true,
+            _ => false,
+        };
+        operand_only.then_some(key)
     }
 
     /// Parse the paired rounding delimiters.

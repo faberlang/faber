@@ -1563,6 +1563,22 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
+**Prefix math words (`sin x`):** the twelve trigonometric functions read as
+prefix words that bind like the radicals, so `sin x * y` is `(sin x) * y` and
+`sin (x * y)` takes the parenthesized operand. A word is sugar for the method
+of the same name exactly where that method is legal: `sin x` is `x.sin()`,
+`atanh x` is `x.atanh()`. The set is closed: `sin cos tan`, the inverses
+`asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
+`asinh acosh atanh` (Latin `sinus cosinus tangens`, `arcus_sinus …`,
+`sinus_hyperbolicus …`, `area_sinus_hyperbolicus …`). Each word is the code
+locale's method name, so it follows the locale like the method does. A word is
+a prefix only in a unary operand slot, when whitespace separates it from a
+token on the same line that can only start an operand: a non-keyword name, a
+number, `(`, a radical or a rounding opener. It is never reserved, so a
+binding named `sin` keeps working: `sin(x)` with no space is a call, and
+`sin -x` is `sin - x` (write `sin (-x)` for the math form). `atan2` takes two
+operands and stays the method `y.atan2(x)`.
+
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
 `.sqrt()` exactly where that method is legal (floats and float tensors; an

@@ -121,3 +121,26 @@ fn radical_int_operand_inherits_sqrt_error() {
         "an integer receiver has no sqrt method"
     );
 }
+
+#[test]
+fn math_word_lowers_to_its_method_twin() {
+    for key in radix_lexer::MATH_PREFIX_KEYS {
+        let fixture = analyze_ok(&format!("functio f(f64 x) → f64 {{\n    redde {key} x\n}}"));
+        let expr = returned_expr(&fixture);
+        assert_method_twin(&fixture, &expr, key);
+        assert!(
+            fixture.result.presentation.glyph_ids.contains(&expr.id),
+            "the authored `{key} x` id is recorded for re-emission"
+        );
+    }
+}
+
+#[test]
+fn math_word_int_operand_inherits_the_method_error() {
+    let word = first_issue("functio f(numerus x) → f64 {\n    redde sinus x\n}");
+    let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sinus()\n}");
+    assert_eq!(
+        word, method,
+        "the word inherits the authored method's receiver error"
+    );
+}

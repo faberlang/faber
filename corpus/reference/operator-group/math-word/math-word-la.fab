@@ -1,0 +1,47 @@
++++ toml
+term = "math-word-la"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "locale"
+summary = "Prefix math words follow the code locale: la writes sinus x, arcus_tangens x, tangens_hyperbolica x."
+syntax = "sinus <operand> | arcus_tangens <operand> | tangens_hyperbolica <operand> | …"
+related = ["math-word", "fractus-trig"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# math-word-la — Prefix math words in the Latin pack
+# =============================================================================
+#
+# What this teaches:
+#   • A prefix word is the locale's method name: `sinus x` is `x.sinus()`
+#   • The Latin pack's words are the canonical keys themselves, multi-word
+#     names included: `arcus_tangens x`, `area_sinus_hyperbolicus x`
+#   • A word followed by a keyword stays a name: `itera ex sinus sit v` walks a
+#     list called `sinus`
+#
+# See also: math-word, fractus-trig
+# =============================================================================
+
+incipit {
+    sit f64 x ← 0.5
+    nota sinus x ≡ x.sinus()
+    nota arcus_tangens x ≡ x.arcus_tangens()
+    nota tangens_hyperbolica x ≡ x.tangens_hyperbolica()
+    nota area_sinus_hyperbolicus x ≡ x.area_sinus_hyperbolicus()
+    nota cosinus 0.0
+
+    sit lista<f64> sinus ← [1.0, 2.0]
+    itera ex sinus sit v {
+        nota v
+    }
+}
+
++++ text stdout
+verum
+verum
+verum
+verum
+1.0
+1.0
+2.0

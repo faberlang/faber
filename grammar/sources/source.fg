@@ -843,6 +843,10 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 @status capture-pending
 IDENTIFIER ::=
 
+# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (sinus cosinus tangens, their arcus_ inverses, the _hyperbolicus/_hyperbolica forms and their area_ inverses; en sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved
+@status capture-pending
+MATH_WORD ::=
+
 # scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when the value fits u64, TokenKind::BigInteger(text) when an integer literal is longer (no upper bound on length; inf track, F9 ruling 34) or Float(f64); a BigInteger is legal only where an expression literal or a `casu` constant pattern stands (its value must then fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); scan.rs also lexes the glyph '∞' as Float(+inf), never an `inf` value
 @status capture-pending
 NUMBER ::=
@@ -1554,7 +1558,7 @@ multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' |
 vel_expr   := unary_expr ('vel' vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
-unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # Paired rounding delimiters: `⌊x⌋` floor, `⌈x⌉` ceiling, `⌊x⌉` nearest with
 # ties to the even neighbour (`⌊2.5⌉` is 2). `⌈x⌋` parses as nearest and is the
 # named error `PARSE030 ceiling_floor_delimiters`; a tensor operand is the named
