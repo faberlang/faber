@@ -656,7 +656,10 @@ impl Validator<'_, '_> {
                             if op.form != MirFilumForm::Grid
                                 || !matches!(
                                     op.op,
-                                    crate::MirReduceOp::Sum | crate::MirReduceOp::Count
+                                    crate::MirReduceOp::Sum
+                                        | crate::MirReduceOp::Count
+                                        | crate::MirReduceOp::Max
+                                        | crate::MirReduceOp::Min
                                 )
                                 || group.keys.is_empty()
                                 || group.keys.len() != group.dimensions.len()
@@ -668,7 +671,9 @@ impl Validator<'_, '_> {
                                     let element_ty = MirType::semantic(*element);
                                     let result_element = self.type_kind(element_ty);
                                     let valid_element = match op.op {
-                                        crate::MirReduceOp::Sum => matches!(
+                                        crate::MirReduceOp::Sum
+                                        | crate::MirReduceOp::Max
+                                        | crate::MirReduceOp::Min => matches!(
                                             result_element,
                                             Type::Primitive(
                                                 Primitive::Fractus | Primitive::Numerus
@@ -781,7 +786,13 @@ impl Validator<'_, '_> {
                     }
                     Type::Tensor(_, _) if op.group.is_some() => {
                         op.form == MirFilumForm::Grid
-                            && matches!(op.op, crate::MirReduceOp::Sum | crate::MirReduceOp::Count)
+                            && matches!(
+                                op.op,
+                                crate::MirReduceOp::Sum
+                                    | crate::MirReduceOp::Count
+                                    | crate::MirReduceOp::Max
+                                    | crate::MirReduceOp::Min
+                            )
                     }
                     _ => false,
                 };

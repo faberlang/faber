@@ -2054,6 +2054,84 @@ main {
     }
 }
 
+/// Grouped `max`, `min` and `sum` run on Metal as whole-grid reductions, written without a
+/// `thread lane` term, over enough elements to span many workgroups, with `f32` and `i32` terms
+/// and an empty bucket that takes its `coalesce` value. Every value is a small dyadic, so Metal
+/// matches the reference interpreter to the bit.
+#[test]
+fn grouped_extremum_and_bodiless_reductions_run_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fillw(mut tensor<f32, [5000]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 37 + 11) % 101 ↦ f32) * 0.25 - 12.5
+    }
+}
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [5000]> v) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← (i * 53 + 7) % 997 - 500
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [5000]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← (i * 13) % 7
+    }
+}
+
+@ kernel
+@ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce 0
+}
+
+@ kernel
+@ public
+fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via sum from w at [i] per [kk[i]]
+}
+
+main {
+    mut tensor<f32, [5000]> w ← tf32[5000] {}
+    mut tensor<i32, [5000]> v ← ti32[5000] {}
+    mut tensor<i32, [5000]> kk ← ti32[5000] {}
+    fillw(mut w)
+    fillv(mut v)
+    fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
+    let tensor<f32, [8]> d ← total(w, kk)
+    for range 0 ‥ 8 let g {
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
+    }
+}
+"#,
+        "grouped_extremum_reductions",
+    );
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout).lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 8);
+    assert_eq!(lines[7], "7 -99.0 99.0 0 0.0", "bucket 7 is empty: {lines:?}");
+}
+
 /// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
 /// the reference interpreter agree to the bit under any summation order.
 const PROJECTION_FILLS: &str = r#"@ kernel
