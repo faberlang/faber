@@ -292,6 +292,17 @@ pub(crate) fn numeric_conversion(
     supported.then_some(Plan { source, target })
 }
 
+/// Whether an explicit conversion moves a modular `u64` pattern into an exact unsigned `u64`.
+/// This is identity on the unsigned value, but its destination must use the tracked wide carrier
+/// so subsequent arithmetic does not reinterpret the pattern as signed.
+pub(crate) fn wrapping_u64_to_u64(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    matches!(resolve(table, source), Type::ModularWord(NumericWidth::U64))
+        && matches!(
+            resolve(table, target),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )
+}
+
 /// Map a fixed integer width to its bit count; all widths outside 8/16/32 use 64 here.
 ///
 /// Planning must exclude non-fixed-integer widths before relying on this fallback.

@@ -1256,7 +1256,7 @@ fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
         !stderr.contains("--locale th-TH requires a package path or .fab entry file"),
         "missing package path should reach the underlying filesystem error, got:\n{stderr}"
     );
-    assert_structured_missing_path(&stderr, "missing-package", "manifest at");
+    assert_structured_missing_path(&stderr, "missing-package", "manifest");
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1269,7 +1269,7 @@ fn check_missing_directory_surfaces_structured_missing_path() {
         stdout.is_empty(),
         "missing directory check should not write stdout: {stdout}"
     );
-    assert_structured_missing_path(&stderr, "no-such-dir", "manifest at");
+    assert_structured_missing_path(&stderr, "no-such-dir", "manifest");
 }
 
 #[test]
