@@ -126,6 +126,37 @@ impl TypeChecker<'_> {
                 let inner = self.canonicalize_type(inner);
                 self.types.array(inner)
             }
+            Type::RangedArray { element, min, max } => {
+                let element = self.canonicalize_type(element);
+                self.types.ranged_array(element, min, max)
+            }
+            Type::Queue(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.queue(element)
+            }
+            Type::BoundedQueue { element, capacity } => {
+                let element = self.canonicalize_type(element);
+                let capacity = self.canonicalize_index(capacity);
+                self.types.bounded_queue(element, capacity)
+            }
+            Type::Stack(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.stack(element)
+            }
+            Type::BoundedStack { element, capacity } => {
+                let element = self.canonicalize_type(element);
+                let capacity = self.canonicalize_index(capacity);
+                self.types.bounded_stack(element, capacity)
+            }
+            Type::Atomic(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.atomic(element)
+            }
+            Type::Intervallum(element, step) => {
+                let element = self.canonicalize_type(element);
+                let step = self.canonicalize_index(step);
+                self.types.intervallum_with_step(element, step)
+            }
             Type::Map(key, value) => {
                 let key = self.canonicalize_type(key);
                 let value = self.canonicalize_type(value);
@@ -444,6 +475,13 @@ impl TypeChecker<'_> {
         match self.types.get(ty) {
             Type::InferUnion(_) => true,
             Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)
             | Type::Cursor(inner)
@@ -618,6 +656,13 @@ impl TypeChecker<'_> {
                 }
             }
             Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)
             | Type::Cursor(inner)
