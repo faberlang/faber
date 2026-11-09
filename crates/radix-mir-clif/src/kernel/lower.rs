@@ -172,7 +172,7 @@ fn declare_grouped(
     let new = signature(&[types::I32, types::I32, types::I64], &[pointer]);
     let free = signature(&[pointer], &[]);
     let add_f64 = signature(&[pointer, types::I64, types::F64], &[types::I32]);
-    let add_i64 = signature(&[pointer, types::I64, types::I64], &[types::I32]);
+    let add_integer = signature(&[pointer, types::I64, types::I64], &[types::I32]);
     let result = signature(&[pointer, types::I64, pointer], &[types::I32]);
     let mut import = |name: &str, signature: &cranelift_codegen::ir::Signature| {
         let id = module
@@ -184,7 +184,7 @@ fn declare_grouped(
         new: import("faber_grouped_new", &new)?,
         free: import("faber_grouped_free", &free)?,
         add_f64: import("faber_grouped_add_f64", &add_f64)?,
-        add_i64: import("faber_grouped_add_i64", &add_i64)?,
+        add_i64: import("faber_grouped_add_i64", &add_integer)?,
         result_f64: import("faber_grouped_result_f64", &result)?,
         result_i64: import("faber_grouped_result_i64", &result)?,
     })
@@ -2755,15 +2755,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(walk_body);
         self.builder.seal_block(walk_body);
         let index = self.builder.use_var(index_variable);
-        let value = match &term {
-            Some(term) => self.element_term_value(&source, &extents, term, index)?,
-            None => {
-                let (element, element_carrier) = self.load_tensor_cell(&source, index);
-                if element_carrier.is_float() {
-                    self.widen_to_f64(element, element_carrier)?
-                } else {
-                    element
-                }
+        let value = if let Some(term) = &term {
+            self.element_term_value(&source, &extents, term, index)?
+        } else {
+            let (element, element_carrier) = self.load_tensor_cell(&source, index);
+            if element_carrier.is_float() {
+                self.widen_to_f64(element, element_carrier)?
+            } else {
+                element
             }
         };
         let value = match (float, self.builder.func.dfg.value_type(value)) {
@@ -2828,13 +2827,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.seal_block(walk_done);
 
         // Store every bucket; an empty extremum bucket takes the identity.
-        let cell = cell_carrier(target.codec);
-        let identity = match identity {
-            Some(identity) => {
-                let want = if float { Carrier::Float } else { Carrier::Int };
-                Some(self.eval_operand_as(&identity, want)?)
-            }
-            None => None,
+        let cell_layout = cell_carrier(target.codec);
+        let identity = if let Some(identity) = identity {
+            let want = if float { Carrier::Float } else { Carrier::Int };
+            Some(self.eval_operand_as(&identity, want)?)
+        } else {
+            None
         };
         let slot = self
             .builder
@@ -2881,24 +2879,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             address,
             0,
         );
-        let value = match identity {
-            Some(identity) => {
-                let one = self.builder.ins().iconst(types::I32, 1);
-                let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
-                self.builder.ins().select(empty, identity, loaded)
-            }
-            None => {
-                // Only an extremum leaves a bucket empty, and it always carries an identity.
-                let one = self.builder.ins().iconst(types::I32, 1);
-                let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
-                self.branch_if(empty, self.fatal_arithmetic);
-                loaded
-            }
+        let value = if let Some(identity) = identity {
+            let one = self.builder.ins().iconst(types::I32, 1);
+            let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
+            self.builder.ins().select(empty, identity, loaded)
+        } else {
+            // Only an extremum leaves a bucket empty, and it always carries an identity.
+            let one = self.builder.ins().iconst(types::I32, 1);
+            let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
+            self.branch_if(empty, self.fatal_arithmetic);
+            loaded
         };
         let value = self.coerce(
             value,
             if float { Carrier::Float } else { Carrier::Int },
-            cell,
+            cell_layout,
         )?;
         self.store_tensor_cell(&target, bucket, value);
         let one = self.builder.ins().iconst(types::I64, 1);

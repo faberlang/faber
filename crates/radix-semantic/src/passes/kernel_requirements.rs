@@ -1259,7 +1259,7 @@ fn target_rows(
             if recursive {
                 target_failures.push(KernelRequirementFailure::RecursiveCall);
             }
-            if target != Target::MirMetal {
+            if !target.lowers_checked_implicit_store() {
                 target_failures.extend(trapping_stores.iter().map(|store| {
                     KernelRequirementFailure::CheckedStoreLoweringUnsupported {
                         span: store.span,
