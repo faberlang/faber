@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 503,
-    "analyzable": 577
+    "capable": 504,
+    "analyzable": 578
   },
   "terms": [
     {
@@ -546,8 +546,8 @@
     {
       "term": "modulus<u64>",
       "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 4
     },
     {
       "term": "modulus<u8>",
