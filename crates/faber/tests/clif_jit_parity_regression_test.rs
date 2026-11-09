@@ -115,6 +115,9 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
     }
 }
 
+// The device routes run through the device runtime; a build without it (the public export)
+// sends `--device` to the runner and refuses kernel programs, so there is no route to compare.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
     let case = "operator-group/modulus-u64/u64-host-jit-miscompile";
