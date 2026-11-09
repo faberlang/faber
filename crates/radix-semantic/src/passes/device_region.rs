@@ -738,7 +738,7 @@ pub(super) fn region_facts(
     interner: &Interner,
     body: &RegionBody<'_>,
 ) -> RegionFacts {
-    let mut scan = FactsScan {
+    let mut facts_scan = FactsScan {
         resolver,
         outer,
         declared: FxHashSet::default(),
@@ -749,14 +749,14 @@ pub(super) fn region_facts(
         guards: 0,
         facts: RegionFacts::default(),
     };
-    scan(&mut scan, body);
-    scan.facts.captured = scan
+    scan(&mut facts_scan, body);
+    facts_scan.facts.captured = facts_scan
         .order
         .iter()
-        .filter_map(|def_id| scan.captured.get(def_id).map(|ty| (*def_id, *ty)))
+        .filter_map(|def_id| facts_scan.captured.get(def_id).map(|ty| (*def_id, *ty)))
         .collect();
-    for def_id in scan.order {
-        let (Some(name), Some(ty)) = (outer.get(&def_id), scan.captured.get(&def_id).copied())
+    for def_id in facts_scan.order {
+        let (Some(name), Some(ty)) = (outer.get(&def_id), facts_scan.captured.get(&def_id).copied())
         else {
             continue;
         };
@@ -764,13 +764,13 @@ pub(super) fn region_facts(
             name: interner.resolve(*name).to_owned(),
             ty: describe_type(ty, types, interner, outer, resolver),
         };
-        if scan.written.contains(&def_id) {
-            scan.facts.in_outs.push(binding);
+        if facts_scan.written.contains(&def_id) {
+            facts_scan.facts.in_outs.push(binding);
         } else {
-            scan.facts.inputs.push(binding);
+            facts_scan.facts.inputs.push(binding);
         }
     }
-    scan.facts
+    facts_scan.facts
 }
 
 /// Reporting-only walk: definitions distinguish internal names, `order` makes output deterministic,
