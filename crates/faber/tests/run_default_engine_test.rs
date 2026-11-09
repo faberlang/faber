@@ -2716,8 +2716,10 @@ main {
 
 /// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the
 /// device: its fresh result takes the source's run-time shape. The host checks every probability
-/// against an f64 softmax within the kernel tolerance, at widths that are and are not multiples
-/// of the 32-lane SIMD group (the device reduces a row per SIMD group only for the former).
+/// against an f64 softmax within the kernel tolerance, at widths that are not multiples of the
+/// 32-lane SIMD group (each invocation walks its row), that are (a SIMD group reduces its row), and
+/// that are multiples of the 128-lane workgroup (the workgroup's SIMD groups share one row's
+/// statistics through threadgroup memory; 384 and 2048 span several workgroups per row).
 #[test]
 fn a_run_time_shaped_row_softmax_runs_on_metal() {
     let source = r#"@ kernel
@@ -2769,10 +2771,13 @@ fn check(int width) → int {
 main {
     print check(40)
     print check(64)
+    print check(96)
     print check(1000)
+    print check(128)
+    print check(384)
     print check(2048)
 }
 "#;
     let stdout = assert_strict_metal_jit_matches_reference(source, "runtime_row_softmax");
-    assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n0\n0\n");
+    assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n0\n0\n0\n0\n0\n");
 }
