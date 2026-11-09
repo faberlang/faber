@@ -375,7 +375,7 @@ fn manifest_target_command_probe() {
     let input = std::env::var("FABER_MANIFEST_TARGET_PROBE_INPUT").expect("probe input");
     match operation.to_str().expect("probe operation") {
         "check" => super::cmd_check_package(
-            radix::services::CheckCommand {
+            &radix::services::CheckCommand {
                 device_mode: radix::module::driver::DeviceMode::Explicit,
                 input: vec![input],
                 package: true,
@@ -7339,7 +7339,7 @@ fn run() args args {
     assert!(output.code.contains("pub verbose: bool"));
     assert!(
         output.code.contains(
-            "println!(\"{}\", faber::display::bivalens_with(p_args.verbose, &faber::display::DisplayTokens { true_: \"true\", false_: \"false\", none: \"none\", tuple: \"tuple\" }));"
+            "faber::stdout::println(format_args!(\"{}\", faber::display::bivalens_with(p_args.verbose, &faber::display::DisplayTokens { true_: \"true\", false_: \"false\", none: \"none\", tuple: \"tuple\" })));"
         ),
         "{}",
         output.code
@@ -8412,7 +8412,10 @@ fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
     assert!(rust.contains(function), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(binding), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(greeting), "{locale} Rust output:\n{rust}");
-    assert!(rust.contains("println!"), "{locale} Rust output:\n{rust}");
+    assert!(
+        rust.contains("faber::stdout::println(format_args!"),
+        "{locale} Rust output:\n{rust}"
+    );
 }
 
 #[test]

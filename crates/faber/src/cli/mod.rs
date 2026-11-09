@@ -324,6 +324,11 @@ pub enum Command {
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
 
+    /// Replace legacy `fac all` modifiers with the reader locale's `batch` spelling (span-based;
+    /// report-only unless `--write` is given)
+    #[command(name = "fac-batch-codemod")]
+    FacBatchCodemod(FacBatchCodemodArgs),
+
     /// Insert `mut` before every unmarked class field (span-based, every
     /// other byte unchanged; report-only unless `--write`
     /// is given)
@@ -383,18 +388,30 @@ impl Command {
     /// and pre-installing fallback would make an embedded home appear configured. True only
     /// requests an installation attempt; existing configuration and materialization failure are
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
+    #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Check(_)
-            | Self::Emit(_)
+            Self::Check(args) => {
+                args.air
+                    || args.input.is_empty()
+                    || args.input.first().is_some_and(|input| input == "-")
+            }
+            Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
-            Self::Build(args) => build_runs_a_single_file_lane(args),
+            Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane that needs the standalone
+/// resolver's embedded-home setting. Package routes use their package resolver's own fallback.
+#[cfg(test)]
+pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool {
+    build_runs_a_single_file_lane(args)
 }
 
 /// Whether `faber build` runs its input through a single-file lane: the
@@ -409,6 +426,7 @@ impl Command {
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
+#[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {
@@ -596,6 +614,27 @@ pub struct ConvertArgs {
     /// either way.
     #[arg(long)]
     pub normalize_kernel_heads: bool,
+}
+
+/// Span-based fac modifier rewrite request; the reader locale controls the replacement spelling.
+/// Report mode is the default and writes no source files.
+#[derive(clap::Args, Debug)]
+pub struct FacBatchCodemodArgs {
+    /// Files or directories to codemod (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Print rewritten source instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Rewrite changed files in place (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
 }
 
 /// Span-based field-modifier rewrite request; no HIR re-emission is implied.
@@ -1478,15 +1517,5 @@ pub struct ModelInspectArgs {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn plain_file_check_installs_embedded_library_fallback() {
-        let cli =
-            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
-        let command = cli.command.expect("check command");
-        assert!(command.installs_embedded_library_fallback());
-    }
-}
+#[path = "policy_test.rs"]
+mod policy_tests;

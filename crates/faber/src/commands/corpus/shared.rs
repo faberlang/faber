@@ -151,7 +151,12 @@ pub(in crate::commands) fn run_bounded(
                 return Err(ChildError::Timeout(limit, partial));
             }
             Ok(None) => thread::sleep(Duration::from_millis(2)),
-            Err(error) => return Err(ChildError::Io(error)),
+            Err(error) => {
+                kill_process_group(child.id());
+                child.kill().ok();
+                child.wait().ok();
+                return Err(ChildError::Io(error));
+            }
         }
     };
     // The deadline stays in force past the direct child's exit: a descendant that

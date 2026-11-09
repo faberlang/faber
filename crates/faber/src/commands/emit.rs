@@ -172,7 +172,7 @@ pub fn cmd_emit_fhir(command: EmitCommand) {
 
 #[cfg(not(feature = "hir-fhir"))]
 pub fn cmd_emit_fhir(_command: EmitCommand) {
-    crate::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+    faber_cli::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
 }
 
 /// Write an opaque FHIR payload, creating its parent directory when necessary.

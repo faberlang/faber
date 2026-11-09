@@ -7,9 +7,12 @@ category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "place", "expression"]
 canonical = false
 summary = "A `thread` write whose index has no lane coordinate is refused: every lane would write the same cell."
+no_expected = "rejects"
+diagnostic = "SEM010:filum_independence_unproven"
 
 [case.expect]
 check_only = true
+stderr_contains = "{reason}"
 
 +++ faber
 

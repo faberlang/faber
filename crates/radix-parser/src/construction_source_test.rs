@@ -8,10 +8,10 @@
 use radix_syntax::{ExprKind, ObjectKey, StmtKind};
 
 use crate::ParseErrorKind;
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok};
+use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
 
 fn construction_fields(source: &str) -> Vec<&'static str> {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected a binding statement");
@@ -68,11 +68,11 @@ fn construction_without_source_is_unchanged() {
 
 #[test]
 fn second_construction_source_is_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 1 } ex p ex r",
         ParseExpectation::Args(&[("issue", "construction_source_repeated")]),
     );
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 1 } ex p ex r",
         ParseExpectation::Kind(ParseErrorKind::Unexpected),
     );
@@ -80,7 +80,7 @@ fn second_construction_source_is_rejected() {
 
 #[test]
 fn next_line_ex_stays_an_extraction_statement() {
-    let result = parse_ok("sit _ q ← Punctum { x = 1 }\nex q sit x\n");
+    let result = parse_ok_la("sit _ q ← Punctum { x = 1 }\nex q sit x\n");
     let program = result.program.expect("program");
     assert_eq!(program.statements.len(), 2);
     assert!(matches!(program.statements[1].kind, StmtKind::Ex(_)));

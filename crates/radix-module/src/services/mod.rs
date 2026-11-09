@@ -26,6 +26,7 @@
 mod check;
 mod commands;
 mod emit;
+mod fac_batch_codemod;
 mod field_modifier_codemod;
 mod inspect;
 /// Internal formatting fragments shared by inspection routes.
@@ -45,6 +46,8 @@ pub use check::{
 pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, VerifyCommand};
 /// Pure artifact path naming and text extraction from `emit`.
 pub use emit::{build_output_path, output_code};
+/// Byte-preserving migration of legacy fac modifiers from `fac_batch_codemod`.
+pub use fac_batch_codemod::{FacBatchCodemod, rewrite_fac_batch_modifiers};
 /// Byte-preserving class-field modifier migration from `field_modifier_codemod`.
 pub use field_modifier_codemod::{FieldModifierCodemod, insert_field_modifiers};
 /// Phase summary payloads and source inspection entry points owned by `inspect`.

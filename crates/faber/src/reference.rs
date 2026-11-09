@@ -9,12 +9,12 @@
 //! Construction rejects repeated terms/redirects and missing redirect targets, returning
 //! `ReferenceError` instead of partial state. This proves ownership-table integrity only: an
 //! exact table identity is not necessarily a canonical entry, alias, or accepted source spelling.
-//! Source path labels must be unique for distinct contents; the retained source map overwrites
-//! repeated labels rather than rejecting them. Terms refer to that map, not to copies per record.
-//! `reference_parse` extracts content into owned `Entry` values; `explain` then indexes aliases
-//! and checks replacement/related keys. The localized route projects fresh entries before that
-//! indexing step, so displayed names and indexes agree. Errors propagate to the explain caller;
-//! no constructor caches a partially built pack or registry.
+//! Source path labels must be unique; repeated labels are rejected rather than allowing a later
+//! source to change the content associated with earlier terms. Terms refer to that map, not to
+//! copies per record. `reference_parse` extracts content into owned `Entry` values; `explain` then
+//! indexes aliases and checks replacement/related keys. The localized route projects fresh entries
+//! before that indexing step, so displayed names and indexes agree. Errors propagate to the explain
+//! caller; no constructor caches a partially built pack or registry.
 
 use crate::explain::{Entry, ExplainError, Registry};
 use crate::explain_locale::Projection;
@@ -188,20 +188,19 @@ impl ReferencePack {
     /// A file contributes the terms its frontmatter lists under `explains`;
     /// files without that key are ignored, and their source text is not kept.
     /// Terms are ordered by term string so the registry does not depend on
-    /// file order. Input paths must uniquely identify source contents: repeated path labels
-    /// overwrite the retained source, even when their term lists differ. Paths are labels, not
-    /// files to open. Unknown frontmatter keys are tolerated, and empty term strings are not
-    /// rejected at this layer. No aliases or locale spellings are indexed here. Terms and
-    /// redirects retain their strings verbatim, so whitespace and case affect both duplicate
-    /// detection and target lookup. An empty redirect list is written as `redirects = []`, not
-    /// an empty TOML document.
+    /// file order. Input paths must uniquely identify source contents; repeated path labels
+    /// are rejected. Paths are labels, not files to open. Unknown frontmatter keys are tolerated,
+    /// and empty term strings are not rejected at this layer. No aliases or locale spellings are
+    /// indexed here. Terms and redirects retain their strings verbatim, so whitespace and case
+    /// affect both duplicate detection and target lookup. An empty redirect list is written as
+    /// `redirects = []`, not an empty TOML document.
     ///
     /// # Errors
     ///
     /// Returns an error when a source's frontmatter cannot be split or parsed as
-    /// TOML, when a term is repeated (even within the same file), when the legacy
-    /// redirects do not parse, when a legacy redirect is duplicated, or when it
-    /// points at a term no file explains.
+    /// TOML, when a contributing path label is repeated, when a term is repeated (even within the
+    /// same file), when the legacy redirects do not parse, when a legacy redirect is duplicated,
+    /// or when it points at a term no file explains.
     pub fn from_sources(files: &[(&str, &str)], legacy_toml: &str) -> Result<Self, ReferenceError> {
         let mut terms = Vec::new();
         let mut sources = BTreeMap::new();
@@ -209,6 +208,12 @@ impl ReferencePack {
             let explains = explains_of(path, source)?;
             if explains.is_empty() {
                 continue;
+            }
+            if sources.contains_key(*path) {
+                return Err(ReferenceError::new(format!(
+                    "duplicate source path label {:?}",
+                    path
+                )));
             }
             sources.insert((*path).to_owned(), (*source).to_owned());
             for term in explains {

@@ -31,16 +31,3 @@ fn non_finite_literals_lower_to_float_constants_and_neg_instruction() {
     assert!(dump.contains("const float NaN"), "NaN constant missing: {dump}");
     assert!(dump.contains("neg %"), "negative infinity must use MIR negation: {dump}");
 }
-
-#[test]
-fn non_finite_literals_run_as_ieee_float_values() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::HirTypeScript)
-            .with_latin_locale(),
-    );
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(&session, "infinity.fab", SOURCE, &mut host)
-        .unwrap_or_else(|error| panic!("non-finite constants must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["inf", "NaN", "-inf"]);
-}

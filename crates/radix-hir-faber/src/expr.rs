@@ -39,7 +39,7 @@ use radix_hir::{
     HirExpressionKind, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
     HirOptionalChainKind, HirOwnerRef, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
-use radix_lexer::{Interner, Symbol, TokenKind};
+use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type, TypeId};
 
 use crate::ops::binop_left_associative;
@@ -1606,11 +1606,12 @@ impl super::FaberCodegen<'_> {
     /// `owner` identifies the target's authored type site and inferred-constructor
     /// witness. `entries == None` takes the ordinary `source ∷ target` path;
     /// `Some`, including an empty slice, permits template/nominal/record/collection
-    /// constructor recovery according to the target type. Record fields sort by
-    /// label, while nominal fields retain order and spread sources follow `ex`.
-    /// The target type is rendered before trying those recovery paths, so its
-    /// failure remains recorded even when a constructor branch does not use that
-    /// text. Type-rendering errors are deferred to generation, not returned here.
+    /// constructor recovery according to the target type. Record and nominal constructor fields
+    /// retain their HIR/source order; record type declarations are independently rendered in
+    /// canonical label order. Nominal spread sources follow `ex`. The target type is rendered
+    /// before trying those recovery paths, so its failure remains recorded even when a
+    /// constructor branch does not use that text. Type-rendering errors are deferred to
+    /// generation, not returned here.
     #[allow(clippy::too_many_arguments)]
     fn write_verte_expr(
         &self,
@@ -1693,12 +1694,14 @@ impl super::FaberCodegen<'_> {
                     } else {
                         writer.write(&rendered_target);
                     }
-                    let ordered = sorted_record_entries(entries, self.interner);
-                    if ordered.is_empty() {
+                    if entries.is_empty() {
                         writer.write(" {}");
                     } else {
+                        // Construction entries are source-ordered HIR, unlike the canonical
+                        // label order used to render the record type itself. Preserve that order
+                        // for re-emission and round trips, whether or not a type-form witness exists.
                         writer.write(" { ");
-                        for (idx, field) in ordered.into_iter().enumerate() {
+                        for (idx, field) in entries.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
@@ -2734,28 +2737,6 @@ impl super::FaberCodegen<'_> {
             }
         }
     }
-}
-
-/// Borrow record entries in canonical label-spelling order without changing HIR.
-///
-/// Analysis must supply named record keys; non-name comparisons are equal rather
-/// than rejected here. Stable sorting retains equal-label order and uses the
-/// matching interner rather than numeric symbol order.
-fn sorted_record_entries<'a>(
-    entries: &'a [HirObjectField],
-    interner: &Interner,
-) -> Vec<&'a HirObjectField> {
-    let mut ordered: Vec<&'a HirObjectField> = entries.iter().collect();
-    ordered.sort_by(|left, right| match (&left.key, &right.key) {
-        (
-            HirObjectKey::Ident(left_name) | HirObjectKey::String(left_name),
-            HirObjectKey::Ident(right_name) | HirObjectKey::String(right_name),
-        ) => interner
-            .resolve(*left_name)
-            .cmp(interner.resolve(*right_name)),
-        _ => std::cmp::Ordering::Equal,
-    });
-    ordered
 }
 
 /// The stored value with the checker's implicit conversion and widening

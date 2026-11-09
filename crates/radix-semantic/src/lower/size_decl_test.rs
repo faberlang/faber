@@ -98,6 +98,36 @@ fn size_decl_rejects_negative_literal() {
 }
 
 #[test]
+fn module_static_size_resolves_in_forward_callable_tensor_extents() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed English locale pack"),
+    );
+    let result = analyze_source_with_config(
+        r#"fn identity(tensor<f32, [N]> input) → tensor<f32, [N]> {
+    return input
+}
+
+const size N = 4
+
+main {
+    let tensor<f32, [4]> input ← tensor<f32, [4]> {}
+    let tensor<f32, [4]> output ← identity(input)
+    print output.shape().get(0)
+    print N
+}
+"#,
+        config,
+    );
+    assert!(
+        result.is_ok(),
+        "module-level static size must resolve in callable tensor extents: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn static_size_folds_in_tensor_shape() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(

@@ -130,6 +130,7 @@ pub fn cmd_format(command: &FormatCommand) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
         }
+        super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
         // No package context on stdin: only the flag applies.
         match format_single_doc(
@@ -180,13 +181,6 @@ pub fn cmd_format(command: &FormatCommand) {
     let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
 
     for path in &files {
-        // Each file resolves its own library home: several inputs may sit
-        // under different manifests whose `[paths] library_home` values
-        // disagree, and the process-wide setting installed by dispatch (the
-        // first input's) must not decide a later file's imports. Format is a
-        // gated command, so a file whose manifest selects no home keeps the
-        // embedded Norma home a single-input run would use.
-        faber_cli::library::reconfigure_library_home_for_input(path, true);
         let source = match fs::read_to_string(path) {
             Ok(source) => source,
             Err(err) => {
@@ -195,6 +189,9 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
+        // Each admitted file resolves its own library home. This happens only after discovery and
+        // source I/O succeeded, so invalid roots and unreadable files do not extract the fallback.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
 
         let width = match effective_width(command, path) {
             Ok(width) => width,
@@ -685,6 +682,19 @@ pub(super) fn format_single_doc(
     session.config.preserve_imported_param_access_markers = true;
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
+    }
+    // A file inside a package formats with that package's import-template
+    // names: `§name/…` imports validate against the manifest [paths] table
+    // exactly as the package check route resolves them. Without this, the
+    // isolated per-file analysis rejects every template-form import.
+    if let Ok(spec) = faber_cli::package::discover_package(path)
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
     }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this

@@ -1,7 +1,7 @@
 //! The corpus command judges file and package routes on the selected target.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn smoke_case() -> PathBuf {
@@ -383,7 +383,7 @@ fn corpus_external_target_pins_a_nonzero_exit_without_diagnostics() {
     assert!(!unexpected_pass.status.success());
     assert_eq!(
         records(&unexpected_pass.stdout)[0]["reason"],
-        "known nonzero exit changed: expected nonzero, got exit status: 0"
+        "known nonzero exit changed: expected nonzero, got exit code 0"
     );
 }
 
@@ -546,9 +546,13 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     )
     .expect("write case");
     fs::write(case.join("main.fab"), hello_with_stdout("Salve, Munde!\n")).expect("write source");
+    // Corpus suites can inherit the workspace's shared Cargo target directory. Keep this
+    // generated crate private to the test so parallel corpus tests cannot race on its artifact.
+    let cargo_target = temp.path().join("cargo-target");
     let first = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build first binary");
     assert!(
@@ -568,6 +572,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     let changed = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
         .output()
         .expect("build changed binary");
     assert!(
@@ -886,11 +891,37 @@ fn corpus_external_recipe_builds_and_checks_the_program_sections() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases").join("probe");
     fs::create_dir_all(&case).expect("create case directory");
-    fs::write(
-        temp.path().join("corpus.toml"),
-        "version = 1\ncases_dir = \"cases\"\n\n[targets.native]\nemit = \"rust\"\nextension = \"rs\"\nbuild = [\"rustc\", \"--edition=2024\", \"{source}\", \"-o\", \"{artifact}\"]\nrun = [\"{artifact}\"]\n",
-    )
-    .expect("write suite");
+    let cargo_manifest = format!(
+        r#"[package]
+name = "native-probe"
+version = "0.0.0"
+edition = "2024"
+
+[[bin]]
+name = "native-probe"
+path = "main.rs"
+
+[dependencies]
+faber = {{ path = "{}" }}
+"#,
+        rust_runtime().display()
+    );
+    let cargo_manifest = serde_json::to_string(&cargo_manifest).expect("encode Cargo manifest");
+    let suite_manifest = format!(
+        r#"version = 1
+cases_dir = "cases"
+
+[targets.native]
+runtime = "{}"
+emit = "rust"
+extension = "rs"
+files = {{ "Cargo.toml" = {cargo_manifest} }}
+build = ["cargo", "build", "--manifest-path", "{{case_dir}}/Cargo.toml", "--target-dir", "{{workspace}}/target"]
+run = ["{{workspace}}/target/debug/native-probe"]
+"#,
+        rust_runtime().display()
+    );
+    fs::write(temp.path().join("corpus.toml"), suite_manifest).expect("write suite");
     fs::write(
         case.join("case.toml"),
         "version = 1\ninput = \"main.fab\"\n\n[targets.native]\noutcome = \"pass\"\n",
@@ -1360,10 +1391,23 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
         rows[0]["reason"]
     );
 
-    let pid = fs::read_to_string(suite.path().join("target/corpus/probe/case_0000/child.pid"))
-        .expect("the hanging case recorded its child")
-        .trim()
-        .to_owned();
+    let relative_suite: PathBuf = suite
+        .path()
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let pid = fs::read_to_string(
+        faber_cli::package::cache_dir()
+            .join("corpus")
+            .join(relative_suite)
+            .join("probe/case_0000/child.pid"),
+    )
+    .expect("the hanging case recorded its child")
+    .trim()
+    .to_owned();
     let alive = || {
         Command::new("sh")
             .args(["-c", "kill -0 \"$1\"", "sh", &pid])
@@ -1408,6 +1452,27 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
         assert_eq!(summary["not_applicable"], 1, "{target}");
         assert_eq!(summary["status"], "no-applicable-cases", "{target}");
     }
+}
+
+#[test]
+fn corpus_roundtrip_accepts_a_group_declared_all_inapplicable_product_suite() {
+    let suite = probe_suite(
+        "group = \"product\"\n\n[targets.roundtrip]\nmode = \"roundtrip\"\n\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\n\
+         reason = \"packages are not single-file roundtrip inputs\"\n",
+        "group = \"product\"\n",
+    );
+    let output = run_corpus(suite.path(), "roundtrip");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(rows[0]["status"], "not-applicable");
+    let summary = rows.last().expect("summary");
+    assert_eq!(summary["not_applicable"], 1);
+    assert_eq!(summary["status"], "pass");
 }
 
 /// A runner-only suite case with no output assertions, for filter tests.
@@ -1565,6 +1630,23 @@ fn exit_class_suite() -> tempfile::TempDir {
     temp
 }
 
+fn block_corpus_workspace(suite: &Path, target: &str) {
+    let relative: PathBuf = suite
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let lane = faber_cli::package::cache_dir()
+        .join("corpus")
+        .join(relative)
+        .join(target);
+    fs::create_dir_all(lane.parent().expect("lane has workspace parent"))
+        .expect("create workspace parent");
+    fs::write(lane, "not a directory").expect("block cached lane workspace");
+}
+
 /// Run `faber corpus` with `args` and return the exit status and the parsed
 /// JSON-lines stdout (every line must parse: a failure keeps the stream valid).
 fn corpus_exit(args: &[&str], input: &std::path::Path) -> (Option<i32>, Vec<serde_json::Value>) {
@@ -1686,12 +1768,13 @@ fn corpus_target_missing_from_the_build_exits_69() {
     assert_eq!(output.status.code(), Some(69));
 }
 
+#[cfg(feature = "hir-go")]
 #[test]
 fn corpus_write_failures_exit_73() {
-    // The suite's `target` entry is a file, so no workspace can be created
-    // under it.
+    // The suite lives outside the Git checkout, so its lane workspace is under the Faber cache.
+    // Block that exact path; a `target` entry in the suite itself no longer intercepts writes.
     let suite = exit_class_suite();
-    fs::write(suite.path().join("target"), "not a directory").expect("block workspace");
+    block_corpus_workspace(suite.path(), "go");
     let (code, rows) = corpus_exit(&["--target", "go"], suite.path());
     assert_eq!(code, Some(CANT_CREATE), "{rows:?}");
     assert_eq!(rows.last().expect("error row")["type"], "error");
@@ -1708,7 +1791,7 @@ fn corpus_rust_workspace_write_failure_exits_73() {
         &runtime_recipe("rust"),
         "[expect]\ncheck_only = true\n\n[targets.rust]\noutcome = \"pass\"\n",
     );
-    fs::write(suite.path().join("target"), "not a directory").expect("block workspace");
+    block_corpus_workspace(suite.path(), "rust");
     let (code, rows) = corpus_exit(&["--target", "rust"], suite.path());
     assert_eq!(code, Some(CANT_CREATE), "{rows:?}");
     assert_eq!(rows.last().expect("error row")["type"], "error");

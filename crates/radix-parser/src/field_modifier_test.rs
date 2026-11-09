@@ -11,12 +11,12 @@
 
 use crate::ParseErrorKind;
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_matches, has_arg, parse_ok, parse_program,
+    ParseExpectation, assert_parse_error_matches_la, has_arg, parse_ok_la, parse_program_la,
 };
 use radix_syntax::{ClassMemberKind, FieldModifier, StmtKind};
 
 fn field_modifiers(source: &str) -> Vec<Option<FieldModifier>> {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Class(class) = &program.statements[0].kind else {
         panic!("expected class declaration");
@@ -65,11 +65,11 @@ fn fixum_with_another_modifier_is_rejected() {
         "genus Punctum {\n    sit varia numerus x\n}\n",
         "genus Punctum {\n    varia fixum numerus x = 1\n}\n",
     ] {
-        assert_parse_error_matches(
+        assert_parse_error_matches_la(
             source,
             ParseExpectation::Args(&[("issue", "field_modifier_repeated")]),
         );
-        assert_parse_error_matches(
+        assert_parse_error_matches_la(
             source,
             ParseExpectation::Kind(ParseErrorKind::DeclarationInvalid),
         );
@@ -83,11 +83,11 @@ fn unmarked_genus_field_is_rejected() {
         "genus Punctum {\n    varia numerus x\n    numerus y = 0\n}\n",
         "genus Punctum {\n    @ privata\n    textus nomen sponte\n}\n",
     ] {
-        assert_parse_error_matches(
+        assert_parse_error_matches_la(
             source,
             ParseExpectation::Args(&[("issue", "field_modifier_missing")]),
         );
-        assert_parse_error_matches(
+        assert_parse_error_matches_la(
             source,
             ParseExpectation::Kind(ParseErrorKind::DeclarationInvalid),
         );
@@ -97,14 +97,14 @@ fn unmarked_genus_field_is_rejected() {
 #[test]
 fn discretio_shared_field_stays_unmarked() {
     // Fork F7 held: union shared fields keep today's form.
-    let result = parse_ok(
+    let result = parse_ok_la(
         "discretio Forma {\n    @ publica\n    textus nomen\n    Circulus { numerus r }\n}\n",
     );
     assert!(result.program.is_some());
 }
 
 fn issue_count(source: &str, issue: &str) -> usize {
-    parse_program(source)
+    parse_program_la(source)
         .errors
         .iter()
         .filter(|err| has_arg(err, "issue", issue))
@@ -115,7 +115,7 @@ fn issue_count(source: &str, issue: &str) -> usize {
 fn const_member_without_initializer_is_named() {
     let source = "genus Punctum {\n    fixum numerus Z\n    varia numerus y\n}\n";
     assert_eq!(issue_count(source, "const_member_requires_initializer"), 1);
-    assert_eq!(parse_program(source).errors.len(), 1);
+    assert_eq!(parse_program_la(source).errors.len(), 1);
 }
 
 #[test]
@@ -123,13 +123,13 @@ fn const_member_with_the_run_time_arrow_is_named() {
     let source = "genus Punctum {\n    fixum numerus Z ← 3\n    varia numerus y\n}\n";
     assert_eq!(issue_count(source, "const_member_assign_initializer"), 1);
     assert_eq!(issue_count(source, "const_member_requires_initializer"), 0);
-    assert_eq!(parse_program(source).errors.len(), 1);
+    assert_eq!(parse_program_la(source).errors.len(), 1);
 }
 
 #[test]
 fn retired_static_member_is_named_and_read_as_the_constant() {
     let source = "genus Punctum {\n    generis numerus Z = 3\n    varia numerus y\n}\n";
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert_eq!(issue_count(source, "static_member_retired"), 1);
     assert!(
         result
@@ -154,5 +154,5 @@ fn retired_static_member_is_named_and_read_as_the_constant() {
 
 #[test]
 fn const_member_with_a_default_expression_is_accepted() {
-    let _ = parse_ok("genus Punctum {\n    fixum numerus Z = 3 * 4\n    varia numerus y\n}\n");
+    let _ = parse_ok_la("genus Punctum {\n    fixum numerus Z = 3 * 4\n    varia numerus y\n}\n");
 }

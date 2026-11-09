@@ -49,6 +49,20 @@ fn indexing_text_reads_a_code_point() {
 }
 
 #[test]
+fn text_get_returns_a_nullable_code_point_for_valid_and_missing_indices() {
+    let code =
+        emitted("main {\n    let string s ← \"héj\"\n    print s.get(1)\n    print s.get(8)\n}");
+    assert!(
+        code.contains("const char *faber_r"),
+        "optional text result must use a nullable pointer: {code}"
+    );
+    assert!(
+        code.contains("faber_text_hdr(l_s)->cps") && code.contains("faber_text_at(faber_a, l_s"),
+        "text reads must check code-point bounds before using the Unicode accessor: {code}"
+    );
+}
+
+#[test]
 fn an_ascii_literal_is_a_text_literal() {
     let code = emitted("main {\n    let ascii route ← 'pg:query'\n    print route\n}");
     assert!(code.contains("\"pg:query\""), "{code}");

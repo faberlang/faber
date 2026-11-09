@@ -26,7 +26,9 @@
 //! first in the shared workspace.
 //! At most four workers collect rows, which are restored to input order. Roundtrip instead runs
 //! sequentially in process. Stdout receives schema-1 case rows and a summary; the recipe path also
-//! writes a human summary to stderr. Failure or no applicable cases exits 1; success returns.
+//! writes a human summary to stderr. Failure exits 1; an empty or all-not-applicable summary also
+//! exits 1, except for a non-empty roundtrip suite whose group-level target expectation explicitly
+//! marks all selected cases not applicable. Success returns.
 //!
 //! Bad configuration and workspace/write failures terminate through the parent's `fail_*` helpers.
 //! Other fixture, compiler, tool, and comparison failures become case rows. A bounded run timeout
@@ -37,8 +39,8 @@
 use super::fixture::{Fixture, stdin_stream};
 use super::{
     Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_check_only_library_candidate,
-    is_library_shaped, judge_lower_pass, ms, run_bounded, runner_lower_args, runner_run_args,
-    summary_status,
+    is_library_shaped, judge_lower_pass, ms, roundtrip_summary_status, run_bounded,
+    runner_lower_args, runner_run_args, summary_status,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -119,6 +121,7 @@ pub(super) fn execute(
     suite: &Path,
     target: &str,
     recipe: &SuiteTarget,
+    group_target_not_applicable: bool,
     faber: &Path,
     discover_ms: f64,
     started: Instant,
@@ -158,7 +161,13 @@ pub(super) fn execute(
         });
     }
     if mode == "roundtrip" {
-        execute_roundtrip(cases, target, discover_ms, started);
+        execute_roundtrip(
+            cases,
+            target,
+            group_target_not_applicable,
+            discover_ms,
+            started,
+        );
         return;
     }
     let preparation = Instant::now();
@@ -274,7 +283,13 @@ pub(super) fn execute(
 /// run at all, which is an availability exit rather than a case failure —
 /// no case is judged, so none may pass or fail.
 #[cfg(not(feature = "hir-faber"))]
-fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started: Instant) {
+fn execute_roundtrip(
+    _cases: &[Case],
+    target: &str,
+    _group_target_not_applicable: bool,
+    _discover_ms: f64,
+    _started: Instant,
+) {
     super::fail_unavailable(&format!(
         "[targets.{target}] roundtrip requires a faber build with feature `hir-faber`"
     ));
@@ -298,13 +313,21 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
 /// `diagnostic_contains` fragment, matched against `code:issue` identity
 /// summaries rather than bare message prose. Everything else — a pass that
 /// fails to emit, a known failure that changed shape, an unexpected pass —
-/// is a failing row. Cases run in suite order on a single worker, since
-/// each is one in-process compile pair. It does not run the program or compare an output golden,
+/// is a failing row. A non-empty suite-level group target pin can declare an
+/// all-not-applicable roundtrip a successful no-op; per-case all-N/A selections
+/// still fail. Cases run in suite order on a single worker, since each is one
+/// in-process compile pair. It does not run the program or compare an output golden,
 /// and it applies no child-process timeout to either compile. Case rows and the summary go to
 /// stdout; unlike the recipe path, this path prints no human summary. It exits 1 for failure or
-/// no applicable cases, and otherwise returns.
+/// no applicable cases, except for the declared group-level no-op, and otherwise returns.
 #[cfg(feature = "hir-faber")]
-fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
+fn execute_roundtrip(
+    cases: &[Case],
+    target: &str,
+    group_target_not_applicable: bool,
+    discover_ms: f64,
+    started: Instant,
+) {
     use super::Judged;
     use radix::module::driver::reemit_faber;
     use radix::module::driver::{Config, Session};
@@ -331,21 +354,6 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                     source,
                 )
             });
-            let reject_judgement = if case.target.reject_tokens.is_empty() {
-                None
-            } else {
-                match &first {
-                    Ok(first) if first.output.is_none() => super::judge_reject_summary(
-                        case,
-                        &emit_diagnostic_summaries(&first.diagnostics),
-                    ),
-                    Ok(_) => Some((
-                        "fail",
-                        Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
-                    )),
-                    Err(_) => None,
-                }
-            };
             let failure = match first {
                 Err(error) => Some(format!("cannot read source: {error}")),
                 Ok(first) => match first.output.as_ref() {
@@ -384,82 +392,92 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 .phase
                 .as_deref()
                 .filter(|phase| matches!(outcome, Judged::KnownFail) && *phase != "emit");
-            if let Some((status, reason)) = reject_judgement {
-                if status == "rejected" {
-                    rejected += 1;
-                    (status, Some("emit"), None)
-                } else {
-                    failed += 1;
-                    ("fail", Some("emit"), reason)
+            match (outcome, failure) {
+                (_, failure) if !case.target.reject_tokens.is_empty() => {
+                    let (status, reason) = super::judge_reject_diagnostics(
+                        case,
+                        failure.is_none(),
+                        failure.as_deref().unwrap_or_default(),
+                        failure.as_deref().unwrap_or_default(),
+                    )
+                    .unwrap_or_else(|| {
+                        (
+                            "fail",
+                            Some("reject oracle did not produce a verdict".to_owned()),
+                        )
+                    });
+                    if status == "rejected" {
+                        rejected += 1;
+                    } else {
+                        failed += 1;
+                    }
+                    (status, Some("emit"), reason)
                 }
-            } else {
-                match (outcome, failure) {
-                    (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
-                        failed += 1;
-                        (
-                            "fail",
-                            Some("emit"),
-                            Some(format!(
-                                "emit failed before expected {} phase: {reason}",
-                                pinned_later.unwrap_or("run")
-                            )),
-                        )
+                (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
+                    failed += 1;
+                    (
+                        "fail",
+                        Some("emit"),
+                        Some(format!(
+                            "emit failed before expected {} phase: {reason}",
+                            pinned_later.unwrap_or("run")
+                        )),
+                    )
+                }
+                (Judged::KnownFail, None) if pinned_later.is_some() => {
+                    let status = case.relabel_expected_fail("expected-fail");
+                    if status == "rejected" {
+                        rejected += 1;
+                    } else {
+                        expected_failures += 1;
                     }
-                    (Judged::KnownFail, None) if pinned_later.is_some() => {
-                        let status = case.relabel_expected_fail("expected-fail");
-                        if status == "rejected" {
-                            rejected += 1;
-                        } else {
-                            expected_failures += 1;
-                        }
-                        (
-                            status,
-                            Some("emit"),
-                            Some(format!(
-                                "known failure pinned at {} phase; roundtrip executes emit only",
-                                pinned_later.unwrap_or("run")
-                            )),
-                        )
+                    (
+                        status,
+                        Some("emit"),
+                        Some(format!(
+                            "known failure pinned at {} phase; roundtrip executes emit only",
+                            pinned_later.unwrap_or("run")
+                        )),
+                    )
+                }
+                (Judged::Pass, None) => {
+                    passed += 1;
+                    ("pass", Some("emit"), None)
+                }
+                (Judged::Pass, Some(reason)) => {
+                    failed += 1;
+                    ("fail", Some("emit"), Some(reason))
+                }
+                (Judged::KnownFail, Some(reason))
+                    if case
+                        .target
+                        .diagnostic_contains
+                        .as_deref()
+                        .is_some_and(|fragment| reason.contains(fragment)) =>
+                {
+                    let status = case.relabel_expected_fail("expected-fail");
+                    if status == "rejected" {
+                        rejected += 1;
+                    } else {
+                        expected_failures += 1;
                     }
-                    (Judged::Pass, None) => {
-                        passed += 1;
-                        ("pass", Some("emit"), None)
-                    }
-                    (Judged::Pass, Some(reason)) => {
-                        failed += 1;
-                        ("fail", Some("emit"), Some(reason))
-                    }
-                    (Judged::KnownFail, Some(reason))
-                        if case
-                            .target
-                            .diagnostic_contains
-                            .as_deref()
-                            .is_some_and(|fragment| reason.contains(fragment)) =>
-                    {
-                        let status = case.relabel_expected_fail("expected-fail");
-                        if status == "rejected" {
-                            rejected += 1;
-                        } else {
-                            expected_failures += 1;
-                        }
-                        (status, Some("emit"), None)
-                    }
-                    (Judged::KnownFail, Some(reason)) => {
-                        failed += 1;
-                        (
-                            "fail",
-                            Some("emit"),
-                            Some(format!("known failure changed: {reason}")),
-                        )
-                    }
-                    (Judged::KnownFail, None) => {
-                        failed += 1;
-                        (
-                            "fail",
-                            Some("emit"),
-                            Some("unexpected pass; update target expectation".to_owned()),
-                        )
-                    }
+                    (status, Some("emit"), None)
+                }
+                (Judged::KnownFail, Some(reason)) => {
+                    failed += 1;
+                    (
+                        "fail",
+                        Some("emit"),
+                        Some(format!("known failure changed: {reason}")),
+                    )
+                }
+                (Judged::KnownFail, None) => {
+                    failed += 1;
+                    (
+                        "fail",
+                        Some("emit"),
+                        Some("unexpected pass; update target expectation".to_owned()),
+                    )
                 }
             }
         } else {
@@ -475,7 +493,14 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
             })
         );
     }
-    let status = summary_status(passed + rejected, expected_failures, failed);
+    let status = roundtrip_summary_status(
+        cases.len(),
+        passed + rejected,
+        expected_failures,
+        not_applicable,
+        failed,
+        group_target_not_applicable,
+    );
     println!(
         "{}",
         json!({
@@ -979,6 +1004,8 @@ fn run_case(
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
         format!("{emitted_code}\nfunc main() {{}}\n")
+    } else if target == "c" {
+        c_check_only_library_entry(case, faber, &emitted_code)
     } else {
         emitted_code
     };
@@ -1110,6 +1137,44 @@ fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
     } else {
         row["reason"] = json!(error.reason);
     }
+}
+
+/// Give a library-shaped C corpus case the same empty executable entry used by the Go and Rust
+/// corpus lanes. The C emitter deliberately emits a trapping `main` for ordinary no-entry
+/// programs; only check-only corpus cases whose runner route independently confirms the absence
+/// of an entry are changed here, because their contract is to build and lower rather than execute
+/// a source entry.
+fn c_check_only_library_entry(case: &Case, faber: &Path, code: &str) -> String {
+    if !is_check_only_library_candidate(case) {
+        return code.to_owned();
+    }
+    let Some(adjusted) = replace_c_no_entry_main_with_empty(code) else {
+        return code.to_owned();
+    };
+    let args = runner_run_args(case);
+    let mut probe = Command::new(faber);
+    probe.args(&args).current_dir(&case.dir);
+    let Ok(output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
+        return code.to_owned();
+    };
+    if is_library_shaped(case, &output) {
+        adjusted
+    } else {
+        code.to_owned()
+    }
+}
+
+/// Replace only the C emitter's known no-entry trap statement, preserving any emitted setup and
+/// declarations around it. This runs only after the runner has confirmed the input is library-shaped.
+fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
+    const TRAP: &str = "    faber_trap_class(\"no entry function in MIR program\", ";
+    let start = code.find(TRAP)?;
+    let statement_end = code[start..].find(");")? + start + 2;
+    let mut adjusted = String::with_capacity(code.len());
+    adjusted.push_str(&code[..start]);
+    adjusted.push_str("    return 0;");
+    adjusted.push_str(&code[statement_end..]);
+    Some(adjusted)
 }
 
 /// Re-judge a failed external phase as library-shaped only after the runner independently refuses

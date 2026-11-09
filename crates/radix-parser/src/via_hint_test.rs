@@ -5,7 +5,7 @@
 //! default, chains left to right, and `via` stays an ordinary identifier
 //! everywhere the clause cannot start (it is contextual, never reserved).
 
-use crate::test_support::{assert_parse_error_issue, parse_ok};
+use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ConversioExpr, Expr, ExprKind, Literal, StmtKind};
@@ -35,7 +35,7 @@ fn via_name(result: &ParseResult, conversion: &ConversioExpr) -> Option<String> 
 #[test]
 fn via_clause_carries_its_hint_on_the_conversion() {
     for hint in ["Hex", "Bin", "Oct", "Be", "Le", "Bits", "Code"] {
-        let result = parse_ok(&format!("sit _ n ← s ↦ u32 via {hint}"));
+        let result = parse_ok_la(&format!("sit _ n ← s ↦ u32 via {hint}"));
         let conversion = conversion(initializer(&result, 0));
         assert_eq!(via_name(&result, conversion).as_deref(), Some(hint));
         assert!(conversion.recovery.is_none());
@@ -44,7 +44,7 @@ fn via_clause_carries_its_hint_on_the_conversion() {
 
 #[test]
 fn conversion_without_via_has_no_hint() {
-    let result = parse_ok("sit _ n ← s ↦ u32");
+    let result = parse_ok_la("sit _ n ← s ↦ u32");
     let conversion = conversion(initializer(&result, 0));
     assert!(conversion.via.is_none());
 }
@@ -57,7 +57,7 @@ fn a_hint_as_a_further_type_argument_is_rejected() {
         "sit _ n ← s ↦ littera<Code>",
         "sit _ n ← s ↦ ascii<8, Hex> ⊥ 0",
     ] {
-        assert_parse_error_issue(source, "conversio_hint_type_argument");
+        assert_parse_error_issue_la(source, "conversio_hint_type_argument");
     }
 }
 
@@ -72,8 +72,8 @@ fn a_wrapped_numeric_target_with_a_hint_is_rejected_as_the_wrapper() {
         "sit _ n ← s ↦ numerus<u32, Hex> ⊥ 0",
         "sit _ n ← s ↦ numerus<u32, _>",
     ] {
-        assert_parse_error_issue(source, "numeric_wrapper_retired");
-        let result = crate::test_support::parse_program(source);
+        assert_parse_error_issue_la(source, "numeric_wrapper_retired");
+        let result = crate::test_support::parse_program_la(source);
         assert!(
             !result.errors.iter().any(|err| crate::test_support::has_arg(
                 err,
@@ -92,7 +92,7 @@ fn a_bracketed_hint_tail_after_the_target_is_rejected() {
         "sit _ n ← s ↦ vector<u32, magnitudo 4><Be>",
         "sit _ n ← s ↦ ascii<8><Le>",
     ] {
-        assert_parse_error_issue(source, "conversio_hint_tail_argument");
+        assert_parse_error_issue_la(source, "conversio_hint_tail_argument");
     }
 }
 
@@ -104,7 +104,7 @@ fn a_hole_and_a_via_clause_stay_accepted() {
         "sit _ n ← s ↦ lista<b8, magnitudo 16> via Le",
         "sit _ n ← s ↦ vector<u32, magnitudo 4> via Be",
     ] {
-        let _ = parse_ok(source);
+        let _ = parse_ok_la(source);
     }
 }
 
@@ -112,15 +112,15 @@ fn a_hole_and_a_via_clause_stay_accepted() {
 fn a_user_type_named_like_a_hint_is_still_a_type_argument() {
     // The retired-form check reads scalar heads only: `Code` and `Bits` are
     // ordinary nominal types as arguments of a collection target.
-    let _ = parse_ok("sit _ n ← s ↦ lista<Code>");
-    let _ = parse_ok("sit _ n ← s ↦ tabula<textus, Bits>");
+    let _ = parse_ok_la("sit _ n ← s ↦ lista<Code>");
+    let _ = parse_ok_la("sit _ n ← s ↦ tabula<textus, Bits>");
 }
 
 #[test]
 fn via_binds_tighter_than_the_up_tack_default() {
     // `x ↦ u32 via Hex ⊥ 0` is `(x ↦ u32 via Hex) ⊥ 0`: one conversion whose
     // clause is finished before the default fills the recovery slot.
-    let result = parse_ok(r#"sit _ n ← "ff" ↦ u32 via Hex ⊥ 0"#);
+    let result = parse_ok_la(r#"sit _ n ← "ff" ↦ u32 via Hex ⊥ 0"#);
     let conversion = conversion(initializer(&result, 0));
     assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
     let recovery = conversion.recovery.as_deref().expect("recovery expression");
@@ -129,7 +129,7 @@ fn via_binds_tighter_than_the_up_tack_default() {
 
 #[test]
 fn chained_conversions_each_carry_their_own_via() {
-    let result = parse_ok("sit _ x ← buf[0‥2] ↦ u16 via Le ↦ f16 via Bits ↦ f32");
+    let result = parse_ok_la("sit _ x ← buf[0‥2] ↦ u16 via Le ↦ f16 via Bits ↦ f32");
     let outer = conversion(initializer(&result, 0));
     assert!(outer.via.is_none(), "the last hop has no clause");
     let middle = conversion(&outer.expr);
@@ -141,14 +141,14 @@ fn chained_conversions_each_carry_their_own_via() {
 
 #[test]
 fn via_after_a_type_argument_target_keeps_the_type_arguments() {
-    let result = parse_ok("sit _ n ← b ↦ ascii<8> via Hex");
+    let result = parse_ok_la("sit _ n ← b ↦ ascii<8> via Hex");
     let conversion = conversion(initializer(&result, 0));
     assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
 }
 
 #[test]
 fn via_stays_an_identifier_outside_the_clause() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "sit _ via ← 4\nsit _ next ← via + 1\nfunctio f(numerus via) → numerus {\n    redde via\n}\n",
     );
     let next = initializer(&result, 1);
@@ -162,7 +162,7 @@ fn via_stays_an_identifier_outside_the_clause() {
 fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
     // The clause is claimed only on the conversion's own line, so a following
     // line that begins with the identifier `via` does not join the conversion.
-    let result = parse_ok("sit _ k ← s ↦ numerus\nsit _ via ← k\n");
+    let result = parse_ok_la("sit _ k ← s ↦ numerus\nsit _ via ← k\n");
     let conversion = conversion(initializer(&result, 0));
     assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");
@@ -171,7 +171,7 @@ fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
 
 #[test]
 fn a_via_call_after_a_conversion_line_is_a_new_statement() {
-    let result = parse_ok("sit _ k ← s ↦ numerus\nvia(k)\n");
+    let result = parse_ok_la("sit _ k ← s ↦ numerus\nvia(k)\n");
     let conversion = conversion(initializer(&result, 0));
     assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");
@@ -183,7 +183,7 @@ fn a_second_via_clause_is_not_part_of_the_conversion() {
     // One clause per conversion: the second `via` cannot continue it, so it
     // is left over as ordinary identifier statements (semantic analysis then
     // reports the unknown names).
-    let result = parse_ok("sit _ n ← s ↦ u32 via Hex via Bin");
+    let result = parse_ok_la("sit _ n ← s ↦ u32 via Hex via Bin");
     let conversion = conversion(initializer(&result, 0));
     assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
     let program = result.program.as_ref().expect("program");
@@ -208,7 +208,6 @@ impl KeywordPack for ArabicClausePack {
             "عبر" => Some("via"),
             "ثابت" => Some("fixum"),
             "ليكن" => Some("sit"),
-            "ليكن" => Some("sit"),
             _ => None,
         }
     }
@@ -217,7 +216,6 @@ impl KeywordPack for ArabicClausePack {
         match latin_key {
             "via" => Some("عبر"),
             "fixum" => Some("ثابت"),
-            "sit" => Some("ليكن"),
             "sit" => Some("ليكن"),
             _ => None,
         }

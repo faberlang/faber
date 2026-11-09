@@ -600,9 +600,6 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.recovery(expr.span, "capta");
                 walk_expr(self, expr);
             }
-            // Default-value selection installs no recovery boundary in this HIR form, so
-            // inspect its children without reporting the handler-installation issue.
-            HirExpressionKind::CallDefault { .. } => walk_expr(self, expr),
             // The payload of a throw, panic or assertion is diagnostic text,
             // not a stored device value (a kernel's only error channel is
             // text), so the payload walks quiet.

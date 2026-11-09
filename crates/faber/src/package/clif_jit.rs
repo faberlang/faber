@@ -144,22 +144,22 @@ pub fn cmd_run_clif_jit(
         radix::module::driver::Config,
         Option<radix::module::locale::LocalePack>,
     )>,
+    selection: radix::program::mir::DeviceSelection,
+    shape: crate::package::mir::CpuDeviceShape,
     package_prep: bool,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
-    // Kernel packages take the device-session bridge route: the host half
-    // JIT-compiles against the bridge symbols and kernels dispatch through the
-    // same CPU session the interpreted device route drives. Preparation runs
-    // exactly like the interpreter's device route (arguments bound, script
-    // inputs resolved to their package), and only a unit that actually declares
-    // a compute-stage function claims the route; anything else falls through
-    // to the generic kernel-free JIT compile unchanged. Claimed failures are
-    // final on this explicit target.
+    // Kernel packages use the device-session bridge route. Kernel-free tensor programs use the
+    // host tensor bridge without device admission; prepared CLI-only units use the same package
+    // binding path, while other kernel-free inputs fall through to generic JIT compilation.
+    // Claimed failures are final on this explicit target.
     if try_kernel_route(
         KernelEntry::Explicit {
             analysis,
             diagnostic_mode,
+            selection,
+            shape,
             package_prep,
         },
         input,
@@ -259,7 +259,11 @@ pub struct KernelRouting<'a> {
     #[cfg(feature = "device-runtime")]
     pub stats_reporter: Option<
         std::rc::Rc<
-            dyn Fn(crate::package::mir::DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>),
+            dyn Fn(
+                crate::package::mir::DeviceRunReceipt,
+                Option<radix_mir_runner::RunnerStats>,
+                i32,
+            ),
         >,
     >,
 }
@@ -365,6 +369,10 @@ enum KernelEntry<'a> {
             radix::module::driver::Config,
             Option<radix::module::locale::LocalePack>,
         )>,
+        /// Resolved device selection; reference has no device session and is refused for kernels.
+        selection: radix::program::mir::DeviceSelection,
+        /// Requested worker and partition shape for device-session admission.
+        shape: crate::package::mir::CpuDeviceShape,
         /// How a claimed failure's diagnostics are rendered.
         diagnostic_mode: radix::services::DiagnosticMode,
         /// The entry declares an `@ cli` surface the JIT must bind.
@@ -381,13 +389,10 @@ enum KernelEntry<'a> {
 
 /// Try the kernel-package route.
 ///
-/// The route prepares the package once and decides from that preparation, so a kernel program is
-/// never analyzed and lowered a second time just to choose the engine, nor again to interpret it
-/// when the JIT refuses its host half. `Ok` means the route did not claim the input (no kernel
-/// after preparation), so the generic kernel-free compile follows. An accepted image never
-/// returns, and the explicit target never returns an `Err`. In a build with no device runtime a
-/// kernel program has no JIT route: the default engine probes the declaration and declines it by
-/// name, and the explicit target leaves it to the generic compile.
+/// Prepare the unit once. Kernel packages open the device session and execute the host half over
+/// the bridge. Kernel-free tensor programs execute over the bridge without device admission, while
+/// other kernel-free units return to generic JIT compilation. A claimed failure prints and exits;
+/// an accepted run never returns. The explicit target never returns an `Err`.
 fn try_kernel_route(
     entry: KernelEntry<'_>,
     input: &Path,
@@ -402,12 +407,16 @@ fn try_kernel_route(
             KernelEntry::Explicit {
                 analysis,
                 diagnostic_mode,
+                selection,
+                shape,
                 package_prep,
             } => {
                 if run_if_kernel_package(
                     analysis,
                     input,
                     program_args,
+                    selection,
+                    shape,
                     diagnostic_mode,
                     package_prep,
                 ) {

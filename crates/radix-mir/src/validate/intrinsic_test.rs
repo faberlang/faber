@@ -154,7 +154,7 @@ fn sermo_operations_accept_an_alias_of_the_expected_handle_type() {
     let mut context = MirValidationContext::new(&types);
     context.sermo_def = Some(sermo_def);
 
-    assert!(issues_with_context(&mir, &context).is_empty());
+    assert_eq!(issues_with_context(&mir, &context).len(), 0);
 }
 
 #[test]

@@ -106,6 +106,44 @@ fn collect_blocks(region: &Region, out: &mut Vec<MirBlockId>) {
     }
 }
 
+fn collect_duplicated_blocks(region: &Region, seen: &mut Vec<MirBlockId>) {
+    match region {
+        Region::Seq(items) => items
+            .iter()
+            .for_each(|item| collect_duplicated_blocks(item, seen)),
+        Region::Block(id) => seen.push(*id),
+        Region::If {
+            then_region,
+            else_region,
+            ..
+        } => {
+            collect_duplicated_blocks(then_region, seen);
+            collect_duplicated_blocks(else_region, seen);
+        }
+        Region::Loop { body } => collect_duplicated_blocks(body, seen),
+        Region::Return(_) | Region::Fault(_) | Region::Break | Region::Continue => {}
+    }
+}
+
+fn collect_fault_ordinals(region: &Region, out: &mut Vec<u32>) {
+    match region {
+        Region::Seq(items) => items
+            .iter()
+            .for_each(|item| collect_fault_ordinals(item, out)),
+        Region::If {
+            then_region,
+            else_region,
+            ..
+        } => {
+            collect_fault_ordinals(then_region, out);
+            collect_fault_ordinals(else_region, out);
+        }
+        Region::Loop { body } => collect_fault_ordinals(body, out),
+        Region::Fault(ordinal) => out.push(*ordinal),
+        Region::Block(_) | Region::Return(_) | Region::Break | Region::Continue => {}
+    }
+}
+
 /// Structurize and check that every reachable block appears exactly once.
 fn tree(function: &MirFunction, reachable: &[u32]) -> Region {
     let region = structurize(function).expect("structurizes");
@@ -547,23 +585,7 @@ fn duplicating_tails_places_the_shared_tail_of_cross_edges_in_each_arm() {
     ]);
     let region = structurize_duplicating_tails(&f).expect("tails duplicate");
     let mut seen = Vec::new();
-    fn blocks(region: &Region, seen: &mut Vec<MirBlockId>) {
-        match region {
-            Region::Seq(items) => items.iter().for_each(|item| blocks(item, seen)),
-            Region::Block(id) => seen.push(*id),
-            Region::If {
-                then_region,
-                else_region,
-                ..
-            } => {
-                blocks(then_region, seen);
-                blocks(else_region, seen);
-            }
-            Region::Loop { body } => blocks(body, seen),
-            Region::Return(_) | Region::Fault(_) | Region::Break | Region::Continue => {}
-        }
-    }
-    blocks(&region, &mut seen);
+    collect_duplicated_blocks(&region, &mut seen);
     // bb3 and bb4 are each reached from both arms of bb0 and appear twice.
     assert_eq!(seen.iter().filter(|id| **id == bb(3)).count(), 2);
     assert_eq!(seen.iter().filter(|id| **id == bb(4)).count(), 2);
@@ -650,22 +672,6 @@ fn a_return_error_is_a_fault_region_numbered_by_block_order() {
     ]);
     let region = tree(&f, &[0, 1, 2, 3, 4]);
     let mut faults = Vec::new();
-    fn collect(region: &Region, out: &mut Vec<u32>) {
-        match region {
-            Region::Seq(items) => items.iter().for_each(|item| collect(item, out)),
-            Region::If {
-                then_region,
-                else_region,
-                ..
-            } => {
-                collect(then_region, out);
-                collect(else_region, out);
-            }
-            Region::Loop { body } => collect(body, out),
-            Region::Fault(ordinal) => out.push(*ordinal),
-            Region::Block(_) | Region::Return(_) | Region::Break | Region::Continue => {}
-        }
-    }
-    collect(&region, &mut faults);
+    collect_fault_ordinals(&region, &mut faults);
     assert_eq!(faults, [0, 1]);
 }

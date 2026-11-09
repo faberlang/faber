@@ -1137,6 +1137,10 @@ const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int a
 /// The hook fixture without the hook: nothing is lost, so format succeeds.
 const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
 
+/// A hook in a suite with no test case cannot be represented in emitted HIR;
+/// re-emission must refuse instead of silently deleting the only suite member.
+const HOOK_ONLY_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n}\n\nmain {}\n";
+
 pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
     let mut child = Command::new(faber_binary())
         .args(args)
@@ -1220,6 +1224,51 @@ fn format_preserves_suite_hooks_in_every_mode() {
     assert_ne!(
         written, HOOK_SOURCE,
         "write mode applies the canonical layout"
+    );
+}
+
+#[test]
+fn format_refuses_hook_loss() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let path = dir.path().join("hook-only.fab");
+    let path_arg = path.to_str().expect("utf8 path");
+    fs::write(&path, HOOK_ONLY_SOURCE).expect("write fixture");
+
+    let mut session = format_session(&path, None, HOOK_ONLY_SOURCE).expect("format session");
+    session.config.preserve_imported_param_access_markers = true;
+    let emit_pack = session
+        .config
+        .locale_pack
+        .as_ref()
+        .expect("format emission locale pack");
+    let result = reemit_faber(&session, emit_pack, path_arg, HOOK_ONLY_SOURCE);
+    let refusal = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == Some("CODEGEN006")
+                && diagnostic.issue() == Some("ast_construct_dropped")
+        })
+        .expect("hook loss must have a structure-loss diagnostic");
+    let lost = refusal
+        .args
+        .iter()
+        .find(|fact| fact.name == "lost")
+        .expect("structure-loss diagnostic must include lost constructs");
+    assert!(
+        lost.value
+            .split(", ")
+            .any(|construct| construct.starts_with("/hooks hook:")),
+        "structured loss facts must identify the suite whose hook was dropped: {lost:?}"
+    );
+
+    let output = run_faber_capture(&["format", "--stdout", path_arg], None);
+    assert!(!output.status.success(), "format must refuse hook loss");
+    assert!(output.stdout.is_empty(), "refused output must not escape");
+
+    assert_eq!(
+        fs::read_to_string(&path).expect("read back"),
+        HOOK_ONLY_SOURCE
     );
 }
 
@@ -2230,16 +2279,19 @@ fn inline_comment_corpus_case_passes_format_check() {
 }
 
 #[test]
-fn format_write_counts_program_refusals_without_writing_them() {
+fn format_write_counts_refused_files() {
     let dir = tempfile::tempdir().expect("create scratch");
     let refused = dir.path().join("a-lossy.fab");
-    let drift = dir.path().join("b-drift.fab");
+    let hook_loss = dir.path().join("b-hook-loss.fab");
+    let drift = dir.path().join("c-drift.fab");
     fs::write(&refused, BESIDE_SOURCE).expect("write refused program");
+    fs::write(&hook_loss, HOOK_ONLY_SOURCE).expect("write hook-loss program");
     fs::write(&drift, DRIFT_SOURCE).expect("write drift");
     let refused_arg = refused.to_str().expect("utf8 path");
+    let hook_loss_arg = hook_loss.to_str().expect("utf8 path");
     let drift_arg = drift.to_str().expect("utf8 path");
 
-    let report = run_faber_capture(&["format", refused_arg, drift_arg], None);
+    let report = run_faber_capture(&["format", refused_arg, hook_loss_arg, drift_arg], None);
     assert_eq!(
         report.status.code(),
         Some(65),
@@ -2248,11 +2300,14 @@ fn format_write_counts_program_refusals_without_writing_them() {
     assert_eq!(
         stdout_lines(&report).last().map(String::as_str),
         Some(
-            "1 of 2 files would be reformatted; rerun with --write to apply, 1 header-formatted (program refused)"
+            "1 of 3 files would be reformatted; rerun with --write to apply, 2 header-formatted (program refused)"
         )
     );
 
-    let written = run_faber_capture(&["format", "--write", refused_arg, drift_arg], None);
+    let written = run_faber_capture(
+        &["format", "--write", refused_arg, hook_loss_arg, drift_arg],
+        None,
+    );
     assert_eq!(
         written.status.code(),
         Some(65),
@@ -2262,13 +2317,81 @@ fn format_write_counts_program_refusals_without_writing_them() {
         stdout_lines(&written),
         vec![
             format!("formatted {drift_arg}"),
-            "formatted 1 of 2 files, 1 header-formatted (program refused)".to_owned(),
+            "formatted 1 of 3 files, 2 header-formatted (program refused)".to_owned(),
         ]
     );
     assert_eq!(fs::read_to_string(&refused).expect("read"), BESIDE_SOURCE);
+    assert_eq!(
+        fs::read_to_string(&hook_loss).expect("read"),
+        HOOK_ONLY_SOURCE
+    );
     assert_ne!(
         fs::read_to_string(&drift).expect("read"),
         DRIFT_SOURCE,
         "the formattable file is still written"
+    );
+}
+
+#[test]
+fn format_check_resolves_a_package_files_import_templates() {
+    // A file inside a package formats with the manifest [paths] import
+    // templates: the isolated per-file analysis must not reject `§name/…`
+    // imports that the package check route resolves. Regression: format
+    // refused every template-form import with SEM006 because its session
+    // carried no template map.
+    let dir = tempfile::tempdir().expect("create scratch");
+    let package = dir.path().join("templated");
+    fs::create_dir_all(package.join("modules")).expect("create modules dir");
+    fs::create_dir_all(package.join("src")).expect("create src dir");
+    fs::write(
+        package.join("faber.toml"),
+        concat!(
+            "[package]\n",
+            "name = \"templated\"\n",
+            "version = \"0.1.0\"\n",
+            "edition = \"2026\"\n",
+            "\n",
+            "[paths]\n",
+            "source = \"src\"\n",
+            "entry = \"main.fab\"\n",
+            "\n",
+            "[paths.templates]\n",
+            "tmpl = \"modules\"\n",
+            "\n",
+            "[build]\n",
+            "kind = \"bin\"\n",
+            "\n",
+            "[locale]\n",
+            "locale = \"en\"\n",
+        ),
+    )
+    .expect("write manifest");
+    fs::write(
+        package.join("modules").join("dep.fab"),
+        "@ public\nfn value() → int {\n    return 7\n}\n",
+    )
+    .expect("write provider");
+    let main = package.join("src").join("main.fab");
+    fs::write(
+        &main,
+        "import from \"§tmpl/dep\" dep\n\nmain {\n    print dep.value()\n}\n",
+    )
+    .expect("write consumer");
+
+    let output = run_faber_capture(
+        &["format", "--check", main.to_str().expect("utf8 path")],
+        None,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "format --check must accept a package file's template imports: {stderr}"
+    );
+    // No error header at all (stricter than ruling out the old SEM006), read
+    // structurally: non-renderer tests do not search rendered diagnostic text.
+    assert!(
+        stderr.lines().all(|line| !line.starts_with("error[")),
+        "template-form imports must resolve from the manifest [paths]: {stderr}"
     );
 }

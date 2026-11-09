@@ -60,6 +60,9 @@ pub mod access;
 /// Aggregate literals, closure contracts, and nominal construction checks.
 pub mod aggregate;
 #[cfg(test)]
+#[path = "applied_nullable_fields_test.rs"]
+mod applied_nullable_fields_test;
+#[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
 /// Function, constructor, and method invocation checking.
@@ -634,6 +637,8 @@ pub(crate) struct TypeChecker<'a> {
     /// Result type of each `t.sum(axis n)` expansion, read as the expected
     /// bucket shape when the synthesized reduction node is checked.
     axis_reduction_results: FxHashMap<HirId, TypeId>,
+    /// The key count of each axis expansion is known independently of its runtime extents.
+    axis_reduction_ranks: FxHashMap<HirId, usize>,
     /// Node ids of `empty` literals rewritten into the typed zero, handed to
     /// the presentation sidecar when the check finishes.
     pub(super) empty_dense_ids: Vec<HirId>,
@@ -1111,6 +1116,7 @@ impl<'a> TypeChecker<'a> {
             module_const_ints: FxHashSet::default(),
             numeric_twin_ids: Vec::new(),
             axis_reduction_results: FxHashMap::default(),
+            axis_reduction_ranks: FxHashMap::default(),
             empty_dense_ids: Vec::new(),
             inferred_constructor_ids: Vec::new(),
             axis_sugar: Vec::new(),

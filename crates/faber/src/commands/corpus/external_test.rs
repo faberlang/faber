@@ -1,4 +1,6 @@
-use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use super::{
+    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
+};
 use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{
     CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
@@ -18,6 +20,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -57,6 +60,26 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
     }
 }
 
+#[test]
+fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
+    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, false),
+        "no-applicable-cases"
+    );
+    assert_eq!(
+        roundtrip_summary_status(0, 0, 0, 0, 0, true),
+        "no-applicable-cases"
+    );
+    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
+    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
+}
+
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     let suite = tempfile::tempdir().expect("suite directory");
@@ -640,6 +663,53 @@ esac
     assert_eq!(reject_row["phase"], "emit", "{reject_row}");
     assert!(reject_row.get("lower_command").is_none(), "{reject_row}");
     assert_eq!(reject_log, ["emit"]);
+}
+
+#[test]
+fn c_check_only_library_cases_get_an_empty_corpus_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary C corpus case");
+    let input = dir.path().join("input.fab");
+    fs::write(&input, r#"test "future" todo "later" {}"#).expect("write input");
+    let fake_faber = dir.path().join("fake-faber");
+    fs::write(
+        &fake_faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}' >&2\nexit 1\n",
+            radix_mir::names::NO_ENTRY_FUNCTION
+        ),
+    )
+    .expect("write stand-in faber");
+    fs::set_permissions(&fake_faber, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let c = r#"int main(void) {
+    faber_trap_class("no entry function in MIR program", 70);
+}
+"#;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        "int main(void) {\n    return 0;\n}\n"
+    );
+
+    test_case.expect.as_mut().expect("expectation").check_only = false;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        c
+    );
 }
 
 #[test]

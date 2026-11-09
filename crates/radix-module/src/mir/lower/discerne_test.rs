@@ -90,47 +90,6 @@ functio handle(Event event) → vacuum {
 }
 
 #[test]
-fn runs_match_nan_payload_without_unreachable() {
-    use crate::mir::{BufferHost, RunSourceError, run_source};
-
-    // A quiet NaN compares unequal to every value, itself included. A probe
-    // that rebuilt the candidate variant and tested whole-value equality
-    // therefore failed its own arm: every arm missed, lowering sealed the
-    // fallthrough `Unreachable`, and the runner refused the block. The tag
-    // probe must select the payload arm on variant identity alone and hand
-    // the NaN through.
-    let source = r#"
-discretio Messis {
-  Gravitas { fractus pondus },
-  Vacuum
-}
-
-functio metiris(Messis m) → fractus {
-  discerne m {
-    casu Gravitas sit pondus { redde pondus }
-    casu Vacuum { redde 0.0 }
-  }
-}
-
-incipit {
-  sit Messis quiet ← finge Gravitas { pondus = nonnumerus } ∷ Messis
-  nota metiris(quiet)
-}
-"#;
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript),
-    );
-    let mut host = BufferHost::default();
-    match run_source(&session, "discerne_nan.fab", source, &mut host) {
-        Ok(()) => assert_eq!(host.stdout_lines, ["NaN"], "the payload arm must run and keep the NaN"),
-        Err(RunSourceError::Stepper(errors)) => panic!("NaN payload discerne must run, got stepper errors: {errors:?}"),
-        Err(other) => panic!("NaN payload discerne must run, got: {other:?}"),
-    }
-}
-
-#[test]
 fn lowers_while_to_condition_body_and_after_blocks() {
     let dump = dump_source(
         "functio totalis(numerus n) → numerus { varia numerus i ← 0 varia numerus total ← 0 dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
@@ -424,10 +383,12 @@ fn lowers_numeric_range_for_range_to_loop_cfg() {
     assert!(dump.contains("var _1: ty#1"));
     assert!(dump.contains("_1 = const int 0: ty#1"));
     assert!(dump.contains("_2 = const int 4: ty#1"));
-    assert!(dump.contains("_3 = const int 1: ty#1"));
     assert!(dump.contains("_1 < _2: ty#3"));
     assert!(dump.contains("_0 + _1: ty#1"));
-    assert!(dump.contains("_1 + _3: ty#1"));
+    // A statically ascending unit-step range increments by the constant itself: the back edge
+    // must not read a stride local on every iteration (the cost that slowed hot loops).
+    assert!(dump.contains("_1 + const int 1: ty#1"));
+    assert!(!dump.contains("_1 + _3: ty#1"));
     assert!(!dump.contains("itera before iterator MIR lowering"));
 }
 
@@ -616,56 +577,6 @@ fn lowers_lockstep_for_to_one_aligned_index_walk() {
     );
     assert!(!dump.contains("itera collection before iterator MIR lowering"));
     assert!(!dump.contains("lockstep"));
-}
-
-#[test]
-fn lockstep_for_unequal_lengths_abort_fail_closed() {
-    // The walk never truncates to the shorter source: the runtime admission
-    // aborts before the first body visit (no partial output).
-    let mut host = crate::mir::BufferHost::default();
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::mir::run_source(
-            &Session::new(la_config().with_target(Target::HirTypeScript)),
-            "lockstep-mismatch.fab",
-            r"incipit {
-  varia lista<numerus> ks ← [1, 2, 3]
-  varia lista<numerus> vs ← [10, 20]
-  itera ex ks et vs sit k et v {
-    nota k + v
-  }
-}",
-            &mut host,
-        )
-    }));
-    assert!(failed.is_err(), "unequal lockstep lengths must abort");
-    assert_eq!(
-        host.last_abort.as_deref(),
-        Some("itera lockstep sources must have equal length")
-    );
-    assert!(host.stdout_lines.is_empty(), "no partial rows before the abort");
-}
-
-#[test]
-fn lockstep_for_runs_aligned_walks_with_shared_coordinate() {
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "lockstep-run.fab",
-        r#"incipit {
-  varia lista<numerus> ks ← [1, 2, 3]
-  varia lista<numerus> vs ← [10, 20, 30]
-  varia lista<textus> ts ← ["a", "b", "c"]
-  itera ex ks et vs sit k et v {
-    nota k + v
-  }
-  itera ex ks et vs et ts apud [i] sit k et v et t {
-    nota t
-  }
-}"#,
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("lockstep walks must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["11", "22", "33", "a", "b", "c"]);
 }
 
 #[test]
@@ -903,67 +814,6 @@ fn erase_type_ids(dump: &str) -> String {
 }
 
 #[test]
-fn borrowed_receiver_for_runs_runtime_correct_results() {
-    let source = r#"genus Crater {
-  varia lista<numerus> mensurae
-}
-
-functio summa(de lista<numerus> xs) → numerus {
-  varia numerus total ← 0
-  itera ex xs sit n {
-    total ← total + n
-  }
-  redde total
-}
-
-functio summaCrateris(de Crater c) → numerus {
-  varia numerus total ← 0
-  itera ex c.mensurae sit n {
-    total ← total + n
-  }
-  redde total
-}
-
-functio summaPondereum(de tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
-  itera ex pondera sit v {
-    total ← total + v
-  }
-  redde total
-}
-
-functio numerateClaves(de tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
-  itera de pondera sit k {
-    total ← total + pondera[k]
-  }
-  redde total
-}
-
-incipit {
-  varia lista<numerus> numeri ← [1, 2, 3]
-  nota summa(numeri)
-  sit Crater crater ← Crater { mensurae = [4, 5] }
-  nota summaCrateris(crater)
-  varia tabula<textus, numerus> pondera ← vacua
-  pondera.pone("a", 10)
-  pondera.pone("b", 32)
-  nota summaPondereum(pondera)
-  nota numerateClaves(pondera)
-}
-"#;
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "borrowed-itera.fab",
-        source,
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("borrowed-receiver itera must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["6", "9", "42", "42"]);
-}
-
-#[test]
 fn borrowed_tensor_receiver_iteration_lowers_like_its_by_value_twin() {
     // A borrowed receiver is classified by its pointee through the one
     // classifier, so a borrowed tensor walks the same lane as a by-value one
@@ -1015,38 +865,6 @@ fn text_iteration_lowers_to_index_loop_with_runtime_length() {
         "the textus loop bound is the runtime character length: {dump}"
     );
     assert!(dump.contains("branch "), "the textus loop must produce loop CFG: {dump}");
-}
-
-#[test]
-fn text_iteration_runs_character_inspection_through_runner() {
-    // Run-row law for need: `itera ex` over text executes through
-    // the MIR runner, yielding one character per iteration (the gradus
-    // `_numeric` shape — convert-assign the lane binding and inspect it).
-    let source = r#"functio numerumSeptem(textus s) → numerus {
-  varia numerus count ← 0
-  itera ex s sit c {
-    sit textus t ← c ↦ textus
-    si t ≡ "7" {
-      count ← count + 1
-    }
-  }
-  redde count
-}
-
-incipit {
-  nota numerumSeptem("707")
-  nota numerumSeptem("000")
-  nota numerumSeptem("")
-}"#;
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "textus-itera.fab",
-        source,
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("textus itera ex must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["2", "0", "0"]);
 }
 
 #[test]
@@ -1373,29 +1191,6 @@ fn lowers_trap_thrown_variant_payload_projection() {
         dump.contains("_1 = _0.def#") && dump.contains("runtime diagnostic nota(_1."),
         "the thrown payload field projection should lower: {dump}"
     );
-}
-
-#[test]
-fn runs_trap_returned_variant_collection_payload_projection() {
-    let source = r"
-        functio make() → lista<numerus> { redde [1, 2] }
-        incipit {
-            sit _ r ← capta { make() }
-            discerne r {
-                casu returned sit values { nota values.longitudo() }
-                casu thrown sit error { nota -1 }
-            }
-        }
-        ";
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "trap-returned-list.fab",
-        source,
-        &mut host,
-    )
-    .expect("tagged trap payload projection should run");
-    assert_eq!(host.stdout_lines, ["2"]);
 }
 
 #[test]

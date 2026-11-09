@@ -21,53 +21,58 @@
 mod abi;
 mod archive;
 mod check_air;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
 mod check_air_test;
 mod check_library;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_library_test.rs"]
 mod check_library_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
 mod corpus;
 mod cost;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "cost_test.rs"]
 mod cost_test;
 mod doc;
 mod doctor;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
+mod fac_batch_codemod;
 mod field_modifier_codemod;
 mod format;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_blank_lines_test.rs"]
 mod format_blank_lines_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_header_blank_lines_test.rs"]
 mod format_header_blank_lines_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_legacy_header_test.rs"]
 mod format_legacy_header_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_member_blank_lines_test.rs"]
 mod format_member_blank_lines_test;
 mod format_sections;
-/// Shared formatting fixtures and assertions, compiled only for binary tests.
-#[cfg(test)]
+/// Shared formatting fixtures and assertions, compiled only for binary tests with HIR emission.
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_test.rs"]
+pub(crate) mod format_test;
+/// CLI-spawning test helpers remain available to other tests when HIR emission is disabled.
+#[cfg(all(test, not(feature = "hir-faber")))]
+#[path = "format_test_support_test.rs"]
 pub(crate) mod format_test;
 /// Inspect the compile-time host kernel manifest without constructing an execution runtime.
 pub mod host;
@@ -76,19 +81,19 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
 mod locale_lanes_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
 mod perf;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
 #[cfg(feature = "runner")]
 mod run;
 #[cfg(feature = "runner")]
 mod run_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
 mod source;
@@ -100,13 +105,13 @@ pub(crate) mod targets;
 mod test;
 #[cfg(feature = "runner")]
 mod test_stats;
-#[cfg(all(feature = "runner", test))]
+#[cfg(all(feature = "runner", feature = "hir-faber", test))]
 #[path = "test_stats_test.rs"]
 mod test_stats_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "typed_zero_format_test.rs"]
 mod typed_zero_format_test;
 /// Release lookup, installation, version listing, and removal commands.
@@ -128,6 +133,7 @@ use cost::cmd_cost;
 use doc::cmd_doc;
 use doctor::cmd_doctor;
 use explain::cmd_explain;
+use fac_batch_codemod::cmd_fac_batch_codemod;
 use field_modifier_codemod::cmd_field_modifier_codemod;
 use format::cmd_format;
 use host::cmd_host;
@@ -141,6 +147,17 @@ use targets::cmd_targets;
 #[cfg(feature = "runner")]
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
+
+/// Install library lookup policy after a command has admitted the input that will use it.
+///
+/// Materializing the embedded fallback writes the complete runtime cache table, so this helper is
+/// deliberately called from admitted command paths rather than before dispatch. The command owns
+/// the policy decision; commands that do not need standalone import lookup pass `false`.
+fn configure_embedded_library_fallback_if_needed(needed: bool) {
+    if needed {
+        faber_cli::library::configure_embedded_library_home_if_unset();
+    }
+}
 
 /// Usage refusal for a package request that reaches the single-file check adapter.
 /// Includes the `error:` prefix because the caller prints the message verbatim.
@@ -405,18 +422,13 @@ fn validate_cuda_descriptor_request(command: &EmitCommand) {
     }
 }
 
-/// Install library lookup policy before any handler can analyze imports, then consume `command`.
-///
-/// Embedded library fallback is enabled only for commands that opt into it. Individual arms adapt
+/// Install library lookup policy before invoking an admitted handler. Individual arms adapt
 /// product arguments to typed services and retain their own feature, input-shape, and exit policy.
-/// This consumes the parsed command once: configuration must precede handlers that may discover
-/// imports, even if they perform no final code generation.
+/// The embedded fallback is not installed here: only command paths that have admitted input and
+/// are about to use standalone import lookup may materialize the embedded runtime table.
 fn dispatch(command: Command) {
     let (flag, probe) = command.library_home_inputs();
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
-    if command.installs_embedded_library_fallback() {
-        faber_cli::library::configure_embedded_library_home_if_unset();
-    }
     match command {
         Command::Build(args) => {
             reject_in_memory_engine(args.target);
@@ -459,7 +471,7 @@ fn dispatch(command: Command) {
         Command::Corpus(args) => cmd_corpus(&args),
         Command::Perf(args) => cmd_perf(&args),
         Command::Targets => cmd_targets(),
-        Command::CheckLibrary(args) => cmd_check_library(args),
+        Command::CheckLibrary(args) => cmd_check_library(&args),
         Command::Doctor(_) => cmd_doctor(),
         Command::Doc(args) => cmd_doc(&doc::DocCommand {
             input: args.input,
@@ -467,7 +479,7 @@ fn dispatch(command: Command) {
         }),
         Command::Cost(args) => {
             reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
-            cmd_cost(args);
+            cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
         Command::Verify(args) => {
@@ -477,7 +489,7 @@ fn dispatch(command: Command) {
                 );
                 exit_status::exit_usage();
             }
-            cmd_verify_file(VerifyCommand {
+            cmd_verify_file(&VerifyCommand {
                 input: args.input,
                 package: args.package,
             });
@@ -486,7 +498,7 @@ fn dispatch(command: Command) {
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
         #[cfg(feature = "runner")]
-        Command::Run(args) => cmd_run(args),
+        Command::Run(args) => cmd_run(&args),
         #[cfg(not(feature = "runner"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
         #[cfg(feature = "device-runtime")]
@@ -557,6 +569,11 @@ fn dispatch(command: Command) {
                 }
                 emit::cmd_emit_fhir(emit_command);
             } else if emit::is_faber_emit(args.target) {
+                if emit_command.package {
+                    eprintln!("error: package Faber emit is not supported; use single-file input");
+                    exit_status::exit_usage();
+                }
+                configure_embedded_library_fallback_if_needed(true);
                 emit::cmd_emit_faber(emit_command, args.format, args.linter);
             } else if package::use_package_compiler_for_emit_from_args(
                 emit_command.target,
@@ -575,6 +592,7 @@ fn dispatch(command: Command) {
                     &emit_command.input,
                     emit_command.package,
                 );
+                configure_embedded_library_fallback_if_needed(true);
                 emit::cmd_emit_with_locale(emit_command, args.format, args.linter);
             }
         }
@@ -599,6 +617,14 @@ fn dispatch(command: Command) {
             width: args.width.and_then(std::num::NonZeroU32::new),
             normalize_kernel_heads: args.normalize_kernel_heads,
         }),
+        Command::FacBatchCodemod(args) => {
+            cmd_fac_batch_codemod(&fac_batch_codemod::FacBatchCodemodCommand {
+                paths: args.paths,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
+            });
+        }
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
                 paths: args.paths,
@@ -634,7 +660,9 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
     }
-    let package_shaped = args.package || package::should_treat_as_package_from_args(&args.input);
+    let package_shaped = args.package
+        || package::should_treat_as_package_from_args(&args.input)
+        || verify_input_is_package_shaped(&args.input, args.package);
     if args.lower && !package_shaped {
         eprintln!("error: `check --lower` needs a file or package path, not stdin");
         exit_status::exit_usage();
@@ -660,7 +688,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
         cmd_check_file(
-            CheckCommand {
+            &CheckCommand {
                 device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
@@ -677,7 +705,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         );
     } else if package_shaped {
         package::cmd_check_package(
-            CheckCommand {
+            &CheckCommand {
                 device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
@@ -702,7 +730,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         );
     } else {
         cmd_check_file(
-            CheckCommand {
+            &CheckCommand {
                 device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
@@ -932,7 +960,7 @@ fn reject_reader_locale_without_package(
 
 /// Print the service's inspection text to stdout and error strings to stderr in order.
 /// Partial text is retained even on failure; `success == false` then exits with `DATA_ERROR`.
-fn print_inspection(result: radix::services::SourceInspection) {
+fn print_inspection(result: &radix::services::SourceInspection) {
     if !result.text.is_empty() {
         print!("{}", result.text);
     }
@@ -974,7 +1002,7 @@ fn refuse_test_only_source(name: &str, source: &str) {
 /// Input and service failures follow `read_source` and `print_inspection` respectively.
 fn cmd_inspect_lex(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::lex_inspection_for_source_with_config(
+    print_inspection(&radix::services::lex_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -985,7 +1013,7 @@ fn cmd_inspect_lex(input: &[String]) {
 /// Reader selection and failure handling match token inspection.
 fn cmd_inspect_parse(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::parse_inspection_for_source_with_config(
+    print_inspection(&radix::services::parse_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1025,11 +1053,11 @@ fn is_fhir_package_input(input: &[String], force_package: bool) -> bool {
 /// default and does not perform full semantic typechecking.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     if let Some(path) = load {
-        cmd_inspect_hir_load_fhir(path);
+        cmd_inspect_hir_load_fhir(&path);
         return;
     }
     let (name, source) = read_source(input);
-    print_inspection(radix::services::hir_inspection_for_source_with_config(
+    print_inspection(&radix::services::hir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1037,7 +1065,7 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
 }
 
 #[cfg(feature = "hir-fhir")]
-fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -1074,7 +1102,7 @@ fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     eprintln!(
         "Error: cannot load '{}' because this faber build excludes FHIR artifacts; rebuild with feature `hir-fhir`",
         path.display()
@@ -1111,7 +1139,7 @@ fn mir_dump_config(input: &[String]) -> radix::module::Config {
 /// Reader selection and process failure policy match the other source inspection adapters.
 fn cmd_inspect_cli_ir(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::cli_ir_inspection_for_source_with_config(
+    print_inspection(&radix::services::cli_ir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1158,7 +1186,7 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
 /// success. Diagnostics go to stderr, advice to stdout, and `ok` goes to stderr only when both the
 /// service success flag and post-policy diagnostics allow it. Errors exit with `DATA_ERROR`;
 /// advisory-output write errors use `CANT_CREATE`.
-fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
+fn cmd_check_file(command: &CheckCommand, air: bool, json: bool) {
     if command.package {
         // This adapter cannot load a package graph. Refuse an explicit package request instead of
         // checking just its first file and presenting that as package-wide success.
@@ -1167,6 +1195,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     }
     let (name, source) = read_source(&command.input);
     refuse_test_only_source(&name, &source);
+    configure_embedded_library_fallback_if_needed(true);
     let (locale_config, diagnostics_locale_pack) = if command.input.is_empty()
         || command.input[0] == "-"
     {
@@ -1238,8 +1267,9 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
 /// Verify a single source through the service's aspect checks, not by running its entry.
 /// Prints expanded diagnostics to stderr and optional HIR aspect coverage to stdout, including on
 /// failure; an unsuccessful service result exits with `DATA_ERROR`.
-fn cmd_verify_file(command: VerifyCommand) {
+fn cmd_verify_file(command: &VerifyCommand) {
     let (name, source) = read_source(&command.input);
+    configure_embedded_library_fallback_if_needed(true);
     let result = radix::services::verify_source_with_config(
         &name,
         &source,

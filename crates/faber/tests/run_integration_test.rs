@@ -113,23 +113,32 @@ fn targets_reports_faber_package_capability_for_fmir_targets() {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
     let (stdout, stderr, ok) = run_faber(&["targets"]);
     assert!(ok, "faber targets failed:\n{stderr}");
 
-    // The target table reports which device/compiled routes `faber run` can launch; the default
-    // route is covered separately by the JIT engine tests.
+    // The target table reports the device routes and emitted-host adapters `faber run` can launch;
+    // the default CLIF route is covered separately by the JIT engine tests.
     let runnable: Vec<&str> = stdout
         .lines()
         .filter(|line| line.contains(" run=yes "))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     assert!(
-        runnable
-            .iter()
-            .all(|name| ["metal-text", "llvm-text", "ts", "go", "llvm-host"].contains(name)),
-        "only the device routes may report run=yes, got {runnable:?}:\n{stdout}"
+        runnable.iter().all(|name| [
+            "metal-text",
+            "llvm-text",
+            "ts",
+            "go",
+            "python",
+            "c",
+            "swift",
+            "llvm-host",
+        ]
+        .contains(name)),
+        "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
     );
 
     for name in ["fmir-text", "fmir", "fhir", "rust"] {
@@ -1233,6 +1242,7 @@ fn check_reader_locale_rejects_multiple_direct_inputs() {
     );
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
     let (stdout, stderr, ok) = run_faber(&["check", "--locale", "th-TH", "missing-package"]);
@@ -1246,9 +1256,10 @@ fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
         !stderr.contains("--locale th-TH requires a package path or .fab entry file"),
         "missing package path should reach the underlying filesystem error, got:\n{stderr}"
     );
-    assert_structured_missing_path(&stderr, "missing-package", "file");
+    assert_structured_missing_path(&stderr, "missing-package", "manifest");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_missing_directory_surfaces_structured_missing_path() {
     let (stdout, stderr, ok) = run_faber(&["check", "./no-such-dir"]);
@@ -1258,7 +1269,7 @@ fn check_missing_directory_surfaces_structured_missing_path() {
         stdout.is_empty(),
         "missing directory check should not write stdout: {stdout}"
     );
-    assert_structured_missing_path(&stderr, "no-such-dir", "file");
+    assert_structured_missing_path(&stderr, "no-such-dir", "manifest");
 }
 
 #[test]
@@ -3184,7 +3195,7 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
@@ -3206,7 +3217,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3618,7 +3629,7 @@ fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
     let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
-    for file in ["src/main.fab", "src/main.proba"] {
+    for file in ["src/main.fab", "src/main_test.fab"] {
         fs::copy(source.join(file), package.join(file)).expect("copy source");
     }
     let manifest = fs::read_to_string(source.join("faber.toml")).expect("read manifest");
@@ -3905,7 +3916,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 }
 
 /// The same fatal fault inside the checked region `do device { } catch`: the
@@ -3938,7 +3949,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
@@ -4076,7 +4087,7 @@ fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
     let lane_detail = if device == "cpu" {
-        "lane [0, 0, 0]"
+        "lane 0"
     } else {
         "(lane 0)"
     };
@@ -4166,17 +4177,27 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
             .expect("stats file is JSON");
     assert_eq!(artifact["run"]["exit"], 70, "{artifact}");
     assert_eq!(
-        artifact["device"]["runtime"]["launch_count"], 1,
+        artifact["device"]["runtime"]["gpu_launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
-    let launches: Vec<_> = artifact["device"]["entries"]
-        .as_array()
-        .expect("per-entry launch rows")
-        .iter()
-        .filter(|entry| entry["entry"] == "k0")
-        .collect();
-    assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
-    assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the
+    // session launch count above but intentionally leave those timing rows empty.
+    if artifact["device"]["timed_launches"].as_u64().unwrap_or(0) == 0 {
+        assert_eq!(
+            artifact["device"]["entries"],
+            serde_json::json!([]),
+            "{artifact}"
+        );
+    } else {
+        let launches: Vec<_> = artifact["device"]["entries"]
+            .as_array()
+            .expect("per-entry launch rows")
+            .iter()
+            .filter(|entry| entry["entry"] == "k0")
+            .collect();
+        assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
+        assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    }
 }
 
 /// The corpus/product device tensor fragments must print exactly what their
@@ -4358,6 +4379,50 @@ fn tiny_linear_device_relu_cuda_route_prints_the_reference_fixture() {
 #[test]
 fn tiny_linear_device_two_matmul_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device-two-matmul");
+}
+
+#[test]
+fn f32_fractional_power_uses_binary64_intermediates_on_reference_route() {
+    let source = write_single_file(
+        "f32-fractional-power-precision",
+        r#"main {
+    let f32 exponent ← 2.5
+    let f32 a ← 0.375
+    let f32 b ← 1.5
+    let f32 c ← 4.875
+    let f32 d ← 8.25
+    print a.power(exponent)
+    print b.power(exponent)
+    print c.power(exponent)
+    print d.power(exponent)
+}
+"#,
+    );
+    let path = source.to_str().expect("utf8 source path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    assert!(
+        status.success(),
+        "reference route failed:\n{stdout}\n{stderr}"
+    );
+
+    let actual: Vec<f32> = stdout
+        .lines()
+        .map(|line| line.trim().parse().expect("printed f32 power result"))
+        .collect();
+    let bases = [0.375_f32, 1.5, 4.875, 8.25];
+    assert_eq!(
+        actual.len(),
+        bases.len(),
+        "unexpected reference output:\n{stdout}"
+    );
+    for (base, got) in bases.into_iter().zip(actual) {
+        let want = (f64::from(base).powf(2.5)) as f32;
+        let ulps = got.to_bits().abs_diff(want.to_bits());
+        assert!(
+            ulps <= 1,
+            "{base}.power(2.5): got {got:?}, expected {want:?} (distance {ulps} ulps)"
+        );
+    }
 }
 
 /// A whole-grid reduction with a `coalesce` fallback over an empty run-time

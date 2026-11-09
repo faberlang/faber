@@ -575,7 +575,7 @@ fn compile_rust_success_emits_output() {
     assert!(result.success());
     let output = rust_output(result);
     assert!(output.code.contains("fn main()"));
-    assert!(output.code.contains("println!"));
+    assert!(output.code.contains("format_args!(\"{}\", 42)"));
 }
 
 #[cfg(feature = "hir-rust")]

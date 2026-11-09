@@ -678,7 +678,10 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
             }
         }
         let i32 clc ← cl.minimum(60000).maximum(-1)
-        Oc[[i]] ← st * 65536 + (clc + 1)
+        # both clamps are identities on valid data (st in -1..3, cl in -1..60000);
+        # the proven ranges let the i32 store prove and keep the product narrow
+        let i32 stc ← st.minimum(3).maximum(-1)
+        Oc[[i]] ← stc * 65536 + (clc + 1)
         Odx[[i]] ← ox
         Ody[[i]] ← oy
         Odz[[i]] ← oz
@@ -769,7 +772,8 @@ kernel decide_pred<size NP, size NQ>(u32 tick, tensor<u32, [NQ]> qid, tensor<d64
             oz ← ez
         }
         let i32 clc ← cl.minimum(60000).maximum(-1)
-        Oc[[i]] ← st * 65536 + (clc + 1)
+        let i32 stc ← st.minimum(3).maximum(-1)
+        Oc[[i]] ← stc * 65536 + (clc + 1)
         Odx[[i]] ← ox
         Ody[[i]] ← oy
         Odz[[i]] ← oz

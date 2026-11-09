@@ -95,7 +95,7 @@ pub fn validate_import_paths(
         // The specifier must take one of the known forms.
         if path.starts_with('§') {
             // Template form: validate `§name/rest`.
-            if templates.is_none() {
+            let Some(templates) = templates else {
                 // In no-template modes (script/bare files) there is no
                 // package manifest to expand a template against, so every
                 // `§` form is rejected — including `§src`, whose implicit
@@ -106,17 +106,15 @@ pub fn validate_import_paths(
                         .with_arg("name", path),
                 );
                 continue;
-            }
+            };
 
-            if let Some(templates) = templates {
-                validate_template_specifier(
-                    path,
-                    templates,
-                    &default_template_names,
-                    decl.span,
-                    &mut errors,
-                );
-            }
+            validate_template_specifier(
+                path,
+                templates,
+                &default_template_names,
+                decl.span,
+                &mut errors,
+            );
         } else if is_valid_provider_import(path) {
             // Provider form: `provider:module` — allowed.
         } else if path.starts_with("./") {

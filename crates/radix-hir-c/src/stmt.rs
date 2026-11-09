@@ -361,10 +361,26 @@ impl Emitter<'_> {
             HirExpressionKind::Si {
                 cond,
                 then_block,
-                then_catch: None,
+                then_catch,
                 else_block,
-            } => self.si(out, cond, then_block, else_block.as_ref()),
+            } => self.si(
+                out,
+                cond,
+                then_block,
+                then_catch.as_deref(),
+                else_block.as_ref(),
+            ),
             HirExpressionKind::Dum(cond, body) => self.dum(out, cond, body),
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::De,
+                filum: _,
+                binding,
+                binding_name,
+                iter,
+                body,
+                mutable,
+                ..
+            } => self.itera_de(out, (*binding, *binding_name), iter, body, *mutable),
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
                 coordinates,
@@ -501,19 +517,28 @@ impl Emitter<'_> {
     /// through `faber_e` and the function's `faber_fail` path. The channel ABI stores
     /// the payload as `const void *`; this is not a general scalar error container.
     fn throw(&mut self, out: &mut String, value: &HirExpression) -> Result<(), CodegenError> {
-        let Some(err) = self
+        let channel = self.channels.last().cloned();
+        let function_error = self
             .current
             .and_then(|def_id| self.functions.get(&def_id))
-            .and_then(|function| function.err)
-        else {
+            .and_then(|function| function.err);
+        let error_class = channel
+            .as_ref()
+            .and_then(|channel| self.channel_types.get(channel).copied())
+            .unwrap_or(function_error);
+        if channel.is_none() && error_class.is_none() {
             return Err(unsupported("throw without an error channel"));
-        };
+        }
         let value = self.expr(value)?;
-        let value = self.settle(value, err)?;
-        if value.value != Value::from(err) {
+        let value = if let Some(error_class) = error_class {
+            self.settle(value, error_class)?
+        } else {
+            value
+        };
+        if error_class.is_some_and(|class| value.value != Value::from(class)) {
             return Err(unsupported("error payload stored without a store check"));
         }
-        if let Some(channel) = self.channels.last().cloned() {
+        if let Some(channel) = channel {
             self.channel_handlers.insert(channel.clone());
             self.line(
                 out,
@@ -556,8 +581,13 @@ impl Emitter<'_> {
         self.line(out, "{");
         self.depth += 1;
         self.line(out, &format!("faber_chan {channel} = {{false, NULL}};"));
+        let channel_type = catch
+            .binding_ty
+            .and_then(|ty| classify(self.types, ty).ok());
         self.channels.push(channel.clone());
+        self.channel_types.insert(channel.clone(), channel_type);
         let body_result = self.block_contents(out, body);
+        self.channel_types.remove(&channel);
         let popped = self.channels.pop();
         debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
         if let Err(error) = body_result {
@@ -819,6 +849,180 @@ impl Emitter<'_> {
             _ => return Err(unsupported("increment or decrement of a non-integer")),
         }
         Ok(())
+    }
+
+    /// Emit `de` over collection indices or map keys.
+    ///
+    /// A list-like source binds its integer index; a map binds the stored key. The
+    /// source is evaluated once, and map size changes are trapped just as they are
+    /// during value iteration. Collections without a C list/map carrier are refused
+    /// instead of being mistaken for ranges or value iteration.
+    fn itera_de(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        iter: &HirExpression,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let source = self.expr(iter)?;
+        match source.value {
+            Value::Map(key, value) => self.itera_de_map(
+                out,
+                (binding, binding_name),
+                &source,
+                key,
+                value,
+                body,
+                mutable,
+            ),
+            Value::List(elem) | Value::Set(elem) => {
+                self.itera_de_list(out, (binding, binding_name), &source, elem, body, mutable)
+            }
+            _ => Err(unsupported(
+                "de iteration over a value without a list or map carrier",
+            )),
+        }
+    }
+
+    /// Walk list-backed storage while binding each position, not its element.
+    fn itera_de_list(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        source: &Operand,
+        elem: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let list = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.need_class(Ty::List(elem));
+        self.need_class(Ty::Int);
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!(
+                "faber_list_{} *const {list} = {};",
+                self.elem_suffix(elem)?,
+                source.text
+            ),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {list}->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("{} = {index};", self.declare(Ty::Int, &name, mutable)?),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: Ty::Int,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        result
+    }
+
+    /// Walk map keys while guarding the held key-list length against mutation.
+    #[allow(clippy::too_many_arguments)]
+    fn itera_de_map(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        map: &Operand,
+        key: crate::ty::Elem,
+        value: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let source = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let class = key.ty();
+        self.need_class(Ty::Map(key, value));
+        self.need_class(class);
+        self.support.need(Helper::Trap);
+        let suffix = self.map_suffix(key, value)?;
+        let trap = crate::trap::c_trap_lit(
+            "map changed size during iteration",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("faber_map_{suffix} *const {source} = {};", map.text),
+        );
+        self.line(
+            out,
+            &format!("const int64_t {source}len = {source}->keys->len;"),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {source}->keys->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.line(
+            out,
+            &format!(
+                "{} = {source}->keys->items[{index}];",
+                self.declare(class, &name, mutable)?
+            ),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: class,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.depth -= 1;
+        self.line(out, "}");
+        result
     }
 
     /// Emit a single-source list walk, or delegate map iteration before list checks.
@@ -1332,11 +1536,12 @@ impl Emitter<'_> {
         out: &mut String,
         cond: &HirExpression,
         then_block: &HirBlock,
+        then_catch: Option<&HirCape>,
         else_block: Option<&HirBlock>,
     ) -> Result<(), CodegenError> {
         let test = self.condition(cond)?;
         self.line(out, &format!("if {test} {{"));
-        self.block(out, then_block)?;
+        self.conditional_arm(out, then_block, then_catch)?;
         let mut otherwise = else_block;
         // Flattening is safe only for a tail-only conditional: statements in
         // the else block would have to run before testing the nested condition.
@@ -1349,18 +1554,18 @@ impl Emitter<'_> {
                             HirExpressionKind::Si {
                                 cond,
                                 then_block,
-                                then_catch: None,
+                                then_catch,
                                 else_block,
                             },
                         ..
                     }),
-                ) => Some((cond, then_block, else_block.as_ref())),
+                ) => Some((cond, then_block, then_catch.as_deref(), else_block.as_ref())),
                 _ => None,
             };
-            if let Some((cond, then_block, next)) = chained {
+            if let Some((cond, then_block, then_catch, next)) = chained {
                 let test = self.condition(cond)?;
                 self.line(out, &format!("}} else if {test} {{"));
-                self.block(out, then_block)?;
+                self.conditional_arm(out, then_block, then_catch)?;
                 otherwise = next;
             } else {
                 self.line(out, "} else {");
@@ -1370,6 +1575,22 @@ impl Emitter<'_> {
         }
         self.line(out, "}");
         Ok(())
+    }
+
+    /// Emit one conditional arm with its own handler when the source attached one.
+    ///
+    /// The handler is deliberately scoped to the selected arm: a throw in another
+    /// arm must continue through that arm's own route rather than this catch.
+    fn conditional_arm(
+        &mut self,
+        out: &mut String,
+        body: &HirBlock,
+        catch: Option<&HirCape>,
+    ) -> Result<(), CodegenError> {
+        match catch {
+            Some(catch) => self.handled(out, body, catch),
+            None => self.block(out, body),
+        }
     }
 
     /// Emit a pretest loop with its condition expression in the C `while` header.
@@ -1563,6 +1784,12 @@ impl Emitter<'_> {
         kind: HirScribeKind,
         args: &[HirExpression],
     ) -> Result<(), CodegenError> {
+        if args.iter().any(|arg| {
+            arg.ty
+                .is_some_and(|ty| crate::ty::instans_precision(self.types, ty).is_some())
+        }) {
+            return Err(unsupported("printing an instant"));
+        }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
             operands.push(self.expr(arg)?);

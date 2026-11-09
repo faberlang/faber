@@ -363,7 +363,6 @@ pub(super) fn execute(
                                     .push((level.to_owned(), rendered.to_owned()));
                             }
                         }
-                        Some("build-finished") => {}
                         _ => {}
                     }
                 }

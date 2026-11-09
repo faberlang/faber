@@ -39,7 +39,7 @@ The en forms writers most often need (all probed against the built binary):
 | `fn` / `main` / `print` | `functio` / `incipit` / `nota` | declaration, entry, output |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | classes |
 | `union` / `enum` / `variant` | `discretio` / `ordo` / `finge` | tagged unions, enums |
-| `match` / `switch` / `case` / `default` | `discerne` / `elige` / `casu` / `ceterum` | dispatch |
+| `match` / `switch` / `case` / `default` | `discerne` / `elige` / `casu` / `ceterum` | dispatch; `match a and b` lists subject paths, with one pattern per subject in each arm (`and` = la `et`) |
 | `do … catch` / `guard` | `fac … cape` / `custodi` | handler block, guards |
 | `coalesce` / `null` / `none` | `vel` / `nulla` / `nihil` (type) | nullable default, null value, null type |
 
@@ -462,7 +462,16 @@ Banned:
 - `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); the binder is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`) plus a name or an array/object pattern, and an optional `at [i, j]` clause (only on `for from`, over an indexed iterable) binds coordinates
 - `switch` / `case` / `default` — switch-like dispatch
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`SEM044 catchall_arm`, `SEM040 missing_variants`); patterns are flat (no nesting, no guards, no range patterns)
-  - closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `SEM010 discerne_pattern_not_in_closed_set`; width (`case u32`) and length-shape (`case list<int, size 4>`) patterns are retired — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
+  - Multi-subject form: `match a and b { case Circle let r and Square let s { … } case _ and _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`SEM010 discerne_subject_not_in_closed_set`).
+  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `SEM010 discerne_pattern_not_in_closed_set`; width (`case u32`) and length-shape (`case list<int, size 4>`) patterns are retired — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
+
+  ```faber
+  match a and b {
+      case Circle let r and Square let s { … }
+      case _ and _ { … }
+  }
+  ```
+
 - concrete patterns bind in `match`/`case` clauses, `for` binders, and `←` destructuring: `_`, literals, `ID as alias`, multi-bind `(let|mut) a as b, c as d`, arrays `[a, _, rest tail]`, objects `{ f, f as alias, rest … }` (`pattern`, `array_pattern`, `object_pattern`)
 - `reduce via op from expr at? per? (thread? (let | mut) binder { … } | coalesce identity)?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
 - `guard { if cond … }` — guard

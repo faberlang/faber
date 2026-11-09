@@ -1,10 +1,10 @@
 //! Shared launch contracts and builtin dependencies for MIR kernel signatures.
 //!
-//! Reads a function together with its owning validation type/layout tables and, for named
-//! parameters, its interner. Queries produce collection-operation shape facts or ordered builtin
-//! lists; `apply_collection_op_contract` updates a caller-owned signature's launch geometry and,
-//! for whole-tensor reductions, its primary output count. MIR and the validation context remain
-//! read-only.
+//! Reads a function together with its owning validation type/layout tables and, where source
+//! parameter names are needed for reflection, its interner. Queries produce collection-operation
+//! shape facts or ordered builtin lists; `apply_collection_op_contract` updates a caller-owned
+//! signature's launch geometry and, for whole-tensor reductions, its primary output count. MIR and
+//! the validation context remain read-only.
 //!
 //! The collection scan selects the first resolvable supported operation in stored statement order;
 //! it is not whole-body validation or evidence of backend availability. Some unresolved operands
@@ -32,10 +32,9 @@ use radix_types::NumericWidth;
 use crate::tensor_type::Dim;
 
 use super::{
-    ERR_KERNEL_BUILTIN_DUPLICATE_NAME, ERR_KERNEL_BUILTIN_UNKNOWN_NAME, MirAbiError,
-    MirKernelBufferBindingKind, MirKernelBuiltin, MirKernelBuiltinInput, MirKernelDispatchSize,
-    MirKernelResourceAccess, MirKernelShaderAccess, MirKernelSignature, MirWorkgroupSize,
-    device_view_element_count, require_u32_index,
+    ERR_KERNEL_BUILTIN_DUPLICATE_NAME, MirAbiError, MirKernelBufferBindingKind, MirKernelBuiltin,
+    MirKernelBuiltinInput, MirKernelDispatchSize, MirKernelResourceAccess, MirKernelShaderAccess,
+    MirKernelSignature, MirWorkgroupSize, device_view_element_count, require_u32_index,
 };
 
 /// Merge parameter and runtime-call builtin requirements in first-seen order.
@@ -1525,7 +1524,9 @@ fn batched_attention_contract(
     } else {
         expected.iter().try_fold(1u64, |product, dim| {
             let Dim::Literal(dim) = dim else {
-                unreachable!("runtime shape was handled above")
+                return Err(MirAbiError::new(
+                    "batched attention output shape is not literal",
+                ));
             };
             product
                 .checked_mul(*dim)
@@ -1860,11 +1861,10 @@ fn reduction_workgroup_x(length: u64) -> u32 {
     u32::try_from(next.min(256)).unwrap_or(256)
 }
 
-/// Describe an already-validated index parameter as a builtin input.
+/// Describe the positional index parameter as a global invocation X input.
 ///
-/// A recognized name selects its builtin; absent interner/name or unknown spelling falls back
-/// to global invocation X. No `u32` check or duplicate check is done on this single-index path.
-/// Source names are copied for reflection only; they do not become new symbol identities.
+/// Its position in the declared indexed-view form selects the invocation coordinate; its spelling
+/// is copied for reflection only and does not select a different builtin.
 pub(crate) fn builtin_input_for_index_param(
     index: &MirParam,
     interner: Option<&Interner>,
@@ -1872,41 +1872,38 @@ pub(crate) fn builtin_input_for_index_param(
     MirKernelBuiltinInput {
         local: index.local,
         source_name: param_source_name(index, interner),
-        builtin: interner
-            .and_then(|interner| named_builtin_for_param(index, interner))
-            .unwrap_or(MirKernelBuiltin::GlobalInvocationX),
+        builtin: MirKernelBuiltin::GlobalInvocationX,
         ty: index.ty,
     }
 }
 
-/// Resolve builtin parameters in declaration order, requiring scalar `u32` layouts.
+/// Resolve lane-mode parameters in declaration order as global invocation X inputs.
 ///
-/// Lane-mode parameters always mean global invocation X; other modes require a recognized name.
-/// Empty input gives an empty vector. The interner must own the parameter symbols.
+/// Non-lane parameters are not builtin parameters and are ignored. Lane parameters require scalar
+/// `u32` layouts; duplicate builtin identities, including two lane parameters, are refused. Empty
+/// input gives an empty vector. The interner must own the parameter symbols.
 ///
 /// # Errors
 ///
-/// Returns `MirAbiError` for missing/wrong layouts, unknown/missing names on non-lane parameters,
-/// or duplicate builtin identities, including two lane parameters. No partial list is returned.
+/// Returns `MirAbiError` for missing/wrong lane layouts or duplicate builtin identities. No partial
+/// list is returned.
 ///
 /// # Panics
 ///
 /// Panics if a resolved parameter symbol is outside `interner`; foreign in-range symbols are
 /// not detected. Layout lookup failures are returned as errors instead.
-pub(crate) fn builtin_inputs_for_named_params(
+pub(crate) fn builtin_inputs_for_lane_params(
     params: &[MirParam],
     validation: &MirValidationContext<'_>,
     interner: &Interner,
 ) -> Result<Vec<MirKernelBuiltinInput>, MirAbiError> {
     let mut inputs = Vec::new();
     for param in params {
+        if param.mode != MirParamMode::Lane {
+            continue;
+        }
         require_u32_index(param.ty, validation)?;
-        let builtin = if param.mode == MirParamMode::Lane {
-            MirKernelBuiltin::GlobalInvocationX
-        } else {
-            named_builtin_for_param(param, interner)
-                .ok_or_else(|| MirAbiError::new(ERR_KERNEL_BUILTIN_UNKNOWN_NAME))?
-        };
+        let builtin = MirKernelBuiltin::GlobalInvocationX;
         if inputs
             .iter()
             .any(|input: &MirKernelBuiltinInput| input.builtin == builtin)
@@ -1954,17 +1951,4 @@ pub(crate) fn param_source_name(param: &MirParam, interner: Option<&Interner>) -
     let name = param.name?;
     let interner = interner?;
     Some(interner.resolve(name).to_owned())
-}
-
-/// Resolve a parameter's interned spelling to a known builtin identity.
-///
-/// Unnamed parameters and unknown spellings return `None`; this ignores parameter mode and type.
-/// The caller must supply the owning interner; an out-of-range symbol panics during resolution.
-pub(crate) fn named_builtin_for_param(
-    param: &MirParam,
-    interner: &Interner,
-) -> Option<MirKernelBuiltin> {
-    param
-        .name
-        .and_then(|name| MirKernelBuiltin::from_spelling(interner.resolve(name)))
 }

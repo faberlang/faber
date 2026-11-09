@@ -81,6 +81,18 @@ int main(int argc, char **argv) {
     check_int("fmod -7%-3", faber_fmod_i64(-7, -3), -1);
     check_int("fmod max%-2", faber_fmod_i64(INT64_MAX, -2), -1);
     check_int("fdiv min/2", faber_fdiv_i64(INT64_MIN, 2), INT64_MIN / 2);
+    {
+        int retry = 0;
+        check_int("fmod_o -7%2", faber_fmod_o(-7, 2, &retry), 1);
+        check_int("fmod_o 7%-2", faber_fmod_o(7, -2, &retry), -1);
+        check_int("fmod_o -7%-2", faber_fmod_o(-7, -2, &retry), -1);
+        check_int("fmod_o ordinary does not retry", retry, 0);
+        (void)faber_fmod_o(INT64_MIN, -1, &retry);
+        check_int("fmod_o signed edge retries", retry, 1);
+        retry = 0;
+        (void)faber_fmod_o(7, 0, &retry);
+        check_int("fmod_o zero divisor retries", retry, 1);
+    }
 
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
@@ -95,6 +107,33 @@ int main(int argc, char **argv) {
         current = faber_range_advance(current, INT64_MIN, 1, false, true, &done);
         check_int("range terminal update is held", current, INT64_MIN);
         check_int("range terminal update completes", done, true);
+    }
+    {
+        bool done = false;
+        int64_t current = faber_range_advance_i64(0, 3, 1, true, false, &done);
+        check_int("native range ascends", current, 1);
+        check_int("native range remains active", done, false);
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, true, &done);
+        check_int("native range reaches signed maximum", current, INT64_MAX);
+        check_int("native range maximum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MAX, 1, true, true, &done);
+        check_int("native range maximum update is held", current, INT64_MAX);
+        check_int("native range maximum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MIN + 1, INT64_MIN, 1, false, true, &done);
+        check_int("native range reaches signed minimum", current, INT64_MIN);
+        check_int("native range minimum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MIN, 1, false, true, &done);
+        check_int("native range minimum update is held", current, INT64_MIN);
+        check_int("native range minimum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 2, true, true, &done);
+        check_int("native range overflowing step is held", current, INT64_MAX - 1);
+        check_int("native range overflowing step completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, false, &done);
+        check_int("native range exclusive endpoint is held", current, INT64_MAX - 1);
+        check_int("native range exclusive endpoint completes", done, true);
     }
 
     /* The fast path flags overflow and keeps going without UB. */
@@ -380,6 +419,36 @@ int main(int argc, char **argv) {
             want[326] = '\0';
             check_text("f64 tiny", faber_f64_text(5e-324, text), want);
         }
+        {
+            faber_list_f64 *empty = faber_list_f64_new(&arena, 0);
+            faber_list_f64 *ordinary =
+                faber_list_f64_of(&arena, 2, (double[]){1.5, 2.5});
+            faber_list_f64 *cancellation =
+                faber_list_f64_of(&arena, 3, (double[]){1.0e16, 1.0, -1.0e16});
+            faber_list_f64 *tie =
+                faber_list_f64_of(&arena, 2, (double[]){1.0, 0x1p-53});
+            faber_list_f64 *above_tie =
+                faber_list_f64_of(&arena, 3, (double[]){1.0, 0x1p-53, 0x1p-107});
+            faber_list_f64 *subnormal =
+                faber_list_f64_of(&arena, 1, (double[]){0x0.0000000000001p-1022});
+            faber_list_f32 *singles =
+                faber_list_f32_of(&arena, 2, (float[]){1.5F, 2.5F});
+            check_text("empty f64 list sum", faber_f64_text(faber_list_f64_sum(empty), text),
+                       "0.0");
+            check_text("f64 list sum", faber_f64_text(faber_list_f64_sum(ordinary), text),
+                       "4.0");
+            check_text("exact f64 list cancellation",
+                       faber_f64_text(faber_list_f64_sum(cancellation), text), "1.0");
+            check_text("f64 list halfway rounds even",
+                       faber_f64_text(faber_list_f64_sum(tie), text), "1.0");
+            check_text("f64 list above halfway rounds up",
+                       faber_f64_text(faber_list_f64_sum(above_tie), text),
+                       "1.0000000000000002");
+            check_int("f64 list least subnormal",
+                      faber_list_f64_sum(subnormal) == 5e-324, 1);
+            check_text("f32 list sum", faber_f64_text(faber_list_f32_sum(singles), text),
+                       "4.0");
+        }
     }
     check_int("fmod -7.5%2", (faber_i128)(faber_fmod_f64(-7.5, 2.0) * 10), 5);
     check_int("fmod 7.5%-2", (faber_i128)(faber_fmod_f64(7.5, -2.0) * 10), -5);
@@ -523,6 +592,50 @@ int main(int argc, char **argv) {
         check_int("stress map final len", map->keys->len, 1);
         check_int("stress map get survivor", faber_map_i64_i64_get(map, 199, &value), 1);
         check_int("stress map survivor value", value, 199 * 3);
+    }
+
+    /* The typed integer sort keeps numeric order across extremes and duplicates,
+     * returns an independent sorted copy, and sorts the same storage in place. */
+    {
+        const int64_t unordered[] = {3, -1, 3, INT64_MIN, 0, INT64_MAX, -1};
+        const int64_t expected[] = {INT64_MIN, -1, -1, 0, 3, 3, INT64_MAX};
+        faber_list_i64 *list = faber_list_i64_of(&arena, 7, unordered);
+        faber_list_i64 *sorted = faber_list_i64_sorted(&arena, list);
+        int64_t *storage = list->items;
+        check_int("i64 sorted copy is independent", sorted != list, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 sorted copy value", sorted->items[index], expected[index]);
+            check_int("i64 sorted source value", list->items[index], unordered[index]);
+        }
+        faber_list_i64_sort(list);
+        check_int("i64 sort keeps storage", list->items == storage, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 in-place value", list->items[index], expected[index]);
+        }
+    }
+
+    /* Past the insertion-sort cutoff, compare partitioned input, reversed input,
+     * and already sorted input against the original qsort comparator. */
+    {
+        int64_t unordered[257];
+        faber_list_i64 *control;
+        faber_list_i64 *list;
+        for (index = 0; index < 257; index++) {
+            unordered[index] = (index * 73 % 41) - 20;
+        }
+        control = faber_list_i64_of(&arena, 257, unordered);
+        list = faber_list_i64_of(&arena, 257, unordered);
+        qsort(control->items, 257, sizeof *control->items, faber_list_i64_compare);
+        faber_list_i64_sort(list);
+        check_int("i64 partition sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_reverse(list);
+        faber_list_i64_sort(list);
+        check_int("i64 reversed sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_sort(list);
+        check_int("i64 sorted input matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
     }
 
     /* `push_all` reserves once and copies in bulk; a spread of a list into

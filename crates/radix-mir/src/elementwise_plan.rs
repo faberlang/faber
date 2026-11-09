@@ -1027,9 +1027,10 @@ fn shape_placeholders(values: Vec<Option<u64>>) -> (Vec<u64>, Vec<u32>) {
     let dims = values
         .into_iter()
         .enumerate()
-        .map(|(axis, value)| match value {
-            Some(value) => value,
-            None => {
+        .map(|(axis, value)| {
+            if let Some(value) = value {
+                value
+            } else {
                 if let Ok(axis) = u32::try_from(axis) {
                     runtime_axes.push(axis);
                 }
@@ -1076,10 +1077,13 @@ fn index_mapping(
             .zip(&result_shape[1..])
             .all(|(&left, &right)| compatible(left, right))
     {
-        if operand_shape.iter().all(Option::is_some) && result_shape.iter().all(Option::is_some) {
+        if let (Some(operand_dims), Some(result_dims)) = (
+            operand_shape.iter().copied().collect::<Option<Vec<_>>>(),
+            result_shape.iter().copied().collect::<Option<Vec<_>>>(),
+        ) {
             return Some(IndexMapping::RankExtension {
-                operand_shape: operand_shape.iter().map(|dim| dim.unwrap()).collect(),
-                result_shape: result_shape.iter().map(|dim| dim.unwrap()).collect(),
+                operand_shape: operand_dims,
+                result_shape: result_dims,
             });
         }
         if operand_shape.len() == 1 {

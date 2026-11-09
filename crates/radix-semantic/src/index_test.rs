@@ -72,6 +72,24 @@ fn tensor_equality_requires_element_and_shape() {
 }
 
 #[test]
+fn alias_substitution_preserves_interval_step() {
+    let mut types = TypeTable::new();
+    let param = types.intern(Type::Param(Symbol(1)));
+    let replacement = types.primitive(Primitive::Fractus);
+    let step = types.intern_index(IndexExpr::Literal(3));
+    let interval = types.intervallum_with_step(param, step);
+    let mut vars = handroll::FxHashMap::default();
+    vars.insert(Symbol(1), replacement);
+
+    let substituted = crate::index::substitute_alias_params(&mut types, interval, &vars);
+
+    assert!(matches!(
+        types.get(substituted),
+        Type::Intervallum(bound, actual_step) if *bound == replacement && *actual_step == step
+    ));
+}
+
+#[test]
 fn infer_hole_predicate_matches_infer_nodes() {
     let mut types = TypeTable::new();
     let hole = types.intern_index(IndexExpr::Infer(IndexVar(0)));

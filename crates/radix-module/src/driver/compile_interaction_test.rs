@@ -817,6 +817,7 @@ fn compile_strips_frontmatter_before_analysis() {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn compile_analyzes_only_the_faber_section() {
     let session = test_session_la(Target::HirRust);
@@ -856,6 +857,7 @@ fn compile_reports_named_file_section_rejections() {
     }
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn compile_warns_on_an_oversized_base64_section_and_still_succeeds() {
     let session = test_session_la(Target::HirRust);

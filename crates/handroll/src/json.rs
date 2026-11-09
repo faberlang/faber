@@ -324,7 +324,8 @@ impl Parser<'_> {
             exponent = written
                 .parse::<i64>()
                 .map_err(|_| self.error("exponent is too large"))?
-                * sign;
+                .checked_mul(sign)
+                .ok_or_else(|| self.error("exponent is too large"))?;
         }
         let fraction_len =
             i64::try_from(fraction.len()).map_err(|_| self.error("number is too long"))?;

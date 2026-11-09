@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
-    runner_run_args, single_case,
+    judge_known_fail, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
+    runner_lower_args, runner_run_args, runner_run_args_with_output_dir, single_case,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,6 +21,7 @@ fn case(args: &[&str]) -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -70,6 +71,46 @@ fn output_with_raw_status(raw_status: i32) -> Output {
 
 #[cfg(unix)]
 #[test]
+fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
+    let mut pinned = case(&[]);
+    pinned.target.outcome = Outcome::KnownFail;
+    pinned.target.phase = Some("run".to_owned());
+    pinned.target.failure_kind = Some("stderr-mismatch".to_owned());
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: Some(Fixture::text("skipped: forty\n")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let no_warning = Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    assert_eq!(
+        judge_known_fail(&pinned, None, &no_warning),
+        ("expected-fail", None)
+    );
+
+    let warning_present = Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: b"skipped: forty\n".to_vec(),
+    };
+    assert_eq!(
+        judge_known_fail(&pinned, None, &warning_present),
+        (
+            "fail",
+            Some("unexpected stderr match; update target expectation".to_owned())
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn corpus_nonzero_exit_rule_accepts_a_nonzero_code() {
     let case = expected_exit_case(0, true);
 
@@ -104,6 +145,33 @@ fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
 }
 
 #[test]
+fn runner_passes_output_paths_from_fresh_file_oracle_directory_as_case_args() {
+    let mut case = case(&["{file:output.pnm}"]);
+    case.file_oracles = vec![super::FileOracle {
+        path: PathBuf::from("output.pnm"),
+        sha256: handroll::sha256_hex(b"pnm"),
+    }];
+    let output = tempfile::tempdir().expect("fresh output directory");
+
+    let args = runner_run_args_with_output_dir(&case, Some(output.path()));
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some(
+            output
+                .path()
+                .join("output.pnm")
+                .to_str()
+                .expect("UTF-8 test path")
+        )
+    );
+    assert!(
+        args.last()
+            .expect("output argument")
+            .starts_with(output.path().to_str().expect("UTF-8 test path"))
+    );
+}
+
+#[test]
 fn runner_target_passes_explicit_device_mode_only_when_configured() {
     let source = "main { print 1 }\n+++ text stdout\n1\n";
     let manifest = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\ndevice_mode = \"eligible\"\n";
@@ -128,6 +196,8 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
         [
             "check",
             "--lower",
+            "--target",
+            "runner",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -309,7 +379,7 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
 fn runner_lower_standard_checks_then_lowers() {
     assert_eq!(
         runner_lower_args(&case(&[])),
-        ["check", "--lower", "/d/main.fab"]
+        ["check", "--lower", "--target", "runner", "/d/main.fab"]
     );
 }
 
@@ -1128,6 +1198,7 @@ fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
     dir
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn a_suite_without_target_tables_serves_every_standard_target() {
     // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
@@ -1199,6 +1270,12 @@ fn write_package(dir: &Path) {
     fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
 }
 
+#[cfg(all(
+    feature = "hir-go",
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "device"
+))]
 #[test]
 fn known_results_pin_targets_the_case_header_leaves_open() {
     let dir = tempfile::tempdir().expect("tempdir");

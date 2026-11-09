@@ -57,6 +57,8 @@ pub(crate) enum Helper {
     Add,
     /// Checked exact integer subtraction.
     Sub,
+    /// Checked native range-counter advancement.
+    RangeAdvanceI64,
     /// Checked exact integer multiplication.
     Mul,
     /// Checked exact integer division with floor semantics, not float true division.
@@ -83,8 +85,10 @@ pub(crate) enum Helper {
     MulO,
     /// Signed 64-bit division fast path.
     FdivI64,
-    /// Signed 64-bit remainder fast path.
+    /// Signed 64-bit remainder fast path with a provably safe divisor.
     FmodI64,
+    /// Signed 64-bit remainder fast path with exact-retry cases.
+    FmodO,
     /// Float arithmetic, rounding, and direct printing, classified as non-allocating.
     /// Formatting a float as arena-owned text instead needs `FloatText`.
     Float,
@@ -168,6 +172,7 @@ impl Helper {
             | Helper::LeafHeader(_)
             | Helper::Add
             | Helper::Sub
+            | Helper::RangeAdvanceI64
             | Helper::Mul
             | Helper::Div
             | Helper::Rem
@@ -182,6 +187,7 @@ impl Helper {
             | Helper::MulO
             | Helper::FdivI64
             | Helper::FmodI64
+            | Helper::FmodO
             | Helper::TextRead
             | Helper::Conv
             | Helper::IntCmp

@@ -50,7 +50,10 @@ fn llvm_host_failable_mut_state_matches_runner() {
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
     assert_eq!(runner.stdout, expected, "runner stdout");
-    assert!(runner.stderr.is_empty(), "{runner:?}");
+    assert_eq!(
+        runner.stderr, b"engine: runner (explicit reference)\n",
+        "the explicit route receipt is separate from the program's empty stderr"
+    );
 
     let build = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))

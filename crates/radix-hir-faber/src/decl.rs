@@ -175,27 +175,38 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let await_assignment = self.await_assignment_bindings.contains(&def_id);
-        // Compile-time module constants use `fixum`, like genus constant members.
-        writer.write(surface.contextual_keyword(
-            if constant.statica.is_none() && constant.mutable {
-                "varia"
-            } else {
-                "fixum"
-            },
-        ));
-        writer.write(" ");
-        if let Some(ty) = constant.ty {
-            let site = HirTypeSite {
-                owner: HirOwnerRef::Def(def_id),
-                slot: HirTypeSlot::Declared,
-            };
-            // The authored form at this site is the sole authority for
-            // concrete versus hole spelling. An absent site is a
-            // synthesized/hand-built binding and uses the canonical
-            // concrete fallback inside `type_to_faber_at`.
-            let rendered = self.render_type_at(&site, ty, names, surface);
-            writer.write(&rendered);
+        let size_decl = constant
+            .statica
+            .as_ref()
+            .is_some_and(|statica| statica.size_decl);
+        if size_decl {
+            writer.write(surface.contextual_keyword("fixum"));
             writer.write(" ");
+            writer.write(surface.keyword(TokenKind::Magnitudo));
+            writer.write(" ");
+        } else {
+            // Compile-time module constants use `fixum`, like genus constant members.
+            writer.write(surface.contextual_keyword(
+                if constant.statica.is_none() && constant.mutable {
+                    "varia"
+                } else {
+                    "fixum"
+                },
+            ));
+            writer.write(" ");
+            if let Some(ty) = constant.ty {
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Def(def_id),
+                    slot: HirTypeSlot::Declared,
+                };
+                // The authored form at this site is the sole authority for
+                // concrete versus hole spelling. An absent site is a
+                // synthesized/hand-built binding and uses the canonical
+                // concrete fallback inside `type_to_faber_at`.
+                let rendered = self.render_type_at(&site, ty, names, surface);
+                writer.write(&rendered);
+                writer.write(" ");
+            }
         }
         writer.write(&self.symbol_to_string(constant.name));
         if let HirExpressionKind::ConversioAssign {

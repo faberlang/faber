@@ -47,6 +47,10 @@ pub enum LaneRegionError {
 ///
 /// Only top-level statements and the optional tail are inspected. This query is not an admission
 /// proof: target and kernel legality remain responsibilities of later phases.
+///
+/// # Errors
+/// Returns an error when more than one top-level lane region is present or
+/// executable work follows an iteration region.
 pub fn select_lane_region(
     block: &HirBlock,
 ) -> Result<Option<LaneRegionSelection<'_>>, LaneRegionError> {

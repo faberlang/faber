@@ -17,7 +17,7 @@
 //! declarations. The checks return no admission token: access/call checking keeps
 //! its computed type for recovery, and the accumulated errors prevent success.
 //! Union expansion may intern variant types, and type resolution may compress
-//! substitutions. No files, processes, or runtime checks are involved.
+//! substitutions.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking

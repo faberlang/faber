@@ -1,6 +1,8 @@
 //! WebSocket leaf: HTTP upgrade, connect, echo.
 
-use super::{empty_text_frame, is_route, reset_handles, serve, split_ws_url, wrap_tls};
+use super::{
+    empty_text_frame, is_route, read_response_head, reset_handles, serve, split_ws_url, wrap_tls,
+};
 use crate::http;
 use crate::value::{Arg, Reply};
 use std::io::{Read, Write};
@@ -30,6 +32,21 @@ fn empty_text_frame_carries_text_and_done() {
             ("done".to_owned(), Reply::Bool(true)),
         ])
     );
+}
+
+#[test]
+fn response_head_rejects_oversized_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut peer, _) = listener.accept().unwrap();
+    let writer = thread::spawn(move || {
+        let mut response = b"HTTP/1.1 101 Switching Protocols\r\nX: ".to_vec();
+        response.resize(65 * 1024, b'a');
+        response.extend_from_slice(b"\r\n\r\n");
+        peer.write_all(&response).unwrap();
+    });
+    assert!(read_response_head(&mut super::HttpStream::Plain(stream)).is_err());
+    writer.join().unwrap();
 }
 
 fn http_ok(route: &str, args: &[Arg]) -> Reply {

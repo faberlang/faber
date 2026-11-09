@@ -77,7 +77,7 @@ use device_route::{finish_device_run, finish_failed_device_run, try_device_sessi
 /// own the process can exit instead. Requested statistics writes may replace an execution status
 /// with a reporting failure. Denial-code names are validated, but neither those codes nor
 /// `deny_warnings` are installed as an interpreter warning policy here.
-pub(super) fn cmd_run(args: RunArgs) {
+pub(super) fn cmd_run(args: &RunArgs) {
     if matches!(args.target, Some(crate::cli::RunTarget::Runner)) {
         eprintln!(
             "error: `runner` is no longer a `faber run` target; use `--device reference` to select the MIR runner"
@@ -248,6 +248,19 @@ pub(super) fn cmd_run(args: RunArgs) {
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
         // before anything ran; the interpreter route below reports that failure, text and status.
         Some(crate::cli::RunTarget::ClifJit) => {
+            let (selection, workers) = match resolve_route_options(&args, &input_path) {
+                Ok(options) => options,
+                Err(diagnostic) => {
+                    let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                    eprint_run_diagnostics(
+                        std::slice::from_ref(diagnostic.as_ref()),
+                        diagnostic_mode,
+                        None,
+                        eprint_route_diagnostics,
+                    );
+                    std::process::exit(status);
+                }
+            };
             package::cmd_run_clif_jit(
                 &input_path,
                 args.locale.as_deref(),
@@ -260,6 +273,8 @@ pub(super) fn cmd_run(args: RunArgs) {
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
+                selection,
+                cpu_device_shape(&args, workers),
                 package_prep_reason(&input_path, args.locale.as_deref()).is_some(),
                 &args.args,
                 diagnostic_mode,
@@ -314,6 +329,9 @@ pub(super) fn cmd_run(args: RunArgs) {
         eprintln!("engine: device ({selection:?})");
     }
 
+    let decline_reason = fallback
+        .as_ref()
+        .map(faber_cli::engine_route::HostFallback::detail);
     interpret_path(
         &input_path,
         &args.args,
@@ -327,7 +345,7 @@ pub(super) fn cmd_run(args: RunArgs) {
         args.stats_file.as_ref(),
         diagnostic_mode,
         "runner",
-        fallback.as_ref().map(|reason| reason.detail()),
+        decline_reason.as_deref(),
     );
 }
 
@@ -425,12 +443,13 @@ fn default_engine_route(
                 let started = stats_started;
                 std::rc::Rc::new(
                     move |device: package::mir::DeviceRunReceipt,
-                          host: Option<radix_mir_runner::RunnerStats>| {
+                          host: Option<radix_mir_runner::RunnerStats>,
+                          exit: i32| {
                         let mut artifact = RunStatsArtifact::new(
                             metadata.clone(),
                             host.unwrap_or_default(),
                             elapsed_wall_ms(started),
-                            0,
+                            exit,
                         );
                         let kernel_engine = (device.runtime.launch_count > 0
                             || device.runtime.cpu_partitions.is_some()
@@ -454,6 +473,12 @@ fn default_engine_route(
                         });
                         artifact = artifact.with_engine("clif-jit", None, kernel_engine);
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
+                        let launch_note = format!(
+                            "device: launches cpu={} gpu={} total={}",
+                            device.runtime.cpu_launch_count,
+                            device.runtime.gpu_launch_count,
+                            device.runtime.launch_count
+                        );
                         let peak_note = format!(
                             "device: peak allocated {} bytes",
                             device.runtime.peak_allocated_bytes
@@ -462,9 +487,11 @@ fn default_engine_route(
                             let mut stdout = io::stdout().lock();
                             drop(writeln!(stdout, "device: dispatched (measured)"));
                             drop(stdout.flush());
+                            eprintln!("{launch_note}");
                             eprintln!("{peak_note}");
                         } else {
                             println!("device: dispatched (measured)");
+                            println!("{launch_note}");
                             println!("{peak_note}");
                         }
                         if let Err(error) =
@@ -478,6 +505,7 @@ fn default_engine_route(
                         dyn Fn(
                             package::mir::DeviceRunReceipt,
                             Option<radix_mir_runner::RunnerStats>,
+                            i32,
                         ),
                     >
             })
@@ -612,7 +640,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         .cluster
         .as_deref()
         .unwrap_or_else(|| fail("cluster topology is absent".into()));
-    let (config, pack) = script_package_config(
+    let (config, pack) = runner_package_config(
         path,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
@@ -700,7 +728,7 @@ fn interpret_path(
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
     host_engine: &str,
-    decline_reason: Option<String>,
+    decline_reason: Option<&str>,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -716,7 +744,7 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
-        let (config, diagnostics_locale_pack) = match script_package_config(
+        let (config, diagnostics_locale_pack) = match runner_package_config(
             archive.package_input(),
             locale,
             diagnostics_locale,
@@ -805,7 +833,11 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, decline_reason.clone(), None);
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
+                    );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -847,7 +879,7 @@ fn interpret_path(
 
     if is_package_interpret_input_with_locale(path, locale) {
         let (config, diagnostics_locale_pack) =
-            match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+            match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -918,7 +950,11 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, decline_reason.clone(), None);
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
+                    );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }
@@ -968,7 +1004,7 @@ fn interpret_path(
     super::refuse_test_only_source(&path.display().to_string(), &source);
 
     let (config, diagnostics_locale_pack) =
-        match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+        match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -1116,9 +1152,9 @@ fn script_package_config(
     )
 }
 
-/// The interpreter-shaped analysis configuration shared by the script runner and the
-/// clif-jit device route: TypeScript target identity (analysis only, no emission), the
-/// requested reader and diagnostics locales, and the supplied admission mode.
+/// The TypeScript target identity configures analysis, not source emission; this configuration is
+/// also shared with the CLIF JIT route. It carries the requested reader and diagnostics locales
+/// and supplied admission mode.
 ///
 /// # Errors
 ///
@@ -1147,6 +1183,63 @@ fn analysis_config(
             diagnostics_locale_pack,
         )
     })
+}
+
+/// Build the MIR runner's interpreter analysis configuration for a source/package path.
+///
+/// Unlike `analysis_config`, which is also shared with the CLIF JIT route, this installs the
+/// MIR-stepper identity so MIR-only language lanes are admitted for reference execution.
+fn runner_analysis_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    package::config_with_locale(
+        radix::module::Target::MirStepper,
+        input,
+        locale,
+        diagnostics_locale,
+    )
+    .map(|(config, diagnostics_locale_pack)| {
+        (
+            config.with_device_mode(device_mode),
+            diagnostics_locale_pack,
+        )
+    })
+}
+
+/// Build runner configuration with package locales, development packs, and safe-kernel policy.
+fn runner_package_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+    safe: bool,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
+        |(config, diagnostics_locale_pack)| {
+            let config = config.with_dev_locale_root();
+            let config = if package::resolve_safe_kernels(safe, input) {
+                config.with_safe_kernels()
+            } else {
+                config
+            };
+            (config, diagnostics_locale_pack)
+        },
+    )
 }
 
 /// Probe the entry for an `@ cli` root using the script runner's declaration predicate.
@@ -1199,10 +1292,10 @@ fn package_prep_reason(
 ///
 /// True for a directory, a `faber.toml` filename (even if absent), or an existing file beneath a
 /// manifest. Also true for an existing `.fab` with a detected non-kernel, non-`norma:` import.
-/// The import probe uses the default reader and suppresses read/parse failures; detection under
-/// other reader locales is not verified here. `norma:` imports are linked by
-/// `script::run_with_session` even when this is false. This does not certify a valid program or
-/// classify archives; `interpret_path` handles archives first.
+/// The import probe lexes the top-level source once with the file's frontmatter locale, or the
+/// supplied CLI locale, and suppresses read/lex failures. It does not resolve imports or certify
+/// a valid program. `norma:` imports are linked by `script::run_with_session` even when this is
+/// false. This does not classify archives; `interpret_path` handles archives first.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
     is_package_interpret_input_with_locale(path, None)
 }
@@ -1502,7 +1595,7 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runner", feature = "hir-faber"))]
 #[path = "run_test.rs"]
 mod tests;
 

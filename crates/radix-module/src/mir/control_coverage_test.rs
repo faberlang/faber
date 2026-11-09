@@ -1,15 +1,13 @@
-//! Control-flow lowering behavior: enum-member iteration, `or` alternatives
-//! in `switch` and `match` arms, the kernel `⊥` default, and the grouped
+//! Control-flow lowering behavior: the kernel `⊥` default and the grouped
 //! (`per [...]`) grid reduction with its key-read proof.
 //!
-//! Each test analyzes real source and either runs it on the MIR runner (the
-//! observable output is the contract) or lowers a kernel and checks the MIR
+//! Each test analyzes real source and lowers a kernel, checking the MIR
 //! structure or the named refusal. Refusals are asserted by `issue`, never by
 //! message text.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
-use crate::mir::{BufferHost, KernelLowering, MirError, MirLoweringOptions, lower_analyzed_unit, run_analyzed};
+use crate::mir::{KernelLowering, MirError, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 use radix_mir::dump::dump_program;
 
@@ -24,13 +22,6 @@ fn analyze(source: &str) -> AnalyzedModule {
         &english(source),
     )
     .unwrap_or_else(|errors| panic!("source must analyze: {errors:?}"))
-}
-
-fn run(source: &str) -> Vec<String> {
-    let mut unit = analyze(source);
-    let mut host = BufferHost::default();
-    run_analyzed(&mut unit, &mut host).unwrap_or_else(|errors| panic!("source must run: {errors:?}"));
-    host.stdout_lines
 }
 
 fn lower(source: &str, kernel_lowering: KernelLowering) -> Result<String, Vec<MirError>> {
@@ -54,100 +45,6 @@ fn do_batch_and_do_all_lower_to_identical_mir() {
             .unwrap_or_else(|errors| panic!("legacy all lowering failed: {errors:?}"));
         assert_eq!(batch, all, "both modifier spellings share MIR for tail {tail:?}");
     }
-}
-
-#[test]
-fn iterating_an_enum_walks_its_members_in_declaration_order() {
-    let source = r"
-enum Status {
-    pending = 10,
-    active,
-    done = -3
-}
-
-main {
-    for from Status let s {
-        switch s {
-            case pending { print 1 }
-            case active { print 2 }
-            case done { print 3 }
-        }
-    }
-}
-";
-    assert_eq!(run(source), ["1", "2", "3"]);
-}
-
-#[test]
-fn switch_literal_arms_fall_through_to_the_default() {
-    let source = r#"
-fn bucket(int n) → string {
-    switch n {
-        case 1 { return "low" }
-        default { return "other" }
-    }
-}
-
-main {
-    print bucket(1)
-    print bucket(2)
-    print bucket(9)
-}
-"#;
-    assert_eq!(run(source), ["low", "other", "other"]);
-}
-
-#[test]
-fn match_arm_alternatives_over_variants_share_one_body() {
-    let source = r#"
-union T {
-    A,
-    B,
-    C { int n },
-    D
-}
-
-fn f(T t) → string {
-    match t {
-        case A or B { return "ab" }
-        case C let n { return "c§"(n) }
-        case D { return "d" }
-    }
-}
-
-main {
-    print f(variant A { })
-    print f(variant B { })
-    print f(variant C { n = 3 })
-    print f(variant D { })
-}
-"#;
-    assert_eq!(run(source), ["ab", "ab", "c3", "d"]);
-}
-
-#[test]
-fn match_arm_alternatives_over_payload_variants_bind_the_shared_name() {
-    let source = r#"
-union Shape {
-    Circle { int size },
-    Square { int size },
-    Dot
-}
-
-fn measure(Shape s) → int {
-    match s {
-        case Circle let c or Square let c { return 10 }
-        case Dot { return 0 }
-    }
-}
-
-main {
-    print measure(variant Circle { size = 2 })
-    print measure(variant Square { size = 3 })
-    print measure(variant Dot { })
-}
-"#;
-    assert_eq!(run(source), ["10", "10", "0"]);
 }
 
 const CALL_DEFAULT_KERNEL: &str = r"

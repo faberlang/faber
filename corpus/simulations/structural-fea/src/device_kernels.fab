@@ -194,8 +194,18 @@ kernel direction<size D>(tensor<f32, [D]> z, tensor<f32, [D]> free, f32 beta, mu
 }
 
 @ public
-kernel dot<size D>(tensor<f32, [D]> a, tensor<f32, [D]> b, mut tensor<f32, [1]> out) → void {
-    out[0] ← reduce via sum from a at [i] thread lane let x {
-        return x * b[i]
+kernel multiply<size D>(tensor<f32, [D]> a, tensor<f32, [D]> b, mut tensor<f32, [D]> out) → void {
+    for from out at [i] thread lane let value {
+        out[i] ← a[i] * b[i]
+    }
+}
+
+# A reduction body reads only its lane element: the product tensor is built by
+# `multiply` first, because a fused two-tensor reduction body lowers to invalid
+# MIR on the reference route.
+@ public
+kernel dot<size D>(tensor<f32, [D]> product, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via sum from product at [i] thread lane let x {
+        return x
     }
 }

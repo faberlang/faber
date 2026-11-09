@@ -343,9 +343,9 @@ pub fn missing_package_path_diagnostic(path: &Path) -> Box<Diagnostic> {
     let error = std::io::Error::from_raw_os_error(2);
     Box::new(
         crate::package_diagnostic_error(format!(
-            "cannot read manifest at '{}' resolved against '{}': {error}",
-            path.display(),
-            base.display()
+            "cannot read manifest resolved against '{}' (path '{}'): {error}",
+            base.display(),
+            path.display()
         ))
         .with_phase(radix::module::diagnostics::DiagnosticPhase::Io)
         .with_file(path.display().to_string())
@@ -463,7 +463,14 @@ pub fn absolutize_path(path: &Path) -> std::path::PathBuf {
 /// manifest diagnostic when a present manifest cannot be read or validated.
 pub fn discover_package(input: &Path) -> Result<PackageSpec, Box<Diagnostic>> {
     let path = absolutize_path(input);
-    let spec = radix::program::discovery::discover_package_with_base(&path, &resolution_base())?;
+    let spec =
+        match radix::program::discovery::discover_package_with_base(&path, &resolution_base()) {
+            Ok(spec) => spec,
+            Err(diagnostic) if diagnostic.issue() == Some("package_path_missing") => {
+                return Err(missing_package_path_diagnostic(&path));
+            }
+            Err(diagnostic) => return Err(diagnostic),
+        };
     if spec.manifest_backed {
         let manifest_path = spec.package_root.join(MANIFEST_FILE);
         if manifest_path.exists() {
@@ -576,9 +583,8 @@ pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
 /// otherwise the default `en` reader pack. CLI locale overrides are supplied by callers that
 /// have one. This is a routing probe, not semantic validation; failures return false.
 ///
-/// Returns false on source-read, peeling, default-pack, or absent-parse-program
-/// failure. A recovered parse can still contain an import. This is not semantic
-/// validation and does not print the suppressed read/parse diagnostics.
+/// Returns false on source-read, peeling, selected-reader-pack, or lexical failure. This is not
+/// semantic validation and does not print the suppressed read/lexical diagnostics.
 /// Whether an existing `.fab` file's only Faber section is a test.
 ///
 /// Reads and splits the file with the default reader after extension and
@@ -604,6 +610,26 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     path: &Path,
     cli_locale: Option<&str>,
 ) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        !radix::module::kernel::is_kernel_import_path(import_path)
+            && !import_path.starts_with("norma:")
+    })
+}
+
+/// Whether an existing `.fab` file declares any import, including kernel and `norma:` modules.
+///
+/// This is a routing probe rather than semantic validation. Read, locale, or lexical failures
+/// return false without diagnostics; source frontmatter selects the reader pack unless a CLI
+/// locale is supplied.
+pub(crate) fn manifestless_file_declares_import(path: &Path) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, None, |_| true)
+}
+
+fn manifestless_file_declares_import_matching_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+    include: impl Fn(&str) -> bool,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -614,17 +640,11 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     let Ok(peeled) = radix::module::driver::peel_raw_source(&display_name, &raw_source) else {
         return false;
     };
-    let locale = radix::module::driver::split_frontmatter(&raw_source)
-        .ok()
-        .and_then(|split| split.frontmatter_text)
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .and_then(|table| {
-            table
-                .get("locale")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned)
-        });
-    let locale = locale.as_deref().or(cli_locale);
+    let locale = peeled
+        .frontmatter
+        .as_ref()
+        .and_then(|frontmatter| frontmatter.locale())
+        .or(cli_locale);
     let code_pack = if let Some(locale) = locale {
         load_locale_pack_for_input(path, Some(locale))
             .ok()
@@ -637,18 +657,91 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     let Some(code_pack) = code_pack else {
         return false;
     };
+
+    // Routing is decided before either run's normal compile/parse or the package command's
+    // compile/parse, so their parse result cannot be passed here. Keep this pre-parse probe to
+    // one lexer pass; routing only needs import keywords and their source strings.
     let lex = radix::module::lexer::lex_with_locale_pack(peeled.body, &code_pack);
-    let parse = radix::module::parser::parse(lex);
-    let Some(program) = parse.program else {
+    if !lex.success() {
         return false;
+    }
+    let significant: Vec<usize> = lex
+        .tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, token)| (!token.kind.is_trivia()).then_some(index))
+        .collect();
+    let mut brace_depth = 0_usize;
+    for (position, &index) in significant.iter().enumerate() {
+        if brace_depth == 0
+            && keyword_identity(&lex, index) == Some("importa")
+            && import_source_after(&lex, &significant, position)
+                .is_some_and(|source| include(source))
+        {
+            return true;
+        }
+        match &lex.tokens[index].kind {
+            radix::module::lexer::TokenKind::LBrace => brace_depth += 1,
+            radix::module::lexer::TokenKind::RBrace => brace_depth = brace_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Resolve a lexed word through the selected reader pack's canonical keyword identity.
+fn keyword_identity(lex: &radix::module::lexer::LexResult, index: usize) -> Option<&str> {
+    let radix::module::lexer::TokenKind::Ident(symbol) = &lex.tokens.get(index)?.kind else {
+        return None;
     };
-    program.statements.iter().any(|statement| {
-        let radix::module::syntax::StmtKind::Import(import) = &statement.kind else {
-            return false;
-        };
-        let path = parse.interner.resolve(import.path);
-        !radix::module::kernel::is_kernel_import_path(path) && !path.starts_with("norma:")
-    })
+    lex.reader_keyword_latin_keys
+        .get(lex.interner.resolve(*symbol))
+        .map(String::as_str)
+}
+
+/// Find the source string of a sugar, target, or record-form import without parsing its bindings.
+fn import_source_after<'a>(
+    lex: &'a radix::module::lexer::LexResult,
+    significant: &[usize],
+    import: usize,
+) -> Option<&'a str> {
+    let first = *significant.get(import + 1)?;
+    if lex.tokens[first].kind == radix::module::lexer::TokenKind::LBrace {
+        let mut field = import + 2;
+        while let Some(&index) = significant.get(field) {
+            if lex.tokens[index].kind == radix::module::lexer::TokenKind::RBrace
+                || lex.tokens[index].kind == radix::module::lexer::TokenKind::Eof
+            {
+                break;
+            }
+            if keyword_identity(lex, index) == Some("ex") {
+                let equals = *significant.get(field + 1)?;
+                let value = *significant.get(field + 2)?;
+                if lex.tokens[equals].kind == radix::module::lexer::TokenKind::Eq {
+                    if let radix::module::lexer::TokenKind::String(symbol) = &lex.tokens[value].kind
+                    {
+                        return Some(lex.interner.resolve(*symbol));
+                    }
+                }
+            }
+            field += 1;
+        }
+        return None;
+    }
+
+    let source = *significant.get(import + 2)?;
+    let follows_source_marker = keyword_identity(lex, first) == Some("ex");
+    let is_target_slot = matches!(
+        &lex.tokens[first].kind,
+        radix::module::lexer::TokenKind::Ident(_)
+    ) && keyword_identity(lex, first).is_none();
+    if !follows_source_marker && !is_target_slot {
+        return None;
+    }
+    match &lex.tokens[source].kind {
+        radix::module::lexer::TokenKind::String(symbol) => Some(lex.interner.resolve(*symbol)),
+        _ => None,
+    }
 }
 
 // Count calls on this thread so route tests can detect repeated cache preparation.

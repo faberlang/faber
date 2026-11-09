@@ -143,7 +143,7 @@ fn compiler_output_directory_error(
     compiler: &Path,
     step: &str,
     step_issue: &str,
-    error: std::io::Error,
+    error: &std::io::Error,
 ) -> Box<Diagnostic> {
     let detail = format!("failed to create '{}': {error}", path.display());
     Box::new(
@@ -269,7 +269,7 @@ pub(crate) fn build_c_program(
             &compiler,
             "compiling",
             "c_compile_failed",
-            error,
+            &error,
         ))
     })?;
     let mut objects = Vec::with_capacity(build.units.len());
@@ -302,7 +302,7 @@ pub(crate) fn build_c_program(
             &compiler,
             "linking",
             "c_link_failed",
-            error,
+            &error,
         ))
     })?;
     let binary = bin_dir.join(layout.binary_name());

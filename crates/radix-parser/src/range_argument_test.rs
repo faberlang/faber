@@ -1,14 +1,16 @@
+#![allow(clippy::doc_markdown)]
+
 //! Ranged store policies: a range is its own generic-argument
 //! slot, `saturatus<u32, 0‥8>`. Both ends are always written, `∞` / `-∞` mean
 //! "no bound on that side", and a one-sided range is refused by name.
 
-use crate::test_support::{assert_parse_error_issue, has_arg, parse_ok, parse_ok_la};
+use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind, StmtKind, TypeExprKind};
 
 fn range_of(source: &str) -> (RangeBoundExpr, RangeBoundExpr, RangeKind) {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a binding: {:?}", program.statements[0].kind);
@@ -106,12 +108,12 @@ fn a_size_lift_can_be_adjusted_by_a_literal() {
 
 #[test]
 fn a_one_sided_range_is_refused_by_name() {
-    assert_parse_error_issue("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
+    assert_parse_error_issue_la("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
 }
 
 #[test]
 fn a_range_missing_its_low_end_is_a_parse_error() {
-    let result = crate::test_support::parse_program("sit saturatus<u32, ‥8> x ← 1\n");
+    let result = crate::test_support::parse_program_la("sit saturatus<u32, ‥8> x ← 1\n");
     assert!(!result.success(), "a low end is always written");
 }
 
@@ -140,7 +142,7 @@ fn malformed_ranges_are_refused_in_en() {
 fn a_range_does_not_displace_the_size_argument_of_other_heads() {
     // `list<int, size 4>` style arguments stay types and sizes; only `lo‥hi` is a
     // range slot.
-    let result = parse_ok("sit lista<numerus> xs ← [1, 2]\n");
+    let result = parse_ok_la("sit lista<numerus> xs ← [1, 2]\n");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a binding");
@@ -156,7 +158,7 @@ fn a_range_does_not_displace_the_size_argument_of_other_heads() {
 }
 
 fn list_args(source: &str) -> Vec<GenericArgExpr> {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a binding");
@@ -418,7 +420,7 @@ fn spaced_and_tight_list_size_ranges_parse_the_same_in_en() {
 
 #[test]
 fn size_witness_range_parsed_affine_ends_lower_with_resolved_snapshots() {
-    let parsed = parse_ok("sit exactus<i32, A + 1 ‥ B - 1> x ← 1\n");
+    let parsed = parse_ok_la("sit exactus<i32, A + 1 ‥ B - 1> x ← 1\n");
     let program = parsed.program.as_ref().expect("program");
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a declaration");

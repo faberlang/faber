@@ -66,6 +66,20 @@ pub(super) fn bind_fmir_text_runtime_cli<H: Host + ?Sized>(
             "fmir-text image supports at most one rest textus list operand",
         )]);
     }
+    // The list consumes the entire tail, so a scalar after it would have no
+    // argument to read and otherwise panic during binding.
+    if cli
+        .root
+        .operand
+        .last()
+        .is_some_and(|operand| matches!(operand.ty, FmirTextCliValueType::ListaTextus))
+        != (list_count == 1)
+    {
+        return Err(vec![mir_diag(
+            path,
+            "fmir-text rest textus list operand must be last",
+        )]);
+    }
     // The rest operand takes everything after the scalars, so the arity
     // rule differs by its presence: exact match without one, floor with one.
     let scalar_count = cli.root.operand.len() - list_count;
