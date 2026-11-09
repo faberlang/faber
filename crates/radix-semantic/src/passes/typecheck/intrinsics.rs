@@ -1742,7 +1742,8 @@ fn check_tensor_method_args(
             checker.unify_assign_issue(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
         }
     }
-    checker.typecheck_call_arg_exprs(&mut args[params.len().min(args.len())..]);
+    let extra = params.len().min(args.len());
+    checker.typecheck_call_arg_exprs(&mut args[extra..]);
     checker.current_shape_argument = previous_shape_argument;
     checker.current_shape_return_expr = previous_shape_return_expr;
     ret
