@@ -1844,6 +1844,68 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
 }
 
+/// A matrix × vector product runs on Metal for any K and any row count: K below one four-wide
+/// load per invocation, K with a remainder past the four-wide loop (`K % 4` of 1, 2 and 3), and
+/// rows that end inside a workgroup's tile, at literal and run-time shapes. The values are exact
+/// small dyadics, so any summation order gives the reference interpreter's bits.
+#[test]
+fn a_matrix_vector_product_covers_every_k_remainder_on_metal() {
+    let source = format!(
+        r#"{PROJECTION_FILLS}
+@ kernel
+@ public
+fn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{
+    gmy ⇇ gmw · gmx
+}}
+
+fn checksum<size N>(tensor<f32, [N]> y) → f64 {{
+    mut f64 total ← 0.0
+    for range 0 ‥ N let r {{
+        total ← total + (y[[r]] ↦ f64) * 32.0 * ((r + 1) ↦ f64)
+    }}
+    return total
+}}
+
+main {{
+    mut tensor<f32, [13, 7]> w1 ← tf32[13, 7] {{}}
+    mut tensor<f32, [7]> x1 ← tf32[7] {{}}
+    mut tensor<f32, [13]> y1 ← tf32[13] {{}}
+    fill2(mut w1)
+    fill1(mut x1)
+    gemv(w1, x1, mut y1)
+    print checksum(y1)
+    mut tensor<f32, [20, 130]> w2 ← tf32[20, 130] {{}}
+    mut tensor<f32, [130]> x2 ← tf32[130] {{}}
+    mut tensor<f32, [20]> y2 ← tf32[20] {{}}
+    fill2(mut w2)
+    fill1(mut x2)
+    gemv(w2, x2, mut y2)
+    print checksum(y2)
+    mut tensor<f32, [9, 1029]> w3 ← tf32[9, 1029] {{}}
+    mut tensor<f32, [1029]> x3 ← tf32[1029] {{}}
+    mut tensor<f32, [9]> y3 ← tf32[9] {{}}
+    fill2(mut w3)
+    fill1(mut x3)
+    gemv(w3, x3, mut y3)
+    print checksum(y3)
+    let int rows ← 11
+    let int width ← 263
+    let size R ← rows
+    let size K ← width
+    mut tensor<f32, [size R, size K]> w4 ← tf32[size R, size K] {{}}
+    mut tensor<f32, [size K]> x4 ← tf32[size K] {{}}
+    mut tensor<f32, [size R]> y4 ← tf32[size R] {{}}
+    fill2(mut w4)
+    fill1(mut x4)
+    gemv(w4, x4, mut y4)
+    print checksum(y4)
+}}
+"#
+    );
+    let stdout = assert_strict_metal_jit_matches_reference(&source, "gemv_k_remainders");
+    assert_eq!(String::from_utf8_lossy(&stdout).lines().count(), 4);
+}
+
 /// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
 /// the reference interpreter agree to the bit under any summation order.
 const PROJECTION_FILLS: &str = r#"@ kernel
