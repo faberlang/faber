@@ -1253,6 +1253,10 @@ pub struct KernelRequirementWire {
     pub name: String,
     /// Device-target reports in semantic producer order; not a list of available backends.
     pub target_reports: Vec<KernelTargetRequirementWire>,
+    /// Integer intermediates device lowering carries in 64 bits, by expression span; empty in
+    /// artifacts written before the field existed.
+    #[serde(default)]
+    pub carried_intermediates: Vec<Span>,
 }
 
 /// Persisted kernel admission reports for one analyzed module.

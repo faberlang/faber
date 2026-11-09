@@ -116,6 +116,13 @@ pub struct KernelRequirement {
     pub tier: KernelTier,
     /// One admission row per entry of [`DEVICE_TARGETS`], in that order.
     pub target_reports: Vec<KernelTargetRequirement>,
+    /// The integer intermediates whose exact range leaves the portable 32-bit
+    /// envelope while their own type is narrower, and which fit the signed
+    /// 64-bit carrier, by expression span. Math happens without width until
+    /// the store, so device lowering computes each in the `i64` carrier and
+    /// checks its store; a target with wide values admits them on that basis.
+    /// Spans may originate in a transitive callee's body.
+    pub carried_intermediates: Vec<Span>,
 }
 
 /// Target-local numeric and call-graph facts used by reporting and admission.
@@ -1236,6 +1243,11 @@ fn analyze_kernel(
             &trapping_stores,
             recursive,
         ),
+        carried_intermediates: wide_intermediates
+            .iter()
+            .filter(|(_, range, native)| !*native && wide_lane_width(range) == NumericWidth::I64)
+            .map(|(span, _, _)| *span)
+            .collect(),
     }
 }
 
@@ -1267,12 +1279,17 @@ fn target_rows(
                     }
                 }));
             }
-            // A wide intermediate is accepted only when its expression type
-            // already holds the whole range and the target permits wide
-            // values. Do not assume that lowering widens a narrower source
-            // type merely because the mathematical result needs another lane.
+            // A wide intermediate is accepted on a target with wide values
+            // when its range fits the signed 64-bit carrier: either its
+            // expression type is already that lane, or it is narrow integer
+            // arithmetic, which the device computes in the carrier and checks
+            // at the store (`radix_mir::wide_carriers`, the `NarrowStore`
+            // checked site). An unsigned range past the signed carrier needs a
+            // native `u64` expression.
             for (span, range, native) in wide_intermediates {
-                if *native && target.supports_wide_kernel_values() {
+                if (*native || wide_lane_width(range) == NumericWidth::I64)
+                    && target.supports_wide_kernel_values()
+                {
                     continue;
                 }
                 target_failures.push(KernelRequirementFailure::UnsupportedIntegerWidth {

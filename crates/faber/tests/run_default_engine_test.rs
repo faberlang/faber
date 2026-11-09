@@ -2755,6 +2755,189 @@ main {
     assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
 }
 
+/// Narrow integer arithmetic whose exact value leaves its type is carried in 64 bits on Metal,
+/// as the host carries it, and only the store applies the cell's width (numeric model: math
+/// happens in the ether): `x * 3 - x * 2` and `(x + y) / 2` over `i32` near 2^31, a 48-bit masked
+/// `u32` product divided back into range, an `i32` shifted past its width and divided back, and a
+/// product stored into a `wrapping<i32>` cell, which reduces it. Metal matches the reference.
+#[test]
+fn narrow_integer_arithmetic_is_carried_in_64_bits_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn triple(tensor<i32, [6]> v, mut tensor<i32, [6]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← x * 3 - x * 2
+    }
+}
+
+@ kernel
+@ public
+fn midpoint(tensor<i32, [6]> a, tensor<i32, [6]> b, mut tensor<i32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x + b[[i]]) / 2
+    }
+}
+
+@ kernel
+@ public
+fn masked(tensor<u32, [6]> a, tensor<u32, [6]> b, mut tensor<u32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+    }
+}
+
+@ kernel
+@ public
+fn shifted(tensor<i32, [6]> a, mut tensor<i32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x ⇐ 4) / 32
+    }
+}
+
+@ kernel
+@ public
+fn wrap_store(tensor<i32, [6]> a, mut tensor<wrapping<i32>, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x * 4) ↦ wrapping<i32>
+    }
+}
+
+main {
+    mut tensor<i32, [6]> v ← ti32[6] {}
+    mut tensor<i32, [6]> w ← ti32[6] {}
+    mut tensor<u32, [6]> ua ← tu32[6] {}
+    mut tensor<u32, [6]> ub ← tu32[6] {}
+    mut tensor<i32, [6]> s ← ti32[6] {}
+    for range 0 ‥ 6 let i {
+        v[[i]] ← 2000000000 - (i ↦ i32) * 100000000
+        w[[i]] ← 1900000000 + (i ↦ i32)
+        ua[[i]] ← 16000000 + (i ↦ u32)
+        ub[[i]] ← 15000000 + (i ↦ u32) * 7
+        s[[i]] ← 2000000000 - (i ↦ i32) * 1000
+    }
+    mut tensor<i32, [6]> o1 ← ti32[6] {}
+    mut tensor<i32, [6]> o2 ← ti32[6] {}
+    mut tensor<u32, [6]> o4 ← tu32[6] {}
+    mut tensor<i32, [6]> o5 ← ti32[6] {}
+    mut tensor<wrapping<i32>, [6]> o6 ← tensor<wrapping<i32>, [6]> {}
+    triple(v, mut o1)
+    midpoint(v, w, mut o2)
+    masked(ua, ub, mut o4)
+    shifted(s, mut o5)
+    wrap_store(v, mut o6)
+    for range 0 ‥ 6 let i {
+        print o1[[i]], o2[[i]], o4[[i]], o5[[i]], o6[[i]]
+    }
+}
+"#,
+        "narrow_integer_carrier",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&stdout).lines().next(),
+        Some("2000000000 1950000000 228881835 1000000000 -589934592")
+    );
+}
+
+/// A carried value that does not fit its `i32` cell traps at the store on Metal, through the
+/// store's fault site, naming the cell's width, the stored slot and the first failing lane.
+#[test]
+fn a_carried_value_that_does_not_fit_its_cell_traps_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("narrow_store_trap.fab");
+    fs::write(&entry, r#"@ kernel
+@ public
+fn triple(tensor<i32, [4]> v, mut tensor<i32, [4]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← x * 3
+    }
+}
+
+main {
+    mut tensor<i32, [4]> v ← ti32[4] {}
+    mut tensor<i32, [4]> o ← ti32[4] {}
+    for range 0 ‥ 4 let i {
+        v[[i]] ← (i ↦ i32) * 300000000
+    }
+    triple(v, mut o)
+    print o[[0]]
+}
+"#).expect("write kernel program");
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP narrow_store_trap: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_ne!(metal.status, Some(0), "{metal:?}");
+    assert!(metal.stdout.is_empty(), "{metal:?}");
+    assert!(
+        metal.stderr.contains("a value does not fit in `i32` (assignment to `o`)")
+            && metal.stderr.contains("lane 3"),
+        "{metal:?}"
+    );
+}
+
+/// `(left + right) / 2 ≺ left` over `wrapping<i32>` is exact on Metal: 2·10^9 + 2·10^9 is carried,
+/// halved back to 2·10^9, and is not less than itself. A wrapping word reduces only at a store
+/// (ruling 2026-10-28; numeric model). The CPU device agrees; the reference interpreter
+/// currently wraps the sum per operation and answers `1` for the first lane, a known defect against that
+/// ruling, so this test pins Metal's answer instead of comparing with it.
+#[test]
+fn a_wrapping_intermediate_is_exact_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("wrapping_exact.fab");
+    fs::write(&entry, r#"@ kernel
+@ public
+fn half(wrapping<i32> left, wrapping<i32> right) → bool {
+    return (left + right) / 2 ≺ left
+}
+
+@ kernel
+@ public
+fn apply(tensor<wrapping<i32>, [2]> c, mut tensor<i32, [2]> o) → void {
+    for from c at [i] thread lane let x {
+        if half(x, x) {
+            o[[i]] ← 1
+        } else {
+            o[[i]] ← 0
+        }
+    }
+}
+
+main {
+    mut tensor<wrapping<i32>, [2]> c ← tensor<wrapping<i32>, [2]> {}
+    c[[0]] ← 2000000000
+    c[[1]] ← 5
+    mut tensor<i32, [2]> o ← ti32[2] {}
+    apply(c, mut o)
+    print o[[0]], o[[1]]
+}
+"#).expect("write kernel program");
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP wrapping_exact: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "{metal:?}");
+    assert_eq!(String::from_utf8_lossy(&metal.stdout), "0 0\n", "{metal:?}");
+}
+
 /// Softmax, RMSNorm and LayerNorm at literal shapes run on the device and match an f64 host
 /// oracle within the kernel tolerance, at widths no SIMD group divides (40), that SIMD groups
 /// divide (96), and that the 128-lane workgroup divides (384, 2048); and with one SIMD group per
