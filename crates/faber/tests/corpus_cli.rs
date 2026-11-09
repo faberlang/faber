@@ -1454,6 +1454,27 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
     }
 }
 
+#[test]
+fn corpus_roundtrip_accepts_a_group_declared_all_inapplicable_product_suite() {
+    let suite = probe_suite(
+        "group = \"product\"\n\n[targets.roundtrip]\nmode = \"roundtrip\"\n\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\n\
+         reason = \"packages are not single-file roundtrip inputs\"\n",
+        "group = \"product\"\n",
+    );
+    let output = run_corpus(suite.path(), "roundtrip");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(rows[0]["status"], "not-applicable");
+    let summary = rows.last().expect("summary");
+    assert_eq!(summary["not_applicable"], 1);
+    assert_eq!(summary["status"], "pass");
+}
+
 /// A runner-only suite case with no output assertions, for filter tests.
 fn check_only_case(suite: &std::path::Path, name: &str) {
     let case = suite.join("cases").join(name);
