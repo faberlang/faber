@@ -743,7 +743,7 @@ impl LocalePack {
             &diagnostic.args,
         )?;
         if let Some(issue) = missing_issue {
-            write!(message, " [locale pack missing row: {code}.{issue}]").ok();
+            message.push_str(&format!(" [locale pack missing row: {code}.{issue}]"));
         }
         let help = template
             .help
