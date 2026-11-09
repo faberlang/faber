@@ -309,6 +309,15 @@ impl Emitter<'_> {
             MirMathFunction::Sin => "sin",
             MirMathFunction::Cos => "cos",
             MirMathFunction::Tan => "tan",
+            MirMathFunction::Asin => "asin",
+            MirMathFunction::Acos => "acos",
+            MirMathFunction::Atan => "atan",
+            MirMathFunction::Sinh => "sinh",
+            MirMathFunction::Cosh => "cosh",
+            MirMathFunction::Tanh => "tanh",
+            MirMathFunction::Asinh => "asinh",
+            MirMathFunction::Acosh => "acosh",
+            MirMathFunction::Atanh => "atanh",
         };
         let call = if is32 {
             format!("{base}f({})", receiver.text)

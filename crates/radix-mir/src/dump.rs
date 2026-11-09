@@ -764,6 +764,15 @@ fn tensor_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Sin => "tensor_math_sin",
         MirMathFunction::Cos => "tensor_math_cos",
         MirMathFunction::Tan => "tensor_math_tan",
+        MirMathFunction::Asin => "tensor_math_asin",
+        MirMathFunction::Acos => "tensor_math_acos",
+        MirMathFunction::Atan => "tensor_math_atan",
+        MirMathFunction::Sinh => "tensor_math_sinh",
+        MirMathFunction::Cosh => "tensor_math_cosh",
+        MirMathFunction::Tanh => "tensor_math_tanh",
+        MirMathFunction::Asinh => "tensor_math_asinh",
+        MirMathFunction::Acosh => "tensor_math_acosh",
+        MirMathFunction::Atanh => "tensor_math_atanh",
     }
 }
 
@@ -780,6 +789,15 @@ fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Sin => "scalar_math_sin",
         MirMathFunction::Cos => "scalar_math_cos",
         MirMathFunction::Tan => "scalar_math_tan",
+        MirMathFunction::Asin => "scalar_math_asin",
+        MirMathFunction::Acos => "scalar_math_acos",
+        MirMathFunction::Atan => "scalar_math_atan",
+        MirMathFunction::Sinh => "scalar_math_sinh",
+        MirMathFunction::Cosh => "scalar_math_cosh",
+        MirMathFunction::Tanh => "scalar_math_tanh",
+        MirMathFunction::Asinh => "scalar_math_asinh",
+        MirMathFunction::Acosh => "scalar_math_acosh",
+        MirMathFunction::Atanh => "scalar_math_atanh",
     }
 }
 

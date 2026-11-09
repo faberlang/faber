@@ -1866,6 +1866,15 @@ impl FunctionLower<'_, '_> {
                         MirMathFunction::Sin => 3,
                         MirMathFunction::Cos => 4,
                         MirMathFunction::Cbrt => 6,
+                        MirMathFunction::Asin => 7,
+                        MirMathFunction::Acos => 8,
+                        MirMathFunction::Atan => 9,
+                        MirMathFunction::Sinh => 10,
+                        MirMathFunction::Cosh => 11,
+                        MirMathFunction::Tanh => 12,
+                        MirMathFunction::Asinh => 13,
+                        MirMathFunction::Acosh => 14,
+                        MirMathFunction::Atanh => 15,
                         _ => 5,
                     };
                     let code = self.builder.ins().iconst(types::I32, code);

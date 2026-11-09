@@ -765,6 +765,24 @@ pub enum MirMathFunction {
     Cos,
     /// `tangens` (en `tan`): tangent of an angle in radians.
     Tan,
+    /// `arcus_sinus` (en `asin`): arcsine: the angle in `[-π/2, π/2]` whose sine is the operand. `|x| > 1` is NaN.
+    Asin,
+    /// `arcus_cosinus` (en `acos`): arccosine: the angle in `[0, π]` whose cosine is the operand. `|x| > 1` is NaN.
+    Acos,
+    /// `arcus_tangens` (en `atan`): arctangent: the angle in `(-π/2, π/2)` whose tangent is the operand.
+    Atan,
+    /// `sinus_hyperbolicus` (en `sinh`): hyperbolic sine. Overflow is infinity.
+    Sinh,
+    /// `cosinus_hyperbolicus` (en `cosh`): hyperbolic cosine. Overflow is infinity.
+    Cosh,
+    /// `tangens_hyperbolica` (en `tanh`): hyperbolic tangent, in `[-1, 1]`.
+    Tanh,
+    /// `area_sinus_hyperbolicus` (en `asinh`): inverse hyperbolic sine.
+    Asinh,
+    /// `area_cosinus_hyperbolicus` (en `acosh`): inverse hyperbolic cosine. `x < 1` is NaN.
+    Acosh,
+    /// `area_tangens_hyperbolica` (en `atanh`): inverse hyperbolic tangent. `|x| = 1` is ±infinity and `|x| > 1` is NaN.
+    Atanh,
 }
 
 impl MirMathFunction {
@@ -773,7 +791,7 @@ impl MirMathFunction {
     /// [`Self::from_latin_name`] searches this list. Keep it exhaustive with the enum;
     /// `radix-intrinsics/src/tensor_math_test.rs` checks it against the separately declared
     /// catalog rows, rather than generating those rows here.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 18] = [
         Self::Abs,
         Self::Sqrt,
         Self::Cbrt,
@@ -783,6 +801,15 @@ impl MirMathFunction {
         Self::Sin,
         Self::Cos,
         Self::Tan,
+        Self::Asin,
+        Self::Acos,
+        Self::Atan,
+        Self::Sinh,
+        Self::Cosh,
+        Self::Tanh,
+        Self::Asinh,
+        Self::Acosh,
+        Self::Atanh,
     ];
 
     /// Lowercase diagnostic/runtime label, not the canonical Latin catalog key.
@@ -801,6 +828,15 @@ impl MirMathFunction {
             Self::Sin => "sin",
             Self::Cos => "cos",
             Self::Tan => "tan",
+            Self::Asin => "asin",
+            Self::Acos => "acos",
+            Self::Atan => "atan",
+            Self::Sinh => "sinh",
+            Self::Cosh => "cosh",
+            Self::Tanh => "tanh",
+            Self::Asinh => "asinh",
+            Self::Acosh => "acosh",
+            Self::Atanh => "atanh",
         }
     }
 
@@ -819,6 +855,15 @@ impl MirMathFunction {
             Self::Sin => "sinus",
             Self::Cos => "cosinus",
             Self::Tan => "tangens",
+            Self::Asin => "arcus_sinus",
+            Self::Acos => "arcus_cosinus",
+            Self::Atan => "arcus_tangens",
+            Self::Sinh => "sinus_hyperbolicus",
+            Self::Cosh => "cosinus_hyperbolicus",
+            Self::Tanh => "tangens_hyperbolica",
+            Self::Asinh => "area_sinus_hyperbolicus",
+            Self::Acosh => "area_cosinus_hyperbolicus",
+            Self::Atanh => "area_tangens_hyperbolica",
         }
     }
 
@@ -838,7 +883,7 @@ impl MirMathFunction {
     /// This is deliberately [`Self::ALL`] minus `Abs`: scalar absolute value uses the
     /// shared numeric [`MirCollectionOp::Absolute`] operation. The list describes admitted
     /// catalog rows, not a restriction enforced by constructing an enum payload.
-    pub const SCALAR: [Self; 8] = [
+    pub const SCALAR: [Self; 17] = [
         Self::Sqrt,
         Self::Cbrt,
         Self::Exp,
@@ -847,6 +892,15 @@ impl MirMathFunction {
         Self::Sin,
         Self::Cos,
         Self::Tan,
+        Self::Asin,
+        Self::Acos,
+        Self::Atan,
+        Self::Sinh,
+        Self::Cosh,
+        Self::Tanh,
+        Self::Asinh,
+        Self::Acosh,
+        Self::Atanh,
     ];
 
     /// Whether this function requires floating-point elements rather than also accepting

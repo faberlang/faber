@@ -143,6 +143,15 @@ struct LibmRefs {
     cos: cranelift_codegen::ir::FuncRef,
     tan: cranelift_codegen::ir::FuncRef,
     cbrt: cranelift_codegen::ir::FuncRef,
+    asin: cranelift_codegen::ir::FuncRef,
+    acos: cranelift_codegen::ir::FuncRef,
+    atan: cranelift_codegen::ir::FuncRef,
+    sinh: cranelift_codegen::ir::FuncRef,
+    cosh: cranelift_codegen::ir::FuncRef,
+    tanh: cranelift_codegen::ir::FuncRef,
+    asinh: cranelift_codegen::ir::FuncRef,
+    acosh: cranelift_codegen::ir::FuncRef,
+    atanh: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
 }
 
@@ -156,6 +165,15 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn cos(value: f64) -> f64;
         fn tan(value: f64) -> f64;
         fn cbrt(value: f64) -> f64;
+        fn asin(value: f64) -> f64;
+        fn acos(value: f64) -> f64;
+        fn atan(value: f64) -> f64;
+        fn sinh(value: f64) -> f64;
+        fn cosh(value: f64) -> f64;
+        fn tanh(value: f64) -> f64;
+        fn asinh(value: f64) -> f64;
+        fn acosh(value: f64) -> f64;
+        fn atanh(value: f64) -> f64;
         fn fmod(left: f64, right: f64) -> f64;
     }
     vec![
@@ -166,6 +184,15 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("cos", cos as *const u8),
         ("tan", tan as *const u8),
         ("cbrt", cbrt as *const u8),
+        ("asin", asin as *const u8),
+        ("acos", acos as *const u8),
+        ("atan", atan as *const u8),
+        ("sinh", sinh as *const u8),
+        ("cosh", cosh as *const u8),
+        ("tanh", tanh as *const u8),
+        ("asinh", asinh as *const u8),
+        ("acosh", acosh as *const u8),
+        ("atanh", atanh as *const u8),
         ("fmod", fmod as *const u8),
     ]
 }
@@ -196,6 +223,15 @@ fn declare_libm(
         cos: import("cos", &unary)?,
         tan: import("tan", &unary)?,
         cbrt: import("cbrt", &unary)?,
+        asin: import("asin", &unary)?,
+        acos: import("acos", &unary)?,
+        atan: import("atan", &unary)?,
+        sinh: import("sinh", &unary)?,
+        cosh: import("cosh", &unary)?,
+        tanh: import("tanh", &unary)?,
+        asinh: import("asinh", &unary)?,
+        acosh: import("acosh", &unary)?,
+        atanh: import("atanh", &unary)?,
         fmod: import("fmod", &binary)?,
     })
 }
@@ -1827,6 +1863,15 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                             MirMathFunction::Sin => self.libm_unary(self.libm.sin, wide),
                             MirMathFunction::Cos => self.libm_unary(self.libm.cos, wide),
                             MirMathFunction::Tan => self.libm_unary(self.libm.tan, wide),
+                            MirMathFunction::Asin => self.libm_unary(self.libm.asin, wide),
+                            MirMathFunction::Acos => self.libm_unary(self.libm.acos, wide),
+                            MirMathFunction::Atan => self.libm_unary(self.libm.atan, wide),
+                            MirMathFunction::Sinh => self.libm_unary(self.libm.sinh, wide),
+                            MirMathFunction::Cosh => self.libm_unary(self.libm.cosh, wide),
+                            MirMathFunction::Tanh => self.libm_unary(self.libm.tanh, wide),
+                            MirMathFunction::Asinh => self.libm_unary(self.libm.asinh, wide),
+                            MirMathFunction::Acosh => self.libm_unary(self.libm.acosh, wide),
+                            MirMathFunction::Atanh => self.libm_unary(self.libm.atanh, wide),
                         };
                         self.round_to_place(computed, destination)?
                     }
