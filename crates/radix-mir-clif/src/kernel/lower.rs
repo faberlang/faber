@@ -369,14 +369,16 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
         let mut lowerer = KernelLowerer::new(
             builder,
-            request,
-            function,
-            pointer,
-            EntryKind::Chunk,
-            term_refs,
-            libm,
-            Some(grouped),
-            FxHashMap::default(),
+            KernelLoweringInputs {
+                request,
+                function,
+                pointer,
+                entry_kind: EntryKind::Chunk,
+                term_refs,
+                libm,
+                grouped: Some(grouped),
+                internal_tensors: FxHashMap::default(),
+            },
         )?;
         lowerer.emit()?;
         lowerer.builder.seal_all_blocks();
@@ -447,14 +449,16 @@ fn compile_internal(
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
         let mut lowerer = KernelLowerer::new(
             builder,
-            request,
-            function,
-            pointer,
-            EntryKind::Internal,
-            FxHashMap::default(),
-            libm,
-            None,
-            internal_tensors,
+            KernelLoweringInputs {
+                request,
+                function,
+                pointer,
+                entry_kind: EntryKind::Internal,
+                term_refs: FxHashMap::default(),
+                libm,
+                grouped: None,
+                internal_tensors,
+            },
         )?;
         lowerer.emit()?;
         faults = lowerer.faults_possible;
@@ -537,6 +541,17 @@ struct TermCall {
     carrier: Carrier,
 }
 
+struct KernelLoweringInputs<'a, 'r> {
+    request: &'a LaneKernelRequest<'r>,
+    function: &'a MirFunction,
+    pointer: types::Type,
+    entry_kind: EntryKind,
+    term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+    libm: LibmRefs,
+    grouped: Option<GroupedRefs>,
+    internal_tensors: FxHashMap<MirLocalId, usize>,
+}
+
 /// One lowering pass over one kernel body.
 struct KernelLowerer<'a, 'f> {
     builder: FunctionBuilder<'f>,
@@ -606,15 +621,18 @@ struct KernelLowerer<'a, 'f> {
 impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn new(
         mut builder: FunctionBuilder<'f>,
-        request: &'a LaneKernelRequest<'_>,
-        function: &'a MirFunction,
-        pointer: types::Type,
-        entry_kind: EntryKind,
-        term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
-        libm: LibmRefs,
-        grouped: Option<GroupedRefs>,
-        internal_tensors: FxHashMap<MirLocalId, usize>,
+        inputs: KernelLoweringInputs<'a, '_>,
     ) -> Result<Self, String> {
+        let KernelLoweringInputs {
+            request,
+            function,
+            pointer,
+            entry_kind,
+            term_refs,
+            libm,
+            grouped,
+            internal_tensors,
+        } = inputs;
         // The tensor-parameter map is the chunk function's own local space;
         // internal helpers must not inherit it (ids collide across functions).
         let mut tensors = FxHashMap::default();

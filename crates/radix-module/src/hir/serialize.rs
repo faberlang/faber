@@ -455,6 +455,9 @@ fn kernel_requirement_failure_wire(
         Live::TensorEdgePolicyDeferred { span } => {
             KernelRequirementFailureWire::TensorEdgePolicyDeferred { span: *span }
         }
+        Live::CheckedStoreLoweringUnsupported { span, width } => {
+            KernelRequirementFailureWire::CheckedStoreLoweringUnsupported { span: *span, width: *width }
+        }
         Live::SaturatingLoweringDeferred { span, width } => {
             KernelRequirementFailureWire::SaturatingLoweringDeferred { span: *span, width: *width }
         }
