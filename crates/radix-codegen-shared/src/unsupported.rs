@@ -250,7 +250,7 @@ pub fn scalar_math(
     }
 }
 
-/// Whether `method_name` is the two-operand float `atan2` (`arcus_tangens_quadrantis`)
+/// Whether `method_name` is the two-operand float `atan2` (`atan2`)
 /// on a float receiver, following aliases and references as [`scalar_math`] does.
 ///
 /// # Panics
@@ -262,7 +262,7 @@ pub fn scalar_atan2(
     receiver_ty: Option<radix_types::TypeId>,
     method_name: &str,
 ) -> bool {
-    if method_name != "arcus_tangens_quadrantis" {
+    if method_name != "atan2" {
         return false;
     }
     let Some(mut id) = receiver_ty else {

@@ -2567,7 +2567,7 @@ impl super::FaberCodegen<'_> {
         })
     }
 
-    /// The output spelling of a math prefix word (`sin`, la `sinus`) when
+    /// The output spelling of a math prefix word (`sin`, `atanh`) when
     /// `name` is one of `radix_lexer::MATH_PREFIX_KEYS`, as authored canonical
     /// or in the output pack's spelling; a pack without a row keeps the key.
     fn math_prefix_word(&self, name: Symbol, surface: &impl KeywordSurface) -> Option<String> {

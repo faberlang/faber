@@ -21,7 +21,7 @@ locale = "en"
 #   • The word is a prefix only before a token that can only start an operand,
 #     after a space; it is never reserved, so a function or variable named
 #     `sin` keeps working: `sin(x)` is a call and `cos - x` a subtraction
-#   • The word is the locale's method name: la writes `sinus x`
+#   • The word is the locale's method name; en and la both use the math names
 #
 # Common mistakes:
 #   • `sin -x` — that is `sin - x`; write `sin (-x)`

@@ -137,8 +137,8 @@ fn math_word_lowers_to_its_method_twin() {
 
 #[test]
 fn math_word_int_operand_inherits_the_method_error() {
-    let word = first_issue("functio f(numerus x) → f64 {\n    redde sinus x\n}");
-    let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sinus()\n}");
+    let word = first_issue("functio f(numerus x) → f64 {\n    redde sin x\n}");
+    let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sin()\n}");
     assert_eq!(
         word, method,
         "the word inherits the authored method's receiver error"

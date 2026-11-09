@@ -440,7 +440,7 @@ pub enum MirCollectionOp {
     /// The runner uses exact integer-pair comparison for its default tolerances
     /// `(1e-9, 0)`; other tolerance/operand combinations take the floating path.
     Approximate,
-    /// Quadrant-aware arctangent of two float operands (`arcus_tangens_quadrantis`,
+    /// Quadrant-aware arctangent of two float operands (`atan2`,
     /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
     /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
     Atan2,
@@ -763,29 +763,31 @@ pub enum MirMathFunction {
     /// `logarithmus_decimalis` (en `log10`): base-10 logarithm; zero gives negative
     /// infinity and negative inputs give NaN.
     Log10,
-    /// `sinus` (en `sin`): sine of an angle in radians.
+    /// `sin`: sine of an angle in radians. The trigonometric family keeps the
+    /// standard math names as its canonical keys, as `matmul` and `norm` do;
+    /// packs may still translate them.
     Sin,
-    /// `cosinus` (en `cos`): cosine of an angle in radians.
+    /// `cos`: cosine of an angle in radians.
     Cos,
-    /// `tangens` (en `tan`): tangent of an angle in radians.
+    /// `tan`: tangent of an angle in radians.
     Tan,
-    /// `arcus_sinus` (en `asin`): arcsine: the angle in `[-π/2, π/2]` whose sine is the operand. `|x| > 1` is NaN.
+    /// `asin`: arcsine: the angle in `[-π/2, π/2]` whose sine is the operand. `|x| > 1` is NaN.
     Asin,
-    /// `arcus_cosinus` (en `acos`): arccosine: the angle in `[0, π]` whose cosine is the operand. `|x| > 1` is NaN.
+    /// `acos`: arccosine: the angle in `[0, π]` whose cosine is the operand. `|x| > 1` is NaN.
     Acos,
-    /// `arcus_tangens` (en `atan`): arctangent: the angle in `(-π/2, π/2)` whose tangent is the operand.
+    /// `atan`: arctangent: the angle in `(-π/2, π/2)` whose tangent is the operand.
     Atan,
-    /// `sinus_hyperbolicus` (en `sinh`): hyperbolic sine. Overflow is infinity.
+    /// `sinh`: hyperbolic sine. Overflow is infinity.
     Sinh,
-    /// `cosinus_hyperbolicus` (en `cosh`): hyperbolic cosine. Overflow is infinity.
+    /// `cosh`: hyperbolic cosine. Overflow is infinity.
     Cosh,
-    /// `tangens_hyperbolica` (en `tanh`): hyperbolic tangent, in `[-1, 1]`.
+    /// `tanh`: hyperbolic tangent, in `[-1, 1]`.
     Tanh,
-    /// `area_sinus_hyperbolicus` (en `asinh`): inverse hyperbolic sine.
+    /// `asinh`: inverse hyperbolic sine.
     Asinh,
-    /// `area_cosinus_hyperbolicus` (en `acosh`): inverse hyperbolic cosine. `x < 1` is NaN.
+    /// `acosh`: inverse hyperbolic cosine. `x < 1` is NaN.
     Acosh,
-    /// `area_tangens_hyperbolica` (en `atanh`): inverse hyperbolic tangent. `|x| = 1` is ±infinity and `|x| > 1` is NaN.
+    /// `atanh`: inverse hyperbolic tangent. `|x| = 1` is ±infinity and `|x| > 1` is NaN.
     Atanh,
 }
 
@@ -856,18 +858,18 @@ impl MirMathFunction {
             Self::Exp => "exponentia",
             Self::Ln => "logarithmus",
             Self::Log10 => "logarithmus_decimalis",
-            Self::Sin => "sinus",
-            Self::Cos => "cosinus",
-            Self::Tan => "tangens",
-            Self::Asin => "arcus_sinus",
-            Self::Acos => "arcus_cosinus",
-            Self::Atan => "arcus_tangens",
-            Self::Sinh => "sinus_hyperbolicus",
-            Self::Cosh => "cosinus_hyperbolicus",
-            Self::Tanh => "tangens_hyperbolica",
-            Self::Asinh => "area_sinus_hyperbolicus",
-            Self::Acosh => "area_cosinus_hyperbolicus",
-            Self::Atanh => "area_tangens_hyperbolica",
+            Self::Sin => "sin",
+            Self::Cos => "cos",
+            Self::Tan => "tan",
+            Self::Asin => "asin",
+            Self::Acos => "acos",
+            Self::Atan => "atan",
+            Self::Sinh => "sinh",
+            Self::Cosh => "cosh",
+            Self::Tanh => "tanh",
+            Self::Asinh => "asinh",
+            Self::Acosh => "acosh",
+            Self::Atanh => "atanh",
         }
     }
 

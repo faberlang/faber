@@ -857,7 +857,7 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 @status capture-pending
 IDENTIFIER ::=
 
-# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (sinus cosinus tangens, their arcus_ inverses, the _hyperbolicus/_hyperbolica forms and their area_ inverses; en sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved
+# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved
 @status capture-pending
 MATH_WORD ::=
 

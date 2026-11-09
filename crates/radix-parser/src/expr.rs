@@ -1072,7 +1072,7 @@ impl Parser {
     ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
     ///
-    /// A math word (`sin`, la `sinus`, …) is a prefix only under the rule of
+    /// A math word (`sin`, `atanh`, …) is a prefix only under the rule of
     /// [`Self::math_prefix_word`]; anywhere else it is an ordinary identifier.
     ///
     /// EDGE: `finge` is a unary-position variant constructor, not a prefix operator.
