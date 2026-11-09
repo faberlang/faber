@@ -2132,6 +2132,115 @@ main {
     assert_eq!(lines[7], "7 -99.0 99.0 0 0.0", "bucket 7 is empty: {lines:?}");
 }
 
+/// `out ⇇ reduce … per …` and `out ⇇ x.softmax()` in a kernel write straight into the `mut`
+/// output's storage on Metal, as their `return` forms write a fresh output.
+#[test]
+fn copy_into_forms_of_grouped_reductions_and_softmax_run_on_metal() {
+    let grouped = assert_strict_metal_jit_matches_reference(
+        r#"# `out ⇇ reduce … per …` in a kernel is the same whole-grid reduction as
+# `return reduce … per …`: the device writes the buckets straight into the
+# `mut` output's storage.
+@ kernel
+@ public
+fn fillw(mut tensor<f32, [12]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 7 + 3) % 11 ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
+    out ⇇ reduce via max from w at [i] per [i % 3] coalesce -1.0
+}
+
+@ kernel
+@ public
+fn totals(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
+    out ⇇ reduce via sum from w at [i] per [i % 3]
+}
+
+main {
+    mut tensor<f32, [12]> w ← tf32[12] {}
+    mut tensor<f32, [4]> hi ← tf32[4] {}
+    mut tensor<f32, [4]> sums ← tf32[4] {}
+    fillw(mut w)
+    largest(w, mut hi)
+    totals(w, mut sums)
+    for range 0 ‥ 4 let g {
+        print "§ § §"(g, hi[[g]], sums[[g]])
+    }
+}
+
+"#,
+        "grouped_copy_into",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&grouped),
+        "0 1.5 3.0\n1 5.0 17.0\n2 3.0 9.0\n3 -1.0 0.0\n"
+    );
+    let softmax = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn soft<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> p) → void {
+    p ⇇ s.softmax()
+}
+
+fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → int {
+    mut int bad ← 0
+    for range 0 ‥ R let r {
+        mut f64 m ← -1.0e30
+        for range 0 ‥ C let c {
+            let f64 v ← s[[r, c]] ↦ f64
+            if v ≻ m {
+                m ← v
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ C let c {
+            total ← total + ((s[[r, c]] ↦ f64) - m).exp()
+        }
+        for range 0 ‥ C let c {
+            let f64 want ← ((s[[r, c]] ↦ f64) - m).exp() / total
+            if ((p[[r, c]] ↦ f64) - want).abs() ≻ 0.000001 {
+                bad ← bad + 1
+            }
+        }
+    }
+    return bad
+}
+
+main {
+    mut tensor<f32, [4, 40]> s1 ← tf32[4, 40] {}
+    mut tensor<f32, [4, 40]> p1 ← tf32[4, 40] {}
+    fill(mut s1)
+    soft(s1, mut p1)
+    print check(s1, p1)
+    for range 0 ‥ 2 let k {
+        let int width ← 64 + k * 1984
+        let size C ← width
+        mut tensor<f32, [3, size C]> s2 ← tf32[3, size C] {}
+        mut tensor<f32, [3, size C]> p2 ← tf32[3, size C] {}
+        fill(mut s2)
+        soft(s2, mut p2)
+        print check(s2, p2)
+    }
+}
+"#,
+        "softmax_copy_into",
+    );
+    // Elements further than 1e-6 from an f64 softmax: width 40, then run-time 64 and 2048.
+    assert_eq!(String::from_utf8_lossy(&softmax), "0\n0\n0\n");
+}
+
 /// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
 /// the reference interpreter agree to the bit under any summation order.
 const PROJECTION_FILLS: &str = r#"@ kernel

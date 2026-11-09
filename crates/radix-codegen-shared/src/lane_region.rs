@@ -165,8 +165,12 @@ fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
     ) {
         return Some(expr);
     }
+    // `x ← reduce …` and `out ⇇ reduce …` both hand the reduction's result to a destination;
+    // a device body forwards the copy-into to its output buffer.
     let candidate = match &expr.kind {
-        HirExpressionKind::Assign(_, value) => value.as_ref(),
+        HirExpressionKind::Assign(_, value) | HirExpressionKind::CopyInto { value, .. } => {
+            value.as_ref()
+        }
         _ => expr,
     };
     grid_reduction_from_expr(candidate).map(|_| candidate)
