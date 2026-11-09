@@ -3324,11 +3324,35 @@ impl MirKernelSignature {
             &context,
         )?;
 
-        let input = input_resources
-            .first()
-            .cloned()
-            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
-        let extra_inputs = input_resources.into_iter().skip(1).collect();
+        let mut output_resource = indexed_view_output_resource(
+            output,
+            context.output_position,
+            output_element_ty,
+            output_element_count,
+            context.interner,
+        );
+        let mut input_resources = input_resources.into_iter();
+        let input = match input_resources.next() {
+            Some(input) => input,
+            // A lane-form kernel whose tensors are all `mut` outputs
+            // (`fill(mut a, mut b)`) has no read-only input. Its first output
+            // supplies the lane domain, as in the one-`mut` in-place form, so
+            // the input and output fields alias one read-write binding and
+            // `resources()` binds it once.
+            None if is_lane_form(function)
+                && !kernel_has_collection_op(function, |_| true)
+                && grid_reduce_node(function).is_none()
+                && scan_node(function).is_none() =>
+            {
+                output_resource.access = MirKernelResourceAccess::ReadWrite;
+                MirKernelResource {
+                    role: MirKernelResourceRole::Input,
+                    ..output_resource.clone()
+                }
+            }
+            None => return Err(MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT)),
+        };
+        let extra_inputs = input_resources.collect();
 
         // Further `mut` outputs of a lane-form kernel, each bound at its
         // declared position. The dispatch covers the largest output, so no
@@ -3366,13 +3390,7 @@ impl MirKernelSignature {
             function: function.id,
             input,
             extra_inputs,
-            output: indexed_view_output_resource(
-                output,
-                context.output_position,
-                output_element_ty,
-                output_element_count,
-                context.interner,
-            ),
+            output: output_resource,
             extra_outputs: extra_output_resources,
             accumulation_buffers: Vec::new(),
             builtin_inputs: context.builtin_inputs,

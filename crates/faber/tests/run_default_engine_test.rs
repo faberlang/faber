@@ -1749,3 +1749,230 @@ main {
         "strict_jit_metal_matches_reference_mutable_class_field",
     );
 }
+
+/// A lane kernel whose tensors are all `mut` outputs takes its lane domain from the first one,
+/// as a one-`mut` in-place kernel does, so it dispatches on the device instead of failing ABI
+/// synthesis for want of a read-only input.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_lane_kernel_with_only_mut_tensors_runs_on_the_device() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("fill.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel fill<size C>(mut tensor<f32, [C, 4]> kc, mut tensor<f32, [C, 4]> vc) → void {\n    for from kc at [c, j] thread lane let old {\n        kc[[c, j]] ← ((c * 7 + j * 3) % 11 ↦ f32) * 0.0625\n        vc[[c, j]] ← ((c * 3 + j * 5) % 17 ↦ f32) * 0.0625\n    }\n}\n\nmain {\n    mut tensor<f32, [8, 4]> kc ← tensor<f32, [8, 4]> {}\n    mut tensor<f32, [8, 4]> vc ← tensor<f32, [8, 4]> {}\n    fill(mut kc, mut vc)\n    print kc[[1, 1]]\n    print vc[[7, 3]]\n}\n",
+    )
+    .expect("fixture");
+    let run = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(run.status, Some(0), "{run:?}");
+    // kc[1, 1] = (7 + 3) % 11 / 16; vc[7, 3] = (21 + 15) % 17 / 16.
+    assert_eq!(run.stdout, b"0.625\n0.125\n", "{run:?}");
+}
+
+/// When the device session declines a kernel the host calls, the strict refusal names the
+/// kernel and carries the session's reason, not an anonymous `shader function` gap.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_declined_kernel_is_named_in_the_strict_refusal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("declined.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
+    )
+    .expect("fixture");
+    let refusal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(refusal.status, Some(69), "{refusal:?}");
+    assert!(
+        refusal.stdout.is_empty(),
+        "the program never ran: {refusal:?}"
+    );
+    assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+    assert!(
+        refusal
+            .stderr
+            .contains("shader function `bad` was not admitted to the device"),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.stderr.contains("more than one output parameter"),
+        "{refusal:?}"
+    );
+}
+
+/// A generic kernel whose body writes with `⇇` and lives in another module of the package is
+/// instantiated from its template at package level. The template takes the device form in its own
+/// unit, so the `⇇` is the output-buffer store the matmul recipe writes rather than a host copy
+/// that no device recipe accepts, and the imported GEMV runs on Metal like a local one.
+#[test]
+fn an_imported_generic_glyph_kernel_runs_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let package = dir.path();
+    fs::create_dir_all(package.join("src")).expect("source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src/ops.fab"),
+        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw · gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
+    )
+    .expect("module");
+    fs::write(
+        package.join("src/main.fab"),
+        "import from \"./ops\" ops\n\nmain {\n    mut tensor<f32, [6, 5]> w ← tf32[6, 5] {}\n    mut tensor<f32, [5]> x ← tf32[5] {}\n    mut tensor<f32, [6]> y ← tf32[6] {}\n    ops.fill2(mut w)\n    ops.fill1(mut x)\n    ops.gemv(w, x, mut y)\n    for range 0 ‥ 6 let i {\n        print y[[i]] * 32.0\n    }\n}\n",
+    )
+    .expect("entry");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
+    assert_eq!(
+        reference.stdout, b"10.0\n-19.0\n40.0\n-44.0\n-18.0\n41.0\n",
+        "{reference:?}"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(package),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
+}
+
+/// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
+/// the reference interpreter agree to the bit under any summation order.
+const PROJECTION_FILLS: &str = r#"@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+"#;
+
+/// The host half shared by the fused-projection programs; `CALL` is the projection call.
+const PROJECTION_MAIN: &str = r#"main {
+    mut tensor<f32, [96, 64]> wq ← tf32[96, 64] {}
+    mut tensor<f32, [32, 64]> wk ← tf32[32, 64] {}
+    mut tensor<f32, [32, 64]> wv ← tf32[32, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [96]> q ← tf32[96] {}
+    mut tensor<f32, [32]> k ← tf32[32] {}
+    mut tensor<f32, [32]> v ← tf32[32] {}
+    fill2(mut wq)
+    fill2(mut wk)
+    fill2(mut wv)
+    fill1(mut x)
+    CALL
+    print q[[5]] * 32.0
+    print k[[7]] * 32.0
+    print v[[31]] * 32.0
+}
+"#;
+
+/// One kernel writing three outputs with three `⇇ ·` statements decomposes into one subchain
+/// per product, each storing its own output parameter, and runs on Metal like three kernels.
+#[test]
+fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq · x\n    k ⇇ wk · x\n    v ⇇ wv · x\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "several_glyph_outputs");
+}
+
+/// A kernel calling a glyph-GEMV kernel three times composes the calls into its own body;
+/// read-only arguments alias the caller's tensors, so every product reads the caller's buffers.
+#[test]
+fn a_kernel_calling_glyph_kernels_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw · gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");
+}
+
+/// A kernel loop with a positive literal step needs no run-time step check, so it lowers with
+/// no panic path and runs on the device; the checker models its binder with the unit-step
+/// bounds, since a stepped range visits a subset of them.
+#[test]
+fn a_kernel_range_with_a_literal_step_runs_on_metal() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn from_lane(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range p ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn from_zero(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [96]> x ← tf32[96] {}
+    mut tensor<f32, [8]> a ← tf32[8] {}
+    mut tensor<f32, [8]> b ← tf32[8] {}
+    fill(mut x, 0.5)
+    from_lane(x, mut a)
+    from_zero(x, mut b)
+    print a[[0]]
+    print a[[7]]
+    print b[[3]]
+}
+"#,
+        "kernel_range_literal_step",
+    );
+}
