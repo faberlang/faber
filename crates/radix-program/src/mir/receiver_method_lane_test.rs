@@ -8,6 +8,7 @@
 use super::*;
 use radix_mir_runner::BufferHost;
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn package_test_same_unit_receiver_methods_execute() {
     let dir = crate::test_support::test_temp_dir("same-unit-receiver-method");

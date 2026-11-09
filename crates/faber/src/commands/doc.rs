@@ -30,7 +30,6 @@ use radix::module::syntax::{
     Annotation, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind, Trivia,
 };
 use serde::Serialize;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Version of the `faber doc --json` envelope; bump on a key change, not for each source file.
@@ -602,7 +601,7 @@ impl<'a> Source<'a> {
         self.slice(from, fallback)
             .find('{')
             .map_or(fallback, |offset| {
-                from + u32::try_from(offset).expect("source span offsets fit in u32")
+                u32::try_from(offset).map_or(fallback, |offset| from.saturating_add(offset))
             })
     }
 }
@@ -617,9 +616,9 @@ pub(crate) fn render_text(files: &[DocFile]) -> String {
         if index > 0 {
             out.push('\n');
         }
-        writeln!(out, "== {} ==", file.path).unwrap();
+        out.push_str(&format!("== {} ==\n", file.path));
         if let Some(module) = &file.module {
-            writeln!(out, "\n{}", module.name).unwrap();
+            out.push_str(&format!("\n{}\n", module.name));
             push_doc(&mut out, module.doc.as_deref(), "    ");
         }
         for item in &file.items {
@@ -633,9 +632,9 @@ pub(crate) fn render_text(files: &[DocFile]) -> String {
             push_doc(&mut out, item.doc.as_deref(), "    ");
             for member in &item.members {
                 for annotation in &member.annotations {
-                    writeln!(out, "  {annotation}").unwrap();
+                    out.push_str(&format!("  {annotation}\n"));
                 }
-                writeln!(out, "  {}", member.signature).unwrap();
+                out.push_str(&format!("  {}\n", member.signature));
                 push_doc(&mut out, member.doc.as_deref(), "      ");
             }
         }

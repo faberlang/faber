@@ -2257,6 +2257,16 @@ impl MirKernelSignature {
         interner: Option<&Interner>,
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Self, MirAbiError> {
+        // An explicit output parameter is a distinct reduction ABI from a scalar return: it
+        // already owns the result buffer that receives each workgroup's partial.
+        if let Some(signature) = Self::reduction_output_parameter_kernel(
+            function,
+            validation,
+            interner,
+            allow_host_owned_tensor_entry,
+        )? {
+            return Ok(signature);
+        }
         // A scalar reduction result is host-combined from per-workgroup partials, not a
         // one-cell elementwise output. Select that contract before generic returned buffers.
         if let Some(signature) = Self::reduction_scalar_return_kernel(
@@ -2618,6 +2628,177 @@ impl MirKernelSignature {
         })
     }
 
+    /// Recognize a reduction kernel whose per-workgroup partials are written to a declared
+    /// mutable tensor parameter.
+    ///
+    /// The reduction contract supplies the workgroup width, input extent, and partial count;
+    /// the mutable parameter supplies the existing output binding. This form is restricted to a
+    /// vacuum-return, non-lane kernel with exactly one mutable tensor output and at least one
+    /// read-only tensor input. The reduction's source must resolve to one of those inputs, and
+    /// its element type must match the output. `Ok(None)` means the function is not this form;
+    /// malformed recognized tensor views retain their ordinary ABI errors.
+    fn reduction_output_parameter_kernel(
+        function: &MirFunction,
+        validation: &MirValidationContext<'_>,
+        interner: Option<&Interner>,
+        allow_host_owned_tensor_entry: bool,
+    ) -> Result<Option<Self>, MirAbiError> {
+        if is_lane_form(function) || !is_vacuum(function.return_ty, validation) {
+            return Ok(None);
+        }
+        let Some(CollectionOpContract::Reduction {
+            length,
+            workgroup_x,
+            partials,
+        }) = collection_op_contract(function, validation)?
+        else {
+            return Ok(None);
+        };
+        let Some((output_position, output)) = function
+            .params
+            .iter()
+            .enumerate()
+            .find(|(_, param)| param.mode == MirParamMode::MutRef)
+        else {
+            return Ok(None);
+        };
+        if output_position + 1 != function.params.len()
+            || function
+                .params
+                .iter()
+                .filter(|param| param.mode == MirParamMode::MutRef)
+                .count()
+                != 1
+            || !matches!(
+                validation.types.get(output.ty.semantic_id()),
+                Type::Tensor(..)
+            )
+        {
+            return Ok(None);
+        }
+        let inputs: Vec<_> = function
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::MutRef)
+            .collect();
+        if inputs.is_empty()
+            || inputs.iter().any(|param| {
+                !matches!(
+                    validation.types.get(param.ty.semantic_id()),
+                    Type::Tensor(..)
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let reduction_source = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    return None;
+                };
+                if !matches!(
+                    &call.intrinsic,
+                    MirIntrinsic::Collection(
+                        MirCollectionOp::Sum
+                            | MirCollectionOp::TensorMean
+                            | MirCollectionOp::TensorMax
+                            | MirCollectionOp::TensorMin
+                    )
+                ) {
+                    return None;
+                }
+                call.args
+                    .first()
+                    .and_then(crate::read_analysis::operand_local)
+                    .map(|local| ParameterAliases::new(function).resolve(local))
+            });
+        let Some(source) = reduction_source else {
+            return Ok(None);
+        };
+        let Some(source_param) = inputs.iter().find(|param| param.local == source) else {
+            return Ok(None);
+        };
+
+        let mut resources = Vec::with_capacity(inputs.len());
+        for (position, param) in function.params.iter().enumerate() {
+            if param.mode == MirParamMode::MutRef {
+                continue;
+            }
+            resources.push(MirKernelResource {
+                group: DEFAULT_KERNEL_RESOURCE_GROUP,
+                binding: u32::try_from(position)
+                    .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
+                kind: MirKernelResourceKind::StorageBuffer,
+                role: MirKernelResourceRole::Input,
+                access: MirKernelResourceAccess::Read,
+                element_ty: device_view_element_type(
+                    param.ty,
+                    validation,
+                    allow_host_owned_tensor_entry,
+                )?,
+                element_count: device_view_element_count(param.ty, validation)?,
+                source_local: Some(param.local),
+                source_name: param_source_name(param, interner),
+                reduced_projection: None,
+            });
+        }
+        let mut resources = resources.into_iter();
+        let input = resources
+            .next()
+            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
+        let extra_inputs: Vec<_> = resources.collect();
+        let source_element_ty =
+            device_view_element_type(source_param.ty, validation, allow_host_owned_tensor_entry)?;
+        let output_element_ty =
+            device_view_element_type(output.ty, validation, allow_host_owned_tensor_entry)?;
+        require_same_element_type(source_element_ty, output_element_ty, validation)?;
+        let output_element_count = device_view_element_count(output.ty, validation)?;
+        if output_element_count != RUNTIME_SHAPED_ELEMENT_COUNT && output_element_count < partials {
+            return Err(MirAbiError::new(
+                "reduction output tensor cannot hold one partial per workgroup",
+            ));
+        }
+        let output_resource = indexed_view_output_resource(
+            output,
+            u32::try_from(output_position)
+                .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
+            output_element_ty,
+            output_element_count,
+            interner,
+        );
+        let signature = Self {
+            function: function.id,
+            input,
+            extra_inputs,
+            output: output_resource,
+            extra_outputs: Vec::new(),
+            accumulation_buffers: Vec::new(),
+            builtin_inputs: Vec::new(),
+            called_builtins: {
+                let mut builtins = vec![MirKernelBuiltin::GlobalInvocationX];
+                builtins.extend(called_builtins_for_function(function));
+                builtins
+            },
+            workgroup: MirWorkgroupSize {
+                x: workgroup_x,
+                y: 1,
+                z: 1,
+            },
+            dispatch_size: MirKernelDispatchSize {
+                x: length,
+                y: 1,
+                z: 1,
+            },
+        };
+        let mut signature = signature;
+        apply_collection_op_contract(function, &mut signature, validation)?;
+        debug_assert_eq!(signature.output.element_count, partials);
+        Ok(Some(signature))
+    }
+
     /// Recognize a non-lane scalar-return reduction whose device output is workgroup partials.
     ///
     /// `Ok(None)` means lane form, no reduction contract, or a non-scalar/unavailable return
@@ -2775,7 +2956,13 @@ impl MirKernelSignature {
                 binding: 0,
                 kind: MirKernelResourceKind::StorageBuffer,
                 role: MirKernelResourceRole::Input,
-                access: MirKernelResourceAccess::Read,
+                // A scalar return is separate from the parameter resources. Preserve a mutable
+                // parameter as in-place state instead of silently downgrading it to read-only.
+                access: if param.mode == MirParamMode::MutRef {
+                    MirKernelResourceAccess::ReadWrite
+                } else {
+                    MirKernelResourceAccess::Read
+                },
                 element_ty: param_element_ty,
                 element_count: param_element_count,
                 source_local: Some(param.local),
@@ -2864,7 +3051,13 @@ impl MirKernelSignature {
                     .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
                 kind: MirKernelResourceKind::StorageBuffer,
                 role: MirKernelResourceRole::Input,
-                access: MirKernelResourceAccess::Read,
+                // Input position does not imply read-only access: mut-ref parameters retain
+                // their state writes even when the function also returns a scalar.
+                access: if input.mode == MirParamMode::MutRef {
+                    MirKernelResourceAccess::ReadWrite
+                } else {
+                    MirKernelResourceAccess::Read
+                },
                 element_ty: input_element_ty,
                 element_count: input_element_count,
                 source_local: Some(input.local),
@@ -3131,11 +3324,35 @@ impl MirKernelSignature {
             &context,
         )?;
 
-        let input = input_resources
-            .first()
-            .cloned()
-            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
-        let extra_inputs = input_resources.into_iter().skip(1).collect();
+        let mut output_resource = indexed_view_output_resource(
+            output,
+            context.output_position,
+            output_element_ty,
+            output_element_count,
+            context.interner,
+        );
+        let mut input_resources = input_resources.into_iter();
+        let input = match input_resources.next() {
+            Some(input) => input,
+            // A lane-form kernel whose tensors are all `mut` outputs
+            // (`fill(mut a, mut b)`) has no read-only input. Its first output
+            // supplies the lane domain, as in the one-`mut` in-place form, so
+            // the input and output fields alias one read-write binding and
+            // `resources()` binds it once.
+            None if is_lane_form(function)
+                && !kernel_has_collection_op(function, |_| true)
+                && grid_reduce_node(function).is_none()
+                && scan_node(function).is_none() =>
+            {
+                output_resource.access = MirKernelResourceAccess::ReadWrite;
+                MirKernelResource {
+                    role: MirKernelResourceRole::Input,
+                    ..output_resource.clone()
+                }
+            }
+            None => return Err(MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT)),
+        };
+        let extra_inputs = input_resources.collect();
 
         // Further `mut` outputs of a lane-form kernel, each bound at its
         // declared position. The dispatch covers the largest output, so no
@@ -3173,13 +3390,7 @@ impl MirKernelSignature {
             function: function.id,
             input,
             extra_inputs,
-            output: indexed_view_output_resource(
-                output,
-                context.output_position,
-                output_element_ty,
-                output_element_count,
-                context.interner,
-            ),
+            output: output_resource,
             extra_outputs: extra_output_resources,
             accumulation_buffers: Vec::new(),
             builtin_inputs: context.builtin_inputs,

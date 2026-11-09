@@ -18,6 +18,7 @@ fn case(args: &[&str]) -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -196,6 +197,8 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
         [
             "check",
             "--lower",
+            "--target",
+            "runner",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -377,7 +380,7 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
 fn runner_lower_standard_checks_then_lowers() {
     assert_eq!(
         runner_lower_args(&case(&[])),
-        ["check", "--lower", "/d/main.fab"]
+        ["check", "--lower", "--target", "runner", "/d/main.fab"]
     );
 }
 
@@ -466,6 +469,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
         "runner",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
 }
 
@@ -1261,6 +1265,7 @@ fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
     dir
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn a_suite_without_target_tables_serves_every_standard_target() {
     // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
@@ -1332,6 +1337,12 @@ fn write_package(dir: &Path) {
     fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
 }
 
+#[cfg(all(
+    feature = "hir-go",
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "device"
+))]
 #[test]
 fn known_results_pin_targets_the_case_header_leaves_open() {
     let dir = tempfile::tempdir().expect("tempdir");

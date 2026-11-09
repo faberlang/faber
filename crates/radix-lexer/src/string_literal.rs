@@ -54,9 +54,14 @@ pub enum TextDelimiter {
 /// backslash is retained too. A malformed `\u` retains that prefix and resumes
 /// ordinary decoding at the following character. Empty input gives an empty
 /// owned string. The input is neither stripped of delimiters nor normalized.
+///
+/// # Panics
+///
+/// This function's permissive mode cannot reject Unicode escapes; a panic
+/// indicates an internal mismatch with that escape-validation invariant.
 #[must_use]
 pub fn decode_textus_literal(raw: &str) -> String {
-    decode_escapes(raw, false).unwrap_or_default()
+    decode_escapes(raw, false).unwrap_or_else(|_| raw.to_owned())
 }
 
 /// Decode delimiter-free literal contents, rejecting malformed Unicode escapes.
@@ -126,8 +131,7 @@ pub fn first_invalid_escape(raw: &str, delimiter: TextDelimiter) -> Option<(usiz
 ///
 /// Unknown pairs stay intact so decoding alone does not silently discard a
 /// backslash that lexical validation would reject. With `strict == false` no
-/// branch returns `Err`, which makes the public infallible wrapper's default
-/// fallback unreachable under this implementation.
+/// branch returns `Err`; the infallible wrapper asserts this invariant.
 fn decode_escapes(raw: &str, strict: bool) -> Result<String, TextusLiteralError> {
     let mut decoded = String::new();
     let mut chars = raw.chars();

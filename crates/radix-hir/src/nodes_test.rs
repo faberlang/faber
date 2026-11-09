@@ -174,7 +174,7 @@ fn hir_local_without_size_static_deserializes() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: HirLocal::size_flags(false, false),
+        size: crate::HirLocalSize::default(),
     };
     // Every field except `size_static`, matching an older snapshot's map.
     let entries = vec![
@@ -189,12 +189,22 @@ fn hir_local_without_size_static_deserializes() {
             FieldValue::Bool(original.runtime_provided),
         ),
         ("await_store", FieldValue::Null),
-        ("size_decl", FieldValue::Bool(original.size_decl)),
+        ("size_decl", FieldValue::Bool(false)),
     ];
     let map = MapDeserializer::<_, ValueError>::new(entries.into_iter());
     let restored =
         HirLocal::deserialize(map).expect("a snapshot without size_static must still deserialize");
-    assert!(!restored.size_static);
+    assert_eq!(restored.size, super::HirLocalSize::None);
+
+    let encoded = postcard::to_allocvec(&original).expect("HIR local serializes through postcard");
+    let round_tripped: HirLocal =
+        postcard::from_bytes(&encoded).expect("HIR local deserializes through postcard");
+    assert_eq!(round_tripped, original);
+
+    let json = serde_json::to_value(&original).expect("HIR local serializes as a map");
+    assert_eq!(json["size_decl"], false);
+    assert_eq!(json["size_static"], false);
+    assert!(json.get("size").is_none(), "size flags remain flattened");
 }
 
 /// A grouped reduction keeps a source coordinate only when a plain key names

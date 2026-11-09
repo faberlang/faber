@@ -70,11 +70,11 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
             [
                 (
                     "rust",
-                    "98836514e9c94ebcfc53b3e8f93ada56b9d4949ab67d3dd8d51e7d3282b2e730",
+                    "d5e1b023daa3ef87bffd21b65dc185dd802ddf3dfbd86cc9192d9573fd6fc796",
                 ),
                 (
                     "fhir",
-                    "aed447590ebf4f914d9601906ff93e2592b6012da940e9aab9cced07720b6aad",
+                    "6bc43baf8dbb20bd467f09ba4981cd43cce25e1aace6463c316e4175e7b38b83",
                 ),
                 (
                     "metal-text",
@@ -82,7 +82,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "wasm-text",
-                    "baeb68fa26ad231e3812f2c50e63388b6a0d6539fa2164f3d17e859956d25794",
+                    "2956878dd4c5b69e85cd59af03ba924e955ac3780d9116375504bf27dd367117",
                 ),
                 (
                     "llvm-host",
@@ -96,11 +96,11 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
             [
                 (
                     "rust",
-                    "0228ed551013c4b92fc5f53bba0a8163f49e24fd8c8e4915c6fc04b2d55b6126",
+                    "92d389f08a4e8ca46f216c4abe72bd02e68272f1b87651ed35fd19f2c2f565f4",
                 ),
                 (
                     "fhir",
-                    "7b51f0bb11a8aaa99903c313834fe84e236d3b230039ec9aede916fafdbe2be6",
+                    "bd10562fa60577e15f76270cf16b44a513cdd83e6443ac015fbafe1571ecb5d4",
                 ),
                 (
                     "metal-text",
@@ -108,7 +108,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "wasm-text",
-                    "54436938618306e07d1e12dae1026dbbb244c835118632768712628cbbe8eaa6",
+                    "df6d4b618a9775a4535f9fe6c923fb225d8456b3580b6980fc10f07a52f79c32",
                 ),
                 (
                     "llvm-host",

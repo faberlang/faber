@@ -335,5 +335,5 @@ fn evm_is_an_opt_in_emit_only_target() {
     assert!(!Target::MirEvm.is_source_language());
     assert!(!Target::MirEvm.lowers_cli_entry());
     assert!(!Target::MirEvm.is_device_target());
-    assert!(Target::MirEvm.supported_leaves().is_empty());
+    assert_eq!(Target::MirEvm.supported_leaves(), &[]);
 }

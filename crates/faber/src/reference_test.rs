@@ -71,10 +71,11 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // 205 explained terms (including `⇜`, the four ranged store policy terms,
-    // the list size range, and the reference move's retermed `nulla` declaring
-    // itself) plus 14 legacy redirects (`generis` is retired).
-    assert_eq!(registry.entries().len(), 219);
+    // 206 explained terms plus 14 legacy redirects (`generis` is retired).
+    // Pinned in the private workspace only: the public export strips private exempla.
+    if crate::explain_test::private_workspace() {
+        assert_eq!(registry.entries().len(), 220);
+    }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
 }

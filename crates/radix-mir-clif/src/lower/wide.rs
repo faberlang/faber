@@ -92,6 +92,16 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
         ))
 }
 
+/// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
+fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    conversion.store.is_none()
+        && super::wrapping_u64_to_u64(
+            table,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        )
+}
+
 /// Whether a statement converts the tracked exact `u64` to a trapping integer: a consumer that
 /// range-checks the full value, so it ends the exact flow without narrowing anything.
 fn exact_u64_consumer(
@@ -309,7 +319,9 @@ pub(super) fn bit_pattern_destinations(
                     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
                         continue;
                     };
-                    if bits_to_u64(table, conversion) && !track(destination) {
+                    if (bits_to_u64(table, conversion) || wrapping_u64_to_u64(table, conversion))
+                        && !track(destination)
+                    {
                         return None;
                     }
                 }
@@ -407,8 +419,8 @@ pub(super) fn bit_pattern_flow(
                 if wide_u64_bits_consumer(table, statement) {
                     continue;
                 }
-                // A wide diagnostic renderer consumes an exact `u64` without narrowing it.
-                if wide_diagnostic_consumer(statement) {
+                // A wide formatter also consumes exact values without narrowing them.
+                if wide_text_consumer(statement) {
                     continue;
                 }
                 // So does a call that takes the exact value as a pattern.
@@ -436,8 +448,8 @@ pub(super) fn bit_pattern_flow(
                     MirValueKind::Unary {
                         op: MirUnOp::Neg | MirUnOp::BitNot,
                         ..
-                    } => true,
-                    MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
+                    }
+                    | MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
                     MirValueKind::Operand(MirOperand::Place(source))
                         if source.projections.is_empty() =>
                     {
@@ -541,12 +553,17 @@ fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement
         )
 }
 
-/// Whether a single-argument diagnostic consumes an exact integer through the wide display path.
-fn wide_diagnostic_consumer(statement: &radix_mir::MirStatement) -> bool {
+/// Whether a diagnostic or formatter consumes an exact integer through a wide display path.
+fn wide_text_consumer(statement: &radix_mir::MirStatement) -> bool {
     matches!(
         &statement.kind,
         MirStatementKind::RuntimeCall { call, .. }
-            if matches!(&call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1
+            if matches!(
+                &call.intrinsic,
+                MirIntrinsic::Diagnostic(_)
+                    | MirIntrinsic::FormatString { .. }
+                    | MirIntrinsic::FormatValue { .. }
+            )
     )
 }
 

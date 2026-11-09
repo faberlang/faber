@@ -29,7 +29,7 @@
 //! under every locale spelling.
 
 use crate::parse;
-use crate::test_support::{has_arg, parse_ok, parse_recovering_ascii_comparison};
+use crate::test_support::{has_arg, parse_ok_la, parse_recovering_ascii_comparison_la};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ExprKind, IfBody, StmtKind, TypeExprKind};
 
@@ -52,7 +52,6 @@ impl KeywordPack for EnLikeTestPack {
         match text {
             "incipit" => Some("incipit"),
             "fixum" => Some("fixum"),
-            "sit" => Some("sit"),
             "sit" => Some("sit"),
             _ => None,
         }
@@ -109,7 +108,7 @@ fn incipit_init_expr(result: &crate::ParseResult) -> &radix_syntax::Expr {
 
 fn assert_init_is_binary(cell: &str) {
     let source = format!("incipit {{\n    sit bivalens ok ← {cell}\n}}");
-    let result = parse_recovering_ascii_comparison(&source);
+    let result = parse_recovering_ascii_comparison_la(&source);
     let init = incipit_init_expr(&result);
     assert!(
         matches!(init.kind, ExprKind::Binary(_)),
@@ -168,7 +167,7 @@ fn en_like_pack_mapped_spelling_less_than_parses_as_comparison() {
 
 #[test]
 fn la_ratio_declaration_and_constructor_keep_parsing() {
-    let _ = parse_ok("sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }");
+    let _ = parse_ok_la("sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }");
 }
 
 #[test]
@@ -204,7 +203,7 @@ fn unmapped_record_stays_ordinary_on_latin_surface() {
 
 #[test]
 fn tuple_stays_rejected_as_declaration_name() {
-    let result = crate::test_support::parse_program("varia iuncta ← 5");
+    let result = crate::test_support::parse_program_la("varia iuncta ← 5");
     assert!(
         !result.success(),
         "`iuncta` is a lexer keyword and must stay rejected as a declaration name"
@@ -215,5 +214,5 @@ fn tuple_stays_rejected_as_declaration_name() {
 fn unmapped_string_call_stays_ordinary_on_latin_surface() {
     // On the plain Latin surface `string` is unmapped: an ordinary call that
     // fails in check (SEM), never in parse.
-    let _ = parse_ok("incipit {\n    string(5)\n}");
+    let _ = parse_ok_la("incipit {\n    string(5)\n}");
 }

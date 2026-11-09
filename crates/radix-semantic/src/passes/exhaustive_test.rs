@@ -255,6 +255,36 @@ fn counts_all_alternative_patterns_in_single_scrutinee_arm() {
 }
 
 #[test]
+fn reports_duplicate_literal_through_alias_patterns() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(crate::Primitive::Numerus);
+    let alias =
+        |def_id, inner| HirPattern::Alias(def_id, radix_lexer::Symbol(def_id.0), Box::new(inner));
+    let match_expr = match_expr(
+        number,
+        vec![
+            alias(DefId(10), HirPattern::Literal(HirLiteral::Int(1))),
+            alias(DefId(11), HirPattern::Literal(HirLiteral::Int(1))),
+        ],
+    );
+    let program = program_with_bare_match(match_expr);
+
+    let errors = check(
+        &program,
+        &types,
+        &FxHashMap::default(),
+        &FxHashSet::default(),
+        None,
+    )
+    .unwrap_err();
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::PatternDuplicate,
+        &[("issue", "duplicate_literal"), ("value", "1")],
+    );
+}
+
+#[test]
 fn reports_unreachable_after_wildcard() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);

@@ -6,7 +6,7 @@ locale = "en"
 # object the bind already points at, where `invert()` and `sorted()` return a
 # new one.
 main {
-    mut list<int> values ← [3, 1, 2]
+    mut list<int> values ← [3, -1, 2, 3, -1]
     values.reverse()
     print values
     values.sort()

@@ -659,8 +659,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Ok(Ty::Int),
+        Type::Primitive(Primitive::Numerus | Primitive::Instans)
+        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+        | Type::SizedInstans(_) => Ok(Ty::Int),
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::D64 => Ok(Ty::Decimal),
             NumericWidth::I8 => Ok(Ty::Sized(IntWidth::I8)),
@@ -697,6 +698,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
+        Type::Array(inner) | Type::BoundedArray { element: inner, .. }
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("list of instants"))
+        }
         // A bounded list is a list whose value carries its capacity at run
         // time (`fixed`), so it is the same class. A list with dynamic-value elements
         // uses the tagged-tree carrier rather than a typed list family.
@@ -793,6 +799,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
+        Type::Option(inner)
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("optional instant type"))
+        }
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
             Some(inner) => Ok(Ty::Opt(inner)),
             None => Err(unsupported("optional of a sized integer or an optional")),
@@ -1018,6 +1029,21 @@ impl TensorElem {
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
         }
+    }
+}
+
+/// Return the storage precision rank for an instant type: seconds through nanoseconds.
+///
+/// The stored instant carrier is an epoch nanosecond count; the rank controls parsing and
+/// coarser-precision comparisons. Type aliases are transparent by the shared type query.
+pub(crate) fn instans_precision(types: &TypeTable, ty: TypeId) -> Option<u8> {
+    use radix_types::InstansPrecisionRank;
+
+    match radix_types::effective_instans_precision(types, ty)? {
+        InstansPrecisionRank::Seconds => Some(0),
+        InstansPrecisionRank::Millis => Some(1),
+        InstansPrecisionRank::Micros => Some(2),
+        InstansPrecisionRank::Nanos => Some(3),
     }
 }
 

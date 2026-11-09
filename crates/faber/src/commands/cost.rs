@@ -38,7 +38,6 @@ use radix_mir::{
 use serde::Serialize;
 use serde::ser::Serializer;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -287,12 +286,6 @@ pub(crate) fn cost_report_for_input(
 /// Function roll-ups sort by descending dominant class, optional name, then ID. `names` may omit
 /// synthetic functions. Missing either entry context argument suppresses both path and line.
 /// This is a pure transformation; it performs no I/O or validation of source identities.
-///
-/// # Panics
-///
-/// With overflow checks enabled, comparing numeric class exponents 254 or 255 can panic because
-/// the presentation rank adds two in `u8` arithmetic. Callers supplying synthetic sites must keep
-/// exponents at most 253.
 pub(crate) fn build_report(
     input: &Path,
     sites: Vec<CostSite>,
@@ -373,9 +366,7 @@ pub(crate) fn render_human(report: &CostReport) -> String {
                 function.uncosted,
                 function.hot,
             );
-            use std::fmt::Write as _;
-            use std::fmt::Write as _;
-            writeln!(out, "  {label}: {body}").unwrap();
+            out.push_str(&format!("  {label}: {body}\n"));
         }
     }
     out.push('\n');
@@ -386,7 +377,7 @@ pub(crate) fn render_human(report: &CostReport) -> String {
         report.package.uncosted,
         report.package.hot,
     );
-    writeln!(out, "package: {body}").unwrap();
+    out.push_str(&format!("package: {body}\n"));
     out
 }
 
@@ -443,19 +434,19 @@ fn sort_sites(sites: &mut [CostSite]) {
 }
 
 /// Order numeric classes above U and F without treating either side bucket as a numeric cost.
-fn tag_rank(tag: CostTag) -> u8 {
+fn tag_rank(tag: CostTag) -> u16 {
     match tag {
-        CostTag::Class(class) => 2 + class.log10(),
+        CostTag::Class(class) => 2 + u16::from(class.log10()),
         CostTag::U => 1,
         CostTag::F => 0,
     }
 }
 
 /// Rank a rendered dominant class; missing or unparsable labels sort below numeric classes.
-fn class_rank_opt(tag: Option<&str>) -> u8 {
+fn class_rank_opt(tag: Option<&str>) -> u16 {
     tag.and_then(|name| name.strip_prefix('C'))
         .and_then(|digits| digits.parse::<u8>().ok())
-        .map(|log10| 2 + log10)
+        .map(|log10| 2 + u16::from(log10))
         .unwrap_or(0)
 }
 
@@ -676,16 +667,16 @@ fn render_site_line(site: &CostSiteJson) -> String {
         line.push(' ');
         line.push_str(&strip_controls(name));
     }
-    write!(line, " fn={}", site.function).unwrap();
+    line.push_str(&format!(" fn={}", site.function));
     if let Some(source) = site.source {
-        write!(line, " def={source}").unwrap();
+        line.push_str(&format!(" def={source}"));
     }
-    write!(line, " span={}..{}", site.span.start, site.span.end).unwrap();
+    line.push_str(&format!(" span={}..{}", site.span.start, site.span.end));
     if let Some(count) = site.element_count {
-        write!(line, " n={count}").unwrap();
+        line.push_str(&format!(" n={count}"));
     }
     if let Some(file) = site.file.as_deref() {
-        write!(line, " file={}", strip_controls(file)).unwrap();
+        line.push_str(&format!(" file={}", strip_controls(file)));
     }
     line
 }

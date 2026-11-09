@@ -34,9 +34,10 @@ fn as_float(value node) → float {
 }
 
 fn quote(string s) → string {
+    let int s_size ← s.length()
     mut string out ← «"»
     mut int i ← 0
-    while i ≺ s.length() {
+    while i ≺ s_size {
         let string c ← s.slice(i, i + 1) ⊥ ""
         if c ≡ «"» {
             out ← out + «\\"»
@@ -62,9 +63,10 @@ fn quote(string s) → string {
 }
 
 fn is_bare_key(string key) → bool {
-    if key.length() ≡ 0 then return false
+    let int key_size ← key.length()
+    if key_size ≡ 0 then return false
     mut int i ← 0
-    while i ≺ key.length() {
+    while i ≺ key_size {
         let string c ← key.slice(i, i + 1) ⊥ ""
         if not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) then return false
         i ← i + 1

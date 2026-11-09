@@ -3,6 +3,15 @@ use crate::test_support::analyze_source_for_target_la;
 use radix_target::Target;
 
 #[test]
+fn concrete_tuple_accepts_reused_literal_dimension_handles() {
+    let mut types = TypeTable::default();
+    let dimension = types.intern_index(IndexExpr::Literal(8));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dimension, dimension]));
+
+    assert!(concrete_index(shape, &types, &mut FxHashSet::default()));
+}
+
+#[test]
 fn concrete_shape_call_gets_a_pre_air_instance() {
     let fixture = analyze_source_for_target_la(
         r#"

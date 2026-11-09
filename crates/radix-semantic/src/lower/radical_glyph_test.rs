@@ -121,3 +121,49 @@ fn radical_int_operand_inherits_sqrt_error() {
         "an integer receiver has no sqrt method"
     );
 }
+
+#[test]
+fn math_word_lowers_to_its_method_twin() {
+    for key in radix_lexer::MATH_PREFIX_KEYS {
+        let fixture = analyze_ok(&format!("functio f(f64 x) → f64 {{\n    redde {key} x\n}}"));
+        let expr = returned_expr(&fixture);
+        assert_method_twin(&fixture, &expr, key);
+        assert!(
+            fixture.result.presentation.glyph_ids.contains(&expr.id),
+            "the authored `{key} x` id is recorded for re-emission"
+        );
+    }
+}
+
+#[test]
+fn math_word_int_operand_inherits_the_method_error() {
+    let word = first_issue("functio f(numerus x) → f64 {\n    redde sin x\n}");
+    let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sin()\n}");
+    assert_eq!(
+        word, method,
+        "the word inherits the authored method's receiver error"
+    );
+}
+
+#[test]
+fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
+    let fixture = analyze_ok("functio f() → f64 {\n    redde π\n}");
+    let expr = returned_expr(&fixture);
+    let HirExpressionKind::Literal(radix_hir::HirLiteral::FloatText { value, text }) = &expr.kind
+    else {
+        panic!("expected a decimal literal, got {:?}", expr.kind);
+    };
+    assert_eq!(value.to_bits(), std::f64::consts::PI.to_bits());
+    assert_eq!(
+        fixture.interner.resolve(*text),
+        radix_lexer::MathAtom::Pi.digits()
+    );
+    assert!(fixture.result.presentation.glyph_ids.contains(&expr.id));
+}
+
+#[test]
+fn math_atom_rounds_into_a_decimal_slot_where_a_long_literal_cannot() {
+    analyze_ok("functio f() → d64 {\n    redde π\n}");
+    let written = first_issue("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
+    assert_eq!(written.as_deref(), Some("decimal_literal_out_of_range"));
+}

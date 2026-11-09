@@ -1832,6 +1832,14 @@ pub enum Literal {
     BigInt(Symbol),
     /// Floating value stored only as the lexer's `f64` result.
     Float(f64),
+    /// A math constant glyph (`π`, `ℯ`) with its thirty-digit decimal text in the
+    /// interner; it lowers as a decimal literal, so each store rounds it once.
+    MathAtom {
+        /// The authored constant.
+        atom: radix_lexer::MathAtom,
+        /// [`radix_lexer::MathAtom::digits`], interned.
+        text: Symbol,
+    },
     /// Decimal literal retaining both the lexer's `f64` approximation (`value`)
     /// and exact cleaned digit text in the interner (`text`).
     FloatText {
@@ -2031,6 +2039,9 @@ pub enum UnOp {
     RadicalCbrt, // ∛ x
     /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
+    /// A prefix math word (`sin x`), carrying the canonical method key it
+    /// lowers to; one of `radix_lexer::MATH_PREFIX_KEYS`.
+    MathWord(&'static str), // sin x
 }
 
 /// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.

@@ -497,15 +497,25 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
             .iter()
             .map(|&(tag, bits)| unbox_open_element(tag, bits))
             .collect::<Option<Vec<_>>>();
-        if let Some(elements) = unboxed.filter(|elements| {
-            !elements.is_empty() && elements.iter().all(|(tag, _)| *tag == super::TAG_BITS)
-        }) {
-            return vec![Arg::Bytes(
+        // A byte list crosses with each element boxed as its own open-data value, the byte
+        // itself tagged as a bit pattern or a widened integer; the runner's `octeti_bytes`
+        // rule accepts both, so the whole-list byte argument does too. Any out-of-range
+        // integer keeps the positional crossing instead of silently truncating.
+        let bytes = unboxed.as_ref().and_then(|elements| {
+            (!elements.is_empty()
+                && elements
+                    .iter()
+                    .all(|(tag, _)| matches!(*tag, super::TAG_BITS | super::TAG_INT)))
+            .then(|| {
                 elements
                     .iter()
-                    .map(|(_, bits)| u8::try_from(*bits).unwrap_or(0))
-                    .collect(),
-            )];
+                    .map(|&(_, bits)| u8::try_from(bits).ok())
+                    .collect::<Option<Vec<u8>>>()
+            })
+            .flatten()
+        });
+        if let Some(bytes) = bytes {
+            return vec![Arg::Bytes(bytes)];
         }
         return items
             .iter()
@@ -553,14 +563,18 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
                         .collect(),
                 ));
             }
-            // A nested list of byte-valued integers is one byte argument
-            // (the runner's `octeti_bytes` rule: `solum:funde` data arrives
-            // boxed inside a write pair).
+            // A nested list of byte-valued cells is one byte argument (the runner's
+            // `octeti_bytes` rule: `solum:funde` data arrives boxed inside a write pair,
+            // each byte its own open-data box carrying a bit pattern or widened integer).
+            // Unbox first; any out-of-range integer keeps the positional crossing.
             let bytes = items
                 .iter()
-                .map(|(tag, bits)| match *tag {
-                    super::TAG_BITS | super::TAG_INT => u8::try_from(*bits).ok(),
-                    _ => None,
+                .map(|&(tag, bits)| {
+                    let (tag, bits) = unbox_open_element(tag, bits)?;
+                    match tag {
+                        super::TAG_BITS | super::TAG_INT => u8::try_from(bits).ok(),
+                        _ => None,
+                    }
                 })
                 .collect::<Option<Vec<u8>>>();
             if let Some(bytes) = bytes {

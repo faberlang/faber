@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel r1<size C>(tensor<u32, [C]> pos, tensor<f32, [C]> ca, mut tensor<f32, [C]> out) → void {
+    for from pos at [a] thread lane let cell {
+        out[a] ← ca[cell]
+    }
+}
+
+@ public
+kernel r2<size C>(tensor<u32, [C]> pos, tensor<f32, [C, 2]> cnt, mut tensor<f32, [C]> out) → void {
+    for from pos at [a] thread lane let cell {
+        out[a] ← cnt[[cell, 0]]
+    }
+}
+
+@ public
+kernel r2param<size C>(tensor<f32, [C, 2]> cnt, u32 k, mut tensor<f32, [1]> out) → void {
+    out[0] ← cnt[[k, 0]]
+}
+
+main {
+    let int cells ← 4
+    let size C ← cells
+    let list<u32> pl ← [0, 1, 2, 3]
+    let tensor<u32, [C]> pos ← pl ↦ tensor<u32, [C]>
+    let list<f32> cal ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [C]> ca ← cal ↦ tensor<f32, [C]>
+    mut list<f32> cl ← []
+    for range 0 ‥ cells let i {
+        cl.append((i ↦ f32))
+        cl.append((i ↦ f32))
+    }
+    let tensor<f32, [C, 2]> cnt ← cl ↦ tensor<f32, [C, 2]>
+    mut tensor<f32, [C]> out ← tensor<f32, [C]> {}
+    r1(pos, ca, mut out)
+    let list<f32> o1 ← out.flatten()
+    print o1[2]
+    r2(pos, cnt, mut out)
+    let list<f32> o2 ← out.flatten()
+    print o2[2]
+    mut tensor<f32, [1]> o3 ← tensor<f32, [1]> {}
+    let u32 k ← 2
+    r2param(cnt, k, mut o3)
+    let list<f32> o3l ← o3.flatten()
+    print o3l[0]
+}

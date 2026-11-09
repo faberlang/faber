@@ -49,14 +49,14 @@ fn radix_var_os_is_counted() {
 fn platform_variables_are_not_counted() {
     let body = "fn locate() {\n    std::env::var(\"PATH\");\n    std::env::var_os(\"HOME\");\n    std::env::var_os(\"XDG_CACHE_HOME\");\n}\n";
 
-    assert!(scan(body).is_empty());
+    assert_eq!(scan(body), Vec::<EnvRead>::new());
 }
 
 #[test]
 fn comment_and_string_mentions_are_not_counted() {
     let body = "fn docs() {\n    // std::env::var(\"FABER_X\")\n    let note = \"std::env::var(\\\"FABER_X\\\")\";\n}\n";
 
-    assert!(scan(body).is_empty());
+    assert_eq!(scan(body), Vec::<EnvRead>::new());
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn foreign_env_module_is_not_counted() {
     let body =
         "fn foreign() {\n    myenv::var(\"FABER_X\");\n    proto_env::var_os(\"RADIX_Y\");\n}\n";
 
-    assert!(scan(body).is_empty());
+    assert_eq!(scan(body), Vec::<EnvRead>::new());
 }
 
 #[test]

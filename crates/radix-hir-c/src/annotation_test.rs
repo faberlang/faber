@@ -73,6 +73,25 @@ fn authored_english_hir_visibility_families_are_also_ignored() {
 }
 
 #[test]
+fn futura_annotations_are_refused_by_name() {
+    for annotation in ["@ future", "@ future { }"] {
+        let source = format!("{annotation}\nfn f() → void {{\n    return\n}}\nmain {{\n}}");
+        assert_eq!(
+            rejected_construct("futura.fab", &inline(&source)),
+            "futura annotation (async functions are not supported)"
+        );
+    }
+}
+
+#[test]
+fn async_entries_are_refused_by_name() {
+    assert_eq!(
+        rejected_construct("async_entry.fab", &inline("async_main {\n}")),
+        "async entry"
+    );
+}
+
+#[test]
 fn public_metadata_does_not_hide_meaningful_annotations() {
     assert_eq!(
         rejected_construct(
@@ -91,7 +110,7 @@ fn meaningful_and_unknown_annotations_keep_structured_refusals() {
             ("class", "annotation"),
             ("field", "field annotation"),
             ("method", "method annotation"),
-            ("entry", "async entry or entry annotations"),
+            ("entry", "entry annotation"),
         ] {
             for family in ["json", "application_metadata"] {
                 assert_annotation_refusal(site, family, package, expected);
@@ -99,7 +118,7 @@ fn meaningful_and_unknown_annotations_keep_structured_refusals() {
         }
         // The entry guard is deliberately stricter, even for visibility metadata.
         for family in ["public", "publica"] {
-            assert_annotation_refusal("entry", family, package, "async entry or entry annotations");
+            assert_annotation_refusal("entry", family, package, "entry annotation");
         }
     }
 }

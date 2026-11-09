@@ -362,21 +362,22 @@ impl TypeChecker<'_> {
     /// The anonymous object is `record`. A bare `{ field = value }` literal
     /// leaves its type slot unsolved, and lowering marks that hole with
     /// `TypeTable::mark_default_record_hole`; this builds the `record`
-    /// shaped by the literal's own fields and writes it back into `*target`.
-    /// Returns `None` — with nothing checked — unless the target is that
-    /// marked hole and every entry is a named key with an explicit value, so
-    /// `_ { … }` (no default) and `{}` fall through to the caller's
-    /// fail-closed no-expected-type error. A field whose value stays an
-    /// unresolved hole, or a repeated key, reports the same named error.
-    /// Once field checking starts, earlier child annotations and diagnostics
-    /// remain even if a later field fails; only success updates `*target`.
+    /// shaped by the literal's fields and writes it back into `*target`. An
+    /// explicit `record<*> {}` also has a unique empty-record type. Other
+    /// empty inferred constructors remain context-dependent. Returns `None`
+    /// unless the target is a marked hole and every entry is a named key with
+    /// an explicit value; an untyped value or repeated key reports the named
+    /// error. Only success updates `*target`.
     fn check_default_record_literal(
         &mut self,
         target: &mut TypeId,
         entries: &mut [HirObjectField],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if entries.is_empty()
+        if (entries.is_empty()
+            && !self
+                .types
+                .is_default_empty_record_hole(self.resolve_inferred_type(*target)))
             || !self
                 .types
                 .is_default_record_hole(self.resolve_inferred_type(*target))
@@ -939,6 +940,15 @@ impl TypeChecker<'_> {
         }
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
+            // A math atom is an exact real: a decimal slot rounds its digits
+            // half-even at the store (`decimal_text_to_carrier`), where a
+            // written literal with excess digits is a precision error.
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(decimal_ty) = self.expected_decimal_slot_type(expected) =>
+            {
+                decimal_ty
+            }
             HirExpressionKind::Literal(lit) => {
                 let ty = self.literal_type(lit, expr.span, expected);
                 self.retype_integer_constant_as_float(lit, ty);

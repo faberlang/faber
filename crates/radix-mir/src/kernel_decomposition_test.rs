@@ -3497,9 +3497,10 @@ fn explicit_output_signature_binds_the_output_parameter_and_the_index() {
 }
 
 #[test]
-fn a_store_to_the_output_parameter_before_the_final_subchain_fails_closed() {
-    // `y ⇇ c` stores in the first subchain; the second matmul has nothing to
-    // bind the store to, so the body must refuse rather than drop it.
+fn an_output_parameter_stored_by_two_subchains_fails_closed() {
+    // `y ⇇ c` stores in the first subchain and `y ⇇ d` again in the second:
+    // an output parameter has one producing subchain, so the body must refuse
+    // rather than keep only one of the writes.
     let mut types = TypeTable::new();
     let mut function = two_matmul_output_parameter_function(&mut types);
     let r2 = rank2_tensor_ty(&mut types, [4, 2]);
@@ -3508,12 +3509,44 @@ fn a_store_to_the_output_parameter_before_the_final_subchain_fails_closed() {
         .insert(1, copy_statement(4, 6, r2));
     let validation = MirValidationContext::new(&types);
     let error = decompose_kernel_function(&function, &validation)
-        .expect_err("an early store to the output parameter must not be dropped");
+        .expect_err("an output parameter stored by two subchains must not decompose");
     assert!(
-        error.message.contains("only the final subchain"),
+        error.message.contains("in subchains 0 and 1"),
         "named refusal: {}",
         error.message
     );
+}
+
+#[test]
+fn each_subchain_binds_the_output_parameter_it_stores() {
+    // `c ← x·w; y ⇇ c; e ← x·v; z ⇇ e`: two independent matmuls, each copied
+    // into its own output parameter through a stage local. Each subchain is the
+    // indexed-view kernel of the parameter it stores, the first one included.
+    let mut types = TypeTable::new();
+    let x = rank2_tensor_ty(&mut types, [4, 3]);
+    let w = rank2_tensor_ty(&mut types, [3, 2]);
+    let r2 = rank2_tensor_ty(&mut types, [4, 2]);
+    let id = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Vacuum)));
+    let mut function = device_function(
+        &[(0, x), (1, w), (2, w), (3, r2), (4, r2), (5, id)],
+        vec![
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 6, r2),
+            copy_statement(3, 6, r2),
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 2], 7, r2),
+            copy_statement(4, 7, r2),
+        ],
+        None,
+        vacuum,
+    );
+    function.params[3].mode = MirParamMode::MutRef;
+    function.params[4].mode = MirParamMode::MutRef;
+    let validation = MirValidationContext::new(&types);
+    let decomposition = decompose_kernel_function(&function, &validation)
+        .expect("two matmuls storing two output parameters decompose");
+    assert_eq!(decomposition.subchains.len(), 2, "one subchain per matmul");
+    assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(3)));
+    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(4)));
 }
 
 #[test]

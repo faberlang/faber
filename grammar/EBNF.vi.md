@@ -419,7 +419,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [204] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'trước' | 'tới') unary_expr ('qua' unary_expr)?
 # [205] unary_expr
-unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [206] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [207] gradient_expr
@@ -459,7 +459,7 @@ call_marker ::= 'ra' | 'biến' | 'sở_hữu' | 'sao_chép'
 # [224] template_argument
 template_argument ::= 'rải'? IDENTIFIER ':' expression
 # [225] literal
-literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'đúng' | 'sai' | 'vắng' | '∞' | 'nan'
+literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'đúng' | 'sai' | 'vắng' | '∞' | 'nan' | 'π' | 'ℯ'
 # [226] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 # [227] primary
@@ -572,57 +572,59 @@ fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expressio
 fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
 # [281] IDENTIFIER
 IDENTIFIER ::=
-# [282] NUMBER
+# [282] MATH_WORD
+MATH_WORD ::=
+# [283] NUMBER
 NUMBER ::=
-# [283] NATURAL
+# [284] NATURAL
 NATURAL ::=
-# [284] STRING
+# [285] STRING
 STRING ::=
-# [285] ASCII_STRING
+# [286] ASCII_STRING
 ASCII_STRING ::=
-# [286] BACKTICK_STRING
+# [287] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [287] OCTETI_STRING
+# [288] OCTETI_STRING
 OCTETI_STRING ::=
-# [288] REGEX_TYPE_WORD
+# [289] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [289] REGEX_BODY
+# [290] REGEX_BODY
 REGEX_BODY ::=
-# [290] NEWLINE
+# [291] NEWLINE
 NEWLINE ::=
-# [291] WIDTH_MARKER
+# [292] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [292] LISTA_WIDTH_SUGAR
+# [293] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [293] TENSOR_WIDTH_SUGAR
+# [294] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [294] SPARSA_WIDTH_SUGAR
+# [295] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [295] VECTOR_WIDTH_SUGAR
+# [296] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [296] MATRIX_WIDTH_SUGAR
+# [297] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [297] FRONTMATTER_DELIMITER
+# [298] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [298] TOML_LINES
+# [299] TOML_LINES
 TOML_LINES ::=
-# [299] TOML_MARKER
+# [300] TOML_MARKER
 TOML_MARKER ::=
-# [300] FABER_MARKER
+# [301] FABER_MARKER
 FABER_MARKER ::=
-# [301] FABER_TEST_MARKER
+# [302] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [302] STREAM_MARKER
+# [303] STREAM_MARKER
 STREAM_MARKER ::=
-# [303] STREAM_LINES
+# [304] STREAM_LINES
 STREAM_LINES ::=
-# [304] ANNOTATION_NAME
+# [305] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [305] ANNOTATION_FIELD_NAME
+# [306] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [306] NON_NEWLINE_TOKEN
+# [307] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [307] NO_NEWLINE
+# [308] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -631,6 +633,7 @@ NO_NEWLINE ::=
 | ID | Anchor | Status |
 |---|---|---|
 | [`IDENTIFIER`](#identifier) | `#identifier` | capture-pending |
+| [`MATH_WORD`](#math-word) | `#math-word` | capture-pending |
 | [`NUMBER`](#number) | `#number` | capture-pending |
 | [`NATURAL`](#natural) | `#natural` | capture-pending |
 | [`STRING`](#string) | `#string` | capture-pending |
@@ -946,6 +949,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | Terminal | Status | Capture notes |
 |---|---|---|
 | `IDENTIFIER` | `capture-pending` | Lexical tier. Empty RHS; status is capture-pending. radix-lexer / driver / parser is the authority (crates/radix-lexer/src/). Not a second lexer spec. scan.rs scan_identifier; Unicode XID_Start or '_' then XID_Continue or '_'; NFKC intern; TokenKind::Ident (keywords also lex as identifiers) |
+| `MATH_WORD` | `capture-pending` | not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved |
 | `NUMBER` | `capture-pending` | scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when the value fits u64, TokenKind::BigInteger(text) when an integer literal is longer (no upper bound on length; inf track, F9 ruling 34) or Float(f64); a BigInteger is legal only where an expression literal or a `trường_hợp` constant pattern stands (its value must then fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); scan.rs also lexes the glyph '∞' as Float(+inf), never an `inf` value |
 | `NATURAL` | `capture-pending` | not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `kiểm_thử` modifier (`thời_gian`, `lặp_lại`, `mong_manh`; a float is `test_modifier_integer`), and as a function's `thoát` code (no fraction/exponent) |
 | `STRING` | `capture-pending` | scan.rs scan_string / scan_guillemet_block_string; double-quoted or guillemet block; TokenKind::String |
@@ -2009,20 +2013,24 @@ scalars on the host; tensors and kernels follow the same store rule
 per element, with the device profile of ruling 18.
 
 **Exact values, checked stores.** Integer arithmetic computes the exact
-mathematical result; an expression is a number, not a container. Every
-intermediate of bounded operands must lie in one 64-bit range, [−2⁶³, 2⁶⁴ − 1]
-(it fits some 64-bit integer, signed or unsigned); outside it the operation
-traps. The only way past that cap is an operand typed `inf`, the opt-in
-unbounded integer (see The unbounded integer `inf`). Overflow is therefore
-observed only where a value **lands in a
-typed slot**, and every such store applies the slot's policy: declaration,
-assignment, `↑`/`↓`, field, argument, `trả`, `nhường`, collection element, and
-the other store positions of the spec (a `print`, a `§` hole, a `¶`, a
-comparison or a condition has no slot and never traps for size). `x * 3 / 2`
-with `x: u8 = 100` computes 150 and fits; with 200 it computes 300, which traps
-at the store, not at the multiply. A check is omitted only where the compiler
-proves the value fits. A value known at compile time is checked at compile
-time.
+mathematical result; an expression is a number, not a container. For bounded
+operands, exact intermediates are subject to the carrier range
+[−2⁶³, 2⁶⁴ − 1] (the union of signed and unsigned 64-bit values). The exception
+is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `¬` that flows
+directly into a `wrapping<W>` slot: the store takes the exact result modulo
+2^W, and this chain does not trap at the carrier cap, no matter how large its
+exact intermediate becomes. A backend may instead compute each step modulo
+2^W, because the final bits are identical. The cap still applies wherever an
+intermediate is read exactly — by `print` (including a `§` hole or `¶` format),
+comparison, `/`, `%` or `⇒` — and where the result is stored into a
+plain/trapping or saturating slot. Outside the wrapping-store exception, an
+`inf` operand remains the opt-in way to do exact arithmetic beyond the cap
+(see The unbounded integer `inf`). Every store applies its slot's policy:
+declaration, assignment, `↑`/`↓`, field, argument, `trả`, `nhường`, collection
+element, and the other store positions of the spec. `x * 3 / 2` with `x: u8 =
+100` computes 150 and fits; with 200 it computes 300, which traps at a plain
+store, not at the multiply. A check is omitted only where the compiler proves
+the value fits. A value known at compile time is checked at compile time.
 
 **Slot policies.** The policy lives in the type, read once at the declaration:
 
@@ -2707,6 +2715,33 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
+**Math constants (`π` `ℯ`):** `π` and `ℯ` are literal atoms, the exact real
+numbers, not binary floats: each store rounds them once into the receiving
+width, like a decimal literal. `π` is `3.141592653589793` in an `f64`,
+`3.1415927` in an `f32` and `3.14159265` in a `d64`; `ℯ` is
+`2.718281828459045`, `2.7182817` and `2.71828183`. A store with no expected
+type is `f64`. The glyphs are always these atoms, never names: `ℯ` is claimed
+before identifier normalization, which would otherwise read it as `e`, so a
+binding named `e` is unaffected. There is no implicit multiplication:
+`2 * π * r`, never `2πr`. Faber re-emission keeps the glyph.
+
+**Prefix math words (`nếukhôngthì x`):** the twelve trigonometric functions read as
+prefix words that bind like the radicals, so `nếukhôngthì x * y` is `(nếukhôngthì x) * y` and
+`nếukhôngthì (x * y)` takes the parenthesized operand. A word is sugar for the method
+of the same name exactly where that method is legal: `nếukhôngthì x` is `x.nếukhôngthì()`,
+`atanh x` is `x.atanh()`. The set is closed: `nếukhôngthì cos tan`, the inverses
+`asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
+`asinh acosh atanh`. These are the standard math names, and the canonical
+catalog keys, so en and la spell them alike, as they do `matmul` and `norm`.
+Each word is the code locale's method name, so a pack that translates the
+method translates the word too. A word is
+a prefix only in a unary operand slot, when whitespace separates it from a
+token on the same line that can only start an operand: a non-keyword name, a
+number, `(`, a radical or a rounding opener. It is never reserved, so a
+binding named `nếukhôngthì` keeps working: `nếukhôngthì(x)` with no space is a call, and
+`nếukhôngthì -x` is `nếukhôngthì - x` (write `nếukhôngthì (-x)` for the math form). `atan2` takes two
+operands and stays the method `y.atan2(x)`.
+
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
 `.sqrt()` exactly where that method is legal (floats and float tensors; an
@@ -2721,7 +2756,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `và` / `hoặc` / `không` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `hoặc_nếu_rỗng` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 nếukhôngthì cos tan` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sinus cosinus tangens`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `và` / `hoặc` / `không` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `hoặc_nếu_rỗng` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`

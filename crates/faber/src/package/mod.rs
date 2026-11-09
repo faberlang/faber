@@ -211,7 +211,6 @@ pub use manifest::{
     manifest_device_choice, resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
 };
 #[cfg(feature = "runner")]
-#[cfg(feature = "runner")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
 pub use mir::with_lowered_package_mir;
 #[cfg(feature = "hir-ts")]
@@ -343,9 +342,9 @@ pub fn missing_package_path_diagnostic(path: &Path) -> Box<Diagnostic> {
     let error = std::io::Error::from_raw_os_error(2);
     Box::new(
         crate::package_diagnostic_error(format!(
-            "cannot read manifest at '{}' resolved against '{}': {error}",
-            path.display(),
-            base.display()
+            "cannot read manifest resolved against '{}' (path '{}'): {error}",
+            base.display(),
+            path.display()
         ))
         .with_phase(radix::module::diagnostics::DiagnosticPhase::Io)
         .with_file(path.display().to_string())
@@ -463,7 +462,14 @@ pub fn absolutize_path(path: &Path) -> std::path::PathBuf {
 /// manifest diagnostic when a present manifest cannot be read or validated.
 pub fn discover_package(input: &Path) -> Result<PackageSpec, Box<Diagnostic>> {
     let path = absolutize_path(input);
-    let spec = radix::program::discovery::discover_package_with_base(&path, &resolution_base())?;
+    let spec =
+        match radix::program::discovery::discover_package_with_base(&path, &resolution_base()) {
+            Ok(spec) => spec,
+            Err(diagnostic) if diagnostic.issue() == Some("package_path_missing") => {
+                return Err(missing_package_path_diagnostic(&path));
+            }
+            Err(diagnostic) => return Err(diagnostic),
+        };
     if spec.manifest_backed {
         let manifest_path = spec.package_root.join(MANIFEST_FILE);
         if manifest_path.exists() {
@@ -603,6 +609,26 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     path: &Path,
     cli_locale: Option<&str>,
 ) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        !radix::module::kernel::is_kernel_import_path(import_path)
+            && !import_path.starts_with("norma:")
+    })
+}
+
+/// Whether an existing `.fab` file declares any import, including kernel and `norma:` modules.
+///
+/// This is a routing probe rather than semantic validation. Read, locale, or lexical failures
+/// return false without diagnostics; source frontmatter selects the reader pack unless a CLI
+/// locale is supplied.
+pub(crate) fn manifestless_file_declares_import(path: &Path) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, None, |_| true)
+}
+
+fn manifestless_file_declares_import_matching_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+    include: impl Fn(&str) -> bool,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -648,10 +674,8 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     for (position, &index) in significant.iter().enumerate() {
         if brace_depth == 0
             && keyword_identity(&lex, index) == Some("importa")
-            && import_source_after(&lex, &significant, position).is_some_and(|source| {
-                !radix::module::kernel::is_kernel_import_path(source)
-                    && !source.starts_with("norma:")
-            })
+            && import_source_after(&lex, &significant, position)
+                .is_some_and(|source| include(source))
         {
             return true;
         }
@@ -782,7 +806,7 @@ pub fn library_resolver_for_package(
     config: &radix::module::driver::Config,
     package_root: &std::path::Path,
 ) -> Result<LibraryResolver, Vec<Diagnostic>> {
-    let mut resolver = library_resolver_from_config(config);
+    let resolver = library_resolver_from_config(config);
     let manifest_path = package_root.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Ok(resolver);
@@ -840,8 +864,7 @@ pub fn library_resolver_for_package(
                 interface_root: package_root.join(&manifest.paths.source),
             });
     }
-    resolver = resolver.with_package_lock(manifest.dependencies, locked);
-    Ok(resolver)
+    Ok(resolver.with_package_lock(manifest.dependencies, locked))
 }
 
 /// Supply product callbacks for package analysis in `radix-program`.

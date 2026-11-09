@@ -6379,6 +6379,58 @@ fn option_chain_call_method_callee_arity_still_checked() {
 }
 
 #[test]
+fn definition_callee_accepts_immutable_ref_payload_arguments() {
+    let mut types = TypeTable::new();
+    let string = types.primitive(Primitive::Textus);
+    let int = types.primitive(Primitive::Numerus);
+    let ref_string = types.reference(SemanticMutability::Immutable, string);
+    let option_string = MirType::semantic(types.option(string));
+    let option_int = MirType::semantic(types.option(int));
+    let mut program = option_chain_call_program(
+        &mut types,
+        option_string,
+        option_int,
+        MirCallee::definition(DefId(7)),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+        ],
+    );
+    program.functions[0].locals.push(MirLocal {
+        id: MirLocalId(2),
+        ty: MirType::semantic(string),
+        name: None,
+        mutable: false,
+        span: Span::default(),
+    });
+    let mut context = MirValidationContext::new(&types);
+    context.functions.insert(
+        DefId(7),
+        MirFunctionSignature {
+            params: vec![
+                MirParamSignature {
+                    ty: MirType::semantic(string),
+                    optional: false,
+                },
+                MirParamSignature {
+                    ty: MirType::semantic(ref_string),
+                    optional: false,
+                },
+            ],
+            return_ty: MirType::semantic(int),
+            error_ty: None,
+        },
+    );
+    context.method_defs.insert(DefId(7));
+
+    let errors = validate_with(&program, &context);
+    assert!(
+        errors.is_empty(),
+        "the MIR call ABI carries immutable access in the parameter mode and accepts the payload place, got: {errors:?}"
+    );
+}
+
+#[test]
 fn dependent_parameter_axes_use_exact_actual_argument_witnesses() {
     for try_call in [false, true] {
         let mut types = TypeTable::new();

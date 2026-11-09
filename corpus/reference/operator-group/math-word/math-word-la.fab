@@ -1,0 +1,47 @@
++++ toml
+term = "math-word-la"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "locale"
+summary = "Prefix math words in Latin source: the standard math names, sin x, atan x, tanh x."
+syntax = "sin <operand> | atan <operand> | tanh <operand> | …"
+related = ["math-word", "fractus-trig"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# math-word-la — Prefix math words in the Latin pack
+# =============================================================================
+#
+# What this teaches:
+#   • A prefix word is the locale's method name: `sin x` is `x.sin()`
+#   • The trigonometric family keeps its standard math names in Latin too,
+#     as `matmul` and `norm` do: `atan x`, `asinh x`, never a Latin coinage
+#   • A word followed by a keyword stays a name: `itera ex sin sit v` walks a
+#     list called `sin`
+#
+# See also: math-word, fractus-trig
+# =============================================================================
+
+incipit {
+    sit f64 x ← 0.5
+    nota sin x ≡ x.sin()
+    nota atan x ≡ x.atan()
+    nota tanh x ≡ x.tanh()
+    nota asinh x ≡ x.asinh()
+    nota cos 0.0
+
+    sit lista<f64> sin ← [1.0, 2.0]
+    itera ex sin sit v {
+        nota v
+    }
+}
+
++++ text stdout
+verum
+verum
+verum
+verum
+1.0
+1.0
+2.0

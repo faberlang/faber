@@ -3,12 +3,12 @@
 //! Contract: `fixum <name> ut <alias>` in pattern bindings is parsed and preserved through
 //! the syntax tree.
 
-use crate::test_support::parse_ok;
+use crate::test_support::parse_ok_la;
 use radix_syntax::{Pattern, PatternBind, StmtKind};
 
 #[test]
 fn parses_variant_payload_bindings_with_ut_aliases() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 discerne m {
     casu Loquere sit verba ut v {
@@ -63,7 +63,7 @@ discerne m {
 /// A single binding with no alias should parse correctly.
 #[test]
 fn single_binding_with_no_alias() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 discerne m {
     casu Loquere sit verba {
@@ -91,7 +91,7 @@ discerne m {
 /// A wildcard pattern with no binding list should parse.
 #[test]
 fn wildcard_pattern_has_no_bindings() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 discerne m {
     casu _ ergo nulla
@@ -110,7 +110,7 @@ discerne m {
 /// Three bindings with mixed aliases should parse and preserve ordering.
 #[test]
 fn multiple_bindings_with_mixed_aliases() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 discerne m {
     casu Moveo sit locus ut loc, passus, gradus ut g {

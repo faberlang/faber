@@ -118,7 +118,10 @@ impl Lowerer<'_> {
                 value,
                 mutable: false,
                 is_await: false,
-                statica: Some(radix_hir::HirStatic { authored: None }),
+                statica: Some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: true,
+                }),
             }),
             span: stmt.span,
         })
@@ -408,7 +411,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -532,7 +535,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -608,7 +611,10 @@ impl Lowerer<'_> {
                 value,
                 mutable: decl.mutability == AstMutability::Mutable,
                 is_await: decl.is_await(),
-                statica: is_constant.then_some(radix_hir::HirStatic { authored: None }),
+                statica: is_constant.then_some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: false,
+                }),
             }),
             span: stmt.span,
         })

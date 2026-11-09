@@ -766,7 +766,35 @@ fn a_repeated_neighbour_read_is_checked_once_with_one_check_per_access() {
     assert_eq!(guards.len(), 3, "one check per distinct access: {text}");
     // east: column axis; south: flat; diagonal: column axis (seen) + new flat.
     assert_eq!(compares(&text), 3, "{text}");
-    // The extent is read from its buffer once per lane, not once per access.
+    // The extent is read from its buffer at most once per lane, never once per
+    // access; an instance at a literal shape reads none (its size is a
+    // constant).
+    let extent_reads = text.matches("b0_extent1[0]").count();
+    assert!(extent_reads <= 1, "{text}");
+    if extent_reads == 1 {
+        assert!(text.contains("const auto b0_extent1_v = b0_extent1[0];"), "{text}");
+    }
+}
+
+/// At a size known only at run time the extent stays a buffer read, and the
+/// repeated accesses still read it once per lane.
+#[cfg(feature = "mir-metal")]
+#[test]
+fn a_run_time_extent_is_read_once_per_lane_for_repeated_neighbour_reads() {
+    let source = stencil(
+        "        let f32 east ← src[[i, j + 1]]\n\
+         \x20       let f32 east2 ← src[[i, j + 1]]\n\
+         \x20       dst[[i, j]] ← x + east + east2",
+    )
+    .replace(
+        "    mut tensor<f32, [2, 2]> src ← tf32[2, 2] {}\n    mut tensor<f32, [2, 2]> dst ← tf32[2, 2] {}\n",
+        "    let int side ← 2\n    let size S ← side\n    mut tensor<f32, [size S, size S]> src ← tf32[size S, size S] {}\n    mut tensor<f32, [size S, size S]> dst ← tf32[size S, size S] {}\n",
+    );
+    assert!(
+        source.contains("let size S"),
+        "the fixture's literal shape was replaced: {source}"
+    );
+    let text = super::test_support::compile_metal_text(&source).unwrap_or_else(|error| panic!("metal text: {error}"));
     assert_eq!(text.matches("b0_extent1[0]").count(), 1, "{text}");
     assert!(text.contains("const auto b0_extent1_v = b0_extent1[0];"), "{text}");
 }

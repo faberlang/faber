@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+# GF11 probe: the native CPU lane engine's f64 `.sin()` / `.cos()` disagree
+# with the interpreter for small arguments. `kinematics` computes the spin
+# axis as sin/cos of -theta, and theta is 1.7e-4 rad early in the flip; the
+# om/al slots came out tens of percent off on `--device cpu` while
+# `--device reference` matched an independent Python evaluation to 1e-14.
+# Moderate arguments (flip_rate's sin of pi s / T in [0.28, 2.83]) are
+# bit-identical between the engines; theta itself, built from those, matches.
+@ public
+kernel sincos<size R, size C>(tensor<f64, [R, C]> xs, mut tensor<f64, [R, C]> out_sin, mut tensor<f64, [R, C]> out_cos) → void {
+    for from xs at [i, j] thread lane let x {
+        out_sin[[i, j]] ← x.sin()
+        out_cos[[i, j]] ← x.cos()
+    }
+}
+
+main {
+    let size R ← 1
+    let size C ← 9
+    mut list<f64> xl ← []
+    xl.append(1.6894047089530974e-4)
+    xl.append(1.0e-3)
+    xl.append(1.0e-2)
+    xl.append(0.1)
+    xl.append(0.2792526803190927)
+    xl.append(1.0)
+    xl.append(2.0)
+    xl.append(2.827433882308138)
+    xl.append(-1.6894047089530974e-4)
+    let tensor<f64, [R, C]> xs ← xl ↦ tensor<f64, [R, C]>
+    mut tensor<f64, [R, C]> s ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> c ← tensor<f64, [R, C]> {}
+    do device {
+        sincos(xs, mut s, mut c)
+    }
+    catch err {
+        print "sincos,fail"
+    }
+    let list<f64> sv ← s.flatten()
+    let list<f64> cv ← c.flatten()
+    for range 0 ‥ 9 let k {
+        print "sincos,sin,§,§"(k, sv[k])
+    }
+    for range 0 ‥ 9 let k {
+        print "sincos,cos,§,§"(k, cv[k])
+    }
+}

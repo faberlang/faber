@@ -214,6 +214,7 @@ abi_string_family! {
         SYMBOL_FORMAT_I64 = "__faber_rt_v1_format_i64",
         SYMBOL_FORMAT_I1 = "__faber_rt_v1_format_i1",
         SYMBOL_FORMAT_I64_I64 = "__faber_rt_v1_format_i64_i64",
+        SYMBOL_FORMAT_D64_D64 = "__faber_rt_v1_format_d64_d64",
         SYMBOL_FORMAT_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64",
         SYMBOL_FORMAT_F64 = "__faber_rt_v1_format_f64",
         // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not the widened
@@ -228,10 +229,13 @@ abi_string_family! {
         // Opaque collection formatting needs host knowledge of the handle; the pointer spelling
         // alone does not authorize dereferencing arbitrary memory.
         SYMBOL_FORMAT_1_PTR_TO_PTR = "__faber_rt_v1_format_1_ptr_to_ptr",
-        // One option (`T ∪ none`) argument plus its payload value kind: the null-encoded option
-        // carries no kind, so the call site supplies it (the format twin of
-        // `__faber_rt_v1_diagnostic_nota_option`).
+        // A single option (`T ∪ none`) argument plus payload value kind. The LLVM
+        // compiler now emits the generic descriptor entry below; this fixed row remains a
+        // compatibility entry for already-generated LLVM modules.
         SYMBOL_FORMAT_OPTION = "__faber_rt_v1_format_option",
+        // Generic typed descriptor slice used by newly emitted template calls; its argument
+        // count and kinds travel in one flat array rather than in shape-specific symbols.
+        SYMBOL_FORMAT_ARGS = "__faber_rt_v1_format_args",
         // Text and ASCII have distinct carriers: text uses a byte-slice descriptor, ASCII a
         // NUL-terminated payload. Equality symbols compare contents, not pointer identities.
         SYMBOL_TEXT_LENGTH = "__faber_rt_v1_text_length",
@@ -255,6 +259,7 @@ abi_string_family! {
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
         SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
+        SYMBOL_FLOAT_TO_D64 = "__faber_rt_v1_float_to_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
@@ -776,6 +781,10 @@ abi_enum_family! {
         ARRAY_OPTION_REMOVE_FIRST = 4,
         // Remove and return the last element.
         ARRAY_OPTION_REMOVE_LAST = 5,
+        // Return the optional index of the largest element (first index wins ties).
+        ARRAY_OPTION_ARG_MAX = 0x100,
+        // Return the optional index of the smallest element (first index wins ties).
+        ARRAY_OPTION_ARG_MIN = 0x101,
     }
 }
 
