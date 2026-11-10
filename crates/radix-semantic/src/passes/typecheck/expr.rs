@@ -244,7 +244,11 @@ impl TypeChecker<'_> {
     /// contains both endpoints even for an exclusive or reversed range. Step
     /// and emptiness are not analyzed here. Interns the smallest integer width
     /// holding that conservative hull, without reporting a diagnostic.
-    fn constant_range_loop_type(&mut self, iter: &HirExpression, bound: TypeId) -> TypeId {
+    pub(super) fn constant_range_loop_type(
+        &mut self,
+        iter: &HirExpression,
+        bound: TypeId,
+    ) -> TypeId {
         let HirExpressionKind::Intervallum { start, end, .. } = &iter.kind else {
             return bound;
         };

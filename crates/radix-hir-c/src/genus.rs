@@ -452,8 +452,8 @@ impl Emitter<'_> {
             }
             return self.c_type(inner.ty());
         }
-        if let Ty::Func(id) = ty {
-            return self.func_c_type(id);
+        if let Ty::Func(_) = ty {
+            return Ok("faber_fn".to_owned());
         }
         if let Some(builtin) = ty.builtin_c_type() {
             return Ok(builtin.to_owned());
@@ -470,21 +470,22 @@ impl Emitter<'_> {
         }
     }
 
-    /// Spell a function pointer using a `Type::Func` ID from this pass's type arena.
+    /// Spell the code pointer behind a function value of a `Type::Func` ID from this pass's type
+    /// arena, for the cast at its call sites.
     ///
-    /// The hidden arena, when enabled, must match direct-call signatures. Returns an unsupported
-    /// error if the ID does not name a function or any parameter/result cannot be classified.
-    /// The classifier is expected to have rejected unsupported effects before this point.
-    /// An empty slot list currently stays empty, rather than spelling the C `(void)` prototype.
-    /// Invalid or foreign type IDs panic through type-table lookup.
-    fn func_c_type(&self, id: u32) -> Result<String, CodegenError> {
+    /// Every function value's code takes the hidden arena (when enabled), then its environment
+    /// pointer, then the source parameters. Returns an unsupported error if the ID does not name a
+    /// function or any parameter/result cannot be classified. Invalid or foreign type IDs panic
+    /// through type-table lookup.
+    pub(crate) fn func_code_type(&self, id: u32) -> Result<String, CodegenError> {
         let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) else {
             return Err(unsupported("function value without a signature"));
         };
-        let mut slots = Vec::with_capacity(sig.params.len() + 1);
+        let mut slots = Vec::with_capacity(sig.params.len() + 2);
         if self.arena {
             slots.push("faber_arena *".to_owned());
         }
+        slots.push("void *".to_owned());
         for param in &sig.params {
             let class = classify(self.types, param.ty)?;
             slots.push(self.c_type(class)?);
@@ -500,8 +501,7 @@ impl Emitter<'_> {
     /// Format a declarator for a caller-supplied valid C name, without initializer or semicolon.
     ///
     /// Immutable scalar bindings gain `const`; immutable pointer bindings fix the pointer, not
-    /// the pointed-to object's fields. Function-pointer declarators insert the name inside `(*)`
-    /// and currently ignore `mutable`. Requests no helpers and performs no name validation.
+    /// the pointed-to object's fields. Requests no helpers and performs no name validation.
     ///
     /// # Errors
     /// Propagates unsupported storage-spelling errors from `c_type`.
@@ -514,11 +514,6 @@ impl Emitter<'_> {
         name: &str,
         mutable: bool,
     ) -> Result<String, CodegenError> {
-        // C puts a function-pointer binding name inside `(*)`, not after the parameter list.
-        if let Ty::Func(_) = ty {
-            let full = self.c_type(ty)?;
-            return Ok(full.replacen("(*)", &format!("(*{name})"), 1));
-        }
         let c_type = self.c_type(ty)?;
         Ok(match (c_type.ends_with('*'), mutable) {
             (true, false) => format!("{c_type}const {name}"),

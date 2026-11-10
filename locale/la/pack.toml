@@ -5835,6 +5835,18 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
 
+# Defectus consilii instantiae AIR genericae in MIR fasciculi.
+[diagnostics.GAS001]
+message = "Instantia AIR generica resolvi non potuit"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "Provider analysus pro instantia AIR generica deest"
+help = "Analysis moduli sororis vel bibliothecae connexae per coniunctionem fasciculi praesto serva."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "Importatio bibliothecae connexae pro instantia AIR generica deest"
+help = "Ligamen importationis bibliothecae restitue antequam instantiae AIR genericae disponantur."
+
 [diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
 message = "initiatio constantium scopi C circulum dependentiae habet: {cycle}"
 help = "circulum solve, ut unumquodque constans post ea quae legit initietur"

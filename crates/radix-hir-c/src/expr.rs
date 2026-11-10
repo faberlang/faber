@@ -340,6 +340,19 @@ impl Emitter<'_> {
             }
             HirExpressionKind::Conversio {
                 source,
+                target: HirConversioTarget::Type(target),
+                route: Some(radix_hir::HirConversioRoute::Function { failable, .. }),
+                recovery,
+                ..
+            } => {
+                if classify(self.types, *target)? == Ty::Regex && *failable {
+                    self.regex_conversion(source, recovery.as_deref())
+                } else {
+                    Err(unsupported("registered conversion function"))
+                }
+            }
+            HirExpressionKind::Conversio {
+                source,
                 target: HirConversioTarget::Type(_),
                 recovery,
                 route: Some(radix_hir::HirConversioRoute::Ordo { row, members }),
@@ -391,16 +404,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         def_id: DefId,
     ) -> Result<Operand, CodegenError> {
-        // A named function used as a value is its C function pointer.
-        if let Some(function) = self.functions.get(&def_id) {
-            let name = function.name.clone();
+        // A named function used as a value is a `faber_fn` over a thunk of the function.
+        if self.functions.contains_key(&def_id) {
             let Some(ty) = expr.ty else {
                 return Err(unsupported("function value without a resolved type"));
             };
             let Ty::Func(id) = classify(self.types, ty)? else {
                 return Err(unsupported("function value of another class"));
             };
-            return Ok(Operand::new(name, Value::Func(id)));
+            self.called.insert(def_id);
+            let text = self.function_thunk(def_id)?;
+            return Ok(Operand::new(text, Value::Func(id)));
         }
         let operand = self.path(def_id)?;
         // Typecheck narrows the type of a read the guard proved
@@ -1059,12 +1073,11 @@ impl Emitter<'_> {
             operands.push(operand);
         }
         let prelude = self.sequence(&mut operands)?;
-        let mut slots = Vec::with_capacity(operands.len() + 1);
-        if self.arena {
-            slots.push("faber_a".to_owned());
-        }
-        slots.extend(operands.iter().map(|operand| operand.text.clone()));
-        let call = format!("{name}({})", slots.join(", "));
+        let arguments: Vec<String> = operands
+            .iter()
+            .map(|operand| operand.text.clone())
+            .collect();
+        let call = self.indirect_call(id, name, &arguments)?;
         let ret = returns(self.types, ret_ty)?;
         let value = ret.map_or(Value::Void, Value::from);
         let text = wrap(&prelude, &call);
@@ -2358,6 +2371,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
+            return self.tensor_binary(op, left, right, l, r);
+        }
         if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
             return Err(unsupported("vector lane lift outside the C carrier subset"));
         }
