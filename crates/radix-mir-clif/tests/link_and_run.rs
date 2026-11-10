@@ -1841,7 +1841,7 @@ fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
     )
 }
 
-/// The TypeTable is built by value in fixtures; hand it back unchanged.
+/// The `TypeTable` is built by value in fixtures; hand it back unchanged.
 fn take_table(types: &TypeTable) -> TypeTable {
     types.clone()
 }
@@ -1868,12 +1868,12 @@ fn host_tensor_object_runs_lift_and_sum() {
 fn host_tensor_object_imports_the_tensor_abi() {
     let mut types = TypeTable::new();
     let (program, types) = tensor_lift_program(&mut types);
-    let mut interner = Interner::new();
+    let interner = Interner::new();
     let route = radix_mir_clif::capability::DeviceRoute::default();
     let object = radix_mir_clif::emit_program_with_device(
         &program,
         &types,
-        &mut interner,
+        &interner,
         Some(MirFunctionId(1)),
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &radix_mir_clif::StructMeta::default(),
@@ -1894,5 +1894,107 @@ fn host_tensor_object_imports_the_tensor_abi() {
                 .any(|window| window == symbol.as_bytes()),
             "object must import {symbol}"
         );
+    }
+}
+
+/// Dense tensor output uses the existing flat-list ABI, retaining the declared element tag.
+/// Exercise the linked archive as well as the JIT device bridge covered by the corpus cases.
+#[test]
+fn host_tensor_object_prints_dense_cells() {
+    for (name, element, fill, expected) in [
+        (
+            "f32",
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            MirConstant::Float(0.1),
+            "[0.1, 0.1, 0.1, 0.1]\n",
+        ),
+        (
+            "i32",
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            MirConstant::Int(-7),
+            "[-7, -7, -7, -7]\n",
+        ),
+        (
+            "bool",
+            Type::Primitive(Primitive::Bivalens),
+            MirConstant::Bool(true),
+            "[true, true, true, true]\n",
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.intern(element);
+        let axes = [2, 2].map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)));
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes.to_vec()));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+        let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+        let element = MirType::semantic(element);
+        let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let place = |id| MirPlace::local(MirLocalId(id));
+        let construct = |id, ty, kind, items| {
+            statement(MirStatementKind::Construct {
+                destination: place(id),
+                aggregate: MirAggregate {
+                    kind,
+                    ty,
+                    fields: MirAggregateFields::Ordered(items),
+                },
+            })
+        };
+        let statements = vec![
+            construct(0, tensor, MirAggregateKind::Tensor, vec![]),
+            construct(
+                1,
+                shape_list,
+                MirAggregateKind::Array,
+                vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                ],
+            ),
+            assign(
+                place(2),
+                0,
+                element,
+                MirValueKind::Operand(MirOperand::Constant(fill)),
+            ),
+            statement(MirStatementKind::RuntimeCall {
+                destination: Some(place(0)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    args: vec![
+                        MirOperand::Place(place(0)),
+                        MirOperand::Place(place(2)),
+                        MirOperand::Place(place(1)),
+                    ],
+                    return_ty: tensor,
+                },
+            }),
+            nota(MirOperand::Place(place(0)), unit),
+        ];
+        let locals = [tensor, shape_list, element]
+            .into_iter()
+            .zip(0..)
+            .map(|(ty, id)| MirLocal {
+                id: MirLocalId(id),
+                name: None,
+                ty,
+                mutable: false,
+                span: span(),
+            })
+            .collect();
+        let program = MirProgram {
+            functions: vec![function(
+                1,
+                vec![],
+                locals,
+                vec![],
+                vec![block(0, statements, MirTerminatorKind::Return(None))],
+                unit,
+            )],
+        };
+        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+        assert!(output.status.success(), "{name}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
     }
 }

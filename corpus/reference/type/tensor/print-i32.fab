@@ -1,0 +1,20 @@
++++ toml
+term = "tensor"
+kind = "type"
+category = "tensor"
+canonical = false
+summary = "Rank-one and rank-two signed integer tensors print their values, not handles."
+locale = "en"
+
++++ faber
+main {
+    let list<i32> values ← [-2147483648, -7, 0, 2147483647]
+    let tensor<i32, [4]> row ← values ↦ tensor<i32, [4]>
+    let tensor<i32, [2, 2]> grid ← values ↦ tensor<i32, [2, 2]>
+    print row
+    print grid
+}
+
++++ text stdout
+[-2147483648, -7, 0, 2147483647]
+[-2147483648, -7, 0, 2147483647]

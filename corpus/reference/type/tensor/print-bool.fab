@@ -1,0 +1,20 @@
++++ toml
+term = "tensor"
+kind = "type"
+category = "tensor"
+canonical = false
+summary = "Rank-one and rank-two boolean tensors print locale boolean words."
+locale = "en"
+
++++ faber
+main {
+    let list<bool> values ← [true, false, false, true]
+    let tensor<bool, [4]> row ← values ↦ tensor<bool, [4]>
+    let tensor<bool, [2, 2]> grid ← values ↦ tensor<bool, [2, 2]>
+    print row
+    print grid
+}
+
++++ text stdout
+[true, false, false, true]
+[true, false, false, true]
