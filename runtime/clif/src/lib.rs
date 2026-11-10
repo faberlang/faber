@@ -3586,7 +3586,13 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
         };
         let cell = match (kind, tag) {
             (0, TAG_INT) => (TAG_INT, bits),
-            (1, TAG_INT) => (TAG_FLOAT, (bits as f64).to_bits().cast_signed()),
+            // WHY: the integer cell is stored into a float element here, and width limits apply
+            // only at the store, so the narrowing is the semantic operation.
+            (1, TAG_INT) => {
+                #[allow(clippy::cast_precision_loss)]
+                let float = bits as f64;
+                (TAG_FLOAT, float.to_bits().cast_signed())
+            }
             (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
             (2, TAG_BOOL) => (TAG_BOOL, bits),
             (3, TAG_TEXT) => (TAG_TEXT, bits),

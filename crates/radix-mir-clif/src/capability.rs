@@ -417,6 +417,9 @@ impl<'a> ClifCapability<'a> {
                     .then(|| Gap::Subset("byte buffer value".to_owned()))
             }
             // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
+            // The vector arm below computes the same gap but belongs to the tensor family, so
+            // the domains stay separate arms.
+            #[allow(clippy::match_same_arms)]
             Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::Cursor(element)
