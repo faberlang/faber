@@ -36,12 +36,16 @@
 # 2026-11-10: -4 for vi, which now translates PARSE030.issue.copy_into_chain and
 # PARSE018.issue.ad_pattern_route_deferred (message + help each).
 
+# 2026-11-10: +5 each (all six packs) for the GAS001 base row and its two
+# generic AIR provider/import issue rows. The en and la packs own these rows;
+# the translated packs retain the producer message until they translate them.
+
 # 2026-11-10: -24 each for ar, hi, th-TH, vi, zh-Hans and zh-Hant after
 # the merged diagnostic catalogue dropped retired rows.
 [budget]
-ar = 796
-hi = 849
-"th-TH" = 849
-vi = 718
-"zh-Hans" = 855
-"zh-Hant" = 857
+ar = 801
+hi = 854
+"th-TH" = 854
+vi = 723
+"zh-Hans" = 860
+"zh-Hant" = 862
