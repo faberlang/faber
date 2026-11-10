@@ -942,7 +942,7 @@ functio h() → numerus ∪ nihil {
 fn air_unroll_scan_rejects_handled_in_iteration_body_impure() {
     // air_unroll fact pin (read-only): the unroll pass runs before
     // air_purity and its itera-body scan rejects `Handled` with causa
-    // `impure` (CAUSA_IMPURE) — the decline surfaces as SEM059.itera_loop
+    // `impure` (REASON_IMPURE) — the decline surfaces as SEM059.itera_loop
     // with that causa, proving the unroll scan fired on the loop body.
     let errors = air_errors(
         r#"
