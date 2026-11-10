@@ -1585,6 +1585,9 @@ static inline uint32_t faber_text_next(const char **cursor) {
 static inline faber_text faber_char_text(faber_arena *arena, uint32_t value) {
     char bytes[4];
     size_t count;
+    if (value == 0) {
+        faber_trap("text character contains NUL");
+    }
     if (value <= 0x7F) {
         bytes[0] = (char)value;
         count = 1;

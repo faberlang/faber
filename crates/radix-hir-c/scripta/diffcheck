@@ -130,6 +130,19 @@ for class in $(seq 64 77); do
   fi
 done
 echo "ok   runtime (all sysexits classes)"
+if "$work/faber_test" --nul-char-text >"$work/faber_test_nul.out" 2>&1; then
+  nul_char_rc=0
+else
+  nul_char_rc=$?
+fi
+if [ "$nul_char_rc" -ne 70 ] \
+  || ! grep -qx 'error: text character contains NUL' "$work/faber_test_nul.out" \
+  || grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/faber_test_nul.out"; then
+  echo "FAIL runtime: NUL char-to-text conversion did not trap cleanly"
+  head -n 12 "$work/faber_test_nul.out"
+  exit 1
+fi
+echo "ok   runtime (NUL char-to-text conversion traps by name)"
 if "$work/faber_test" --overflow-capacity >"$work/faber_test_overflow.out" 2>&1; then
   overflow_rc=0
 else
