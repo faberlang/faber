@@ -943,7 +943,11 @@ impl Emitter<'_> {
         } else {
             format!("{key_value_name} < {keys_name}->items[{insertion_name} - 1]")
         };
-        let call = self.indirect_call(function_type, &function_name, &[item_name.clone()])?;
+        let call = self.indirect_call(
+            function_type,
+            &function_name,
+            std::slice::from_ref(&item_name),
+        )?;
         let text = format!(
             "(__extension__ ({{ faber_fn {function_name} = {}; {list_ptr} {source_name} = ({list_text}); \\
              {key_ptr} {keys_name} = faber_list_{}_new(faber_a, {source_name}->len); \\
