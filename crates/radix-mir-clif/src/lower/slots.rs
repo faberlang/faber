@@ -325,6 +325,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn struct_def(&self, ty: MirType) -> Lowered<radix_hir::DefId> {
         match resolve(self.state.input.types, ty.semantic_id()) {
             Type::Struct(def) => Ok(*def),
+            Type::Applied(base, _) => self.struct_def(MirType::semantic(*base)),
             _ => Err(Decline::new("field of a non-genus")),
         }
     }
@@ -372,6 +373,38 @@ impl FunctionLower<'_, '_> {
             .and_then(|fields| fields.get(&name))
             .copied()
             .ok_or_else(|| Decline::new("unknown field"))?;
+        let field_ty =
+            if let Type::Applied(_, args) = resolve(self.state.input.types, ty.semantic_id()) {
+                let params = meta
+                    .type_params
+                    .get(&def)
+                    .ok_or_else(|| Decline::new("applied struct parameters missing"))?;
+                if params.len() != args.len() {
+                    return Err(Decline::new("applied struct argument count mismatch"));
+                }
+                let mut bindings = radix_mir::MirGenericBindings::default();
+                let mut shapes = radix_mir::generic::MirShapeBindings::default();
+                for (param, arg) in params.iter().zip(args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            bindings.insert(*param, MirType::semantic(*id));
+                        }
+                        radix_types::AppliedArg::Size(index) => {
+                            shapes.insert(*param, *index);
+                        }
+                    }
+                }
+                radix_mir::generic::instantiate_existing_generic_type_with_shapes(
+                    self.state.input.types,
+                    field_ty,
+                    &bindings,
+                    &shapes,
+                    radix_lexer::Span::default(),
+                )
+                .map_err(|error| Decline::new(error.message))?
+            } else {
+                field_ty
+            };
         Ok((index, field_ty))
     }
 

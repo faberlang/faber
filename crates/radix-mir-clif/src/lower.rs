@@ -112,6 +112,8 @@ pub struct StructMeta {
     pub order: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Field types in the matching arena, including adjusted optionals; keys agree with `order`.
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
+    /// Declaration-ordered generic parameters for applied struct field substitution.
+    pub type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
     /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
@@ -257,6 +259,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
+        Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
+            Ok(Rep::Record)
+        }
         Type::Map(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;

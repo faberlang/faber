@@ -1,0 +1,52 @@
++++ toml
+term = "generic scratch class"
+kind = "concept"
+category = "generic"
+canonical = false
+summary = "Size-generic classes group caller-owned tensors whose fields are passed mut to lane kernels."
+related = ["genus", "generic", "tensor", "nucleum"]
+locale = "en"
+
++++ faber
+# The host helper preserves both extents; each field specializes the kernel
+# independently. The scalar field also exercises mixed type/size arguments.
+class Scratch<T, size D, size Q> {
+    let T label
+    mut tensor<f32, [D]> hidden
+    mut tensor<f32, [Q]> partial
+}
+
+@ public
+kernel fill<size N>(mut tensor<f32, [N]> output) → void {
+    for from output at [i] thread lane let old {
+        output[[i]] ← 1.0
+    }
+}
+
+fn fill_scratch<size D, size Q>(mut Scratch<int, D, Q> scratch) → void {
+    fill(mut scratch.hidden)
+    fill(mut scratch.partial)
+}
+
+fn identity<T>(T value) → T {
+    return value
+}
+
+main {
+    mut tensor<f32, [4]> hidden ← tf32[4] {}
+    mut tensor<f32, [2]> partial ← tf32[2] {}
+    mut Scratch<int, 4, 2> scratch ← Scratch<int, 4, 2> {
+        label = 7,
+        hidden = hidden,
+        partial = partial
+    }
+    fill_scratch(mut scratch)
+    print scratch.hidden.flatten()
+    print scratch.partial.flatten()
+    print identity(scratch.label)
+}
+
++++ text stdout
+[1.0, 1.0, 1.0, 1.0]
+[1.0, 1.0]
+7

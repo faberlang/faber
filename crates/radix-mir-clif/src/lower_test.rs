@@ -1760,3 +1760,79 @@ fn tuple_roots_update_on_assignment_not_collecting_calls() {
         assert_eq!(stores, calls + 2, "{callee}");
     }
 }
+
+#[test]
+fn applied_struct_field_uses_the_concrete_carrier() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let parameter = interner.intern("T");
+    let field = interner.intern("value");
+    let definition = radix_hir::DefId(12);
+    let raw = MirType::semantic(types.intern(Type::Param(parameter)));
+    let number = ty(&types, Primitive::Numerus);
+    let nominal = types.intern(Type::Struct(definition));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        vec![radix_types::AppliedArg::Type(number.semantic_id())],
+    )));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, applied), local(1, number)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Struct(definition),
+                        ty: applied,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: number,
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Field(field)],
+                        })),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(matches!(
+        crate::capability::classify_with_types(&program, &types),
+        radix_types::vocabulary::Lowerability::Capable
+    ));
+    let mut structs = StructMeta::default();
+    structs.order.insert(definition, vec![field]);
+    structs
+        .fields
+        .insert(definition, [(field, raw)].into_iter().collect());
+    structs.type_params.insert(definition, vec![parameter]);
+    emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("an applied field substitutes T before selecting its record-cell carrier");
+}
