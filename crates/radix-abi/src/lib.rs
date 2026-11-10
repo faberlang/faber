@@ -236,6 +236,8 @@ abi_string_family! {
         // Generic typed descriptor slice used by newly emitted template calls; its argument
         // count and kinds travel in one flat array rather than in shape-specific symbols.
         SYMBOL_FORMAT_ARGS = "__faber_rt_v1_format_args",
+        // Render one exact decimal expression using the shared ¶ layout renderer.
+        SYMBOL_FORMAT_VALUE_D64 = "__faber_rt_v1_format_value_d64",
         // Text and ASCII have distinct carriers: text uses a byte-slice descriptor, ASCII a
         // NUL-terminated payload. Equality symbols compare contents, not pointer identities.
         SYMBOL_TEXT_LENGTH = "__faber_rt_v1_text_length",
