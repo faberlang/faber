@@ -303,7 +303,15 @@ fn synthetic_namespace_function_types(
     {
         for import_item in &import.items {
             let binding = import_item.alias.unwrap_or(import_item.name);
-            let exports = analysis.resolver.namespace_file_function_exports(binding);
+            let mut exports = analysis.resolver.namespace_file_function_exports(binding);
+            // Resolver exports come from a hash map. Interning in their returned order would make
+            // caller type IDs, and therefore emitted MIR metadata, depend on the hash seed.
+            exports.sort_by(|(left, _), (right, _)| {
+                analysis
+                    .interner
+                    .resolve(*left)
+                    .cmp(analysis.interner.resolve(*right))
+            });
             if exports.is_empty() {
                 continue;
             }

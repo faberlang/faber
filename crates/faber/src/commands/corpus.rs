@@ -1048,8 +1048,9 @@ fn single_file_spec(
 /// The reject-oracle tokens of a single-file header's top-level `diagnostics` key: the same
 /// `["CODE:issue", ...]` oracle the corpus reject exempla carry and `scripta/grammar-reject-harness`
 /// enforces (operator decision 2026-11-04). Storage is canonical — the wrapped and dotted shapes
-/// the retired sidecars wrote are refused here rather than normalized — and the tokens must be
-/// unique; `Err` names the file-level problem for the caller to prefix with the case id.
+/// the retired sidecars wrote are refused here rather than normalized — and duplicate tokens are
+/// collapsed in first-seen order; `Err` names the file-level problem for the caller to prefix with
+/// the case id.
 fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
     let Some(value) = table.get("diagnostics") else {
         return Ok(Vec::new());
