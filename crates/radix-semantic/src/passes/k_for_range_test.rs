@@ -119,14 +119,22 @@ fn literal_generic_and_scalar_parameter_bounds_accepted() {
 }
 
 #[test]
-fn range_product_inside_a_lane_accepted() {
-    accepted(&kernel(
+fn range_clause_inside_a_lane_is_named_until_nested_lowering_is_added() {
+    let result = analyze_source_la(&kernel(
         "varia f32 acc ← 0.0
-        itera ab 0‥n, 0‥n sit a, b {
+        itera ab 0‥n, ab 0‥n sit a, b {
             acc ← acc + w[[i, a]] * x[[b]]
         }
         out[[i]] ← acc",
     ));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -258,15 +266,20 @@ fn bound_reading_the_lanes_own_written_cell_rejected() {
 }
 
 #[test]
-fn range_product_bound_reading_a_lane_written_tensor_rejected() {
-    rejected(
-        &kernel(
-            "lens[[i]] ← 2
-        itera ab 0‥n, 0‥lens[[i]] sit a, b {
+fn nested_range_bound_is_named_before_lane_independence_check() {
+    let result = analyze_source_la(&kernel(
+        "lens[[i]] ← 2
+        itera ab 0‥n, ab 0‥lens[[i]] sit a, b {
             tmp[[a]] ← x[[b]]
         }",
-        ),
-        "written_storage_neighbor_read",
+    ));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {:?}",
+        result.diagnostics
     );
 }
 
@@ -304,7 +317,7 @@ fn lockstep_loop_still_declined() {
     sit lista<f32> xs ← [1.0, 2.0]
     sit lista<f32> ys ← [3.0, 4.0]
     itera ex rows apud [i] filum lane sit e {
-        itera ex xs, ys sit a, b {
+        itera ex xs et ys sit a et b {
             out[[i]] ← a + b
         }
     }

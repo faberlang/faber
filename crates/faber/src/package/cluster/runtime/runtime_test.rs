@@ -457,6 +457,8 @@ fn private_runtime_logical_call_ids_ignore_resources_and_collective_stages() {
     }
     assert_eq!(runtime.completed_logical_calls, 2);
     assert_eq!(runtime.next_logical_call, 3);
+    assert_eq!(runtime.stats.cpu_launch_count, 3);
+    assert_eq!(runtime.stats.gpu_launch_count, 0);
     assert_eq!(runtime.stats.launch_count, 3);
     runtime.sync().expect("actual worker receipts");
     assert_eq!(

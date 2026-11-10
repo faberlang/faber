@@ -9,9 +9,6 @@ syntax = "adfirma <expression> [mori <expression>]"
 related = ["adfirma", "mori", "proba"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # adfirma — A failed assert aborts the process: the run prints its earlier stdout and exits non-zero.
@@ -37,3 +34,6 @@ main {
     assert 1 ≡ 2 panic "values differ"
     print "after"
 }
+
++++ text stdout
+before

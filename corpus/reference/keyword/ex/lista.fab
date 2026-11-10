@@ -9,25 +9,6 @@ syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
 related = ["de", "ut", "ceteri"]
 locale = "en"
 
-+++ text stdout
-1
-2
-3
-10
-20
-30
-100
-200
-150
-250
-1
-2
-1
-[2, 3, 4, 5]
-20
-[1, 2]
-[3, 4]
-
 +++ faber
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
@@ -111,3 +92,22 @@ main {
     print ordo1
     print ordo2
 }
+
++++ text stdout
+1
+2
+3
+10
+20
+30
+100
+200
+150
+250
+1
+2
+1
+[2, 3, 4, 5]
+20
+[1, 2]
+[3, 4]

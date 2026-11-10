@@ -10,6 +10,10 @@ related = ["ascii", "textus", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:argument_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ascii<size N> argument to a text method — rejected

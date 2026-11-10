@@ -20,10 +20,14 @@ fn transforming_methods_allocate_in_the_arena() {
         "faber_text_trim(faber_a, l_s)",
         "faber_text_split(faber_a, l_s, \" \")",
         "faber_text_replace(faber_a, l_s, \"a\", \"c\")",
-        "faber_text_slice(faber_a, l_s, INT64_C(1), INT64_C(3))",
     ] {
         assert!(code.contains(call), "{call:?} missing in {code}");
     }
+    assert!(
+        code.contains("faber_text_slice(faber_a, l_s, faber_w"),
+        "{code}"
+    );
+    assert!(code.contains("slice_out_of_range "), "{code}");
 }
 
 #[test]
@@ -41,6 +45,20 @@ fn indexing_text_reads_a_code_point() {
     assert!(
         code.contains("faber_text_at(faber_a, l_s, INT64_C(1))"),
         "{code}"
+    );
+}
+
+#[test]
+fn text_get_returns_a_nullable_code_point_for_valid_and_missing_indices() {
+    let code =
+        emitted("main {\n    let string s ← \"héj\"\n    print s.get(1)\n    print s.get(8)\n}");
+    assert!(
+        code.contains("const char *faber_r"),
+        "optional text result must use a nullable pointer: {code}"
+    );
+    assert!(
+        code.contains("faber_text_hdr(l_s)->cps") && code.contains("faber_text_at(faber_a, l_s"),
+        "text reads must check code-point bounds before using the Unicode accessor: {code}"
     );
 }
 

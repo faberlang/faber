@@ -17,7 +17,7 @@ use crate::test_support;
 
 const ISSUE: &str = "est_value_rhs";
 
-fn genus(name: &str) -> FileExport {
+fn record(name: &str) -> FileExport {
     FileExport {
         name: name.to_owned(),
         kind: FileExportKind::Struct(InterfaceStructExport {
@@ -48,8 +48,8 @@ fn aux_interface() -> FileInterface {
         package: Some("demo".to_owned()),
         module_path: vec!["aux".to_owned()],
     });
-    interface.insert(genus("Felis"));
-    interface.insert(genus("Canis"));
+    interface.insert(record("Felis"));
+    interface.insert(record("Canis"));
     interface.insert(FileExport {
         name: "NOMEN".to_owned(),
         kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Textus), None),
@@ -85,7 +85,7 @@ fn has_issue(result: &test_support::AnalyzedFixture, issue: &str) -> bool {
         .any(|err| err.is_error() && test_support::issue(err) == Some(issue))
 }
 
-fn assert_est_value_rhs(source: &str) {
+fn assert_is_value_rhs(source: &str) {
     let result = analyze(source);
     assert!(
         has_issue(&result, ISSUE),
@@ -99,7 +99,7 @@ fn assert_est_value_rhs(source: &str) {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn est_qualified_imported_type_is_legal() {
+fn is_qualified_imported_type_is_legal() {
     let result = analyze(
         r#"importa ex "./aux" aux
 
@@ -120,7 +120,7 @@ incipit { tacet }"#,
 }
 
 #[test]
-fn non_est_qualified_imported_type_is_legal() {
+fn non_is_qualified_imported_type_is_legal() {
     let result = analyze(
         r#"importa ex "./aux" aux
 
@@ -141,7 +141,7 @@ incipit { tacet }"#,
 }
 
 #[test]
-fn est_selective_imported_type_is_legal() {
+fn is_selective_imported_type_is_legal() {
     let result = analyze(
         r#"importa ex "./aux" fixum Felis, Canis
 
@@ -166,9 +166,9 @@ incipit { tacet }"#,
 // ---------------------------------------------------------------------------
 
 #[test]
-fn est_imported_const_value_is_rejected() {
+fn is_imported_const_value_is_rejected() {
     // A const export is a value: `est` against it is not a type test.
-    assert_est_value_rhs(
+    assert_is_value_rhs(
         r#"importa ex "./aux" aux
 
 functio f(textus x) → bivalens {
@@ -180,14 +180,14 @@ incipit { tacet }"#,
 }
 
 #[test]
-fn est_local_value_name_is_rejected() {
-    assert_est_value_rhs("functio f(numerus x, numerus aliud) → bivalens { redde x est aliud }");
+fn is_local_value_name_is_rejected() {
+    assert_is_value_rhs("functio f(numerus x, numerus aliud) → bivalens { redde x est aliud }");
 }
 
 #[test]
-fn est_boolean_literal_is_rejected() {
-    assert_est_value_rhs("functio f(ignotum x) → bivalens { redde x est verum }");
-    assert_est_value_rhs("functio f(ignotum x) → bivalens { redde x non est falsum }");
+fn is_boolean_literal_is_rejected() {
+    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x est verum }");
+    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x non est falsum }");
 }
 
 // ---------------------------------------------------------------------------

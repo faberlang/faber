@@ -9,9 +9,6 @@ syntax = "@ nondum [target] [reason] <method signature>"
 related = ["nondum", "functio", "genus", "@"]
 locale = "en"
 
-+++ text stdout
-declared, never called
-
 +++ faber
 # =============================================================================
 # nondum — a declared genus method that is not implemented yet
@@ -63,3 +60,6 @@ main {
     let Socket s ← Socket { host = "declared, never called" }
     print s.name()
 }
+
++++ text stdout
+declared, never called

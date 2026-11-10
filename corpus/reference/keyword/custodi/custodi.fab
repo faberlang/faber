@@ -11,16 +11,6 @@ aliases = ["guard"]
 related = ["si", "redde"]
 locale = "en"
 
-+++ text stdout
-5
-0
-100
--1
--1
-5
-0
-10
-
 +++ faber
 # =============================================================================
 # custodi — Groups early-exit guard checks before the main body of a function.
@@ -95,3 +85,13 @@ main {
     print stringe(-5, 0, 10)
     print stringe(15, 0, 10)
 }
+
++++ text stdout
+5
+0
+100
+-1
+-1
+5
+0
+10

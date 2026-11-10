@@ -9,15 +9,6 @@ syntax = "<lista> ↦ <copia-type> | <copia> ↦ <lista-type>"
 related = ["↦", "lista", "copia"]
 locale = "en"
 
-+++ text stdout
-3
-[3, 1, 2, 1]
-[1, 2, 3]
-3
-[1, 2, 3]
-["a", "b"]
-["a", "b", "a"]
-
 +++ faber
 # =============================================================================
 # ↦ — lista ↦ copia and copia ↦ lista read their source.
@@ -66,3 +57,12 @@ main {
     print nameList
     print names
 }
+
++++ text stdout
+3
+[3, 1, 2, 1]
+[1, 2, 3]
+3
+[1, 2, 3]
+["a", "b"]
+["a", "b", "a"]

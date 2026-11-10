@@ -239,7 +239,7 @@ incipit argumenta args {}
 }
 
 #[test]
-fn rejects_cli_annotation_on_non_incipit_without_panicking() {
+fn rejects_cli_annotation_on_non_main_without_panicking() {
     let analysis = analyze_source(
         r#"
 @ cli "tool"
@@ -414,7 +414,7 @@ incipit argumenta args {}
 }
 
 #[test]
-fn malformed_braced_optio_annotation_reports_structured_error() {
+fn malformed_braced_option_annotation_reports_structured_error() {
     let analysis = analyze_source(
         r#"
 @ cli "tool"

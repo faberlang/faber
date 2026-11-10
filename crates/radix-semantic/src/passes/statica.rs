@@ -336,7 +336,7 @@ enum Value {
     /// Owned text, interned only when rewriting constructs a new literal.
     Text(String),
     /// A constant with no scalar fold: a collection literal of constants,
-    /// `nihil`, a JSON/regex/ascii/octeti literal, or a decimal-width value.
+    /// `nihil`, a JSON/regex/ascii/bytes literal, or a decimal-width value.
     Opaque,
 }
 

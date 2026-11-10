@@ -17,9 +17,11 @@ fn base_case() -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -28,6 +30,7 @@ fn base_case() -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -37,6 +40,8 @@ fn base_case() -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(30),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -52,14 +57,31 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
 #[test]
 fn clif_jit_target_pins_the_engine_and_passes_case_args() {
     assert_eq!(
-        clif_jit_run_args(&base_case()),
-        ["run", "--target", "clif-jit", "/d/main.fab"]
+        clif_jit_run_args(&base_case(), None),
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "/d/main.fab"
+        ]
     );
     let mut with_args = base_case();
     with_args.args = ["a", "b"].iter().map(|arg| (*arg).to_owned()).collect();
     assert_eq!(
-        clif_jit_run_args(&with_args),
-        ["run", "--target", "clif-jit", "/d/main.fab", "--", "a", "b"]
+        clif_jit_run_args(&with_args, None),
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "/d/main.fab",
+            "--",
+            "a",
+            "b"
+        ]
     );
 }
 
@@ -144,6 +166,8 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\necho 'error[TST001:clif-policy] clif target declines: shape' >&2\necho 'compilation failed' >&2\nexit 65\n"
         }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
+        // Write fixed bytes to the last program argument: the resolved file-oracle path.
+        "write" => "#!/bin/sh\nfor last; do :; done\nprintf 'sliced' > \"$last\"\nexit 0\n",
         other => panic!("unknown behavior {other}"),
     };
     let path = dir.join("faber");
@@ -234,6 +258,7 @@ diagnostic_contains = "frag"
         "clif-jit",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
     .expect("clif-jit falls back to the case's runner pin");
     assert!(matches!(case.target.outcome, Outcome::KnownFail));
@@ -259,6 +284,7 @@ reason = "lane excluded"
         "clif-jit",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
     .expect("the clif-jit pin is used directly");
     assert!(matches!(case.target.outcome, Outcome::NotApplicable));
@@ -272,6 +298,7 @@ reason = "lane excluded"
         failure_kind: None,
         observed_exit: None,
         args: None,
+        device_mode: None,
         diagnostic_contains: None,
         reason: None,
         expect: None,
@@ -291,6 +318,7 @@ reason = "lane excluded"
         "clif-jit",
         &BTreeMap::new(),
         &groups,
+        None,
     )
     .expect("clif-jit falls back to the group's runner expectation");
     assert!(matches!(case.target.outcome, Outcome::Pass));
@@ -303,6 +331,7 @@ reason = "lane excluded"
         "oracle",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     ) {
         Err(message) => message,
         Ok(_) => panic!("an unpinned target must be an error"),
@@ -310,5 +339,87 @@ reason = "lane excluded"
     assert!(
         error.contains("target oracle has no expectation"),
         "{error}"
+    );
+}
+
+/// Load a directory case whose only oracle is a file digest, pinned on the runner only, as the
+/// `clif-jit` lane sees it. Loading must succeed: file oracles are not a runner-only feature.
+#[cfg(unix)]
+fn file_oracle_case(dir: &Path, digest_of: &[u8]) -> Case {
+    let manifest_path = dir.join("case.toml");
+    fs::write(dir.join("main.fab"), "main {\n}\n").expect("write source");
+    let manifest = format!(
+        "version = 1\ninput = \"main.fab\"\nargs = [\"{{file:out/result.bin}}\"]\n\n\
+         [expect]\nfiles = [{{ path = \"out/result.bin\", sha256 = \"{}\" }}]\n\n\
+         [targets.runner]\noutcome = \"pass\"\n",
+        handroll::sha256_hex(digest_of)
+    );
+    super::super::parse_case(
+        &manifest,
+        &manifest_path,
+        dir,
+        "clif-jit",
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    )
+    .expect("a file-oracle case loads on the clif-jit lane")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_oracle_case_runs_on_clif_jit_and_judges_the_written_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "write");
+
+    let row = run_case(&file_oracle_case(dir.path(), b"sliced"), &faber);
+    assert_eq!(row["status"], "pass", "{row}");
+    // The placeholder reached the program as a path inside a fresh output directory, not as
+    // literal text and not inside the case directory.
+    let argv = row["command"]["argv"].as_array().expect("argv");
+    let output = argv
+        .last()
+        .and_then(|arg| arg.as_str())
+        .expect("output arg");
+    assert!(output.ends_with("out/result.bin"), "{output}");
+    assert!(!output.contains("{file:"), "{output}");
+    assert!(!Path::new(output).starts_with(dir.path()), "{output}");
+
+    let row = run_case(&file_oracle_case(dir.path(), b"expected bytes"), &faber);
+    assert_eq!(row["status"], "fail", "{row}");
+    let reason = row["reason"].as_str().expect("reason");
+    assert!(
+        reason.contains("file SHA-256 mismatch for out/result.bin"),
+        "{reason}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_oracle_the_run_never_writes_fails_as_missing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "run");
+    let row = run_case(&file_oracle_case(dir.path(), b"sliced"), &faber);
+    assert_eq!(row["status"], "fail", "{row}");
+    let reason = row["reason"].as_str().expect("reason");
+    assert!(reason.contains("<missing>"), "{reason}");
+}
+
+#[test]
+fn clif_jit_target_forwards_a_pinned_device_mode_before_the_input() {
+    let mut case = base_case();
+    case.target.device_mode = Some(crate::cli::DeviceMode::Eligible);
+    assert_eq!(
+        clif_jit_run_args(&case, None),
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "--device-mode",
+            "eligible",
+            "/d/main.fab"
+        ]
     );
 }

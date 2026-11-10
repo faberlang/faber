@@ -9,14 +9,6 @@ syntax = "genus <name> { functio <method>(<params>) → <type> { … ego.<field>
 related = ["genus", "ego", "functio"]
 locale = "en"
 
-+++ text stdout
-50
-30
-false
-0
-1
-3
-
 +++ faber
 # =============================================================================
 # genus — Genus methods using ego for field access
@@ -93,3 +85,11 @@ main {
     numerator.auge()
     print numerator.accipe()
 }
+
++++ text stdout
+50
+30
+false
+0
+1
+3

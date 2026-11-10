@@ -9,11 +9,6 @@ syntax = "<vector>[<integer expression>]"
 related = ["vector", "dot"]
 locale = "en"
 
-+++ text stdout
-10.0
-[2.0, 4.0, 6.0, 8.0]
-4.0
-
 +++ faber
 fn lane_sum(vf32[4] v) → f32 {
     mut f32 total ← 0.0
@@ -42,3 +37,8 @@ main {
     print scale(v, 2.0)
     print v[3]
 }
+
++++ text stdout
+10.0
+[2.0, 4.0, 6.0, 8.0]
+4.0

@@ -299,7 +299,7 @@ fn append_transfers(
                     seen_transfers.push(key);
                     let completion_boundary = ExecutionCommitBoundary {
                         barriers: barrier_ids_for(result_barrier_ids, buffer, *version),
-                        launches: producing_launch(program, buffer, *version)
+                        launches: producing_launch(program, launch_resources, buffer, *version)
                             .into_iter()
                             .collect(),
                     };
@@ -508,23 +508,27 @@ fn launch_partition(
 
 /// First launch with a write/read-write resource for `(buffer, version)`, or `None`.
 /// Registry version numbers, not semantic write-generation counters, drive this lookup.
-fn producing_launch(program: &DeviceProgram, buffer: BufferId, version: u32) -> Option<LaunchId> {
+fn producing_launch(
+    program: &DeviceProgram,
+    launch_resources: &[Vec<(BufferId, u32, MirType, MirKernelResourceAccess)>],
+    buffer: BufferId,
+    version: u32,
+) -> Option<LaunchId> {
     program
         .launches
         .iter()
-        .find(|launch| {
-            launch_resources(program, launch)
-                .iter()
-                .any(|(referenced, v, _, access)| {
-                    *referenced == buffer
-                        && *v == version
-                        && matches!(
-                            access,
-                            MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
-                        )
-                })
+        .zip(launch_resources)
+        .find(|(_, resources)| {
+            resources.iter().any(|(referenced, v, _, access)| {
+                *referenced == buffer
+                    && *v == version
+                    && matches!(
+                        access,
+                        MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
+                    )
+            })
         })
-        .map(|launch| launch.id)
+        .map(|(launch, _)| launch.id)
 }
 
 /// Every result barrier matching `(buffer, version)`, in result order; empty if unobserved.

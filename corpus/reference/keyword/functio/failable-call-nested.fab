@@ -9,20 +9,6 @@ syntax = "print <failable call>  |  <failable call> + <failable call>  |  <faila
 related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-1
-caught: too big
-sum 5
-caught: too big
-4
-caught: too big
-1
-total 3
-4
-caught: too big
-statement ok
-caught: too big
-
 +++ faber
 # =============================================================================
 # functio — A failable call nested in an expression
@@ -126,3 +112,17 @@ main {
         print "caught: §"(err)
     }
 }
+
++++ text stdout
+1
+caught: too big
+sum 5
+caught: too big
+4
+caught: too big
+1
+total 3
+4
+caught: too big
+statement ok
+caught: too big

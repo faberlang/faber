@@ -80,7 +80,7 @@ pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH: &str =
 pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
     "itera_lockstep_at_coordinate_cardinality";
 /// Every lockstep source must be a `lista`.
-pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA: &str =
+pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST: &str =
     "itera_lockstep_source_requires_lista";
 /// All lockstep sources must have the same length.
 pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH: &str = "itera_lockstep_length_mismatch";
@@ -196,12 +196,12 @@ enum IteraApud {
 fn itera_apud_coordinates(
     types: &TypeTable,
     dispatch_ty: TypeId,
-    numerus: TypeId,
+    number: TypeId,
     has_coordinates: bool,
     coordinate_count: usize,
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
-        Type::Array(_) => vec![numerus],
+        Type::Array(_) => vec![number],
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -214,7 +214,7 @@ fn itera_apud_coordinates(
         }
         _ => {
             return match apud_arity(types, dispatch_ty, has_coordinates, coordinate_count) {
-                ApudArity::Admitted => IteraApud::Admitted(vec![numerus; coordinate_count]),
+                ApudArity::Admitted => IteraApud::Admitted(vec![number; coordinate_count]),
                 ApudArity::RequiresShaped => IteraApud::RequiresIndexed,
                 ApudArity::Mismatch { expected, actual } => {
                     IteraApud::Mismatch { expected, actual }
@@ -222,7 +222,7 @@ fn itera_apud_coordinates(
             };
         }
     };
-    // Coordinate-free value iteration over a lista or tabula stays legal.
+    // Coordinate-free value iteration over a list or tabula stays legal.
     if !has_coordinates || index_types.len() == coordinate_count {
         return IteraApud::Admitted(if has_coordinates {
             index_types
@@ -254,7 +254,7 @@ impl TypeChecker<'_> {
         ) else {
             return bound;
         };
-        if !self.current_air_function || bound != self.numerus_type() {
+        if !self.current_air_function || bound != self.number_type() {
             return bound;
         }
         self.width_type(radix_types::numeric_range::smallest_width((
@@ -362,21 +362,22 @@ impl TypeChecker<'_> {
     /// The anonymous object is `record`. A bare `{ field = value }` literal
     /// leaves its type slot unsolved, and lowering marks that hole with
     /// `TypeTable::mark_default_record_hole`; this builds the `record`
-    /// shaped by the literal's own fields and writes it back into `*target`.
-    /// Returns `None` — with nothing checked — unless the target is that
-    /// marked hole and every entry is a named key with an explicit value, so
-    /// `_ { … }` (no default) and `{}` fall through to the caller's
-    /// fail-closed no-expected-type error. A field whose value stays an
-    /// unresolved hole, or a repeated key, reports the same named error.
-    /// Once field checking starts, earlier child annotations and diagnostics
-    /// remain even if a later field fails; only success updates `*target`.
+    /// shaped by the literal's fields and writes it back into `*target`. An
+    /// explicit `record<*> {}` also has a unique empty-record type. Other
+    /// empty inferred constructors remain context-dependent. Returns `None`
+    /// unless the target is a marked hole and every entry is a named key with
+    /// an explicit value; an untyped value or repeated key reports the named
+    /// error. Only success updates `*target`.
     fn check_default_record_literal(
         &mut self,
         target: &mut TypeId,
         entries: &mut [HirObjectField],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if entries.is_empty()
+        if (entries.is_empty()
+            && !self
+                .types
+                .is_default_empty_record_hole(self.resolve_inferred_type(*target)))
             || !self
                 .types
                 .is_default_record_hole(self.resolve_inferred_type(*target))
@@ -939,6 +940,15 @@ impl TypeChecker<'_> {
         }
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
+            // A math atom is an exact real: a decimal slot rounds its digits
+            // half-even at the store (`decimal_text_to_carrier`), where a
+            // written literal with excess digits is a precision error.
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(decimal_ty) = self.expected_decimal_slot_type(expected) =>
+            {
+                decimal_ty
+            }
             HirExpressionKind::Literal(lit) => {
                 let ty = self.literal_type(lit, expr.span, expected);
                 self.retype_integer_constant_as_float(lit, ty);
@@ -1060,6 +1070,7 @@ impl TypeChecker<'_> {
                 coordinates: coordinate_bindings,
                 binding,
                 binding_name,
+                binding_ty,
                 iter,
                 body: block,
                 ..
@@ -1067,6 +1078,7 @@ impl TypeChecker<'_> {
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
+                binding_ty,
                 iter,
                 block,
             ),
@@ -1095,7 +1107,7 @@ impl TypeChecker<'_> {
                 source,
                 coordinates,
                 group,
-                filum,
+                filum: thread,
                 binding,
                 body,
                 identity,
@@ -1103,17 +1115,19 @@ impl TypeChecker<'_> {
             } => {
                 // An axis expansion supplies its own bucket shape.
                 let expected = self.axis_reduction_results.remove(&expr.id).or(expected);
+                let expected_rank = self.axis_reduction_ranks.remove(&expr.id);
                 super::reduction::check_reduction_expr(
                     self,
                     *op,
                     source,
                     coordinates,
                     group.as_mut(),
-                    *filum,
+                    *thread,
                     *binding,
                     body.as_mut(),
                     identity.as_mut(),
                     expected,
+                    expected_rank,
                     expr.span,
                 )
             }
@@ -1124,7 +1138,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group,
                 group_domain,
-                filum,
+                filum: thread,
                 binding,
                 body,
                 ..
@@ -1136,7 +1150,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group.as_mut(),
                 group_domain,
-                *filum,
+                *thread,
                 *binding,
                 body,
                 expr.span,
@@ -1177,7 +1191,7 @@ impl TypeChecker<'_> {
                 source,
                 recovery,
                 params,
-            } => self.check_conversio_assign(
+            } => self.check_conversion_assign(
                 target,
                 source,
                 recovery.as_deref_mut(),
@@ -1273,7 +1287,7 @@ impl TypeChecker<'_> {
                 params,
                 recovery,
                 ..
-            } => self.check_conversio(
+            } => self.check_conversion(
                 source,
                 target,
                 params,
@@ -1294,11 +1308,11 @@ impl TypeChecker<'_> {
                 for arg in args {
                     self.check_expr(arg);
                 }
-                self.textus_type()
+                self.text_type()
             }
             HirExpressionKind::ReadLine(_) => {
-                let textus = self.textus_type();
-                self.types.option(textus)
+                let text = self.text_type();
+                self.types.option(text)
             }
             HirExpressionKind::Adfirma(cond, message) => {
                 let cond_ty = self.check_expr(cond);
@@ -1581,7 +1595,7 @@ impl TypeChecker<'_> {
     /// peeling access markers. Coordinates require `Ex` and its index surface.
     ///
     /// AIR tensor coordinates can narrow to literal extent ranges; other
-    /// nucleum tensor/matrix coordinates use signed 32-bit carriers. Binder
+    /// kernel tensor/matrix coordinates use signed 32-bit carriers. Binder
     /// types and range/extent facts are installed before loop-entry mutation
     /// analysis, which can invalidate unsafe facts. Body scope and range
     /// binders are released afterwards. Diagnostics do not suppress the body
@@ -1592,6 +1606,7 @@ impl TypeChecker<'_> {
         mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
+        binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
     ) -> TypeId {
@@ -1612,6 +1627,9 @@ impl TypeChecker<'_> {
         } else {
             self.check_expr(iter)
         };
+        if matches!(mode, radix_hir::HirIteraMode::Ab) {
+            super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
+        }
         // A collection field read through an immutable `ref` root
         // is a read-only view of the carrier collection. Use that
         // carrier for iterable-shape dispatch; field projections
@@ -1638,17 +1656,17 @@ impl TypeChecker<'_> {
         // Arity rule: the `apud` names are exactly what goes in
         // the index brackets to get the element back, so their count
         // equals the iterable's rank — tensor shape length, matrix 2,
-        // lista 1, tabula 1 or its tuple-key arity — never a partial
+        // list 1, tabula 1 or its tuple-key arity — never a partial
         // bind. A rank >= 2 tensor without an `apud` clause is arity
         // 0 != rank. Unindexed iterables (copia, cursors, text, …)
         // reject `apud` fail-closed.
-        let numerus = self.numerus_type();
-        let mut coordinate_types = vec![numerus; coordinate_bindings.len()];
+        let number = self.number_type();
+        let mut coordinate_types = vec![number; coordinate_bindings.len()];
         if matches!(mode, radix_hir::HirIteraMode::Ex) {
             match itera_apud_coordinates(
                 self.types,
                 dispatch_ty,
-                numerus,
+                number,
                 has_coordinates,
                 coordinate_bindings.len(),
             ) {
@@ -1691,7 +1709,7 @@ impl TypeChecker<'_> {
                     ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE,
                     iter.span,
                 );
-                self.numerus_type()
+                self.number_type()
             }
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)
@@ -1720,6 +1738,7 @@ impl TypeChecker<'_> {
             _ => {}
         }
         self.check_loop_block_over(std::iter::once(&**iter), block);
+        *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding).chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),
         );

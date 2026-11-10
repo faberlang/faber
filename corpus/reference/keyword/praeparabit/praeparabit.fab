@@ -10,7 +10,9 @@ syntax = "praeparabit <block>"
 related = ["praepara", "postparabit"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # praeparabit — Registers an async before-each test hook.
@@ -48,3 +50,5 @@ describe "async hooks" {
         assert true
     }
 }
+
++++ text stdout

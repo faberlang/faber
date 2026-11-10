@@ -652,6 +652,34 @@ fn the_go_tensor_vector_and_sparsa_rows_spell_as_the_flat_rt_names() {
 }
 
 #[test]
+fn the_go_matrix_rows_spell_as_rt_carrier_and_selection_names() {
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_MATRIX), "rt.MatrixMatrix");
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_NEW), "rt.MatrixNew");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_FROM_LIST),
+        "rt.MatrixFromList"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_INDEX), "rt.MatrixIndex");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_VALUE),
+        "rt.MatrixIndexValue"
+    );
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_RANGE),
+        "rt.MatrixIndexRange"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_SELECT), "rt.MatrixSelect");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_ELEMENT_COUNT),
+        "rt.MatrixElementCount"
+    );
+    assert_eq!(
+        spell(Target::HirTypeScript, &MATRIX_MATRIX).as_deref(),
+        Ok("matrix.Matrix")
+    );
+}
+
+#[test]
 fn the_go_carrier_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&ORDER_ORDER, "rt.OrderOrder"),
@@ -706,7 +734,7 @@ fn the_ts_order_and_dup_rows_spell_as_namespace_members() {
 }
 
 #[test]
-fn the_go_sermo_rows_spell_as_the_flat_rt_names() {
+fn the_go_conversation_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&SERMO_SERMO, "rt.SermoSermo"),
         (&SERMO_MEUS, "rt.SermoMeus"),
@@ -1123,7 +1151,7 @@ fn modulus_rows_cover_every_ring_operation_and_width_for_typescript() {
 }
 
 #[test]
-fn typescript_json_valor_variant_tuple_atomic_rows_are_registered_and_reserved() {
+fn typescript_json_value_variant_tuple_atomic_rows_are_registered_and_reserved() {
     for (row, expected) in [
         (&JSON_VALUE, "json.Value"),
         (&JSON_PARSE, "json.parse"),

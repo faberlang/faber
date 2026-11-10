@@ -9,13 +9,6 @@ syntax = "<valor-expression> ↦ <integer-width> [⊥ <default>]"
 related = ["↦", "⊥", "numerus", "valor"]
 locale = "en"
 
-+++ text stdout
-200
-255
-7
-0
--128
-
 +++ faber
 # =============================================================================
 # valor — Boxing a numeric value then narrowing to a sized width.
@@ -60,3 +53,10 @@ main {
     let i8 lowest ← signedLow ↦ i8
     print lowest
 }
+
++++ text stdout
+200
+255
+7
+0
+-128

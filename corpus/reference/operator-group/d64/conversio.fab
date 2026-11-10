@@ -9,14 +9,6 @@ syntax = "a ↦ d64"
 related = ["↦", "numerus", "d64", "fractus"]
 locale = "en"
 
-+++ text stdout
-4
-5
-4.2
-1.5
-2
-4
-
 +++ faber
 # =============================================================================
 # d64 — the decimal conversio rows
@@ -66,3 +58,11 @@ main {
     let d64 r ← 3.5
     print r ↦ i64 via HalfEven
 }
+
++++ text stdout
+4
+5
+4.2
+1.5
+2
+4

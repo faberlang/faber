@@ -38,7 +38,7 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
     );
     write(
         &root.join(home).join("mylib/faber.toml"),
-        "[package]\nname = \"mylib\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\n",
+        "[package]\nname = \"mylib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     );
     write(
         &root
@@ -85,7 +85,11 @@ fn convert_resolves_norma_console_import_and_rechecks_output() {
         );
         let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
         assert!(
-            converted.contains("import from \"norma:console\" const print"),
+            converted.contains(match locale {
+                "la" => "importa ex \"norma:console\" fixum print",
+                "zh-Hans" => "导入 取自 \"norma:console\" 常量 print",
+                _ => unreachable!("only the target locales above are tested"),
+            }),
             "conversion to {locale} must retain the built-in import:\n{converted}"
         );
         assert_eq!(fs::read_to_string(&source).expect("read source"), original);
@@ -197,6 +201,65 @@ fn format_relative_root_reaches_the_owning_manifest() {
         "stderr: {}\nstdout: {}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn refused_emit_does_not_materialize_embedded_runtime_but_convert_does() {
+    let work = TempDir::new("faber-libhome-cache", "admission");
+    let cache = work.join("cold-cache");
+    let source = work.join("main.fab");
+    write(
+        &source,
+        r#"+++
+locale = "en"
++++
+import from "norma:console" const print
+
+main {
+    print("hello")
+}
+"#,
+    );
+
+    let refused = faber()
+        .args(["emit", "--target", "clif-jit"])
+        .arg(&source)
+        .env("XDG_CACHE_HOME", &cache)
+        .current_dir(&*work)
+        .output()
+        .expect("run refused emit");
+    assert!(!refused.status.success(), "clif-jit emit must be refused");
+    assert!(
+        !cache.exists()
+            || fs::read_dir(&cache)
+                .expect("cache listing")
+                .next()
+                .is_none(),
+        "input admission refusal must not materialize the embedded table: {}",
+        cache.display()
+    );
+
+    let converted = faber()
+        .args(["convert", "--to", "la", "--stdout"])
+        .arg(&source)
+        .env("XDG_CACHE_HOME", &cache)
+        .current_dir(&*work)
+        .output()
+        .expect("run library-using conversion");
+    assert!(
+        converted.status.success(),
+        "conversion should resolve norma imports: {}",
+        String::from_utf8_lossy(&converted.stderr)
+    );
+    let runtime_root = fs::read_dir(cache.join("faber"))
+        .expect("runtime cache directory")
+        .map(|entry| entry.expect("cache entry").path())
+        .find(|path| path.join(".faber-runtime-complete").is_file())
+        .expect("completed embedded runtime tree");
+    assert!(
+        runtime_root.join("lib/norma/src/console.fab").is_file(),
+        "the command needing Norma must find the embedded library"
     );
 }
 

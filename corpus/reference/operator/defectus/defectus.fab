@@ -9,13 +9,6 @@ syntax = "<failable call> ⊥ <default>"
 related = ["⊥", "⇥", "iace", "capta", "mori"]
 locale = "en"
 
-+++ text stdout
-4 -1
-fallback
-2 -1
-2 -1
-2 -1
-
 +++ faber
 # =============================================================================
 # defectus — Supplies a default value when a failable call fails: f(x) ⊥ v.
@@ -96,3 +89,10 @@ main {
     # let int e ← fatal(0) ⊥ 1
     print fatal(2) ⊥ 0, half(1) ⊥ (-1)
 }
+
++++ text stdout
+4 -1
+fallback
+2 -1
+2 -1
+2 -1

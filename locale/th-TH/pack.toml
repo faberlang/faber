@@ -101,6 +101,8 @@ axis = "แกน"
 lege = "อ่าน"
 lineam = "บรรทัด"
 omnia = "ทั้งหมด"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "เป็นชุด"
 machina = "อุปกรณ์"
 idonea = "เข้าเกณฑ์"
 scriptum = "จารึก"
@@ -354,12 +356,15 @@ message = "คอมเมนต์บล็อกแบบ C ไม่ปิด
 help = "ขึ้นต้นคอมเมนต์ด้วย # แทน // หรือ /* */"
 
 [diagnostics.LEX007]
-message = "ไม่รับคอมเมนต์ในบรรทัดเดียวกับโค้ด"
-help = "ย้ายคอมเมนต์ # ไปไว้บรรทัดของตนเองเหนือโค้ดที่อธิบาย"
+message = "คอมเมนต์ # อยู่ท้ายบรรทัดได้เฉพาะเมื่อบรรทัดจบคำสั่งสมบูรณ์หรือเปิดบล็อก"
+help = "วาง # หลังคำสั่งที่สมบูรณ์หรือวงเล็บปีกกาเปิดบล็อก ห้ามวางในนิพจน์ที่ยังไม่สมบูรณ์"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "คอมเมนต์ # ต้องเริ่มต้นบรรทัด; ย้ายคอมเมนต์นี้ไปไว้เหนือโค้ด"
-help = "ย้ายคอมเมนต์ # ไปไว้บรรทัดของตนเองเหนือโค้ดที่อธิบาย"
+message = "คอมเมนต์ # อยู่ท้ายบรรทัดที่จบคำสั่งหรือเปิดบล็อกได้"
+help = "วางคอมเมนต์หลังคำสั่งที่สมบูรณ์หรือวงเล็บปีกกาเปิดบล็อก อย่าวางในนิพจน์ที่ยังไม่สมบูรณ์"
+[diagnostics.CODEGEN001]
+message = "ไม่สามารถสร้างซอร์สซ้ำได้"
+help = "แก้ปัญหาการสร้างซอร์สซ้ำก่อนจัดรูปแบบหรือแปลง"
 
 [diagnostics.PARSE000]
 message = "เกิดข้อผิดพลาดของ lexer ระหว่างการแยกวิเคราะห์"
@@ -595,7 +600,19 @@ help = "เขียน `{keyword} T {name} ← {marker} value`; ต่อมา
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "การประกาศ `{keyword}` ขณะรันถูกยกเลิกแล้ว; `{name}` เป็นชื่อขณะรัน"
-help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} _ {name} ← …` เพื่อให้อนุมานชนิด); `{fixum}` ระบุข้อเท็จจริงตอนคอมไพล์และใช้คู่กับ `=`"
+help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} {magnitudo} N ← value` สำหรับพยานขนาดขณะรัน); `{fixum}` รวมถึง `{fixum} {magnitudo}` ใช้ได้เฉพาะตอนคอมไพล์และต้องใช้ `=`; initializer แบบ await ใช้ `{sit}` ไม่ใช่ `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` ใช้ได้เฉพาะรูป `←` ที่มีค่า; รูป `=` แบบคงที่ต้องเป็น `const size`"
+help = "เขียน `const size {name} = <natural-number literal>` สำหรับขนาดคงที่ หรือ `let size {name} ← <value>` สำหรับพยานขนาดขณะทำงาน"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` ไม่ได้ประกาศพยานขนาด"
+help = "เขียน `let size N ← value` สำหรับพยานขณะทำงาน หรือ `const size N = literal` สำหรับขนาดคงที่"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "พยานขนาดขณะทำงานต้องมีค่าเริ่มต้นหลัง `let size {name}`"
+help = "เขียน `let size {name} ← value` เพื่อผูกมิติขณะทำงาน"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "การประกาศ `{keyword}` ต้องเขียนช่องชนิด; `{name}` ไม่มีชนิด"
@@ -754,8 +771,8 @@ message = "ในลูป '{fac}' ต้องเขียน '{cape}' ก่�
 help = "เขียนตัวจัดการก่อนเงื่อนไข: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "บล็อก '{fac}' รับคำปรับได้หนึ่งคำ ไม่ใช้ '{omnia}' ร่วมกับ '{machina}'"
-help = "'{machina}' ส่งมอบข้อผิดพลาดทั้งหมดหนึ่งครั้งเมื่อจบบล็อกอยู่แล้ว ให้ตัด '{omnia}' ออก"
+message = "บล็อก '{fac}' ใช้คำปรับได้เพียงคำเดียว; '{gregatim}' และ '{omnia}' แบบเดิมใช้ช่องเดียวกัน"
+help = "ใช้คำปรับเพียงคำเดียว: '{gregatim}' เป็นคำปรับแบบชุดมาตรฐาน และยังยอมรับ '{omnia}' แบบเดิมในช่องเดียวกัน"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "เครื่องหมายจุลภาคไม่ใช้คั่นหัวข้อของ '{discerne}' อีกต่อไป"
@@ -1923,6 +1940,14 @@ help = "ทำให้ชนิดของ expression ตรงกับชน
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "ชนิดของ expression ไม่ตรงกัน"
 help = "ทำให้ชนิดของ expression ตรงกับชนิดที่คาดไว้"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "นิพจน์รหัสออกของ main ต้องมีชนิดเป็นจำนวนเต็ม"
+help = "ใช้นิพจน์จำนวนเต็มสำหรับรหัสออกของ main"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'ค่าออกจาก main ต้องอยู่ในช่วง POSIX 0..255'
+help = 'ใช้ค่าออกจาก main ตั้งแต่ 0 ถึง 255'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "ค่าแปลกปลอมที่ไม่ทราบชนิด ({found}) ไม่สามารถเก็บลงในเซลล์ชนิด {expected} ได้"
@@ -3870,9 +3895,19 @@ radix_cubica = "รากที่สาม"
 exponentia = "เอกซ์โพเนนเชียล"
 logarithmus = "ลอการิทึมธรรมชาติ"
 logarithmus_decimalis = "ลอการิทึมฐานสิบ"
-sinus = "ไซน์"
-cosinus = "โคไซน์"
-tangens = "แทนเจนต์"
+sin = "ไซน์"
+cos = "โคไซน์"
+tan = "แทนเจนต์"
+asin = "อาร์กไซน์"
+acos = "อาร์กโคไซน์"
+atan = "อาร์กแทนเจนต์"
+sinh = "ไซน์ไฮเพอร์โบลิก"
+cosh = "โคไซน์ไฮเพอร์โบลิก"
+tanh = "แทนเจนต์ไฮเพอร์โบลิก"
+asinh = "อาร์กไซน์ไฮเพอร์โบลิก"
+acosh = "อาร์กโคไซน์ไฮเพอร์โบลิก"
+atanh = "อาร์กแทนเจนต์ไฮเพอร์โบลิก"
+atan2 = "อาร์กแทนเจนต์สองค่า"
 activatio_relu = "เรลูแอกทิเวชัน"
 crux_entropia = "ครอสเอนโทรปี"
 activatio_softmax = "ซอฟต์แมกซ์"
@@ -4563,3 +4598,150 @@ help = "รันขอบเขตของ resource ด้วย runner หร
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "ยังพิสูจน์ไม่ได้ว่าแหล่งเทนเซอร์ที่วนพร้อมกันมีรูปร่างเท่ากัน"
 help = "ใช้แหล่งเทนเซอร์ที่มีอันดับที่ทราบเท่ากัน และพิสูจน์ได้ว่าทุกแกนมีขนาดเท่ากัน จำนวนสมาชิกเท่ากันเพียงอย่างเดียวไม่เพียงพอ"
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "เครื่องหมายจุลภาคในส่วนหัว itera ต้องตามด้วยอนุประโยค {ex} หรือ {ab} ใหม่"
+help = "ใช้ {et} คั่นแหล่งข้อมูลที่เดินพร้อมกัน หรือเขียน {ex} / {ab} ซ้ำหลังจุลภาค"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "การวนซ้ำ de รับแหล่งข้อมูลเดียวและไม่รับอนุประโยคที่คั่นด้วยจุลภาค"
+help = "ใช้แหล่ง de เพียงแหล่งเดียว อย่ารวม de กับอนุประโยคซ้อน"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "กลุ่มตัวผูกของการวนซ้ำมีจำนวนไม่ตรงกับอนุประโยค"
+help = "เขียนกลุ่มตัวผูกคั่นด้วยจุลภาคหนึ่งกลุ่มต่อหนึ่งอนุประโยคของลูป"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "ยังไม่รองรับอนุประโยคของลูปซ้อน"
+help = "ใช้อนุประโยคของลูปเพียงรายการเดียวในขณะนี้"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "พิสูจน์ไม่ได้ว่าแหล่งข้อมูลที่เดินพร้อมกันมีความยาวเท่ากัน"
+help = "ใช้แหล่งข้อมูลที่มีความยาวเท่ากันซึ่งทราบได้แบบสถิต"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "ไม่รองรับแผนที่และเซตเป็นแหล่งข้อมูลที่เดินพร้อมกัน"
+help = "ใช้แหล่งข้อมูลแบบรายการที่เชื่อมด้วย {et}"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "อนุประโยค {ex} แบบเดินพร้อมกันไม่สามารถผสมช่วงกับแหล่งข้อมูลที่วนซ้ำได้"
+help = "ใช้อนุประโยคช่วง {ab} หรือใช้เฉพาะแหล่งข้อมูลที่วนซ้ำกับ {ex}"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "อนุประโยคช่วง {ab} ไม่สามารถเชื่อมแหล่งข้อมูลด้วย {et}"
+help = "เขียนแต่ละช่วงเป็นอนุประโยคแยกหลังจุลภาค"
+
+[diagnostics.ENGINE001]
+message = 'กำลังทำงานบนตัวแปล MIR (ช้า): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR (โหมดเอนจินเข้มงวด): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` ทำงานบนเอนจิน lane แบบแปลภาษา (ช้า): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา (โหมดเอนจินเข้มงวด): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'ต้องมี `{mori}` ก่อนข้อความ {adfirma}'
+
+help = 'เขียน {adfirma} cond {mori} message'
+
+[diagnostics.LOCALE003]
+message = 'reader locale `{locale_id}` ใน frontmatter ไม่รู้จักหรือไม่ถูกต้อง'
+
+help = 'ตรวจสอบว่า locale id เป็นชื่อไดเรกทอรี reader locale ที่ถูกต้องใต้พาธ reader ของไลบรารีมาตรฐาน'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'locale `{locale_id}` ใน frontmatter ไม่ใช่ตัวระบุ locale ที่ถูกต้อง; locale ids ต้องเป็นชื่อไดเรกทอรีอย่างง่าย'
+
+help = 'ใช้ชื่อไดเรกทอรีเดียว ไม่ใช่พาธ สำหรับ locale pack ใต้ reader-pack root ที่กำหนดค่าไว้'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter ระบุ locale `{locale_id}` แต่ไม่ได้กำหนด language-pack root'
+
+help = 'กำหนด reader-pack root แล้วเลือกไดเรกทอรี locale ใต้ root นั้น'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'locale `{locale_id}` ใน frontmatter resolve อยู่นอก language-pack root'
+
+help = 'ตรวจสอบไดเรกทอรี locale และ symlinks; pack ต้อง resolve อยู่ภายใน reader-pack root ที่กำหนดค่าไว้'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'ไม่รู้จัก reader locale `{locale_id}` ใน frontmatter: {detail}'
+
+help = 'ตรวจสอบว่าไดเรกทอรี locale มี `pack.toml` ที่อ่านได้และถูกต้อง'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'คีย์ `locale` ใน frontmatter ต้องเป็น string'
+
+help = 'เขียน `locale` เป็น string ที่ใส่เครื่องหมายคำพูด เช่น `locale = "en"`'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = 'ไม่สามารถ resolve reader locale สำหรับ source นี้ได้'
+
+help = 'ตรวจสอบว่า locale id เป็นชื่อไดเรกทอรี reader locale ที่ถูกต้องใต้พาธ reader ของไลบรารีมาตรฐาน'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "ไม่พบไฟล์"
+help = "ตรวจสอบพาธและสถานะของทรัพยากร"
+
+[diagnostics.ERR002]
+message = "ไม่ได้รับอนุญาตให้ดำเนินการ"
+help = "ตรวจสอบสิทธิ์ที่ต้องใช้"
+
+[diagnostics.ERR003]
+message = "พาธไม่ใช่ไดเรกทอรี"
+help = "ใช้พาธไดเรกทอรีสำหรับการดำเนินการนี้"
+
+[diagnostics.ERR004]
+message = "พาธเป็นไดเรกทอรี ไม่ใช่ไฟล์"
+help = "ใช้พาธไฟล์แทนไดเรกทอรี"
+
+[diagnostics.ERR005]
+message = "อาร์กิวเมนต์ไม่ถูกต้อง"
+help = "ระบุอาร์กิวเมนต์ที่การดำเนินการยอมรับ"
+
+[diagnostics.ERR006]
+message = "มีรายการนี้อยู่แล้ว"
+help = "เลือกชื่อใหม่หรืออนุญาตให้แทนที่"
+
+[diagnostics.ERR007]
+message = "หมดเวลาการทำงาน"
+help = "ลองอีกครั้งหรือเพิ่มเวลารอ"
+
+[diagnostics.ERR008]
+message = "ปฏิเสธการเชื่อมต่อ"
+help = "ตรวจสอบว่าบริการทำงานและรับการเชื่อมต่อ"
+
+[diagnostics.ERR009]
+message = "การเชื่อมต่อถูกรีเซ็ต"
+help = "ลองเชื่อมต่อใหม่"
+
+[diagnostics.ERR010]
+message = "ที่อยู่นี้ถูกใช้งานแล้ว"
+help = "เลือกที่อยู่อื่นหรือปลดการใช้งานที่อยู่นี้"
+
+[diagnostics.ERR011]
+message = "การดำเนินการรับ/ส่งข้อมูลล้มเหลว"
+help = "ตรวจสอบอุปกรณ์ สตรีม หรือระบบไฟล์"
+
+[diagnostics.ERR012]
+message = "ทรัพยากรถูกปิดแล้ว"
+help = "เปิดหรือสร้างทรัพยากรก่อนใช้งาน"
+
+[diagnostics.ERR013]
+message = "ยังไม่ได้กำหนดค่า"
+help = "กำหนดค่าก่อนอ่าน"
+
+[diagnostics.ERR014]
+message = "ทรัพยากรไม่พร้อมใช้งาน"
+help = "ตรวจสอบว่าทรัพยากรพร้อมใช้งาน"
+
+[diagnostics.ERR015]
+message = "ยกเลิกการดำเนินการแล้ว"
+help = "ลองใหม่เมื่อทำซ้ำได้อย่างปลอดภัย"

@@ -34,32 +34,32 @@ fn assert_member_is_concrete(member: &str) {
 }
 
 #[test]
-fn lista_holding_ignotum_is_not_concrete() {
+fn list_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("lista<ignotum>");
 }
 
 #[test]
-fn queue_holding_ignotum_is_not_concrete() {
+fn queue_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("queue<ignotum>");
 }
 
 #[test]
-fn stack_holding_ignotum_is_not_concrete() {
+fn stack_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("stack<ignotum>");
 }
 
 #[test]
-fn bounded_queue_holding_ignotum_is_not_concrete() {
+fn bounded_queue_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("queue<ignotum, magnitudo 8>");
 }
 
 #[test]
-fn bounded_stack_holding_ignotum_is_not_concrete() {
+fn bounded_stack_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("stack<ignotum, magnitudo 8>");
 }
 
 #[test]
-fn ledger_holding_ignotum_is_not_concrete() {
+fn ledger_holding_unknown_is_not_concrete() {
     assert_member_is_not_concrete("tabulae<textus, ignotum>");
 }
 

@@ -6,12 +6,6 @@ category = "binding"
 summary = "A ref local is a re-pointable name that reads through to a place."
 locale = "en"
 
-+++ text stdout
-4
-9
-4
-9
-
 +++ faber
 # A `ref` local names a place and reads through it. The name may be re-pointed
 # to another place; a write through the name is refused.
@@ -38,3 +32,9 @@ main {
     print pick(a, b, true)
     print pick(a, b, false)
 }
+
++++ text stdout
+4
+9
+4
+9

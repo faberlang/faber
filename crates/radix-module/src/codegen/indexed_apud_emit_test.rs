@@ -1,4 +1,4 @@
-//! D3.1–D3.3 emission pins: `itera ex … apud` over a lista/tabula and
+//! D3.1–D3.3 emission pins: `itera ex … apud` over a list/tabula and
 //! composite `iuncta` keys on the HIR backends (Rust, Go, TypeScript) and
 //! the Faber re-emitter. Behavior is proven by the corpus goldens
 //! (`itera/apud-lista`, `itera/apud-tabula`, `tabula/composite-key`); these
@@ -42,7 +42,7 @@ fn emit(target: Target, source: &str) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_enumerates_lista_and_destructures_composite_keys() {
+fn rust_enumerates_list_and_destructures_composite_keys() {
     let lista = emit(Target::HirRust, LISTA);
     assert!(lista.contains(".iter().enumerate()"), "{lista}");
     let composite = emit(Target::HirRust, COMPOSITE);

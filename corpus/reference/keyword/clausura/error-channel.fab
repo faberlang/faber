@@ -10,10 +10,6 @@ aliases = ["error-channel closure"]
 related = ["clausura", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-caught: too big
-3
-
 +++ faber
 # =============================================================================
 # clausura — closure with its own error channel
@@ -64,3 +60,7 @@ main {
         print "caught: §"(err)
     }
 }
+
++++ text stdout
+caught: too big
+3

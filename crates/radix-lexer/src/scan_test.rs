@@ -5,7 +5,7 @@
 //! literals, retired syntax, and diagnostic emission. They do not depend on
 //! parser or semantic layers.
 
-use super::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE, Interner};
+use super::{HOMOGLYPH_ISSUE, Interner};
 use crate::{
     KeywordPack, KeywordScope, LexErrorKind, LexResult, TokenKind, keyword_specs, lex,
     lex_with_locale_pack, lookup_keyword_spec, textus_literal::decode_textus_literal,
@@ -83,7 +83,7 @@ fn lexes_therefore_glyph_as_therefore_token() {
             .iter()
             .any(|token| token.kind == TokenKind::Therefore)
     );
-    // 3.1c — span: numerus ident at 0..7, ∴ glyph at 10..13
+    // 3.1c — span: `numerus` identifier at 0..7, ∴ glyph at 10..13
     assert_eq!(result.tokens[0].span, crate::Span::new(0, 7));
     let therefore = result
         .tokens
@@ -200,7 +200,7 @@ fn infinity_glyph_lexes_as_an_infinite_float() {
 }
 
 #[test]
-fn nonnumerus_is_a_tokenless_literal_registry_row() {
+fn non_number_is_a_tokenless_literal_registry_row() {
     let spec = lookup_keyword_spec("nonnumerus").expect("nonnumerus should be registered");
     assert!(spec.token_kind.is_none());
     assert!(
@@ -1322,7 +1322,7 @@ fn bare_cr_in_ascii_literal_rejected() {
 // stay green (U+21C7 is copy-into; U+21DC is sink-into).
 
 #[test]
-fn lexes_conversio_assign_glyph_as_dedicated_token() {
+fn lexes_conversion_assign_glyph_as_dedicated_token() {
     // RED (CDA-U2): `↤` must lex as its own token kind. Today the glyph is an
     // unknown character → UnexpectedCharacter, so this test fails for the
     // expected missing-feature reason. U3 adds the token and this turns green.
@@ -1339,7 +1339,7 @@ fn lexes_conversio_assign_glyph_as_dedicated_token() {
 }
 
 #[test]
-fn conversio_assign_glyph_does_not_scan_as_existing_arrow() {
+fn conversion_assign_glyph_does_not_scan_as_existing_arrow() {
     // RED (CDA-U2): the raw ↤ scalar must scan as its own token kind, never
     // as `←` / `↦` / `⇥` / `→`. Today the glyph is unknown, so the failure is
     // the expected unexpected_character (the glyph is not aliased).
@@ -1362,7 +1362,7 @@ fn conversio_assign_glyph_does_not_scan_as_existing_arrow() {
 }
 
 #[test]
-fn leftward_arrow_never_scans_as_conversio_assign() {
+fn leftward_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `←` (U+2190) remains the ordinary Assign token;
     // it is never the future ↤ token.
     let result = lex("←");
@@ -1371,7 +1371,7 @@ fn leftward_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn conversio_arrow_never_scans_as_conversio_assign() {
+fn conversion_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `↦` (U+21A6) remains the Conversio token.
     let result = lex("↦");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -1379,7 +1379,7 @@ fn conversio_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn exit_arrow_never_scans_as_conversio_assign() {
+fn exit_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `⇥` (U+21E5) remains the ExitArrow token.
     let result = lex("⇥");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -1387,7 +1387,7 @@ fn exit_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn leftwards_pair_arrow_never_scans_as_conversio_assign() {
+fn leftwards_pair_arrow_never_scans_as_conversion_assign() {
     // Confusion (EOT-3L pin): `⇇` (U+21C7) is the dedicated
     // copy-into token. It must never be aliased into the ↤ token
     // (or any other arrow); it lexes as its own `Transfer` token.
@@ -1415,7 +1415,7 @@ fn leftwards_pair_arrow_never_scans_as_conversio_assign() {
 // =============================================================================
 
 #[test]
-fn conversio_assign_lexes_as_dedicated_token_kind() {
+fn conversion_assign_lexes_as_dedicated_token_kind() {
     // U3: the U+21A4 scalar scans as its own `ConversioAssign` token kind —
     // exact scalar mapping, no aliases, no normalization into ←/↦/⇥/→.
     let result = lex("x ↤ y");
@@ -1429,7 +1429,7 @@ fn conversio_assign_lexes_as_dedicated_token_kind() {
 }
 
 #[test]
-fn conversio_assign_does_not_normalize_neighbor_glyphs() {
+fn conversion_assign_does_not_normalize_neighbor_glyphs() {
     // The confusion cluster above pins scalar distinctness; this test proves
     // the dedicated token does not absorb or normalize any neighbor glyph.
     for (src, expected) in [
@@ -1529,7 +1529,7 @@ fn lexes_unicode_range_operators() {
 }
 
 #[test]
-fn lexes_conversio_glyph() {
+fn lexes_conversion_glyph() {
     let result = lex("x ↦ numerus");
     assert!(result.errors.is_empty());
     assert!(
@@ -1731,7 +1731,7 @@ fn backtick_template_lexes_multiline_payload() {
 }
 
 #[test]
-fn octeti_literal_lexes_hex_payload_and_empty_form() {
+fn byte_literal_lexes_hex_payload_and_empty_form() {
     let spaced = lex("|48 65 6c 6c 6f|");
     assert!(spaced.errors.is_empty());
     let TokenKind::OctetiString(sym) = spaced.tokens[0].kind else {
@@ -1748,7 +1748,7 @@ fn octeti_literal_lexes_hex_payload_and_empty_form() {
 }
 
 #[test]
-fn unterminated_octeti_literal_emits_diagnostic() {
+fn unterminated_byte_literal_emits_diagnostic() {
     let result = lex("|deadbeef");
     assert!(
         result
@@ -1959,6 +1959,7 @@ fn kind_labels(result: &LexResult) -> Vec<&'static str> {
             TokenKind::Newline => Some("Newline"),
             TokenKind::Error => Some("Error"),
             TokenKind::LineComment(_) => Some("Comment"),
+            TokenKind::InlineLineComment(_) => Some("InlineComment"),
             TokenKind::String(_) => Some("String"),
             TokenKind::AsciiString(_) => Some("AsciiString"),
             TokenKind::Ident(_) => Some("Ident"),
@@ -1970,98 +1971,33 @@ fn kind_labels(result: &LexResult) -> Vec<&'static str> {
 }
 
 #[test]
-fn prp030_inline_hash_error_then_newline_adjacency() {
-    // R1/R3: inline-# emits Error at `#`; physical LF still yields Newline.
-    let result = lex("sit _ x ← 1 # bad\n");
-    assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::InlineComment && has_arg(err, "issue", INLINE_COMMENT_ISSUE)
-    }));
-
-    let labels = kind_labels(&result);
-    let error_idx = labels
-        .iter()
-        .position(|k| *k == "Error")
-        .expect("Error token for inline #");
-    assert_eq!(
-        labels.get(error_idx + 1),
-        Some(&"Newline"),
-        "Newline must follow Error at physical line break; got {labels:?}"
-    );
-
-    let error_token = result
+fn inline_hash_is_a_trivia_token_followed_by_newline() {
+    let result = lex("sit _ x ← 1 # note\n");
+    assert!(result.success(), "{:?}", result.errors);
+    let inline = result
         .tokens
         .iter()
-        .find(|t| t.kind == TokenKind::Error)
-        .expect("Error token");
-    // `#` starts after "fixum x ← 1 " — ASCII offset 13 (fixum=5, space, x, spaces, ← is 3 bytes...)
-    // Span start must match the diagnostic and the `#` source position.
-    let hash_offset = u32::try_from("sit _ x ← 1 ".len()).expect("test source offset fits u32");
-    assert_eq!(error_token.span.start, hash_offset);
-    let err = result
-        .errors
-        .iter()
-        .find(|e| e.kind == LexErrorKind::InlineComment)
-        .expect("InlineComment");
-    assert_eq!(err.span.start, error_token.span.start);
-}
-
-#[test]
-fn prp030_line_has_code_resets_after_inline_hash_error() {
-    // R2: after Error + Newline, next line-start `#` is a real LineComment.
-    let result = lex("x # bad\n# good\nfunctio\n");
-    assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| err.kind == LexErrorKind::InlineComment)
-    );
-
-    let labels = kind_labels(&result);
+        .position(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
+        .expect("inline comment token");
+    assert_eq!(result.tokens[inline + 1].kind, TokenKind::Newline);
+    assert!(result.tokens[inline].kind.is_comment());
+    assert!(result.tokens[inline].kind.is_trivia());
     assert_eq!(
-        labels,
-        vec![
-            "Ident", "Error", "Newline", "Comment", "Newline", "Ident", "Newline"
-        ],
-        "expected Ident/Error/Newline/Comment… adjacency; got {labels:?}"
-    );
-    assert_eq!(
-        result
-            .tokens
-            .iter()
-            .filter(|t| matches!(t.kind, TokenKind::LineComment(_)))
-            .count(),
-        1,
-        "only the second-line # should be LineComment"
+        result.tokens[inline].span.start,
+        "sit _ x ← 1 ".len() as u32
     );
 }
 
 #[test]
-fn prp030_crlf_after_inline_hash_emits_single_newline() {
-    let result = lex("x # bad\r\n# good\r\n");
-    assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| err.kind == LexErrorKind::InlineComment)
-    );
-
-    let labels = kind_labels(&result);
+fn inline_comment_preserves_crlf_newline_span() {
+    let result = lex("x # note\r\n# lead\r\n");
+    assert!(result.success(), "{:?}", result.errors);
+    let kinds = kind_labels(&result);
     assert_eq!(
-        labels,
-        vec!["Ident", "Error", "Newline", "Comment", "Newline"],
-        "CRLF must not drop or double Newline after Error; got {labels:?}"
+        kinds,
+        vec!["Ident", "InlineComment", "Newline", "Comment", "Newline"]
     );
-    // Newline after Error spans both CR and LF.
-    let newline_after_error = result
-        .tokens
-        .iter()
-        .enumerate()
-        .find(|(i, t)| {
-            *i > 0 && t.kind == TokenKind::Newline && result.tokens[i - 1].kind == TokenKind::Error
-        })
-        .map(|(_, t)| t)
-        .expect("Newline after Error");
-    assert_eq!(newline_after_error.span.len(), 2);
+    assert_eq!(result.tokens[2].span.len(), 2);
 }
 
 #[test]
@@ -2134,9 +2070,8 @@ fn prp030_escaped_newline_ascii_then_line_start_comment() {
 }
 
 #[test]
-fn prp030_error_token_counts_as_line_code_for_same_line_hash() {
-    // UnexpectedCharacter Error sets line_has_code; mid-line # still rejected.
-    let result = lex("$ # not comment\n# real\n");
+fn error_token_still_marks_code_before_inline_hash() {
+    let result = lex("$ # trailing\n# real\n");
     assert!(
         result
             .errors
@@ -2145,61 +2080,43 @@ fn prp030_error_token_counts_as_line_code_for_same_line_hash() {
     );
     assert!(
         result
-            .errors
+            .tokens
             .iter()
-            .any(|err| err.kind == LexErrorKind::InlineComment)
+            .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
     );
-
-    let labels = kind_labels(&result);
-    // `$` → Error, then `# not comment` → Error, Newline, `# real` → Comment
-    assert_eq!(
-        labels,
-        vec!["Error", "Error", "Newline", "Comment", "Newline"],
-        "got {labels:?}"
+    assert!(
+        result
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
     );
 }
 
 mod line_start_comment {
-    use super::super::INLINE_COMMENT_ISSUE;
     use super::*;
 
-    fn assert_rejects_inline_comment(source: &str) {
-        let result = lex(source);
+    #[test]
+    fn inline_hash_after_code_is_emitted_as_inline_trivia() {
+        let result = lex("sit numerus x ← 1  # inline\n");
+        assert!(result.success(), "{:?}", result.errors);
         assert!(
-            !result.success(),
-            "expected inline # rejection for: {source:?}"
+            result
+                .tokens
+                .iter()
+                .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
         );
-        assert!(result.errors.iter().any(|err| {
-            err.kind == LexErrorKind::InlineComment && has_arg(err, "issue", INLINE_COMMENT_ISSUE)
-        }));
-    }
-
-    fn assert_rejects_inline_comment_at(source: &str, expected_offset: u32) {
-        let result = lex(source);
-        assert!(!result.success());
-        let err = result
-            .errors
-            .iter()
-            .find(|err| err.kind == LexErrorKind::InlineComment)
-            .expect("inline comment diagnostic");
-        assert!(has_arg(err, "issue", INLINE_COMMENT_ISSUE));
-        assert_eq!(err.span.start, expected_offset);
-        let error_token = result
-            .tokens
-            .iter()
-            .find(|token| token.kind == TokenKind::Error)
-            .expect("Error token for inline #");
-        assert_eq!(err.span.start, error_token.span.start);
     }
 
     #[test]
-    fn rejects_inline_hash_after_code() {
-        assert_rejects_inline_comment_at("sit numerus x ← 1  # inline\n", 21);
-    }
-
-    #[test]
-    fn rejects_inline_hash_in_block_not_at_brace() {
-        assert_rejects_inline_comment("functio f() → vacuum { sit numerus x ← 1  # inline }\n");
+    fn inline_hash_after_opening_brace_is_emitted_as_inline_trivia() {
+        let result = lex("incipit { # inner comment\n  tacet\n}\n");
+        assert!(result.success(), "{:?}", result.errors);
+        assert!(
+            result
+                .tokens
+                .iter()
+                .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
+        );
     }
 
     #[test]
@@ -2224,87 +2141,49 @@ mod line_start_comment {
     fn hash_inside_string_literal_is_not_a_comment() {
         let result = lex(r#""hello # world""#);
         assert!(result.success(), "{:?}", result.errors);
-        assert!(
-            !result
-                .tokens
-                .iter()
-                .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
-        );
+        assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));
     }
 
     #[test]
     fn multiple_line_start_comments_on_consecutive_lines() {
         let result = lex("# one\n# two\nnota 0\n");
         assert!(result.success(), "{:?}", result.errors);
-        let comments = result
-            .tokens
-            .iter()
-            .filter(|token| matches!(token.kind, TokenKind::LineComment(_)))
-            .count();
-        assert_eq!(comments, 2);
+        assert_eq!(
+            result
+                .tokens
+                .iter()
+                .filter(|token| matches!(token.kind, TokenKind::LineComment(_)))
+                .count(),
+            2
+        );
     }
 
     #[test]
     fn hash_inside_ascii_literal_is_not_a_comment() {
         let result = lex("'hello # world'");
         assert!(result.success(), "{:?}", result.errors);
-        assert!(
-            !result
-                .tokens
-                .iter()
-                .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
-        );
+        assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));
     }
 
     #[test]
     fn hash_inside_backtick_forma_literal_is_not_a_comment() {
         let result = lex("`hello # world`");
         assert!(result.success(), "{:?}", result.errors);
-        assert!(
-            !result
-                .tokens
-                .iter()
-                .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
-        );
+        assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));
     }
 
     #[test]
     fn hash_inside_guillemet_literal_is_not_a_comment() {
         let result = lex("«hello # world»");
         assert!(result.success(), "{:?}", result.errors);
-        assert!(
-            !result
-                .tokens
-                .iter()
-                .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
-        );
+        assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));
     }
 
     #[test]
-    fn hash_inside_octeti_literal_is_not_a_comment() {
+    fn hash_inside_byte_literal_is_not_a_comment() {
         let result = lex("|68#23|");
         assert!(result.success(), "{:?}", result.errors);
-        assert!(
-            !result
-                .tokens
-                .iter()
-                .any(|token| matches!(token.kind, TokenKind::LineComment(_)))
-        );
-    }
-
-    #[test]
-    fn rejects_inline_hash_after_string_literal() {
-        assert_rejects_inline_comment(r#""done" # trailing note"#);
-    }
-
-    #[test]
-    fn rejects_inline_hash_after_annotation_token() {
-        assert_rejects_inline_comment("@ publica # note on same line\nfunctio f() → vacuum { }\n");
-    }
-
-    #[test]
-    fn rejects_inline_hash_after_opening_brace() {
-        assert_rejects_inline_comment("incipit { # inner comment on same line\n  tacet\n}\n");
+        assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));
     }
 }
 

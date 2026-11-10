@@ -8,9 +8,6 @@ syntax = "reduce via max from <tensor> | reduce via min from <tensor>"
 related = ["summa", "max", "min", "tensor"]
 locale = "en"
 
-+++ text stdout
-[4.0, 1.0]
-
 +++ faber
 # =============================================================================
 # extrema without coalesce — non-empty max/min reductions
@@ -36,3 +33,6 @@ main {
     let tf32[4] values ← flat ↦ tensor<f32, [4]>
     print extrema(values)
 }
+
++++ text stdout
+[4.0, 1.0]

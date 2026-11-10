@@ -142,6 +142,12 @@ impl Emitter<'_> {
                     .ok_or_else(|| unsupported("genus list element outside the program"))?;
                 format!("faber_elem_{}", genus.c_name)
             }
+            // A nested cell is the inner family's pointer, behind the
+            // family's cell typedef (see `nested_list_family_declarations`):
+            // a compound literal of cells converts to the constructor's
+            // `const` cell pointer only through the typedef, the way a genus
+            // cell does.
+            Elem::Nested(_) => format!("faber_elem_{}", self.elem_suffix(elem)?),
         })
     }
 
@@ -165,6 +171,11 @@ impl Emitter<'_> {
                 .get(&def_id)
                 .map(|genus| genus.c_name.clone())
                 .ok_or_else(|| unsupported("genus list element outside the program"))?,
+            Elem::Nested(packed) => {
+                let inner = Elem::unpack(packed)
+                    .ok_or_else(|| unsupported("nested list family outside the program"))?;
+                format!("list_{}", self.elem_suffix(inner)?)
+            }
         })
     }
 
@@ -175,6 +186,44 @@ impl Emitter<'_> {
     /// Propagates a missing-genus error from suffix lookup.
     pub(crate) fn elem_list_c_pointer(&self, elem: Elem) -> Result<String, CodegenError> {
         Ok(format!("faber_list_{} *", self.elem_suffix(elem)?))
+    }
+
+    /// Instantiate the nested-list families this translation unit uses.
+    ///
+    /// A nested list cell stores a pointer to the inner family, so the outer
+    /// family is the same template over that pointer, with NULL as the typed
+    /// zero of a spare cell. The cell keeps the genus elements' shape: a
+    /// `faber_elem_<family>` typedef carries the pointer, so a compound
+    /// literal of cells converts to the constructor's `const` cell pointer.
+    /// The scalar families live in the runtime header; each nested family
+    /// declares itself here, so the invocations are order-independent (a
+    /// pointer to a not-yet-declared struct is valid C).
+    pub(crate) fn nested_list_family_declarations(&self) -> String {
+        let mut out = String::new();
+        for family in self.support.nested_list_families() {
+            let Elem::Nested(packed) = family else {
+                continue;
+            };
+            let Some(inner) = Elem::unpack(packed) else {
+                continue;
+            };
+            let Ok(inner_pointer) = self.elem_list_c_pointer(inner) else {
+                continue;
+            };
+            let Ok(suffix) = self.elem_suffix(family) else {
+                continue;
+            };
+            writeln!(out, "typedef {inner_pointer} faber_elem_{suffix};").ok();
+            writeln!(
+                out,
+                "FABER_LIST_FAMILY({suffix}, faber_elem_{suffix}, NULL)"
+            )
+            .ok();
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out
     }
 
     /// Spell a classified storage type without declaring it or requesting runtime support.
@@ -190,6 +239,12 @@ impl Emitter<'_> {
     /// # Panics
     /// Panics if a function signature or a type it references lies outside this type arena.
     pub(crate) fn c_type(&self, ty: Ty) -> Result<String, CodegenError> {
+        if let Ty::Tensor(elem) = ty {
+            return Ok(format!("faber_tensor_{}", elem.marker()));
+        }
+        if let Ty::Vector(elem, width) = ty {
+            return Ok(crate::vector::carrier_name(elem.family(), width));
+        }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
         }
@@ -301,6 +356,9 @@ impl Emitter<'_> {
         let mut fields = Vec::with_capacity(genus.fields.len());
         let mut consts = Vec::new();
         for field in &genus.fields {
+            if crate::ty::instans_precision(self.types, field.ty).is_some() {
+                return Err(unsupported("time instant type"));
+            }
             if field
                 .annotations
                 .iter()
@@ -657,6 +715,36 @@ impl Emitter<'_> {
         base: &HirExpression,
         name: Symbol,
     ) -> Result<Operand, CodegenError> {
+        // A CLI argument record's field reads through the parser's struct, not
+        // the genus layout the analyzed record type would refuse to name.
+        if let radix_hir::HirExpressionKind::Path(def_id) = &base.kind
+            && let Some(binding) = self.cli_bindings.get(def_id)
+        {
+            let (surface_index, var) = binding.clone();
+            let field_name = self.names.resolve_symbol(name).to_owned();
+            let plan = self
+                .cli
+                .as_ref()
+                .ok_or_else(|| unsupported("CLI record without a plan"))?;
+            let surface = if plan.entry.index == surface_index {
+                &plan.entry
+            } else {
+                plan.commands
+                    .iter()
+                    .filter_map(|command| command.surface.as_ref())
+                    .find(|surface| surface.index == surface_index)
+                    .ok_or_else(|| unsupported("CLI record surface missing"))?
+            };
+            let field = surface
+                .fields
+                .iter()
+                .find(|field| field.binding == field_name)
+                .ok_or_else(|| unsupported("field the CLI record does not declare"))?;
+            return Ok(Self::cell_read(
+                &format!("{var}.{}", field.c_name),
+                field.class,
+            ));
+        }
         // A type-level constant has its own storage. Resolve it before interpreting the genus
         // path as an instance, which would try to read storage that a type name does not own.
         if let radix_hir::HirExpressionKind::Path(def_id) = &base.kind {
@@ -1013,6 +1101,7 @@ impl Emitter<'_> {
                 // Text is immutable, so sharing the pointer is a copy; a
                 // scalar optional is a value struct.
                 Inner::Text
+                | Inner::Regex
                 | Inner::Int
                 | Inner::Bool
                 | Inner::Float

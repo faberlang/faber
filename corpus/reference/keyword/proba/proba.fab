@@ -11,7 +11,9 @@ aliases = ["test", "it"]
 related = ["probandum", "adfirma", "omitte", "futurum"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # proba — Defines a single test case.
@@ -47,3 +49,5 @@ locale = "en"
 test "arithmetic passes" tag "math" {
     assert 1 + 1 ≡ 2
 }
+
++++ text stdout

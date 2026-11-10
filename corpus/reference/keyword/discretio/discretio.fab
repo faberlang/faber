@@ -11,9 +11,6 @@ aliases = ["union", "sum type"]
 related = ["ordo", "discerne", "finge"]
 locale = "en"
 
-+++ text stdout
-discretiones paratae
-
 +++ faber
 # =============================================================================
 # discretio — Declares a tagged union with variant payloads.
@@ -89,3 +86,6 @@ union Figura {
 main {
     print "discretiones paratae"
 }
+
++++ text stdout
+discretiones paratae

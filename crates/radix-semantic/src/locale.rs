@@ -40,7 +40,7 @@ use crate::{
     BuiltinTensorEdgePolicy, CollectionKind, Primitive, TensorFamilyKind, collection_type_specs,
     primitive_type_specs, tensor_family_type_specs,
 };
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_intrinsics::{INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, SermoViewKind};
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
@@ -48,7 +48,6 @@ use radix_lexer::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -714,6 +713,18 @@ impl LocalePack {
         let Some(template) = self.diagnostics.get(code) else {
             return Ok(None);
         };
+        // Backend refusal slugs identify CLIF capability gaps, not localized diagnostic
+        // issues. Preserve the backend's specific explanation when the codegen envelope has
+        // no matching issue row instead of replacing it with a generic catalogue message.
+        if code == "CODEGEN001"
+            && diagnostic.phase == DiagnosticPhase::Codegen
+            && issue_arg(&diagnostic.args).is_some_and(|issue| !template.issues.contains_key(issue))
+        {
+            return Ok(Some(RenderedDiagnosticText {
+                message: diagnostic.message.clone(),
+                help: diagnostic.help.clone(),
+            }));
+        }
         // Keep missing issue-specific wording observable rather than silently
         // substituting a less specific base message that can hide the cause.
         let (template, missing_issue) = match issue_arg(&diagnostic.args) {
@@ -731,7 +742,7 @@ impl LocalePack {
             &diagnostic.args,
         )?;
         if let Some(issue) = missing_issue {
-            write!(message, " [locale pack missing row: {code}.{issue}]").ok();
+            message.push_str(&format!(" [locale pack missing row: {code}.{issue}]"));
         }
         let help = template
             .help
@@ -2847,6 +2858,11 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
     all_diagnostic_specs()
         .into_iter()
         .map(|spec| spec.code.to_string())
+        .chain(
+            radix_runtime_contract::fault_codes::FAULT_CODES
+                .iter()
+                .map(|fault| fault.code.to_string()),
+        )
         .collect()
 }
 
@@ -2867,6 +2883,17 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
             )
         })
         .collect();
+
+    for fault in radix_runtime_contract::fault_codes::FAULT_CODES {
+        templates.insert(
+            fault.code.to_string(),
+            DiagnosticTemplate {
+                message: fault.code.to_string(),
+                help: None,
+                issues: BTreeMap::new(),
+            },
+        );
+    }
 
     // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
     // its stable code-only parent so the scaffold matches the installed Latin
@@ -3503,6 +3530,11 @@ impl radix_lexer::KeywordPack for LocalePack {
         LocalePack::type_latin_key(self, text)
     }
 
+    /// The declared method spelling; an absent row stays `None`.
+    fn intrinsic_spelling(&self, latin_key: &str) -> Option<&str> {
+        self.intrinsic_surfaces.get(latin_key).map(String::as_str)
+    }
+
     /// Enumerate cached canonical surfaces, not aliases, for lexer-side locale diagnostics.
     ///
     /// Hash-map iteration order is unspecified; consumers must treat this as a row
@@ -3529,6 +3561,10 @@ impl radix_lexer::KeywordPack for LocalePack {
 #[cfg(test)]
 #[path = "locale_suggestion_test.rs"]
 mod suggestion_tests;
+
+#[cfg(test)]
+#[path = "locale_schema_test.rs"]
+mod schema_tests;
 
 #[cfg(test)]
 #[path = "locale_diagnostics_test.rs"]

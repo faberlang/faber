@@ -9,10 +9,6 @@ syntax = "modulus<u64>"
 related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "¬"]
 locale = "en"
 
-+++ text stdout
-17775653428531865701
-6398210001467402753
-
 +++ faber
 # =============================================================================
 # modulus<u64> — One native SHA-512 compression round using modulus<u64>.
@@ -57,3 +53,7 @@ main {
     print roundA
     print roundE
 }
+
++++ text stdout
+17775653428531865701
+6398210001467402753

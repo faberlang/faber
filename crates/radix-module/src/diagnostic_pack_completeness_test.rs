@@ -21,7 +21,7 @@ const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-
 const SEM008_ISSUES: &[&str] = &["callable_posture_conflict", "comment_without_owner"];
 /// SEM064 issues raised by build-time evaluation, outside the catalog `match`.
 const SEM064_ISSUES: &[&str] = &["praefixum_import_unavailable"];
-/// Defined diagnostic families; WARN020 and WARN024 have no English rows.
+/// Defined diagnostic families; every catalogued code is checked separately below.
 const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
     "LOCALE003",
     "SEM060",
@@ -248,6 +248,31 @@ fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
             );
         }
     }
+}
+
+#[test]
+fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
+    let path = crate::locale::workspace_locale_pack_path("en");
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed en pack: {err:?}"));
+    let en: toml::Value =
+        toml::from_str(&source).unwrap_or_else(|err| panic!("installed en pack should be valid TOML: {err:?}"));
+    let missing = radix_semantic::all_diagnostic_specs()
+        .into_iter()
+        .filter(|spec| {
+            en.get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get(spec.code))
+                .and_then(|row| row.get("message"))
+                .and_then(toml::Value::as_str)
+                .is_none_or(|message| message.trim().is_empty())
+        })
+        .map(|spec| spec.code)
+        .collect::<Vec<_>>();
+
+    assert!(
+        missing.is_empty(),
+        "English pack needs nonempty base messages for diagnostic codes: {}",
+        missing.join(", ")
+    );
 }
 
 #[test]

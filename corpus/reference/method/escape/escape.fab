@@ -9,13 +9,6 @@ syntax = "<textus>.escape()"
 related = ["regex", "↦", "find", "replace"]
 locale = "en"
 
-+++ text stdout
-a\.b\*c
-\(1\+1\)=\[2\]\{3\}\|\?\^\$
-\\\#\&\-\~ é😀 x
-32
-32
-
 +++ faber
 # =============================================================================
 # escape — a pattern that matches the text literally
@@ -77,3 +70,10 @@ main {
     print whole
     print tried
 }
+
++++ text stdout
+a\.b\*c
+\(1\+1\)=\[2\]\{3\}\|\?\^\$
+\\\#\&\-\~ é😀 x
+32
+32

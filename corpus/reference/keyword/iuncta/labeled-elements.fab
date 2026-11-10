@@ -10,22 +10,6 @@ syntax = "tuple<gx: A, B>"
 related = ["lista", "ceteri", "∪"]
 locale = "en"
 
-+++ text stdout
-salve
-42
-salve
-mundus
-7
-2
-1.0
-3
-x
-salve
-42
-1.0
-4
-42
-
 +++ faber
 # =============================================================================
 # iuncta — Labeled tuple elements (identity-erased alias layer).
@@ -93,3 +77,19 @@ main {
     let tuple<string, int> plain ← pair
     print plain[1]
 }
+
++++ text stdout
+salve
+42
+salve
+mundus
+7
+2
+1.0
+3
+x
+salve
+42
+1.0
+4
+42

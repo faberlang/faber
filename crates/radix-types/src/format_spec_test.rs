@@ -297,7 +297,7 @@ fn text_render_table() {
 }
 
 #[test]
-fn instans_preset_table() {
+fn instant_preset_table() {
     let cases: &[(&str, InstansPreset, &str)] = &[
         (
             "1979-05-27T07:32:00Z",
@@ -433,6 +433,8 @@ fn decimal_render_table() {
         (0, 8, "e", "0e0"),
         (0, 8, ".3e", "0.000e0"),
         (9_995, 2, ".1e", "1.0e2"),
+        (9_995, 0, ".0e", "1e4"),
+        (99_950, 1, ".0e", "1e4"),
         (1_234_500, 3, ".2e", "1.23e3"),
         (100, 0, "e", "1e2"),
         (100, 0, ".2e", "1.00e2"),

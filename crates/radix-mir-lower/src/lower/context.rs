@@ -542,6 +542,7 @@ impl<'a> LoweringContextMaps<'a> {
             self.validation.functions.insert(
                 def_id,
                 function_signature(
+                    self.validation.types.as_table(),
                     function
                         .params
                         .iter()
@@ -810,6 +811,7 @@ impl<'a> LoweringContextMaps<'a> {
         }
 
         self.record_imported_struct_contracts(unit);
+        self.record_imported_linked_method_targets(unit);
 
         // A direct single-file MIR route has no sibling body to link for an
         // imported nominal method. Preserve the typed method surface as a
@@ -832,6 +834,73 @@ impl<'a> LoweringContextMaps<'a> {
                             .insert((def_id, method.name), target.clone());
                         self.imported_method_providers
                             .insert((def_id, method.surface_name), target);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Register the package linker’s synthetic targets for imported nominal methods.
+    ///
+    /// Ordinary calls are rewritten into synthetic definition calls before MIR lowering. A
+    /// `SinkInto` node remains an operator so lowering can make its error channel fatal; it needs
+    /// the same direct target in order to avoid reverting to an unavailable provider call. The
+    /// optional identity metadata is absent for plain single-file analysis, and generic imported
+    /// methods remain on the existing provider/instantiation path.
+    fn record_imported_linked_method_targets(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
+        let Some(package_identities) = unit.package_import_identities else {
+            return;
+        };
+        if package_identities.method_targets.is_empty() {
+            return;
+        }
+
+        for item in &unit.hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            for import_item in &import.items {
+                let binding = import_item.alias.unwrap_or(import_item.name);
+                for (owner_def, _, methods, type_params) in unit.resolver.imported_file_structs_for_namespace(binding) {
+                    if !type_params.is_empty() {
+                        continue;
+                    }
+                    let Some(receiver_ty) = self.validation.types.find_struct(owner_def) else {
+                        continue;
+                    };
+                    for method in &methods {
+                        let name = self.interner.resolve(method.name).to_owned();
+                        let Some(target_def) = package_identities
+                            .method_targets
+                            .get(&(owner_def, name))
+                            .copied()
+                        else {
+                            continue;
+                        };
+                        let target = MethodTarget { def_id: target_def };
+                        self.method_targets.insert((owner_def, method.name), target);
+                        self.method_targets
+                            .insert((owner_def, method.surface_name), target);
+                        let (return_ty, error_ty) =
+                            imported_method_call_signature(self.validation.types.as_table(), &method.sig);
+                        self.function_async.insert(target_def, method.sig.is_async);
+                        if let Some(err_ty) = error_ty {
+                            self.function_errors
+                                .insert(target_def, MirType::semantic(err_ty));
+                        }
+                        self.validation.method_defs.insert(target_def);
+                        let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false })
+                            .chain(
+                                method
+                                    .sig
+                                    .params
+                                    .iter()
+                                    .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
+                            );
+                        self.validation.functions.insert(
+                            target_def,
+                            function_signature(self.validation.types.as_table(), params, return_ty, error_ty),
+                        );
                     }
                 }
             }
@@ -963,9 +1032,10 @@ impl<'a> LoweringContextMaps<'a> {
                 .iter()
                 .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
         );
-        self.validation
-            .functions
-            .insert(method.def_id, function_signature(params, method.sig.ret, method.sig.err));
+        self.validation.functions.insert(
+            method.def_id,
+            function_signature(self.validation.types.as_table(), params, method.sig.ret, method.sig.err),
+        );
     }
 
     /// Index imported type members for qualified type tests represented as value fields.
@@ -1078,9 +1148,10 @@ impl<'a> LoweringContextMaps<'a> {
                     .iter()
                     .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
             );
-            self.validation
-                .functions
-                .insert(method.def_id, function_signature(params, return_ty, method.func.err_ty));
+            self.validation.functions.insert(
+                method.def_id,
+                function_signature(self.validation.types.as_table(), params, return_ty, method.func.err_ty),
+            );
         }
     }
 
@@ -1266,6 +1337,7 @@ impl<'a> LoweringContextMaps<'a> {
                     self.validation.functions.insert(
                         def_id,
                         function_signature(
+                            self.validation.types.as_table(),
                             sig.params
                                 .iter()
                                 .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
@@ -1374,12 +1446,36 @@ struct HirParamSignatureProxy {
     optional: bool,
 }
 
+/// Lower an imported async method's promise shape into the result and error channels used by MIR.
+///
+/// Syntax-built file interfaces encode async errors inside `PromissumFailable`, whereas MIR calls
+/// carry the success payload and alternate exit separately. A declared `FuncSig::err` takes
+/// precedence when present; synchronous signatures and async generators retain their declared
+/// return shape.
+fn imported_method_call_signature(types: &TypeTable, signature: &radix_types::FuncSig) -> (TypeId, Option<TypeId>) {
+    if !signature.is_async || signature.is_generator {
+        return (signature.ret, signature.err);
+    }
+    let mut result = signature.ret;
+    while let Type::Alias(_, inner) = types.get(result) {
+        result = *inner;
+    }
+    match types.get(result) {
+        Type::Promissum(payload) => (*payload, signature.err),
+        Type::PromissumFailable(payload, error) => (*payload, signature.err.or(Some(*error))),
+        _ => (signature.ret, signature.err),
+    }
+}
+
 /// Wrap semantic types into a validation signature without allocating types or layouts.
 ///
-/// Iterator order is call order, including a receiver if the caller prepends one.
-/// Empty parameters are valid; `error_ty == None` means no alternate exit. This
-/// helper does not check type IDs or preserve default expressions/access modes.
+/// Iterator order is call order, including a receiver if the caller prepends one. The semantic
+/// access wrapper must remain available for external ABI declarations; local MIR signatures are
+/// later aligned to their payload types, with access intent held in `MirParamMode`.
+/// Empty parameters are valid; `error_ty == None` means no alternate exit. This helper does not
+/// preserve default expressions.
 fn function_signature(
+    _types: &TypeTable,
     params: impl Iterator<Item = HirParamSignatureProxy>,
     return_ty: TypeId,
     error_ty: Option<TypeId>,

@@ -462,6 +462,32 @@ main {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn python_cleanup_rejects_a_symlinked_parent_even_when_file_target_is_inside() {
+    use std::os::unix::fs::symlink;
+
+    let dir = test_temp_dir("python-cleanup-parent-confinement");
+    let root = dir.join("root");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&root).expect("root");
+    fs::create_dir_all(&outside).expect("outside");
+    fs::write(root.join("inside.py"), "# owned\n").expect("inside target");
+    symlink(&root, outside.join("victim.py")).expect("victim link to in-root file");
+    symlink(&outside, root.join("link")).expect("parent link outside root");
+
+    assert!(
+        confined_owned_file(
+            &fs::canonicalize(&root).expect("canonical root"),
+            &root,
+            "link/victim.py"
+        )
+        .is_none(),
+        "cleanup must not unlink a name or prune a parent outside the output root"
+    );
+    assert!(outside.join("victim.py").is_symlink());
+}
+
 /// A recorded module name that has become a symlink unlinks the link and
 /// never the file it points at: a stale `planum.py` repointed at a user's
 /// `notes.txt` loses the link and `notes.txt` keeps its bytes, while a

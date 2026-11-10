@@ -104,7 +104,7 @@ pub(super) fn record_shape_witness_from_init(
     if let Some(length) = static_collection_length(checker, init) {
         checker.static_collection_lengths.insert(def_id, length);
     }
-    if let Some(index) = static_numerus_list_index(checker, init) {
+    if let Some(index) = static_number_list_index(checker, init) {
         checker.shape_witnesses.insert(def_id, index);
     }
 }
@@ -308,14 +308,14 @@ fn constrain_sectio_result_shape(
         return;
     };
     let (Some(start), Some(end)) = (
-        static_numerus_literal(&args[0].expr),
-        static_numerus_literal(&args[1].expr),
+        static_number_literal(&args[0].expr),
+        static_number_literal(&args[1].expr),
     ) else {
         return;
     };
     let step = match args.get(2) {
         Some(step) => {
-            let Some(step) = static_numerus_literal(&step.expr) else {
+            let Some(step) = static_number_literal(&step.expr) else {
                 return;
             };
             step
@@ -687,7 +687,7 @@ fn tensor_shape_id(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId>
 /// other expressions do nothing. Only one tuple-dimension hole can be solved.
 /// Multiple holes, unknown factors, or a whole-shape hole remain for finalization;
 /// product overflow or non-exact division emits an incompatible-index diagnostic.
-pub(super) fn constrain_conversio_target_hole_from_flat_count(
+pub(super) fn constrain_conversion_target_hole_from_flat_count(
     checker: &mut TypeChecker<'_>,
     flat_expr: &HirExpression,
     target_shape: IndexId,
@@ -706,7 +706,7 @@ pub(super) fn constrain_conversio_target_hole_from_flat_count(
 /// integer bindings do not become shape lists. Returns `None` when inapplicable or
 /// unwitnessed; the caller then retains the written target. No diagnostic or count
 /// check is produced here, and an unwitnessed runtime value shape is not inferred.
-pub(super) fn conversio_value_shape_target(
+pub(super) fn conversion_value_shape_target(
     checker: &mut TypeChecker<'_>,
     source_ty: TypeId,
     target: TypeId,
@@ -940,10 +940,10 @@ pub(super) fn classify_static_index_range(
             kind,
         } = &index.kind
     {
-        let Some(start) = static_signed_numerus_literal(start) else {
+        let Some(start) = static_signed_number_literal(start) else {
             return StaticIndexRange::Unknown;
         };
-        let Some(end) = static_signed_numerus_literal(end) else {
+        let Some(end) = static_signed_number_literal(end) else {
             return StaticIndexRange::Unknown;
         };
         let bound = bounds[0];
@@ -955,9 +955,10 @@ pub(super) fn classify_static_index_range(
         let out_of_bounds = |value: i128| {
             value < 0 || u128::try_from(value).map_or(true, |value| value >= u128::from(bound))
         };
-        if out_of_bounds(start) || out_of_bounds(end_eff - 1) {
+        let last = end_eff.saturating_sub(1);
+        if out_of_bounds(start) || out_of_bounds(last) {
             return StaticIndexRange::OutOfRange {
-                indices: vec![start, end_eff - 1],
+                indices: vec![start, last],
                 bound,
                 axis: 0,
             };
@@ -1121,9 +1122,9 @@ pub(super) fn check_matrix_bracket_slot_list_index(
 
             let static_step = step
                 .as_deref()
-                .map_or(Some(1), static_signed_numerus_literal);
-            let literal_window = static_signed_numerus_literal(start)
-                .zip(static_signed_numerus_literal(end))
+                .map_or(Some(1), static_signed_number_literal);
+            let literal_window = static_signed_number_literal(start)
+                .zip(static_signed_number_literal(end))
                 .zip(static_step);
             let Some(((start_value, end_value), step_value)) = literal_window else {
                 missing_static_bounds = true;
@@ -1173,8 +1174,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             ) {
                 checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
             }
-            if let (Some(bounds), Some(value)) =
-                (matrix_bounds, static_signed_numerus_literal(slot))
+            if let (Some(bounds), Some(value)) = (matrix_bounds, static_signed_number_literal(slot))
                 && (value < 0
                     || u128::try_from(value)
                         .map_or(true, |value| value >= u128::from(bounds[axis])))
@@ -1338,9 +1338,9 @@ pub(super) fn check_tensor_bracket_slot_list_index(
 
             let static_step = step
                 .as_deref()
-                .map_or(Some(1), static_signed_numerus_literal);
-            let literal_window = static_signed_numerus_literal(start)
-                .zip(static_signed_numerus_literal(end))
+                .map_or(Some(1), static_signed_number_literal);
+            let literal_window = static_signed_number_literal(start)
+                .zip(static_signed_number_literal(end))
                 .zip(static_step);
             if let (Some(bound), Some(((start_value, end_value), step_value))) =
                 (static_bounds.get(axis).copied(), literal_window)
@@ -1398,7 +1398,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             }
             if let (Some(bound), Some(value)) = (
                 static_bounds.get(axis).copied(),
-                static_signed_numerus_literal(slot),
+                static_signed_number_literal(slot),
             ) && (value < 0 || u128::try_from(value).map_or(true, |v| v >= u128::from(bound)))
             {
                 static_oob.push((vec![value], bound, axis));
@@ -1482,7 +1482,7 @@ pub(super) fn check_tensor_bracket_range_index(
     let start_ty = checker.resolve_inferred_type(start_ty);
     if !crate::numeric_width::is_integer_index_scalar(checker.types, start_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             start.span,
         );
     }
@@ -1490,7 +1490,7 @@ pub(super) fn check_tensor_bracket_range_index(
     let end_ty = checker.resolve_inferred_type(end_ty);
     if !crate::numeric_width::is_integer_index_scalar(checker.types, end_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             end.span,
         );
     }
@@ -1505,7 +1505,7 @@ pub(super) fn check_tensor_bracket_range_index(
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !crate::numeric_width::is_integer_index_scalar(checker.types, step_ty) {
             checker.invalid_operand_types(
-                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
                 step_expr.span,
             );
         }
@@ -1514,11 +1514,11 @@ pub(super) fn check_tensor_bracket_range_index(
     // non-literal bound or step leaves the sliced length unknown, so the shape
     // stays a fresh hole, the same posture `sectio` takes.
     let static_step: Option<u64> = match step.as_deref() {
-        Some(step_expr) => static_numerus_literal(step_expr),
+        Some(step_expr) => static_number_literal(step_expr),
         None => Some(1),
     };
     let literal_extent = static_tensor_bounds(checker, shape).first().copied();
-    let bounds = static_numerus_literal(start).zip(static_numerus_literal(end));
+    let bounds = static_number_literal(start).zip(static_number_literal(end));
     if literal_extent.is_some()
         && let (Some((start, end)), Some(step_value)) = (bounds, static_step)
     {
@@ -1573,7 +1573,7 @@ pub(super) fn check_vector_bracket_range_index(
     let start_ty = checker.resolve_inferred_type(start_ty);
     if !crate::numeric_width::is_integer_index_scalar(checker.types, start_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             start.span,
         );
     }
@@ -1581,7 +1581,7 @@ pub(super) fn check_vector_bracket_range_index(
     let end_ty = checker.resolve_inferred_type(end_ty);
     if !crate::numeric_width::is_integer_index_scalar(checker.types, end_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             end.span,
         );
     }
@@ -1596,7 +1596,7 @@ pub(super) fn check_vector_bracket_range_index(
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !crate::numeric_width::is_integer_index_scalar(checker.types, step_ty) {
             checker.invalid_operand_types(
-                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LISTA,
+                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
                 step_expr.span,
             );
         }
@@ -1605,11 +1605,11 @@ pub(super) fn check_vector_bracket_range_index(
     // width, so every part of the range must be static; a non-literal bound or
     // step is a decline, not a shape hole.
     let static_step: Option<u64> = match step.as_deref() {
-        Some(step_expr) => static_numerus_literal(step_expr),
+        Some(step_expr) => static_number_literal(step_expr),
         None => Some(1),
     };
     let static_width = crate::literal_vector_width(width, checker.types).map(u64::from);
-    let bounds = static_numerus_literal(start).zip(static_numerus_literal(end));
+    let bounds = static_number_literal(start).zip(static_number_literal(end));
     let (Some(width_value), Some((start_value, end_value)), Some(step_value)) =
         (static_width, bounds, static_step)
     else {
@@ -1935,11 +1935,11 @@ fn names_only_compile_time_values(checker: &TypeChecker<'_>, expr: &HirExpressio
 
 /// Read unsigned integer literals with any chain of unary negations into `i128`.
 /// Unlike index folding, this excludes named constants and binary arithmetic.
-fn static_signed_numerus_literal(expr: &HirExpression) -> Option<i128> {
+fn static_signed_number_literal(expr: &HirExpression) -> Option<i128> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(i128::from(*value)),
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
-            static_signed_numerus_literal(inner)?.checked_neg()
+            static_signed_number_literal(inner)?.checked_neg()
         }
         _ => None,
     }
@@ -1956,7 +1956,7 @@ fn format_static_index(indices: &[i128]) -> String {
 }
 
 /// Read exactly an unsigned HIR integer-literal node; all other forms are unknown.
-fn static_numerus_literal(expr: &HirExpression) -> Option<u64> {
+fn static_number_literal(expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(*value),
         _ => None,
@@ -1970,7 +1970,7 @@ fn static_numerus_literal(expr: &HirExpression) -> Option<u64> {
 /// consults `shape_witnesses`, without rechecking the binding's current type or value.
 /// Successful prefix allocations remain if a later list element is unsupported.
 /// Runtime-expression IDs are deliberately excluded from these initializer witnesses.
-fn static_numerus_list_index(
+fn static_number_list_index(
     checker: &mut TypeChecker<'_>,
     expr: &HirExpression,
 ) -> Option<IndexId> {
@@ -1984,7 +1984,7 @@ fn static_numerus_list_index(
                 dims.push(
                     checker
                         .types
-                        .intern_index(IndexExpr::Literal(static_numerus_literal(inner)?)),
+                        .intern_index(IndexExpr::Literal(static_number_literal(inner)?)),
                 );
             }
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
@@ -2219,12 +2219,12 @@ fn index_term_for_shape_expression(
     checker: &mut TypeChecker<'_>,
     expr: &HirExpression,
 ) -> Option<IndexId> {
-    if let Some(value) = static_signed_numerus_literal(expr) {
+    if let Some(value) = static_signed_number_literal(expr) {
         let value = u64::try_from(value).ok()?;
         return Some(checker.types.intern_index(IndexExpr::Literal(value)));
     }
     if let HirExpressionKind::Binary(HirBinOp::Div, numerator, divisor) = &expr.kind
-        && let Some(divisor) = static_signed_numerus_literal(divisor)
+        && let Some(divisor) = static_signed_number_literal(divisor)
     {
         let divisor = u64::try_from(divisor).ok().filter(|divisor| *divisor > 0)?;
         let numerator = index_term_for_shape_expression(checker, numerator)?;
@@ -2284,13 +2284,13 @@ fn flatten_shape_affine_expression<'a>(
 ) -> &'a HirExpression {
     match &expr.kind {
         HirExpressionKind::Binary(HirBinOp::Add, value, amount) => {
-            if let Some(amount) = static_signed_numerus_literal(amount)
+            if let Some(amount) = static_signed_number_literal(amount)
                 && let Some(total) = offset.checked_add(amount)
             {
                 *offset = total;
                 return flatten_shape_affine_expression(value, offset);
             }
-            if let Some(literal) = static_signed_numerus_literal(value)
+            if let Some(literal) = static_signed_number_literal(value)
                 && let Some(total) = offset.checked_add(literal)
             {
                 *offset = total;
@@ -2299,7 +2299,7 @@ fn flatten_shape_affine_expression<'a>(
             expr
         }
         HirExpressionKind::Binary(HirBinOp::Sub, value, amount) => {
-            if let Some(amount) = static_signed_numerus_literal(amount)
+            if let Some(amount) = static_signed_number_literal(amount)
                 && let Some(total) = offset.checked_sub(amount)
             {
                 *offset = total;
@@ -2312,7 +2312,7 @@ fn flatten_shape_affine_expression<'a>(
 }
 
 /// Shape arguments may contain source holes and runtime extents. Keep the
-/// literal-only `static_numerus_list_index` for initializer witnesses, where an
+/// literal-only `static_number_list_index` for initializer witnesses, where an
 /// expression-local runtime ID must not outlive its evaluation boundary. Array
 /// slots may be checked integer expressions or fresh inference holes; spreads and
 /// unsupported expressions return `None`. Named lists require a stored witness.

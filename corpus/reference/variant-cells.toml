@@ -894,7 +894,7 @@ status = "direct"
 exemplum = "reference/feature/discerne-multi-subject/multi-subject.fab"
 expected = true
 required = true
-note = "need (M4): MIR runner, Rust, canonical, wasm, llvm, sexp pass; Go, TypeScript and Swift pin known-fail in corpus-suites/full/outcomes.json until their multi-subject lowering lands"
+note = "need (M4): MIR runner, Rust, canonical, wasm, llvm, sexp pass; Go, TypeScript and Swift pin known-fail in corpus/known-results.json until their multi-subject lowering lands"
 
 [[cells]]
 id = "cast.discerne-closed-set-decline"
@@ -1112,7 +1112,7 @@ decline = true
 [[cells]]
 id = "tensor-runtime-size.size-law"
 family = "tensor-runtime-size"
-cell = "const size lift at a checked store, force by plain use, size names in extents, creator with size parameters"
+cell = "let size lift at a checked store, force by plain use, size names in extents, creator with size parameters"
 status = "direct"
 exemplum = "reference/concept/size-law/size-law.fab"
 expected = true

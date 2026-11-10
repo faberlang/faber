@@ -10,7 +10,9 @@ syntax = "praepara <block>"
 related = ["postpara", "omnia"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # praepara — Registers a before-each test hook.
@@ -48,3 +50,5 @@ describe "hooks" {
         assert true
     }
 }
+
++++ text stdout

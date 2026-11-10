@@ -113,8 +113,8 @@ pub(crate) fn pack_image_bytes(locale: &str) -> Option<&'static [u8]> {
 /// memoization. Pack inheritance is not expanded.
 ///
 /// # Errors
-/// Returns `EmbeddedLocaleError` for an unknown ID, gzip failure, invalid UTF-8, or rejected
-/// TOML/pack content. A failed load does not insert a cache entry.
+/// Returns `EmbeddedLocaleError` for an unknown ID, an undecodable postcard image, or an
+/// unsupported image or pack-schema revision. A failed load does not insert a cache entry.
 pub(crate) fn load_embedded_locale_pack(locale: &str) -> Result<LocalePack, EmbeddedLocaleError> {
     static CACHE: OnceLock<Mutex<HashMap<String, LocalePack>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);

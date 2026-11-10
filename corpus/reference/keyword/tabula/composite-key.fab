@@ -9,14 +9,6 @@ syntax = "tabula<iuncta<K1, K2>, V>"
 related = ["tabula", "iuncta", "apud", "itera"]
 locale = "en"
 
-+++ text stdout
-6
-7
-3
-east/2024=6
-east/2025=9
-west/2024=7
-
 +++ faber
 # =============================================================================
 # composite key — `map<tuple<K1, K2>, V>` is a rank-2 map.
@@ -63,3 +55,11 @@ main {
         print row
     }
 }
+
++++ text stdout
+6
+7
+3
+east/2024=6
+east/2025=9
+west/2024=7

@@ -1,0 +1,447 @@
+#ifndef FABER_REGEX_H
+#define FABER_REGEX_H
+
+/* Regex values are carriers only: this header preserves the Faber pattern and
+   flags and scans the dialect into a matcher-ready spelling. It deliberately
+   does not implement matching. Include after faber.h for the arena and traps. */
+
+typedef struct faber_regex {
+    const char *pattern;
+    const char *flags;
+    const char *translated;
+    const char *error;
+    unsigned options;
+} faber_regex;
+
+enum {
+    FABER_REGEX_CASE_INSENSITIVE = 1u,
+    FABER_REGEX_MULTILINE = 2u,
+    FABER_REGEX_DOTALL = 4u,
+    FABER_REGEX_VERBOSE = 8u
+};
+
+static inline const char *faber_regex_copy(faber_arena *arena, const char *source,
+                                           size_t length) {
+    char *copy = faber_alloc(arena, faber_collection_size_add(length, 1));
+    memcpy(copy, source, length);
+    copy[length] = '\0';
+    return copy;
+}
+
+static inline bool faber_regex_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+static inline bool faber_regex_append(char *out, size_t capacity, size_t *used,
+                                      const char *text, size_t length) {
+    if (*used >= capacity || length > capacity - *used - 1) {
+        return false;
+    }
+    memcpy(out + *used, text, length);
+    *used += length;
+    out[*used] = '\0';
+    return true;
+}
+
+static inline bool faber_regex_append_byte(char *out, size_t capacity, size_t *used,
+                                           unsigned char byte) {
+    const char value = (char)byte;
+    return faber_regex_append(out, capacity, used, &value, 1);
+}
+
+static inline bool faber_regex_hex(unsigned char c, unsigned *value) {
+    if (c >= '0' && c <= '9') {
+        *value = (unsigned)(c - '0');
+        return true;
+    }
+    if (c >= 'a' && c <= 'f') {
+        *value = (unsigned)(c - 'a') + 10u;
+        return true;
+    }
+    if (c >= 'A' && c <= 'F') {
+        *value = (unsigned)(c - 'A') + 10u;
+        return true;
+    }
+    return false;
+}
+
+static inline bool faber_regex_append_codepoint(char *out, size_t capacity, size_t *used,
+                                                unsigned cp) {
+    if (cp == 0 || cp > 0x10ffffu || (cp >= 0xd800u && cp <= 0xdfffu)) {
+        return false;
+    }
+    if (cp <= 0x7fu) {
+        return faber_regex_append_byte(out, capacity, used, (unsigned char)cp);
+    }
+    if (cp <= 0x7ffu) {
+        return faber_regex_append_byte(out, capacity, used, (unsigned char)(0xc0u | (cp >> 6))) &&
+               faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | (cp & 0x3fu)));
+    }
+    if (cp <= 0xffffu) {
+        return faber_regex_append_byte(out, capacity, used, (unsigned char)(0xe0u | (cp >> 12))) &&
+               faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | ((cp >> 6) & 0x3fu))) &&
+               faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | (cp & 0x3fu)));
+    }
+    return faber_regex_append_byte(out, capacity, used, (unsigned char)(0xf0u | (cp >> 18))) &&
+           faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | ((cp >> 12) & 0x3fu))) &&
+           faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | ((cp >> 6) & 0x3fu))) &&
+           faber_regex_append_byte(out, capacity, used, (unsigned char)(0x80u | (cp & 0x3fu)));
+}
+
+/* Translate one escape. The caller advances *index past the backslash. */
+static inline bool faber_regex_escape(const char *pattern, size_t length,
+                                      size_t *index, char *out, size_t capacity, size_t *used,
+                                      bool in_class, const char **error) {
+    unsigned char c;
+    size_t i = *index;
+    if (i >= length) {
+        *error = "incomplete escape sequence";
+        return false;
+    }
+    c = (unsigned char)pattern[i++];
+    *index = i;
+    switch (c) {
+    case 'd':
+        if (in_class) return faber_regex_append(out, capacity, used, "0-9", 3);
+        return faber_regex_append(out, capacity, used, "[0-9]", 5);
+    case 'D':
+        if (in_class) { *error = "negative shorthand in character class"; return false; }
+        return faber_regex_append(out, capacity, used, "[^0-9]", 6);
+    case 'w':
+        if (in_class) return faber_regex_append(out, capacity, used, "A-Za-z0-9_", 10);
+        return faber_regex_append(out, capacity, used, "[A-Za-z0-9_]", 12);
+    case 'W':
+        if (in_class) { *error = "negative shorthand in character class"; return false; }
+        return faber_regex_append(out, capacity, used, "[^A-Za-z0-9_]", 13);
+    case 's':
+        if (in_class) return faber_regex_append(out, capacity, used, "[:space:]", 9);
+        return faber_regex_append(out, capacity, used, "[[:space:]]", 11);
+    case 'S':
+        if (in_class) { *error = "negative shorthand in character class"; return false; }
+        return faber_regex_append(out, capacity, used, "[^[:space:]]", 12);
+    case 'A':
+        if (in_class) { *error = "assertion inside a character class"; return false; }
+        return faber_regex_append_byte(out, capacity, used, '^');
+    case 'z':
+        if (in_class) { *error = "assertion inside a character class"; return false; }
+        return faber_regex_append_byte(out, capacity, used, '$');
+    case 'b':
+        if (in_class) return faber_regex_append_byte(out, capacity, used, 8);
+        *error = "word boundaries are not supported by the C matcher dialect";
+        return false;
+    case 'B': case 'p': case 'P': case 'k': case 'u': case 'U':
+        *error = (c == 'p' || c == 'P') ? "Unicode properties are not supported by the C matcher dialect" :
+                 (c == 'k' ? "backreferences are not supported" : "unsupported regex escape");
+        return false;
+    case 'n': return faber_regex_append_byte(out, capacity, used, '\n');
+    case 'r': return faber_regex_append_byte(out, capacity, used, '\r');
+    case 't': return faber_regex_append_byte(out, capacity, used, '\t');
+    case 'f': return faber_regex_append_byte(out, capacity, used, '\f');
+    case 'v': return faber_regex_append_byte(out, capacity, used, '\v');
+    case 'a': return faber_regex_append_byte(out, capacity, used, '\a');
+    case 'x': {
+        unsigned cp = 0, digit;
+        size_t count = 0;
+        bool braced = i < length && pattern[i] == '{';
+        if (braced) ++i;
+        while (i < length && (braced ? pattern[i] != '}' : count < 2)) {
+            if (!faber_regex_hex((unsigned char)pattern[i], &digit) || count == 6) {
+                *error = "invalid hexadecimal escape";
+                return false;
+            }
+            cp = cp * 16u + digit;
+            ++i;
+            ++count;
+        }
+        if (count == 0 || (!braced && count != 2) || (braced && (i >= length || pattern[i] != '}'))) {
+            *error = "invalid hexadecimal escape";
+            return false;
+        }
+        if (braced) ++i;
+        if (!faber_regex_append_codepoint(out, capacity, used, cp)) {
+            *error = "invalid code point escape";
+            return false;
+        }
+        *index = i;
+        return true;
+    }
+    default:
+        if (c >= '0' && c <= '9') {
+            *error = "backreferences are not supported";
+            return false;
+        }
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+            *error = "unrecognized escape sequence";
+            return false;
+        }
+        if (!faber_regex_append_byte(out, capacity, used, '\\')) return false;
+        if (!faber_regex_append_byte(out, capacity, used, c)) return false;
+        *index = i;
+        return true;
+    }
+}
+
+static inline bool faber_regex_posix_name(const char *pattern, size_t start, size_t end) {
+    static const char *const names[] = {
+        "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph",
+        "lower", "print", "punct", "space", "upper", "word", "xdigit"
+    };
+    size_t n, i;
+    if (end > start && pattern[start] == '^') ++start;
+    n = end - start;
+    for (i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        if (strlen(names[i]) == n && memcmp(pattern + start, names[i], n) == 0) return true;
+    }
+    return false;
+}
+
+/* Scanner for the supported dialect subset. `translated` is a NUL-terminated
+   spelling for the later engine layer; no matching is performed here. */
+static inline const char *faber_regex_scan(faber_arena *arena, const char *pattern,
+                                           const char *flags, unsigned *options,
+                                           const char **error) {
+    size_t n = strlen(pattern), flag_length = strlen(flags), i = 0, used = 0, depth = 0;
+    size_t capacity = faber_collection_size_add(faber_collection_size_mul(n, 16), 32);
+    size_t stack_count = faber_collection_size_add(n, 1);
+    char *out = faber_alloc(arena, capacity);
+    unsigned *flag_stack = faber_alloc(
+        arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
+    unsigned bits = 0;
+    bool in_class = false, first_class = false, verbose, dotall;
+    out[0] = '\0';
+    *error = NULL;
+    for (i = 0; i < flag_length; ++i) {
+        unsigned flag;
+        switch (flags[i]) {
+        case 'i': flag = FABER_REGEX_CASE_INSENSITIVE; break;
+        case 'm': flag = FABER_REGEX_MULTILINE; break;
+        case 's': flag = FABER_REGEX_DOTALL; break;
+        case 'x': flag = FABER_REGEX_VERBOSE; break;
+        default: *error = "unsupported regex flag"; return NULL;
+        }
+        if ((bits & flag) != 0) { *error = "duplicate regex flag"; return NULL; }
+        bits |= flag;
+    }
+    i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)pattern[i];
+        verbose = (bits & FABER_REGEX_VERBOSE) != 0;
+        dotall = (bits & FABER_REGEX_DOTALL) != 0;
+        if (verbose && faber_regex_space(c)) { ++i; continue; }
+        if (verbose && c == '#') {
+            while (i < n && pattern[i] != '\n') ++i;
+            continue;
+        }
+        if (in_class) {
+            if (c == ']' && !first_class) {
+                if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+                in_class = false;
+                ++i;
+                continue;
+            }
+            first_class = false;
+            if (pattern[i] == '[' && i + 1 < n && pattern[i + 1] == ':') {
+                size_t end = i + 2;
+                while (end + 1 < n && !(pattern[end] == ':' && pattern[end + 1] == ']')) ++end;
+                if (end + 1 >= n || !faber_regex_posix_name(pattern, i + 2, end)) {
+                    *error = "unknown or unclosed POSIX class";
+                    return NULL;
+                }
+                if (!faber_regex_append(out, capacity, &used, pattern + i, end + 2 - i)) goto too_long;
+                i = end + 2;
+                continue;
+            }
+            if (c == '[') { *error = "nested character classes are not supported"; return NULL; }
+            if ((c == '&' || c == '-' || c == '~') && i + 1 < n && pattern[i + 1] == (char)c) {
+                *error = "character class set operations are not supported";
+                return NULL;
+            }
+            if (c == '\\') {
+                ++i;
+                if (!faber_regex_escape(pattern, n, &i, out, capacity, &used, true, error)) {
+                    if (*error == NULL) *error = "regex translation buffer overflow";
+                    return NULL;
+                }
+                continue;
+            }
+            if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+            ++i;
+            continue;
+        }
+        if (c == '[') {
+            in_class = true;
+            first_class = true;
+            if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+            ++i;
+            if (i < n && pattern[i] == '^') {
+                if (!faber_regex_append_byte(out, capacity, &used, '^')) goto too_long;
+                ++i;
+            }
+            continue;
+        }
+        if (c == '\\') {
+            ++i;
+            if (!faber_regex_escape(pattern, n, &i, out, capacity, &used, false, error)) {
+                if (*error == NULL) *error = "regex translation buffer overflow";
+                return NULL;
+            }
+            continue;
+        }
+        if (c == '(') {
+            if (i + 1 < n && pattern[i + 1] == '?') {
+                if (i + 2 < n && pattern[i + 2] == ':') {
+                    flag_stack[depth++] = bits;
+                    if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
+                    i += 3;
+                    continue;
+                }
+                if (i + 2 < n && (pattern[i + 2] == '=' || pattern[i + 2] == '!')) {
+                    *error = "lookahead is not supported";
+                    return NULL;
+                }
+                if (i + 3 < n && pattern[i + 2] == '<' &&
+                    (pattern[i + 3] == '=' || pattern[i + 3] == '!')) {
+                    *error = "lookbehind is not supported";
+                    return NULL;
+                }
+                if (i + 2 < n && pattern[i + 2] == 'P') {
+                    if (i + 3 < n && pattern[i + 3] == '>') {
+                        *error = "recursion is not supported";
+                        return NULL;
+                    }
+                    *error = "named groups and backreferences are not supported";
+                    return NULL;
+                }
+                if (i + 2 < n && pattern[i + 2] == '>') {
+                    *error = "atomic groups are not supported";
+                    return NULL;
+                }
+                if (i + 2 < n && pattern[i + 2] == '(') {
+                    *error = "conditional groups are not supported";
+                    return NULL;
+                }
+                {
+                    size_t j = i + 2;
+                    unsigned local = bits, seen = 0;
+                    bool negated = false, saw_flag = false, saw_flag_after_negation = false;
+                    while (j < n && pattern[j] != ')' && pattern[j] != ':') {
+                        unsigned flag;
+                        if (pattern[j] == '-') {
+                            if (negated) { *error = "repeated flag negation"; return NULL; }
+                            negated = true;
+                            ++j;
+                            continue;
+                        }
+                        switch (pattern[j]) {
+                        case 'i': flag = FABER_REGEX_CASE_INSENSITIVE; break;
+                        case 'm': flag = FABER_REGEX_MULTILINE; break;
+                        case 's': flag = FABER_REGEX_DOTALL; break;
+                        case 'x': flag = FABER_REGEX_VERBOSE; break;
+                        case 'R': *error = "recursion is not supported"; return NULL;
+                        case 'u': case 'U': *error = "unsupported inline regex flag"; return NULL;
+                        case '0': case '1': case '2': case '3': case '4':
+                        case '5': case '6': case '7': case '8': case '9': case '&': case '+':
+                            *error = "recursion is not supported";
+                            return NULL;
+                        default: *error = "unsupported inline regex flag"; return NULL;
+                        }
+                        if ((seen & flag) != 0) { *error = "duplicate inline regex flag"; return NULL; }
+                        seen |= flag;
+                        saw_flag = true;
+                        if (negated) {
+                            saw_flag_after_negation = true;
+                            local &= ~flag;
+                        } else {
+                            local |= flag;
+                        }
+                        ++j;
+                    }
+                    if (!saw_flag || (negated && !saw_flag_after_negation) || j >= n) {
+                        *error = "empty or unclosed inline flags";
+                        return NULL;
+                    }
+                    if (pattern[j] == ')') {
+                        bits = local;
+                        i = j + 1;
+                        continue;
+                    }
+                    /* Scoped flags lower to an ordinary group and restore the
+                       prior options when that group's closing parenthesis arrives. */
+                    flag_stack[depth++] = bits;
+                    bits = local;
+                    if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
+                    i = j + 1;
+                    continue;
+                }
+            }
+            flag_stack[depth++] = bits;
+            if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            if (depth == 0) { *error = "unopened group"; return NULL; }
+            bits = flag_stack[--depth];
+            if (!faber_regex_append_byte(out, capacity, &used, ')')) goto too_long;
+            ++i;
+            continue;
+        }
+        if (c == '.') {
+            if (dotall) {
+                if (!faber_regex_append_byte(out, capacity, &used, '.')) goto too_long;
+            } else if (!faber_regex_append(out, capacity, &used, "[^\\n]", 5)) goto too_long;
+            ++i;
+            continue;
+        }
+        if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+        ++i;
+    }
+    if (in_class) { *error = "unclosed character class"; return NULL; }
+    if (depth != 0) { *error = "unclosed group"; return NULL; }
+    *options = bits;
+    return out;
+too_long:
+    *error = "regex translation buffer overflow";
+    return NULL;
+}
+
+static inline faber_regex *faber_regex_literal(faber_arena *arena, const char *pattern,
+                                                const char *flags) {
+    const char *error = NULL;
+    unsigned options = 0;
+    const char *translated = faber_regex_scan(arena, pattern, flags, &options, &error);
+    faber_regex *value = faber_alloc(arena, sizeof *value);
+    size_t pattern_length = strlen(pattern), flags_length = strlen(flags);
+    value->pattern = faber_regex_copy(arena, pattern, pattern_length);
+    value->flags = faber_regex_copy(arena, flags, flags_length);
+    value->translated = translated;
+    /* Preserve a malformed literal as a value. The scanner's diagnosis stays
+       with the carrier for a matcher, rather than rejecting a check-only use. */
+    value->error = translated == NULL ? error : NULL;
+    value->options = options;
+    return value;
+}
+
+static inline const char *faber_regex_display(const faber_regex *value) {
+    return value->pattern;
+}
+
+static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char *pattern) {
+    const char *error = NULL;
+    unsigned options = 0;
+    const char *translated = faber_regex_scan(arena, pattern, "", &options, &error);
+    faber_regex *value;
+    value = faber_alloc(arena, sizeof *value);
+    value->pattern = faber_regex_copy(arena, pattern, strlen(pattern));
+    value->flags = "";
+    value->translated = translated;
+    /* Compilation is deferred until a matcher consumes the carrier. Keeping
+       scanner diagnostics here lets a text conversion remain a value even when
+       the source pattern is malformed; the C target does not expose matching
+       operations yet. */
+    value->error = translated == NULL ? error : NULL;
+    value->options = options;
+    return value;
+}
+
+#endif /* FABER_REGEX_H */

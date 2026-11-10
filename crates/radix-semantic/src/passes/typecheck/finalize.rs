@@ -126,6 +126,37 @@ impl TypeChecker<'_> {
                 let inner = self.canonicalize_type(inner);
                 self.types.array(inner)
             }
+            Type::RangedArray { element, min, max } => {
+                let element = self.canonicalize_type(element);
+                self.types.ranged_array(element, min, max)
+            }
+            Type::Queue(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.queue(element)
+            }
+            Type::BoundedQueue { element, capacity } => {
+                let element = self.canonicalize_type(element);
+                let capacity = self.canonicalize_index(capacity);
+                self.types.bounded_queue(element, capacity)
+            }
+            Type::Stack(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.stack(element)
+            }
+            Type::BoundedStack { element, capacity } => {
+                let element = self.canonicalize_type(element);
+                let capacity = self.canonicalize_index(capacity);
+                self.types.bounded_stack(element, capacity)
+            }
+            Type::Atomic(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.atomic(element)
+            }
+            Type::Intervallum(element, step) => {
+                let element = self.canonicalize_type(element);
+                let step = self.canonicalize_index(step);
+                self.types.intervallum_with_step(element, step)
+            }
             Type::Map(key, value) => {
                 let key = self.canonicalize_type(key);
                 let value = self.canonicalize_type(value);
@@ -444,6 +475,13 @@ impl TypeChecker<'_> {
         match self.types.get(ty) {
             Type::InferUnion(_) => true,
             Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)
             | Type::Cursor(inner)
@@ -481,9 +519,7 @@ impl TypeChecker<'_> {
             Type::Tensor(elem, _)
             | Type::Vector(elem, _)
             | Type::Matrix(elem, _)
-            | Type::Sparsa(elem, _)
-            | Type::Atomic(elem)
-            | Type::Intervallum(elem, _) => self.type_has_unsolved_union_hole(*elem),
+            | Type::Sparsa(elem, _) => self.type_has_unsolved_union_hole(*elem),
             Type::Applied(base, args) => {
                 self.type_has_unsolved_union_hole(*base)
                     || args.iter().any(|arg| match arg {
@@ -618,6 +654,13 @@ impl TypeChecker<'_> {
                 }
             }
             Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)
             | Type::Cursor(inner)
@@ -662,9 +705,7 @@ impl TypeChecker<'_> {
             Type::Tensor(elem, _)
             | Type::Vector(elem, _)
             | Type::Matrix(elem, _)
-            | Type::Sparsa(elem, _)
-            | Type::Atomic(elem)
-            | Type::Intervallum(elem, _) => self.collect_hole_shape_warnings(elem, span),
+            | Type::Sparsa(elem, _) => self.collect_hole_shape_warnings(elem, span),
             Type::Applied(base, args) => {
                 self.collect_hole_shape_warnings(base, span);
                 for arg in args {
@@ -811,6 +852,9 @@ impl HirVisitorMut for TypeChecker<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         self.finalize_expr_type(&mut expr.ty, expr.span);
         self.finalize_empty_list_type(expr);
+        if let HirExpressionKind::Itera { binding_ty, .. } = &mut expr.kind {
+            self.resolve_optional_type(binding_ty);
+        }
         // Closure parameters may be inferred solely from an expected signature, including
         // builtin parameter types with no source name. Write those solutions into the HIR
         // parameter slots as well as the expression type consumed by lowering.

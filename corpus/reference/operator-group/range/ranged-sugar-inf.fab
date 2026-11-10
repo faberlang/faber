@@ -9,9 +9,6 @@ syntax = "trapping<inf, -∞ … ∞>"
 related = ["ranged-sugar", "inf", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
-+++ text stdout
-18446744073709551616
-
 +++ faber
 # =============================================================================
 # trapping<inf, -∞ … ∞> — the unbounded integer written with its range
@@ -34,3 +31,6 @@ main {
     let inf same ← big
     print same
 }
+
++++ text stdout
+18446744073709551616

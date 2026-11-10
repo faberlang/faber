@@ -293,13 +293,13 @@ fn resolve_stmt(
             // must be in scope while the initializer resolves. Define it up
             // front and skip the post-init definition so one def_id serves
             // both the target and the declaration.
-            let conversio_assign_init = decl.init.as_ref().is_some_and(|init| {
+            let conversion_assign_init = decl.init.as_ref().is_some_and(|init| {
                 matches!(
                     &init.kind,
                     ExprKind::Assign(assign) if matches!(assign.op, AssignOp::ConversioAssign)
                 )
             });
-            if conversio_assign_init && local_scope {
+            if conversion_assign_init && local_scope {
                 define_binding_pattern(
                     resolver,
                     &decl.binding,
@@ -311,7 +311,7 @@ fn resolve_stmt(
             if let Some(init) = &decl.init {
                 resolve_expr(resolver, interner, init, errors);
             }
-            if local_scope && !conversio_assign_init {
+            if local_scope && !conversion_assign_init {
                 define_binding_pattern(
                     resolver,
                     &decl.binding,
@@ -508,41 +508,7 @@ fn resolve_stmt(
             }
         }
         StmtKind::Itera(stmt) => {
-            let enum_source = !matches!(stmt.mode, radix_syntax::IteraMode::Ab);
-            for source in &stmt.sources {
-                // An `ordo` name in source position names the enum's own
-                // member series, not a value, so the
-                // type-kind-name expression rejection below must not fire for
-                // it. Every other type-kind name in expression position still
-                // rejects, and typecheck keeps `de` over an enum rejected.
-                if enum_source && is_enum_iteration_source(resolver, source) {
-                    continue;
-                }
-                resolve_expr(resolver, interner, source, errors);
-            }
-            // Sources use the outer environment: iteration bindings must not
-            // make a same-named source resolve to the value being introduced.
-            resolver.enter_scope(ScopeKind::Loop);
-            for ident in &stmt.apud {
-                define_symbol(
-                    resolver,
-                    ident.name,
-                    ident.span,
-                    SymbolKind::Local,
-                    false,
-                    errors,
-                );
-            }
-            for binding in &stmt.bindings {
-                define_binding_pattern(
-                    resolver,
-                    binding,
-                    stmt.mutability == radix_syntax::AstMutability::Mutable,
-                    errors,
-                );
-            }
-            resolve_if_body(resolver, interner, &stmt.body, errors);
-            resolver.exit_scope();
+            resolve_itera_clauses(resolver, interner, stmt, 0, errors);
             if let Some(catch) = &stmt.catch {
                 resolve_catch_binding(resolver, interner, catch, errors);
             }
@@ -910,6 +876,66 @@ fn resolve_probandum(
     }
     for nested in &test.body.nested {
         resolve_probandum(resolver, interner, nested, errors);
+    }
+    resolver.exit_scope();
+}
+
+/// Resolve one clause per lexical loop scope, so inner sources see outer binders.
+fn resolve_itera_clauses(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    stmt: &radix_syntax::IteraStmt,
+    index: usize,
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some(clause) = stmt.clauses.get(index) else {
+        resolve_if_body(resolver, interner, &stmt.body, errors);
+        return;
+    };
+    let enum_source = !matches!(clause.mode, radix_syntax::IteraMode::Ab);
+    for source in &clause.sources {
+        if enum_source && is_enum_iteration_source(resolver, source) {
+            continue;
+        }
+        resolve_expr(resolver, interner, source, errors);
+    }
+    resolver.enter_scope(ScopeKind::Loop);
+    if let Some(coordinates) = stmt.apud.get(index) {
+        for ident in coordinates {
+            define_symbol(
+                resolver,
+                ident.name,
+                ident.span,
+                SymbolKind::Local,
+                false,
+                errors,
+            );
+        }
+    }
+    if let Some(bindings) = stmt.bindings.get(index) {
+        for binding in bindings {
+            define_binding_pattern(
+                resolver,
+                binding,
+                stmt.mutability == radix_syntax::AstMutability::Mutable,
+                errors,
+            );
+        }
+    }
+    if index + 1 < stmt.clauses.len() {
+        resolve_itera_clauses(resolver, interner, stmt, index + 1, errors);
+    } else {
+        for bindings in stmt.bindings.iter().skip(index + 1) {
+            for binding in bindings {
+                define_binding_pattern(
+                    resolver,
+                    binding,
+                    stmt.mutability == radix_syntax::AstMutability::Mutable,
+                    errors,
+                );
+            }
+        }
+        resolve_if_body(resolver, interner, &stmt.body, errors);
     }
     resolver.exit_scope();
 }
@@ -1677,11 +1703,11 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
-            if let Some(filum) = &expr.filum {
+            if let Some(thread) = &expr.filum {
                 define_symbol(
                     resolver,
-                    filum.name,
-                    filum.span,
+                    thread.name,
+                    thread.span,
                     SymbolKind::Local,
                     false,
                     errors,
@@ -1795,7 +1821,7 @@ fn resolve_expr(
             // either traversal and must not be mistaken for a lexical type name.
             match &expr.target {
                 ConversioTarget::Explicit(ty) => {
-                    resolve_conversio_target_type(resolver, interner, ty, errors);
+                    resolve_conversion_target_type(resolver, interner, ty, errors);
                 }
                 ConversioTarget::Intervallum(operand) => {
                     resolve_expr(resolver, interner, operand, errors);
@@ -2659,7 +2685,7 @@ fn collection_arity_issue(collection: CollectionKind) -> &'static str {
 /// primitive heads with parameters return after resolving the head, without
 /// traversing their arguments. Nonprimitive targets use the full type walk;
 /// conversion legality and hint interpretation are not established here.
-fn resolve_conversio_target_type(
+fn resolve_conversion_target_type(
     resolver: &mut Resolver,
     interner: &Interner,
     ty: &TypeExpr,
@@ -4278,7 +4304,7 @@ fn lower_bounded_primitive(
 /// One argument makes an unbounded array; a second index makes a bounded array.
 /// A second range uses the shared ranged-list helper, whose first reported issue
 /// turns its recovery type into an error here. Other arities are rejected.
-fn lower_lista_type(
+fn lower_list_type(
     params: &[GenericArgExpr],
     resolver: &Resolver,
     interner: &Interner,
@@ -4416,7 +4442,7 @@ pub(crate) fn intervallum_step_index(
 /// True when an `intervallum` bound is an integer type.
 ///
 /// Shared with HIR type lowering for the stepped-interval check. Recognizes
-/// only direct `Numerus` primitives or sized numeric carriers with that base;
+/// only direct `Number` primitives or sized numeric carriers with that base;
 /// aliases, access wrappers, and options are not unwrapped. The caller supplies
 /// a valid ID from `types`. Other interval-bound validation is separate.
 #[must_use]
@@ -4652,7 +4678,7 @@ fn lower_named_type(
     }
 
     if let Some(prim) = Primitive::from_name(name_str) {
-        // Bounded textus/ascii capacities are index arguments, so they
+        // Bounded text/ascii capacities are index arguments, so they
         // must bypass the width/type-only generic argument path.
         if matches!(prim, Primitive::Ascii | Primitive::Textus) {
             return lower_bounded_primitive(prim, params, resolver, interner, types);
@@ -4691,7 +4717,7 @@ fn lower_named_type(
 
     if let Some(collection) = CollectionKind::from_name(name_str) {
         if collection == CollectionKind::Lista {
-            return lower_lista_type(params, resolver, interner, types);
+            return lower_list_type(params, resolver, interner, types);
         }
         if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
             return lower_queue_stack_type(collection, params, resolver, interner, types);
@@ -4756,9 +4782,9 @@ fn lower_named_type(
         if !params.is_empty() {
             return Err(TypeLowerError::Issue(ISSUE_SERIES_PARAMS));
         }
-        let textus = types.primitive(Primitive::Textus);
-        let valor = types.primitive(Primitive::Valor);
-        return Ok(types.map(textus, valor));
+        let text = types.primitive(Primitive::Textus);
+        let value = types.primitive(Primitive::Valor);
+        return Ok(types.map(text, value));
     }
 
     if name_str == "sermo" && !params.is_empty() {

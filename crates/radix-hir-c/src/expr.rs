@@ -38,7 +38,7 @@ use crate::error::unsupported;
 use crate::helpers::Helper;
 use crate::items::Omission;
 use crate::leaf_routes;
-use crate::ty::{Elem, Inner, IntWidth, Ty, classify, int_width_of_bits, returns};
+use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
@@ -70,6 +70,10 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// A dynamically tagged value tree allocated from the current arena.
+    Valor,
+    /// An arena-owned regex carrier pointer.
+    Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -79,6 +83,10 @@ pub(crate) enum Value {
     Void,
     /// A pointer to an arena-allocated list.
     List(Elem),
+    /// A flat tensor handle whose backing buffer and shape live on the C heap.
+    Tensor(TensorElem),
+    /// An inline, lane-count-specific vector value copied by C struct assignment.
+    Vector(TensorElem, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -117,8 +125,12 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Valor => Value::Valor,
+            Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
+            Ty::Tensor(elem) => Value::Tensor(elem),
+            Ty::Vector(elem, width) => Value::Vector(elem, width),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -159,9 +171,9 @@ pub(crate) struct Operand {
     pub(crate) stored: Option<Ty>,
 }
 
-/// An integer expression in `int64_t` that sets `faber_o` on any overflow,
-/// and the helpers its text calls. Only a consumer that declares `faber_o` and
-/// can fall back to the exact form may use it (see `Emitter::store_exact`).
+/// An integer expression in `int64_t` that sets `faber_o` when exact re-evaluation
+/// is required, and the helpers its text calls. Only a consumer that declares `faber_o`
+/// and can fall back to the exact form may use it (see `Emitter::store_exact`).
 #[derive(Debug, Clone)]
 pub(crate) struct Narrow {
     /// Speculative expression referencing the consumer's local `faber_o` flag.
@@ -180,16 +192,17 @@ impl Narrow {
         }
     }
 
-    /// `name(left, right, &faber_o)`, or `name(left, right)` for the floor
-    /// helpers, which cannot overflow for the divisors admitted by `runtime_arithmetic`.
-    /// Callers supply only those five helper kinds; other tags select remainder.
+    /// `name(left, right, &faber_o)` for checked operations, or `name(left, right)`
+    /// for floor operations with a provably safe divisor. A checked remainder also uses
+    /// the flag to request exact handling of a zero divisor or `INT64_MIN % -1`.
     fn join(helper: Helper, left: &Narrow, right: &Narrow) -> Self {
         let (name, flag) = match helper {
             Helper::AddO => ("faber_add_o", true),
             Helper::SubO => ("faber_sub_o", true),
             Helper::MulO => ("faber_mul_o", true),
             Helper::FdivI64 => ("faber_fdiv_i64", false),
-            _ => ("faber_fmod_i64", false),
+            Helper::FmodI64 => ("faber_fmod_i64", false),
+            _ => ("faber_fmod_o", true),
         };
         let tail = if flag { ", &faber_o" } else { "" };
         let mut helpers = left.helpers.clone();
@@ -402,8 +415,19 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
+        if let HirLiteral::JsonValor(value) = literal
+            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.valor_json_literal(value);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+        {
+            return self.valor_typed_literal(literal);
+        }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
-        // map, not a `valor`.
+        // map, not a dynamic value.
         if let HirLiteral::JsonValor(value) = literal
             && let Some(Ty::Map(k, v)) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
         {
@@ -457,12 +481,36 @@ impl Emitter<'_> {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Set(elem)) => self.empty_set(elem),
                     Some(Ty::Map(k, v)) => self.empty_map(k, v),
+                    Some(Ty::Tensor(elem)) => self.empty_tensor(expr, elem),
                     _ => self.empty_list(expr),
                 }
             }
-            HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
+            HirExpressionKind::Array(elements) => {
+                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                    Some(Ty::Vector(element, width)) => {
+                        self.vector_literal(elements, element, width)
+                    }
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
+                    _ => self.list_literal(expr, elements),
+                }
+            }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    return Err(unsupported("indexing a valor value"));
+                }
+                if let Some(Ty::Tensor(elem)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.tensor_index_read(base, index, elem);
+                }
+                if let Some(Ty::Vector(element, width)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.vector_read(base, index, element, width);
+                }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
                     None => self.list_read(base, index),
@@ -549,10 +597,14 @@ impl Emitter<'_> {
             } => self.payload_type_test(*positive, subject, *ty),
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {
-                if !type_args.is_empty() || arm.is_some() {
+                if arm.is_some() {
                     return Err(unsupported("generic or propagating call"));
                 }
-                self.call(callee, args)
+                if type_args.is_empty() {
+                    self.call(callee, args)
+                } else {
+                    self.generic_call(callee, type_args, args)
+                }
             }
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
@@ -576,6 +628,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let HirExpressionKind::Array(elements) = &source.kind
+            && let Ty::Vector(element, width) = class
+        {
+            return self.vector_literal(elements, element, width);
+        }
         if Self::is_none_literal(source) {
             return self.none_of(class);
         }
@@ -621,6 +678,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Valor)) {
+            return Err(unsupported("valor method outside the conversion subset"));
+        }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(unsupported("decimal numeric method"));
         }
@@ -640,11 +700,17 @@ impl Emitter<'_> {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
         }
+        if let Some(Ty::Tensor(elem)) = class {
+            return self.tensor_method(receiver, method, args, elem);
+        }
         if let Some(Ty::Set(_)) = class {
             return self.set_method(receiver, method, args);
         }
         if let Some(Ty::Map(..)) = class {
             return self.map_method(receiver, method, args);
+        }
+        if let Some(Ty::Regex) = class {
+            return Err(unsupported("regex matching operation"));
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -785,6 +851,98 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value.value).with_effect(true))
     }
 
+    /// Specialize the C backend's direct identity-generic subset at a concrete type argument.
+    /// Other generic function shapes fail closed by name; ordinary generic declarations remain
+    /// dormant until a call reaches them, like other source functions.
+    fn generic_call(
+        &mut self,
+        callee: &HirExpression,
+        type_args: &[radix_types::TypeId],
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Path(def_id) = &callee.kind else {
+            return Err(unsupported("generic call through a value"));
+        };
+        let def_id = *def_id;
+        let Some(function) = self.generic_functions.get(&def_id).cloned() else {
+            if self.generics.contains(&def_id) {
+                return Err(unsupported("generic function"));
+            }
+            return Err(unsupported("call to a function outside the program"));
+        };
+        if !Self::is_identity_generic(&function, self.types) {
+            return Err(unsupported("generic or propagating call"));
+        }
+        if type_args.len() != 1 {
+            return Err(unsupported("generic or propagating call"));
+        }
+        let class = classify(self.types, type_args[0])?;
+        if returns(self.types, type_args[0])? != Some(class) {
+            return Err(unsupported("generic identity with a void-like type"));
+        }
+        let key = (def_id, type_args[0]);
+        let name = if let Some(name) = self.generic_instance_names.get(&key) {
+            name.clone()
+        } else {
+            let raw = self.names.resolve_symbol(function.name);
+            let name = self
+                .items_scope
+                .claim(&format!("f_{raw}_generic_{}_{}", def_id.0, type_args[0].0));
+            let c_type = self.c_type(class)?;
+            let parameter = &function.params[0];
+            let Some(kind) = self.names.binding_kind(parameter.def_id) else {
+                return Err(unsupported(
+                    "generic parameter the name catalog does not classify",
+                ));
+            };
+            let parameter_name = radix_codegen_shared::names::prefixed_binding_name(
+                kind,
+                self.names.resolve_symbol(parameter.name),
+            );
+            let return_space = if c_type.ends_with('*') { "" } else { " " };
+            let mut prototype_params = Vec::new();
+            let mut definition_params = Vec::new();
+            if self.arena {
+                prototype_params.push("faber_arena *".to_owned());
+                definition_params.push("faber_arena *faber_a".to_owned());
+            }
+            prototype_params.push(c_type.clone());
+            definition_params.push(format!("{c_type} {parameter_name}"));
+            let params = if prototype_params.is_empty() {
+                "void".to_owned()
+            } else {
+                prototype_params.join(", ")
+            };
+            let named_params = definition_params.join(", ");
+            let prototype = format!("static {c_type}{return_space}{name}({params});\n");
+            let arena_mark = if self.arena {
+                "    (void)faber_a;\n"
+            } else {
+                ""
+            };
+            let definition = format!(
+                "static {c_type}{return_space}{name}({named_params}) {{\n{arena_mark}    return {parameter_name};\n}}\n"
+            );
+            self.need_class(class);
+            self.generic_instance_names.insert(key, name.clone());
+            self.generic_instances.push(crate::GenericInstance {
+                prototype,
+                definition,
+            });
+            name
+        };
+        self.emit_call(
+            &name,
+            &[class],
+            &[false],
+            &[Omission::Required],
+            Some(class),
+            None,
+            None,
+            args,
+        )
+    }
+
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
     /// Computed callees are refused; argument stores are handled by the selected route.
     fn call(
@@ -881,6 +1039,56 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(true))
+    }
+
+    /// Recognize the single type-parameter identity shape that can be specialized without
+    /// rewriting HIR types; every other generic body remains an explicit C-target refusal.
+    fn is_identity_generic(
+        function: &radix_hir::HirFunction,
+        types: &radix_types::TypeTable,
+    ) -> bool {
+        if function.type_params.len() != 1
+            || function.type_params[0].kind != radix_syntax::GenericParamKind::Typus
+            || function.params.len() != 1
+            || function.err_ty.is_some()
+            || function.cli_args.is_some()
+            || function.is_async
+            || function.is_generator
+            || function.is_kernel
+            || function.nucleum_fragment
+            || function.is_vertex
+            || function.is_fragment
+            || function.test.is_some()
+        {
+            return false;
+        }
+        let generic = &function.type_params[0];
+        let parameter = &function.params[0];
+        if generic.default.is_some()
+        || parameter.mode != radix_hir::HirParamMode::Owned
+        || parameter.optional
+        || parameter.default.is_some()
+        || !matches!(types.get(parameter.ty), radix_types::Type::Param(name) if *name == generic.name)
+        || !function.ret_ty.is_some_and(|ty| {
+            matches!(types.get(ty), radix_types::Type::Param(name) if *name == generic.name)
+        })
+    {
+        return false;
+    }
+        let Some(body) = &function.body else {
+            return false;
+        };
+        if body.expr.is_some() || body.statements.len() != 1 {
+            return false;
+        }
+        matches!(
+            &body.statements[0].kind,
+            radix_hir::HirStatementKind::Redde(Some(value))
+                if matches!(
+                    &value.kind,
+                    HirExpressionKind::Path(returned_def_id) if *returned_def_id == parameter.def_id
+                )
+        )
     }
 
     /// An `ad '<route>' [opener]` stream value: the leaf wrapper for its
@@ -1182,7 +1390,7 @@ impl Emitter<'_> {
                 let channel_name = channel.as_deref().unwrap_or_default();
                 self.support.need(Helper::Trap);
                 Some(format!(
-                    "faber_abort((const char *)({channel_name}).value);"
+                    "faber_abort_dynamic((const char *)({channel_name}).value);"
                 ))
             }
             _ => None,
@@ -1328,7 +1536,7 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        format!("faber_trap({payload});")
+        format!("faber_abort_dynamic({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
@@ -1360,7 +1568,13 @@ impl Emitter<'_> {
                 format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
-                format!("if ({channel}.set) faber_trap(\"unhandled error\");")
+                format!(
+                    "if ({channel}.set) {{ {} }}",
+                    crate::trap::c_trap_lit(
+                        "unhandled error",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    )
+                )
             };
             let channel_init = format!("faber_chan {channel} = {{false, NULL}}; ");
             if value == Value::Void {
@@ -1424,11 +1638,21 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
+            Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
                 "bool ".to_owned()
             }
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
+            Value::Tensor(elem) => {
+                self.need_class(Ty::Tensor(elem));
+                self.c_type(Ty::Tensor(elem))?
+            }
+            Value::Vector(elem, width) => {
+                self.need_class(Ty::Vector(elem, width));
+                format!("{} ", self.c_type(Ty::Vector(elem, width))?)
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -1637,6 +1861,9 @@ impl Emitter<'_> {
         if matches!(list_elem, Elem::Genus(_)) {
             return Err(unsupported("membership on a list of genus"));
         }
+        if matches!(list_elem, Elem::Nested(_)) {
+            return Err(unsupported("membership on a nested list"));
+        }
         if list_elem == Elem::OptionalInt {
             return Err(unsupported("membership on a list of optionals"));
         }
@@ -1839,9 +2066,32 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit a regex literal as an arena-owned carrier. The literal retains its
+    /// source pattern and trailing flags; scanning records translated text or a
+    /// deferred diagnostic without rejecting malformed check-only literals.
+    fn regex_literal(
+        &mut self,
+        pattern: radix_lexer::Symbol,
+        flags: Option<radix_lexer::Symbol>,
+    ) -> Result<Operand, CodegenError> {
+        let pattern = self.names.resolve_symbol(pattern);
+        let flags = flags.map_or_else(String::new, |symbol| {
+            self.names.resolve_symbol(symbol).to_owned()
+        });
+        let pattern = c_string(pattern)?;
+        let flags = c_string(&flags)?;
+        self.support.need(Helper::Regex);
+        Ok(Operand::new(
+            format!("faber_regex_literal(faber_a, {pattern}, {flags})"),
+            Value::Regex,
+        )
+        .with_effect(true))
+    }
+
     /// Emit an ordinary literal after type-specific cases have been handled.
     /// Text symbols use the matching name catalog's interner; decoded text goes through
-    /// the static literal pool. Big integers, JSON values, regexes, and embedded NULs reject.
+    /// the static literal pool. Big integers and JSON values reject; regexes are
+    /// handled by `regex_literal`, and embedded NULs reject.
     fn literal(&mut self, literal: &HirLiteral) -> Result<Operand, CodegenError> {
         match literal {
             HirLiteral::Int(value) => self.int(i128::from(*value)),
@@ -1868,7 +2118,7 @@ impl Emitter<'_> {
             // stored faithfully as a fresh byte list.
             HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
-            HirLiteral::Regex(..) => Err(unsupported("regex literal")),
+            HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
             HirLiteral::Nil => Ok(Operand::new("(0)".to_owned(), Value::None)),
@@ -1904,6 +2154,9 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))));
         let inner = self.expr(operand)?;
+        if matches!(inner.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         match op {
             HirUnOp::Neg if matches!(inner.value, Value::Float | Value::Float32) => {
                 Ok(Self::float_negate(&inner))
@@ -1990,6 +2243,19 @@ impl Emitter<'_> {
         if op == HirBinOp::Coalesce {
             return self.coalesce(left, right);
         }
+        let left_instans = left
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let right_instans = right
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        if left_instans.is_some() || right_instans.is_some() {
+            let (Some(left_precision), Some(right_precision)) = (left_instans, right_instans)
+            else {
+                return Err(unsupported("comparison of an instant with a non-instant"));
+            };
+            return self.instans_binary(op, left, right, left_precision, right_precision);
+        }
         // `x ∈ a‥b` / `x ∈ a…b`: range membership, before the range value is
         // evaluated as an expression.
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
@@ -2010,6 +2276,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         // `≈` / `≉` is tolerance equality over either family, never the C `==`
         // a float operand would make it.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
@@ -2047,7 +2316,7 @@ impl Emitter<'_> {
         // A word operand runs in the modular ring, whose reduction is the
         // identity inside the exact window, so the helpers agree with the
         // ether there — and the zero divisor traps as the modular failure the
-        // runner reports, not the checked numerus one.
+        // runner reports, not the checked integer one.
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
@@ -2076,6 +2345,43 @@ impl Emitter<'_> {
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
         }
+    }
+
+    /// Compare instant epoch-nanosecond carriers at the coarser declared precision.
+    ///
+    /// The runtime comparison uses floor buckets, so pre-epoch instants follow the same
+    /// Euclidean truncation rule as the shared instant contract. Both operands are sequenced
+    /// before the helper call, preserving ordinary expression effects.
+    fn instans_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        left_precision: u8,
+        right_precision: u8,
+    ) -> Result<Operand, CodegenError> {
+        let glyph = match op {
+            HirBinOp::Lt => "<",
+            HirBinOp::Gt => ">",
+            HirBinOp::LtEq => "<=",
+            HirBinOp::GtEq => ">=",
+            HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
+            HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
+            other => return Err(unsupported(binary_name(other))),
+        };
+        let mut operands = [self.expr(left)?, self.expr(right)?];
+        if operands.iter().any(|operand| operand.value != Value::Int) {
+            return Err(unsupported("comparison of non-instant carriers"));
+        }
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        self.support.need_ints();
+        let text = format!(
+            "(faber_instans_compare({}, {left_precision}, {}, {right_precision}) {glyph} 0)",
+            l.text, r.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
     }
 
     /// Emit width-preserving raw-bits logic, shifts, and unsigned comparisons.
@@ -2412,10 +2718,10 @@ impl Emitter<'_> {
 
     /// Arithmetic with at least one runtime operand. Division and remainder
     /// of an `int64_t` by a constant other than 0 and -1 stay in `int64_t`
-    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Everything else
-    /// is an exact helper call, carrying a 64-bit fast form when the operands are pure
-    /// `int64_t` expressions. The divisor optimization also requires a signed-64-bit
-    /// constant; modular `wide` operations bypass both fast forms.
+    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Other exact
+    /// operations carry a 64-bit fast form when both operands are pure narrow expressions.
+    /// A variable remainder retries exactly for a zero divisor or `INT64_MIN % -1`;
+    /// modular `wide` operations bypass both fast forms.
     fn runtime_arithmetic(
         &mut self,
         op: HirBinOp,
@@ -2462,6 +2768,7 @@ impl Emitter<'_> {
             HirBinOp::Sub => Some(Helper::SubO),
             HirBinOp::Mul => Some(Helper::MulO),
             _ if safe_divisor => floor,
+            HirBinOp::Mod => Some(Helper::FmodO),
             _ => None,
         };
         let narrow = match (fast, &l.narrow, &r.narrow) {
@@ -2478,9 +2785,9 @@ impl Emitter<'_> {
     }
 
     /// Narrow an exact runtime value into an `int64_t` cell. With a fast form
-    /// the value is computed in `int64_t` first, and only an overflow
-    /// re-evaluates it exactly through `faber_store_i64`; the expression is
-    /// required to be pure whenever it carries `narrow`, so evaluating it twice cannot show.
+    /// the value is computed in `int64_t` first, and a flagged retry re-evaluates
+    /// it exactly through `faber_store_i64`; the expression is required to be pure
+    /// whenever it carries `narrow`, so evaluating it twice cannot show.
     /// `value` must be an integer carrier; `at` is a C string expression naming the
     /// store in a runtime range failure. Requests store and fast-form helpers.
     pub(crate) fn store_exact(&mut self, value: &Operand, at: &str) -> String {
@@ -2510,11 +2817,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Int).with_effect(value.effect))
     }
 
-    /// Evaluate a speculative `int64_t` form, using `exact` only after overflow.
+    /// Evaluate a speculative `int64_t` form, using `exact` when a helper flags a retry.
     /// `exact` is already-emitted C source including the consumer's store or fit check.
-    /// The local `faber_o` flag accumulates overflow across the fast-form tree; the C
+    /// The local `faber_o` flag accumulates retries across the fast-form tree; the C
     /// conditional prevents eager evaluation of the fallback. This is safe only under
-    /// the operand's no-visible-effects invariant, since overflowing work is re-evaluated.
+    /// the operand's no-visible-effects invariant, since flagged work is re-evaluated.
     /// Without a fast form, returns `exact` unchanged and requests no extra helpers.
     fn fast_or(&mut self, value: &Operand, exact: String) -> String {
         let Some(narrow) = &value.narrow else {
@@ -2699,6 +3006,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
+            (Ty::Regex, Value::Regex) => Ok(value),
             (Ty::Int, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
@@ -2716,6 +3024,12 @@ impl Emitter<'_> {
                 Value::Float,
             )
             .with_effect(value.effect)),
+            (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
+            (Ty::Vector(slot, width), Value::Vector(elem, source_width))
+                if slot == elem && width == source_width =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -2947,6 +3261,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }
     }

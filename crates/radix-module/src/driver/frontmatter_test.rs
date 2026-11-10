@@ -49,7 +49,7 @@ fn legacy_header_with_sections_after_the_program() {
     let source = "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ text stdin\nin\n+++ text stdout\nhello\n";
     let split = split_frontmatter(source).expect("legacy format");
     assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n"));
-    assert_eq!(split.body, "main {}\n\n");
+    assert_eq!(split.body, "main {}\n");
     assert_program_addresses_source(source, &split);
     let kinds: Vec<_> = split
         .sections
@@ -64,7 +64,7 @@ fn legacy_header_with_sections_after_the_program() {
 fn explicit_toml_then_faber() {
     let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n";
     let split = split_frontmatter(source).expect("explicit header");
-    assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n\n"));
+    assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n"));
     assert_eq!(split.body, "main {}\n");
     assert_program_addresses_source(source, &split);
 }
@@ -85,7 +85,7 @@ fn code_first_program_before_sections() {
     let source = "main {}\n\n+++ text stderr\nwarning\n";
     let split = split_frontmatter(source).expect("code-first format");
     assert_eq!(split.frontmatter_text, None);
-    assert_eq!(split.body, "main {}\n\n");
+    assert_eq!(split.body, "main {}\n");
     assert_eq!(split.body_byte_offset, 0);
     assert_eq!(split.sections[0].stream, SectionStream::Stderr);
     assert_eq!(split.sections[0].content, "warning\n");
@@ -120,7 +120,7 @@ fn faber_marker_on_line_one() {
 fn sections_preserve_crlf_unicode_spaces_and_final_newline_state() {
     let source = "+++ text stdin\r\n  λ  \r\n\r\n+++ faber\r\nmain {}";
     let split = split_frontmatter(source).expect("CRLF sections");
-    assert_eq!(split.sections[0].content, "  λ  \r\n\r\n");
+    assert_eq!(split.sections[0].content, "  λ  \r\n");
     assert_eq!(split.body, "main {}");
     assert_program_addresses_source(source, &split);
 }
@@ -254,7 +254,7 @@ fn a_marker_line_inside_a_multiline_string_splits_the_file() {
 }
 
 #[test]
-fn every_error_has_an_issue_and_help() {
+fn every_error_has_a_unique_nonempty_issue() {
     let errors = [
         FrontmatterError::ByteOrderMark,
         FrontmatterError::UnterminatedLegacyHeader,
@@ -277,15 +277,15 @@ fn every_error_has_an_issue_and_help() {
     let mut issues: Vec<_> = errors.iter().map(FrontmatterError::issue).collect();
     issues.sort_unstable();
     issues.dedup();
+    assert!(errors.iter().all(|error| !error.issue().is_empty()));
     assert_eq!(issues.len(), errors.len());
-    assert!(errors.iter().all(|error| !error.help().is_empty()));
 }
 
 #[test]
 fn a_test_section_splits_beside_the_program_in_any_order() {
     let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ faber test\ntest \"t\" {}\n";
     let split = split_frontmatter(source).expect("program plus test section");
-    assert_eq!(split.body, "main {}\n\n");
+    assert_eq!(split.body, "main {}\n");
     let test = split.test.expect("test section present");
     assert_eq!(test.content, "test \"t\" {}\n");
     assert_eq!(test.line, 7);
@@ -295,7 +295,7 @@ fn a_test_section_splits_beside_the_program_in_any_order() {
     let source = "+++ faber test\ntest \"t\" {}\n\n+++ faber\nmain {}\n";
     let split = split_frontmatter(source).expect("test before program");
     assert_eq!(split.body, "main {}\n");
-    assert_eq!(split.test.expect("test section").content, "test \"t\" {}\n\n");
+    assert_eq!(split.test.expect("test section").content, "test \"t\" {}\n");
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn a_test_only_file_is_valid_and_carries_no_program() {
 fn code_first_program_may_carry_a_test_section() {
     let source = "main { print 1 }\n\n+++ faber test\ntest \"t\" {}\n";
     let split = split_frontmatter(source).expect("code-first program with tests");
-    assert_eq!(split.body, "main { print 1 }\n\n");
+    assert_eq!(split.body, "main { print 1 }\n");
     assert_eq!(split.test.expect("test").line, 3);
     assert!(!split.is_test_only());
 }
@@ -364,7 +364,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
 
     // 2. Code first, no header: the program runs to the first marker.
     let split = split_frontmatter("main {\n    print 2 + 2\n}\n\n+++ text stdout\n4\n").expect("example 2 splits");
-    assert_eq!(split.body, "main {\n    print 2 + 2\n}\n\n");
+    assert_eq!(split.body, "main {\n    print 2 + 2\n}\n");
     assert!(split.test.is_none());
     assert_eq!(split.sections[0].content, "4\n");
 
@@ -393,7 +393,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
     assert!(split.body.contains("fn double"));
     assert_eq!(
         split.test.expect("example 5 has tests").content,
-        "test \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n"
+        "test \"doubles\" {\n    assert double(21) ≡ 42\n}\n"
     );
     assert!(!split.is_test_only());
 
@@ -443,11 +443,6 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
         "main {\n    let string template ← «\n+++ toml\nlocale = \"en\"\n+++ text stdout\nhello\n»\n    print template\n}\n",
     );
     assert_eq!(error, FrontmatterError::TomlNotFirstLine { line: 3 });
-    assert!(
-        error.help().contains("template hole"),
-        "collision help names template holes: {}",
-        error.help()
-    );
 
     // 12. A documented limit of the whitespace rule: the trailing blank stdin
     // line is normalized away, so the fed stream has two lines, not three.
@@ -512,9 +507,6 @@ fn base64_digest_is_required_and_checked() {
         split_error(&wrong),
         FrontmatterError::Base64HashMismatch { line: 2, actual: actual.clone() }
     );
-    let error = split_error(&wrong);
-    assert!(error.help().contains(&actual));
-
     let bad = format!("main {{}}\n+++ base64 stdout sha256:{actual}\naGk!\n");
     assert!(matches!(split_error(&bad), FrontmatterError::InvalidBase64 { line: 2, .. }));
 }

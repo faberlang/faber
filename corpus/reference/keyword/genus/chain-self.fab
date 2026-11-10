@@ -9,10 +9,6 @@ syntax = "a.add(3).add(4)"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-9
-18
-
 +++ faber
 # =============================================================================
 # genus — A method returning self chains
@@ -66,3 +62,7 @@ main {
     print a.get()
     print a.twice()
 }
+
++++ text stdout
+9
+18

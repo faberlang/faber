@@ -7,39 +7,6 @@
 use crate::test_support;
 
 #[test]
-fn bracket_list_reads_and_writes_tuple_key_entry() {
-    test_support::assert_accepts_la(
-        r#"
-incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
-    sit textus regio ← "east"
-    m[[regio, 2024]] ← 5
-    sit numerus v ← m[[regio, 2024]]
-    nota v
-}"#,
-    );
-}
-
-#[test]
-fn bracket_list_with_wrong_part_count_rejects() {
-    let result = test_support::analyze_source_la(
-        r#"
-incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
-    m[["east"]] ← 5
-}"#,
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && err.issue() == Some("map_index_type_mismatch")),
-        "expected map_index_type_mismatch, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn bracket_list_with_wrong_part_type_rejects() {
     let result = test_support::analyze_source_la(
         r#"

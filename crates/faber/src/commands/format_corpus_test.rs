@@ -1,6 +1,6 @@
 //! Format golden corpus harness (faber-owned).
 //!
-//! Reads every `corpus/product/format/*.fab` fixture and formats it through
+//! Reads every `corpus/format/*.fab` fixture and formats it through
 //! the exact CLI path FR-2 will install: [`super::format::format_session`] +
 //! [`radix::module::driver::reemit_faber`] +
 //! [`super::format::formatted_source_for_write`]. Output must match
@@ -24,13 +24,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn corpus_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/format")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/format")
 }
 
 /// Fixture sources in the corpus (one `*.fab` per pinned expectation).
 fn fixture_sources() -> Vec<PathBuf> {
     let mut fixtures = fs::read_dir(corpus_dir())
-        .expect("read corpus/product/format")
+        .expect("read corpus/format")
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("fab"))
@@ -76,11 +76,12 @@ fn fixture_stem(path: &Path) -> &str {
 }
 
 fn is_en_source(source: &str) -> bool {
-    let Some(after_open) = source.strip_prefix("+++\n") else {
+    let Ok(split) = radix::module::driver::split_frontmatter(source) else {
         return false;
     };
-    let front = after_open.split("+++").next().unwrap_or("");
-    front.lines().any(|line| line.trim() == "locale = \"en\"")
+    split
+        .frontmatter_text
+        .is_some_and(|front| front.lines().any(|line| line.trim() == "locale = \"en\""))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -396,14 +397,14 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
 #[test]
 fn format_corpus_has_no_policy_pin_filenames() {
     let leftover: Vec<_> = fs::read_dir(corpus_dir())
-        .expect("read corpus/product/format")
+        .expect("read corpus/format")
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| name.contains("normalise-v1") || name.contains("pretty-v1"))
         .collect();
     assert!(
         leftover.is_empty(),
-        "corpus/product/format must not keep policy pin filenames: {leftover:?}"
+        "corpus/format must not keep policy pin filenames: {leftover:?}"
     );
 }
 
@@ -576,7 +577,7 @@ fn format_width_wraps_the_long_lines_fixture() {
 /// surface here as `Err`). The regex exemplum pins `regex /p/` staying
 /// together.
 #[test]
-fn format_width_1_wraps_real_exempla_without_changing_them() {
+fn format_width_1_wraps_real_examples_without_changing_them() {
     for relative in [
         "reference/literal/literal/literal.fab",
         "reference/keyword/schema/schema.fab",

@@ -101,6 +101,8 @@ axis = "trục"
 lege = "đọc"
 lineam = "dòng"
 omnia = "tất_cả"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "theo_lô"
 machina = "thiết_bị"
 idonea = "đủ_điều_kiện"
 scriptum = "văn_bản_hóa"
@@ -382,12 +384,15 @@ message = "comment khối kiểu C chưa được kết thúc; Faber dùng # cho
 help = "đặt # trước comment thay cho // hoặc /* */"
 
 [diagnostics.LEX007]
-message = "không chấp nhận comment nội dòng"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # chỉ được ở cuối dòng kết thúc một câu lệnh hoàn chỉnh hoặc mở khối"
+help = "Đặt # sau câu lệnh hoàn chỉnh hoặc dấu ngoặc mở khối; không đặt trong biểu thức chưa hoàn chỉnh."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "comment # phải bắt đầu một dòng; chuyển comment này lên phía trên đoạn mã"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"
+help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn mở khối; không đặt trong biểu thức chưa hoàn tất."
+[diagnostics.CODEGEN001]
+message = "không thể tái phát sinh mã nguồn"
+help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -623,7 +628,19 @@ help = "viết `{keyword} T {name} ← {marker} value`; một `{name} ← {marke
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "khai báo `{keyword}` lúc chạy đã bị loại bỏ; `{name}` là một tên lúc chạy"
-help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} _ {name} ← …` để suy ra kiểu); `{fixum}` nêu một sự thật lúc biên dịch và đi với `=`"
+help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} {magnitudo} N ← value` cho chứng nhân kích thước lúc chạy); `{fixum}`, kể cả `{fixum} {magnitudo}`, chỉ dành cho lúc biên dịch và dùng `=`; initializer await dùng `{sit}`, không dùng `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` chỉ nhận dạng `←` kèm giá trị; dạng `=` tĩnh là `const size`"
+help = "viết `const size {name} = <natural-number literal>` cho kích thước tĩnh, hoặc `let size {name} ← <value>` cho chứng nhân lúc chạy"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` không khai báo chứng nhân kích thước"
+help = "viết `let size N ← value` cho chứng nhân lúc chạy, hoặc `const size N = literal` cho kích thước tĩnh"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "chứng nhân kích thước lúc chạy cần giá trị khởi tạo sau `let size {name}`"
+help = "viết `let size {name} ← value` để liên kết một chiều lúc chạy"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "khai báo `{keyword}` phải ghi chỗ kiểu; `{name}` chưa có kiểu"
@@ -782,8 +799,8 @@ message = "'{cape}' phải đứng trước '{dum}' trong vòng lặp '{fac}'"
 help = "viết trình xử lý trước điều kiện: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "khối '{fac}' chỉ nhận một từ bổ nghĩa, không dùng '{omnia}' cùng '{machina}'"
-help = "'{machina}' đã giao mọi lỗi một lần ở cuối khối; bỏ '{omnia}'"
+message = "khối '{fac}' chỉ nhận một từ bổ nghĩa; '{gregatim}' và '{omnia}' kiểu cũ dùng cùng một vị trí"
+help = "chỉ dùng một từ bổ nghĩa: '{gregatim}' là từ bổ nghĩa theo lô chuẩn; '{omnia}' kiểu cũ vẫn được chấp nhận ở cùng vị trí"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "dấu phẩy không còn ngăn cách các đối tượng của '{discerne}'"
@@ -1936,6 +1953,14 @@ help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "không khớp kiểu biểu thức"
 help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "biểu thức mã thoát của main phải có kiểu số nguyên"
+help = "dùng biểu thức số nguyên cho mã thoát của main"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'giá trị thoát của main phải nằm trong phạm vi POSIX 0..255'
+help = 'dùng giá trị thoát main từ 0 đến 255'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "giá trị ngoại lai có kiểu không xác định ({found}) không thể lưu vào ô có kiểu {expected}"
@@ -4147,9 +4172,19 @@ radix_cubica = "căn_bậc_ba"
 exponentia = "hàm_mũ"
 logarithmus = "lôgarit_tự_nhiên"
 logarithmus_decimalis = "lôgarit_thập_phân"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "kích_hoạt_relu"
 crux_entropia = "entropy_chéo"
 activatio_softmax = "kích_hoạt_softmax"
@@ -4404,6 +4439,7 @@ help = "Đóng danh sách tọa độ bằng `]` sau các tên."
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "cần '{keyword}'"
+help = "thêm '{keyword}' vào đây"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "cần nguồn reduction sau toán tử reduction"
@@ -4840,3 +4876,118 @@ help = "chạy phạm vi tài nguyên bằng runner hoặc Rust đã sinh"
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "chưa chứng minh được các nguồn tensor duyệt đồng bộ có cùng hình dạng"
 help = "Dùng các nguồn tensor có cùng hạng đã biết và độ dài bằng nhau đã được chứng minh trên mọi trục; cùng số phần tử là chưa đủ."
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "Dấu phẩy trong đầu itera phải theo sau bởi mệnh đề {ex} hoặc {ab} mới"
+help = "Dùng {et} giữa các nguồn chạy đồng bộ, hoặc lặp lại {ex} / {ab} sau dấu phẩy"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "Vòng lặp de chỉ nhận một nguồn và không thể có mệnh đề dấu phẩy"
+help = "Dùng một nguồn de; không kết hợp de với các mệnh đề lồng nhau"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "Các nhóm biến liên kết vòng lặp không khớp với số mệnh đề"
+help = "Viết một nhóm biến liên kết phân cách bằng dấu phẩy cho mỗi mệnh đề vòng lặp"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "Các mệnh đề vòng lặp lồng nhau chưa được hỗ trợ"
+help = "Tạm thời chỉ dùng một mệnh đề vòng lặp"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "Không thể chứng minh độ dài các nguồn chạy đồng bộ bằng nhau"
+help = "Dùng các nguồn có độ dài bằng nhau được biết tĩnh"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "Bản đồ và tập hợp không được hỗ trợ làm nguồn chạy đồng bộ"
+help = "Dùng các nguồn danh sách nối bằng {et}"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "Mệnh đề {ex} chạy đồng bộ không thể trộn một khoảng với các nguồn có thể lặp"
+help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể lặp với {ex}"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
+help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
+
+[diagnostics.ENGINE001]
+message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'cần `{mori}` trước thông điệp {adfirma}'
+
+help = 'viết {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
+help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "không tìm thấy tệp"
+help = "Kiểm tra đường dẫn và quyền truy cập."
+
+[diagnostics.ERR002]
+message = "không có quyền thực hiện thao tác"
+help = "Kiểm tra quyền cần thiết."
+
+[diagnostics.ERR003]
+message = "đường dẫn không phải thư mục"
+help = "Dùng đường dẫn thư mục cho thao tác này."
+
+[diagnostics.ERR004]
+message = "đường dẫn là thư mục, không phải tệp"
+help = "Dùng đường dẫn tệp thay vì thư mục."
+
+[diagnostics.ERR005]
+message = "đối số không hợp lệ"
+help = "Cung cấp đối số được thao tác chấp nhận."
+
+[diagnostics.ERR006]
+message = "mục đã tồn tại"
+help = "Chọn tên mới hoặc cho phép thay thế."
+
+[diagnostics.ERR007]
+message = "thao tác đã hết thời gian chờ"
+help = "Thử lại hoặc tăng thời gian chờ."
+
+[diagnostics.ERR008]
+message = "kết nối bị từ chối"
+help = "Kiểm tra dịch vụ có đang chạy và nhận kết nối."
+
+[diagnostics.ERR009]
+message = "kết nối bị đặt lại"
+help = "Thử kết nối lại."
+
+[diagnostics.ERR010]
+message = "địa chỉ đang được sử dụng"
+help = "Chọn địa chỉ khác hoặc giải phóng địa chỉ này."
+
+[diagnostics.ERR011]
+message = "thao tác nhập/xuất thất bại"
+help = "Kiểm tra thiết bị, luồng hoặc hệ thống tệp."
+
+[diagnostics.ERR012]
+message = "tài nguyên đã đóng"
+help = "Mở hoặc tạo tài nguyên trước khi dùng."
+
+[diagnostics.ERR013]
+message = "giá trị chưa được thiết lập"
+help = "Đặt giá trị trước khi đọc."
+
+[diagnostics.ERR014]
+message = "tài nguyên không khả dụng"
+help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
+
+[diagnostics.ERR015]
+message = "thao tác đã bị hủy"
+help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."

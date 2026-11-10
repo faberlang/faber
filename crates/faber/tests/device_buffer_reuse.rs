@@ -104,6 +104,45 @@ main {
 }
 "#;
 
+const U64_UNSIGNED_FORMAT: &str = r#"@ public
+kernel advance(mut tensor<u64, [1]> state) → u64 {
+    mut wrapping<u64> z ← state[0] ↦ wrapping<u64>
+    z ← z + 0x9e3779b97f4a7c15
+    state[0] ← z ↦ u64
+    mut wrapping<u64> x ← z
+    x ← (x ⊻ (x ⇒ 30)) * 0xbf58476d1ce4e5b9
+    x ← (x ⊻ (x ⇒ 27)) * 0x94d049bb133111eb
+    x ← x ⊻ (x ⇒ 31)
+    return x ↦ u64
+}
+
+@ public
+kernel read_state(tensor<u64, [1]> state, mut tensor<u64, [1]> out) → void {
+    out[0] ← state[0]
+}
+
+main {
+    mut tensor<u64, [1]> rng ← tensor<u64, [1]> {}
+    mut tensor<u64, [1]> snap ← tensor<u64, [1]> {}
+    let u64 a ← advance(mut rng)
+    read_state(rng, mut snap)
+    let u64 s1 ← snap[0]
+    let u64 b ← advance(mut rng)
+    read_state(rng, mut snap)
+    let u64 s2 ← snap[0]
+    let u64 literal ← 11400714819323198485
+    print "draw1,§"(a)
+    print s1
+    print "state1,§"(s1)
+    print "draw2,§"(b)
+    print "state2,§"(s2)
+    let string text ← literal ↦ string
+    print text
+    print "literal,§"(literal)
+    print literal
+}
+"#;
+
 const ONE_STEP_EXPECTED: &str = "4.0\n6.0\n8.0\n10.0\n";
 const THREE_STEP_EXPECTED: &str = "22.0\n30.0\n38.0\n46.0\n";
 const INDEPENDENT_ROOTS_EXPECTED: &str = "2.0\n3.0\n4.0\n5.0\n99.0\n99.0\n99.0\n99.0\n";
@@ -160,6 +199,15 @@ fn assert_cpu_matches_reference(label: &str, source: &str, expected: &str) {
 }
 
 #[test]
+fn cpu_device_u64_tensor_readback_and_literal_format_as_unsigned() {
+    assert_cpu_matches_reference(
+        "u64-unsigned-format",
+        U64_UNSIGNED_FORMAT,
+        "draw1,16294208416658607535\n11400714819323198485\nstate1,11400714819323198485\ndraw2,7960286522194355700\nstate2,4354685564936845354\n11400714819323198485\nliteral,11400714819323198485\n11400714819323198485\n",
+    );
+}
+
+#[test]
 fn cpu_device_reuse_preserves_initialized_input_and_source_call_order() {
     assert_cpu_matches_reference(
         "ordered-two-kernel-cycle",
@@ -180,6 +228,102 @@ fn cpu_device_reuse_preserves_call_order_between_independent_roots() {
         INDEPENDENT_KERNEL_ROOTS,
         INDEPENDENT_ROOTS_EXPECTED,
     );
+}
+
+#[cfg(all(target_os = "macos", feature = "device-runtime"))]
+#[test]
+fn metal_float_bit_round_trip_preserves_signed_zero_subnormals_infinities_and_nan_payloads() {
+    const CASES: [(&str, u32); 10] = [
+        ("+0", 0x0000_0000),
+        ("-0", 0x8000_0000),
+        ("smallest subnormal", 0x0000_0001),
+        ("largest subnormal", 0x007f_ffff),
+        ("+infinity", 0x7f80_0000),
+        ("-infinity", 0xff80_0000),
+        ("quiet NaN payload 1", 0x7fc0_0001),
+        ("quiet NaN payload 2", 0x7fc1_2345),
+        ("signalling NaN payload 1", 0x7f80_0001),
+        ("signalling NaN payload 2", 0x7fa1_2345),
+    ];
+
+    let words = CASES
+        .iter()
+        .map(|(_, bits)| f32::from_bits(*bits).to_bits())
+        .collect::<Vec<_>>();
+    let input = words
+        .iter()
+        .map(|word| format!("{word} ∷ u32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let output_reads = (0..CASES.len())
+        .map(|index| format!("    print output[[{index}]]"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+@ public
+kernel reinterpret_round_trip(tensor<u32, [{count}]> input, mut tensor<u32, [{count}]> output) → void {{
+    for from input at [i] thread lane let word {{
+        let b32 encoded ← word ↦ b32
+        let f32 value ← encoded ↦ f32
+        let b32 returned ← value ↦ b32
+        output[[i]] ← returned ↦ u32
+    }}
+}}
+
+main {{
+    let list<u32> words ← [{input}]
+    let tensor<u32, [{count}]> input ← words ↦ tensor<u32, [{count}]>
+    mut tensor<u32, [{count}]> output ← tu32[{count}] {{}}
+    reinterpret_round_trip(input, mut output)
+{output_reads}
+}}
+"#,
+        count = CASES.len(),
+    );
+    let (_directory, source_path) = source_file("float-bit-round-trip", &source);
+    let metal = run_faber(&source_path, "metal", &[]);
+    let stdout = stdout(&metal);
+    let stderr = String::from_utf8_lossy(&metal.stderr);
+    if !stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        assert!(
+            std::env::var_os("FABER_REQUIRE_METAL").is_none(),
+            "FABER_REQUIRE_METAL is set but no Metal device ran the bit round-trip:\n{stdout}\n{stderr}"
+        );
+        eprintln!(
+            "SKIP metal_float_bit_round_trip_preserves_signed_zero_subnormals_infinities_and_nan_payloads: no Metal device"
+        );
+        return;
+    }
+    assert!(
+        metal.status.success(),
+        "Metal bit round-trip failed:\n{stderr}"
+    );
+
+    let device_words = stdout
+        .lines()
+        .map(|line| {
+            line.parse::<u32>().unwrap_or_else(|error| {
+                panic!("device result is not a u32 ({error}): {line:?}\n{stdout}")
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        device_words.len(),
+        CASES.len(),
+        "device result count differs from the bit table:\n{stdout}"
+    );
+    eprintln!("Metal float/bit table (case, host bits, device bits):");
+    for ((name, expected), actual) in CASES.iter().zip(device_words) {
+        eprintln!("{name}: {expected:08x} {actual:08x}");
+        assert_eq!(
+            actual, *expected,
+            "{name}: host bits {expected:08x}, Metal bits {actual:08x}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

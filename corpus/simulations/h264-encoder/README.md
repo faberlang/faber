@@ -56,7 +56,7 @@ the checked reconstruction (see PROVENANCE.md). Run from the repository root:
 
 ```sh
 target/debug/faber run corpus/simulations/h264-encoder/smoke
-target/debug/faber corpus corpus-suites/full --target runner --case sim/h264-encoder
+target/debug/faber corpus corpus/simulations --target runner --case h264-encoder/smoke
 ```
 
 The runner route is the interpreter executing the serial path; it is not the
@@ -68,8 +68,8 @@ This workload is native CPU work, not a device workload. Its
 bitstream and reconstructed pixels are deterministic across supported worker
 counts. The format is a deliberately limited experiment, not an x264
 replacement: it implements constrained-baseline syntax, one macroblock per
-slice, integer-pixel P16x16 search, and no CABAC, B pictures, rate control or
-fractional motion.
+slice, chroma DC-plus-AC residual coding, integer-pixel P16x16 search, and no
+CABAC, B pictures, rate control or fractional motion.
 
 ## Reference implementations and benchmark
 

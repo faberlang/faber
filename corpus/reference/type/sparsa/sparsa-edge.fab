@@ -9,13 +9,6 @@ syntax = "sparsa<T, Figura>.densify() | sparsa<T, Figura> ↦ tensor | sparsa.ge
 related = ["sparsa", "densify", "tensor"]
 locale = "en"
 
-+++ text stdout
-[2.0, 0.0, 0.0, 3.0]
-2
-[0.0, 5.0, 0.0, 0.0]
-0
-7 0 -2 2
-
 +++ faber
 # =============================================================================
 # sparsa — Sparse tensor edge behavior: densify, zero-removal, i32 reads, trap.
@@ -63,3 +56,10 @@ main {
     mut sparse<f32, [2, 2]> oob ← empty
     oob.set([2, 0], 5.0)
 }
+
++++ text stdout
+[2.0, 0.0, 0.0, 3.0]
+2
+[0.0, 5.0, 0.0, 0.0]
+0
+7 0 -2 2

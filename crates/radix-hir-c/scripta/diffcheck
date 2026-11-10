@@ -4,8 +4,8 @@
 # For every fixture in tests/fixtures/run/*.fab: emit C, build it with the host
 # C compiler under strict C11 with UndefinedBehaviorSanitizer and
 # AddressSanitizer (every report is fatal), run the built binary, run `faber run` on the same source, and
-# compare stdout (byte for byte) and exit status; a trap fixture must exit 1
-# with the same partial stdout as the runner. For every fixture in
+# compare stdout (byte for byte) and exit status; a trap fixture must exit
+# with its fault kind's sysexits class and the same partial stdout as the runner. For every fixture in
 # tests/fixtures/reject/*.fab: emission must fail with a named "unsupported on
 # target c" rejection and must not produce a program.
 # Run by hand from anywhere; no crate test depends on it.
@@ -93,10 +93,11 @@ fi
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 echo "cc: $("$cc" --version 2>&1 | head -n 1)"
 echo "cflags: $cflags"
-faber=$radix/target/debug/faber
-work=$radix/target/c-diffcheck
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$TMPDIR/target}
+faber=$CARGO_TARGET_DIR/debug/faber
+work=$(mktemp -d "$TMPDIR/faber-c-diffcheck.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 runtime=$radix/runtime/c
-mkdir -p "$work"
 # The runtime first: the header compiles cleanly on its own (included, as a
 # program includes it), and its own checks pass under the sanitizers.
 printf '#include "faber.h"\n' >"$work/header.c"
@@ -114,12 +115,27 @@ if ! "$cc" $cflags -I "$runtime" -o "$work/faber_test" "$runtime/tests/faber_tes
   exit 1
 fi
 echo "ok   runtime (faber.h, tests/faber_test.c)"
+# Exercise all legal sysexits values through the C runtime entry. The
+# fault-kind mapping itself is taken from the shared Rust contract by emission.
+for class in $(seq 64 77); do
+  if "$work/faber_test" --trap-class "$class" >"$work/class.out" 2>&1; then
+    class_rc=0
+  else
+    class_rc=$?
+  fi
+  if [ "$class_rc" -ne "$class" ] || ! grep -qx 'error: runtime class test' "$work/class.out"; then
+    echo "FAIL runtime: class $class exited $class_rc or changed the trap line"
+    head -n 5 "$work/class.out"
+    exit 1
+  fi
+done
+echo "ok   runtime (all sysexits classes)"
 if "$work/faber_test" --overflow-capacity >"$work/faber_test_overflow.out" 2>&1; then
   overflow_rc=0
 else
   overflow_rc=$?
 fi
-if [ "$overflow_rc" -ne 1 ] \
+if [ "$overflow_rc" -ne 70 ] \
   || ! grep -qx 'error: collection allocation size overflow' "$work/faber_test_overflow.out" \
   || grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/faber_test_overflow.out"; then
   echo "FAIL runtime: overflowing collection size did not fail cleanly"
@@ -198,11 +214,15 @@ for fab in ${rejects[@]+"${rejects[@]}"}; do
   fi
 done
 if [ "$check_traps" -eq 1 ]; then
+  trap_classes_seen=" "
+  trap_fixture_count=0
   for fab in "$here"/tests/fixtures/trap/*.fab; do
     [ -f "$fab" ] || continue
+    trap_fixture_count=$((trap_fixture_count + 1))
     checked=$((checked + 1))
     name=trap_$(basename "$fab" .fab)
-    rm -f "$work/$name" "$work/$name.c" "$work/$name.cc.out" "$work/$name.bin.out" "$work/$name.bin.err"
+    rm -f "$work/$name" "$work/$name.c" "$work/$name.cc.out" \
+      "$work/$name.bin.out" "$work/$name.bin.err" "$work/$name.run.out" "$work/$name.run.err"
     if ! "$faber" emit -t c "$fab" >"$work/$name.c" 2>"$work/$name.emit.err"; then
       echo "FAIL $name: emit rejected: $(head -c 300 "$work/$name.emit.err")"
       fail=$((fail + 1))
@@ -220,17 +240,62 @@ if [ "$check_traps" -eq 1 ]; then
     else
       trap_rc=$?
     fi
-    if [ "$trap_rc" -eq 1 ] \
-      && grep -qx 'error: collection allocation size overflow' "$work/$name.bin.err" \
-      && ! grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
-      echo "ok   $name (emitted C reports the checked allocation failure)"
+    if [ "$name" = trap_list_capacity_overflow ]; then
+      # This direct runtime invariant is intentionally C-only: the runner does
+      # not allocate storage for an empty list's declared capacity. Its C
+      # implementation is a ProgramLogic trap and therefore exits EX_SOFTWARE.
+      trap_classes_seen="$trap_classes_seen 70 "
+      if [ "$trap_rc" -eq 70 ] \
+        && grep -qx 'error: collection allocation size overflow' "$work/$name.bin.err" \
+        && ! grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
+        echo "ok   $name (sysexits 70)"
+        pass=$((pass + 1))
+      else
+        echo "FAIL $name: expected clean ProgramLogic exit 70, got $trap_rc"
+        head -n 12 "$work/$name.bin.err"
+        fail=$((fail + 1))
+      fi
+      continue
+    fi
+    if "$faber" run "$fab" >"$work/$name.run.out" 2>"$work/$name.run.err"; then
+      run_rc=0
+    else
+      run_rc=$?
+    fi
+    case "$run_rc" in
+      65|66|70|77) trap_classes_seen="$trap_classes_seen $run_rc " ;;
+      *)
+        echo "FAIL $name: runner returned non-sysexits trap status $run_rc"
+        fail=$((fail + 1))
+        continue
+        ;;
+    esac
+    if grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
+      echo "FAIL $name: sanitizer report"
+      head -n 8 "$work/$name.bin.err"
+      fail=$((fail + 1))
+    elif [ "$trap_rc" -eq "$run_rc" ] \
+      && cmp -s "$work/$name.bin.out" "$work/$name.run.out" \
+      && cmp -s "$work/$name.bin.err" "$work/$name.run.err"; then
+      echo "ok   $name (sysexits $run_rc)"
       pass=$((pass + 1))
     else
-      echo "FAIL $name: emitted C did not fail cleanly (exit $trap_rc)"
-      head -n 12 "$work/$name.bin.err"
+      echo "FAIL $name: C exit $trap_rc, runner exit $run_rc or output differs"
+      diff -u "$work/$name.run.err" "$work/$name.bin.err" | head -n 10
       fail=$((fail + 1))
     fi
   done
+  if [ "$trap_fixture_count" -gt 0 ]; then
+    for class in 65 66 70 77; do
+      case "$trap_classes_seen" in
+        *" $class "*) ;;
+        *)
+          echo "FAIL trap fixtures: no fixture exercised sysexits class $class"
+          fail=$((fail + 1))
+          ;;
+      esac
+    done
+  fi
 fi
 if [ "$checked" -eq 0 ]; then
   echo "FAIL: no fixtures found; nothing was checked" >&2

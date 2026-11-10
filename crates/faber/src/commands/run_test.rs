@@ -4,18 +4,27 @@ use faber_cli::package::DeviceChoice;
 use radix::module::diagnostics::DiagnosticArg;
 use radix::module::mir::RunSourceError;
 use radix::program::mir::DeviceSelection;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-fn temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("faber-run-{label}-{nanos}"));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+struct TestTempDir(tempfile::TempDir);
+
+impl Deref for TestTempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.path()
+    }
+}
+
+fn temp_dir(label: &str) -> TestTempDir {
+    TestTempDir(
+        tempfile::Builder::new()
+            .prefix(&format!("faber-run-{label}-"))
+            .tempdir()
+            .expect("create temp dir"),
+    )
 }
 
 fn resolve_route_selection(
@@ -60,7 +69,7 @@ fn single_fab_file_detection() {
 }
 
 #[test]
-fn salve_munde_is_single_fab_file() {
+fn hello_world_is_single_fab_file() {
     let fab = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/reference/keyword/incipit/salve-munde.fab");
     assert!(is_single_fab_file(&fab));
@@ -179,7 +188,7 @@ fn route_selection_cli_flag_overrides_manifest() {
     let dir = temp_dir("device-cli-overrides-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("metal"));
-    let args = run_args(dir.clone(), Some(DeviceChoice::Auto));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
     assert_eq!(selection, DeviceSelection::Auto);
 }
@@ -189,7 +198,7 @@ fn route_selection_manifest_used_when_no_cli_flag() {
     let dir = temp_dir("device-manifest-used");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("cuda"));
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
     assert_eq!(selection, DeviceSelection::Cuda);
 }
@@ -199,7 +208,7 @@ fn route_selection_defaults_to_auto_without_manifest_key() {
     let dir = temp_dir("device-default-auto");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
     assert_eq!(selection, DeviceSelection::Auto);
 }
@@ -208,7 +217,7 @@ fn route_selection_defaults_to_auto_without_manifest_key() {
 fn route_selection_defaults_to_auto_without_manifest() {
     let dir = temp_dir("device-no-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
     assert_eq!(selection, DeviceSelection::Auto);
 }
@@ -218,7 +227,7 @@ fn route_selection_rejects_invalid_manifest_device() {
     let dir = temp_dir("device-invalid-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("rocm"));
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let err = resolve_route_selection(&args, &dir).expect_err("invalid value must fail closed");
     assert!(err.args.contains(&DiagnosticArg::new("device", "rocm")));
     assert!(
@@ -234,7 +243,7 @@ fn route_selection_invalid_manifest_with_cli_flag_is_ignored() {
     let dir = temp_dir("device-cli-overrides-invalid-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("rocm"));
-    let args = run_args(dir.clone(), Some(DeviceChoice::Auto));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
     let selection = resolve_route_selection(&args, &dir).expect("CLI flag wins");
     assert_eq!(selection, DeviceSelection::Auto);
 }
@@ -244,7 +253,7 @@ fn route_selection_cpu_flag_selects_the_cpu_route() {
     let dir = temp_dir("device-cpu-cli");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let args = run_args(dir.clone(), Some(DeviceChoice::Cpu));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     let selection = resolve_route_selection(&args, &dir).expect("cpu resolves");
     assert_eq!(selection, DeviceSelection::Cpu);
 }
@@ -254,7 +263,7 @@ fn route_selection_reference_flag_selects_the_reference_route() {
     let dir = temp_dir("device-reference-cli");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let args = run_args(dir.clone(), Some(DeviceChoice::Reference));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
     let selection = resolve_route_selection(&args, &dir).expect("reference resolves");
     assert_eq!(selection, DeviceSelection::Reference);
     // Same route semantics as `cpu` today.
@@ -270,7 +279,7 @@ fn route_selection_reference_flag_selects_the_reference_route() {
     let manifest_dir = temp_dir("device-reference-manifest");
     std::fs::write(manifest_dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&manifest_dir, Some("reference"));
-    let manifest_args = run_args(manifest_dir.clone(), None);
+    let manifest_args = run_args(manifest_dir.to_path_buf(), None);
     assert_eq!(
         resolve_route_selection(&manifest_args, &manifest_dir).expect("manifest reference"),
         DeviceSelection::Reference
@@ -282,12 +291,12 @@ fn route_selection_manifest_cpu_selects_the_cpu_route() {
     let dir = temp_dir("device-cpu-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("cpu"));
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("manifest cpu resolves");
     assert_eq!(selection, DeviceSelection::Cpu);
 
     // The CLI flag still wins over a manifest `cpu`.
-    let cuda_args = run_args(dir.clone(), Some(DeviceChoice::Cuda));
+    let cuda_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cuda));
     assert_eq!(
         resolve_route_selection(&cuda_args, &dir).expect("CLI flag wins"),
         DeviceSelection::Cuda
@@ -303,7 +312,7 @@ fn route_selection_retired_backend_key_is_refused_naming_device() {
         "[package]\nname = \"retired-key\"\nversion = \"0.1.0\"\nedition = \"1\"\n\n[paths]\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n\n[device]\nbackend = \"auto\"\n",
     )
     .expect("write manifest");
-    let args = run_args(dir.clone(), None);
+    let args = run_args(dir.to_path_buf(), None);
     let err = resolve_route_selection(&args, &dir).expect_err("retired key must fail closed");
     assert_eq!(err.issue(), Some("package_device_backend_renamed"));
     assert!(
@@ -337,14 +346,14 @@ fn route_selection_allows_stats_with_explicit_device() {
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("metal"));
 
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Metal));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Metal));
     args.stats = true;
     assert_eq!(
         resolve_route_selection(&args, &dir).expect("stats + metal resolves"),
         DeviceSelection::Metal
     );
 
-    let mut file_args = run_args(dir.clone(), Some(DeviceChoice::Cuda));
+    let mut file_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cuda));
     file_args.stats_file = Some(dir.join("allowed.json"));
     assert_eq!(
         resolve_route_selection(&file_args, &dir).expect("stats-file + cuda resolves"),
@@ -358,14 +367,14 @@ fn route_selection_allows_stats_with_auto_or_absent_device() {
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
 
-    let mut auto_args = run_args(dir.clone(), Some(DeviceChoice::Auto));
+    let mut auto_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
     auto_args.stats = true;
     assert_eq!(
         resolve_route_selection(&auto_args, &dir).expect("auto stays on the CPU route"),
         DeviceSelection::Auto
     );
 
-    let mut manifest_args = run_args(dir.clone(), None);
+    let mut manifest_args = run_args(dir.to_path_buf(), None);
     manifest_args.stats = true;
     assert_eq!(
         resolve_route_selection(&manifest_args, &dir).expect("absent device resolves"),
@@ -373,7 +382,7 @@ fn route_selection_allows_stats_with_auto_or_absent_device() {
     );
 
     // `cpu` runs the interpreter the meter measures, so stats are allowed.
-    let mut cpu_args = run_args(dir.clone(), Some(DeviceChoice::Cpu));
+    let mut cpu_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     cpu_args.stats = true;
     assert_eq!(
         resolve_route_selection(&cpu_args, &dir).expect("cpu keeps the interpreted route"),
@@ -381,7 +390,7 @@ fn route_selection_allows_stats_with_auto_or_absent_device() {
     );
 
     // `reference` is the same interpreted route.
-    let mut reference_args = run_args(dir.clone(), Some(DeviceChoice::Reference));
+    let mut reference_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
     reference_args.stats = true;
     assert_eq!(
         resolve_route_selection(&reference_args, &dir)
@@ -397,7 +406,7 @@ fn run_threads_requires_the_cpu_route() {
     let dir = temp_dir("threads-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
     args.threads = Some(2);
     let err =
         resolve_route_selection(&args, &dir).expect_err("threads with reference must fail closed");
@@ -413,7 +422,7 @@ fn run_threads_passes_on_the_cpu_route() {
     let dir = temp_dir("threads-cpu-route");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Cpu));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     args.threads = Some(2);
     assert_eq!(
         resolve_route_options(&args, &dir).expect("route options resolve"),
@@ -428,7 +437,7 @@ fn run_partitions_requires_the_cpu_route() {
     let dir = temp_dir("partitions-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir)
         .expect_err("partitions with reference must fail closed");
@@ -444,7 +453,7 @@ fn run_partitions_pass_on_the_cpu_route_and_shape_the_device() {
     let dir = temp_dir("partitions-cpu-route");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Cpu));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     assert_eq!(
         cpu_device_shape(&args, None),
         package::mir::CpuDeviceShape::default(),
@@ -467,7 +476,7 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
     let dir = temp_dir("partitions-cuda-route");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.clone(), Some(DeviceChoice::Cuda));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cuda));
     args.partitions = Some(2);
     assert_eq!(
         resolve_route_selection(&args, &dir).expect("partitions with cuda passes"),
@@ -475,10 +484,67 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
     );
     assert_eq!(cpu_device_shape(&args, None).partitions.get(), 2);
     // `auto` is not a spanning selection: the flag is refused, not ignored.
-    let mut auto = run_args(dir.clone(), Some(DeviceChoice::Auto));
+    let mut auto = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
     auto.partitions = Some(2);
     let err = resolve_route_selection(&auto, &dir).expect_err("auto refuses --partitions");
     assert_eq!(err.issue(), Some("E_PARTITIONS_REQUIRES_CPU"));
+}
+
+#[test]
+fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
+        "faber",
+        "run",
+        "--target",
+        "ts",
+        "x.fab",
+        "--threads",
+        "4",
+        "--partitions",
+        "3",
+    ])
+    .expect("emitted host targets accept --threads and --partitions");
+    let Some(crate::cli::Command::Run(args)) = parsed.command else {
+        panic!("expected run subcommand");
+    };
+    assert_eq!(args.threads, Some(4));
+    assert_eq!(args.partitions, Some(3));
+    assert_eq!(
+        resolve_emitted_host_workers(&args, &args.path),
+        radix::module::driver::HostWorkerCount::Fixed(std::num::NonZeroU32::new(4).unwrap()),
+    );
+}
+
+#[test]
+fn emitted_target_reference_device_refuses_threads_by_issue_name() {
+    let dir = temp_dir("emitted-reference-threads");
+    let source = dir.join("main.fab");
+    std::fs::write(&source, "main { print 1 }\n").expect("write entry");
+    let output = run_faber_binary(
+        &dir,
+        &["--target", "ts", "--device", "reference", "--threads", "2"],
+    );
+    assert!(!output.status.success(), "reference plus threads must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("E_THREADS_REQUIRES_CPU"), "{stderr}");
+}
+
+#[test]
+fn build_accepts_threads_for_emitted_targets() {
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
+        "faber",
+        "build",
+        "-t",
+        "python",
+        "--threads",
+        "4",
+        "x.fab",
+    ])
+    .expect("build accepts emitted-host --threads");
+    let Some(crate::cli::Command::Build(args)) = parsed.command else {
+        panic!("expected build subcommand");
+    };
+    assert_eq!(args.threads, Some(4));
 }
 
 #[test]
@@ -505,6 +571,288 @@ fn run_threads_clap_accepts_positive_and_rejects_zero() {
     ])
     .expect_err("--threads 0 is out of range");
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+}
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+#[test]
+fn strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing() {
+    if radix_device_metal::system_devices().is_empty() {
+        eprintln!("no Metal device enumerated; skipping strict JIT statistics proof");
+        return;
+    }
+    const PROGRAM: &str = r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> s ← tf32[4] {}
+    for range 0 ‥ 3 let n {
+        fill(d, mut s)
+    }
+    print s[[0]]
+}
+"#;
+    let dir = tempfile::tempdir().expect("private temp directory");
+    let entry = dir.path().join("main.fab");
+    std::fs::write(&entry, PROGRAM).expect("write launch-heavy program");
+
+    let strict = run_faber_binary(
+        dir.path(),
+        &["--device", "metal", "--strict-engine", "--stats"],
+    );
+    assert!(
+        strict.status.success(),
+        "{}",
+        String::from_utf8_lossy(&strict.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(
+        !stderr.contains("ENGINE001"),
+        "strict JIT run fell back: {stderr}"
+    );
+    let strict_stdout = String::from_utf8_lossy(&strict.stdout);
+    let marker = strict_stdout
+        .find(crate::commands::run_stats::STATS_MARKER)
+        .expect("--stats emits the run artifact");
+    let strict_json = strict_stdout[marker + crate::commands::run_stats::STATS_MARKER.len()..]
+        .trim()
+        .lines()
+        .next()
+        .expect("stats JSON line");
+    let strict_artifact: serde_json::Value =
+        serde_json::from_str(strict_json).expect("JIT stats JSON");
+
+    let file = dir.path().join("strict-stats.json");
+    let file_arg = file.to_str().expect("UTF-8 stats path");
+    let file_run = run_faber_binary(
+        dir.path(),
+        &[
+            "--device",
+            "metal",
+            "--strict-engine",
+            "--stats-file",
+            file_arg,
+        ],
+    );
+    assert!(
+        file_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&file_run.stderr)
+    );
+    assert!(file.exists(), "--stats-file writes the same run artifact");
+    let file_artifact: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).expect("read stats file"))
+            .expect("stats-file JSON");
+
+    let interpreted = run_faber_binary(
+        dir.path(),
+        &["--device", "metal", "--shuffle-seed", "0", "--stats"],
+    );
+    assert!(
+        interpreted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    let interpreted_stdout = String::from_utf8_lossy(&interpreted.stdout);
+    let interpreted_marker = interpreted_stdout
+        .find(crate::commands::run_stats::STATS_MARKER)
+        .expect("interpreted stats artifact");
+    let interpreted_artifact: serde_json::Value = serde_json::from_str(
+        interpreted_stdout[interpreted_marker + crate::commands::run_stats::STATS_MARKER.len()..]
+            .trim()
+            .lines()
+            .next()
+            .expect("interpreted stats JSON line"),
+    )
+    .expect("interpreted stats JSON");
+
+    let counters = |artifact: &serde_json::Value| {
+        let runtime = &artifact["device"]["runtime"];
+        let cpu_launches = runtime["cpu_launch_count"]
+            .as_u64()
+            .expect("CPU launch count");
+        let gpu_launches = runtime["gpu_launch_count"]
+            .as_u64()
+            .expect("GPU launch count");
+        let launches = runtime["launch_count"]
+            .as_u64()
+            .expect("total launch count");
+        assert_eq!(launches, cpu_launches + gpu_launches);
+        (
+            cpu_launches,
+            gpu_launches,
+            launches,
+            runtime["command_submit_count"]
+                .as_u64()
+                .expect("submit count"),
+            runtime["blocking_wait_count"].as_u64().expect("wait count"),
+        )
+    };
+    let strict_counters = counters(&strict_artifact);
+    assert_eq!(strict_counters.0, 0, "Metal has no CPU dispatches");
+    assert_eq!(strict_counters.1, 3, "three physical kernel launches");
+    assert_eq!(strict_counters.2, 3, "total launch count is CPU plus GPU");
+    assert!(
+        strict_counters.3 > 0,
+        "at least one command buffer was submitted"
+    );
+    assert!(
+        strict_counters.4 > 0,
+        "the host read back after device work"
+    );
+    assert!(
+        strict_artifact["device"]["runtime"]["blocking_wait_ns"]
+            .as_u64()
+            .is_some()
+    );
+    assert_eq!(strict_counters, counters(&file_artifact));
+    assert_eq!(strict_counters, counters(&interpreted_artifact));
+    let timed_launches = strict_artifact["device"]["timed_launches"]
+        .as_u64()
+        .expect("timed launch count");
+    let untimed_launches = strict_artifact["device"]["untimed_launches"]
+        .as_u64()
+        .expect("untimed launch count");
+    assert_eq!(
+        timed_launches + untimed_launches,
+        strict_counters.2,
+        "timing coverage classifies every physical GPU launch"
+    );
+}
+
+#[test]
+fn run_reports_engine_for_explicit_clif_and_reference_routes() {
+    let dir = temp_dir("engine-lines");
+    let entry = dir.join("main.fab");
+    std::fs::write(&entry, r#"main { print "route" }"#).expect("write source");
+
+    let clif = run_faber_binary(&entry, &["--target", "clif-jit"]);
+    assert!(
+        clif.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&clif.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "explicit JIT route line is unconditional: {}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+
+    let default_jit = run_faber_binary(&entry, &[]);
+    assert!(
+        default_jit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&default_jit.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "default JIT handoff is named: {}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+
+    let runner = run_faber_binary(&entry, &["--device", "reference"]);
+    assert!(
+        runner.status.success(),
+        "{}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&runner.stderr)
+            .lines()
+            .any(|line| line == "engine: runner (explicit reference)"),
+        "reference route line is explicit: {}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
+    let dir = temp_dir("kernel-engine-stats");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).expect("create source directory");
+    std::fs::write(
+        dir.join("faber.toml"),
+        r#"[package]
+name = "engine-stats"
+version = "0.1.0"
+edition = "2026"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        src.join("main.fab"),
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e { out[[i]] ← 1.0 }
+}
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> s ← tf32[4] {}
+    for range 0 ‥ 3 let n { fill(d, mut s) }
+    print s[[0]]
+}
+"#,
+    )
+    .expect("write kernel program");
+    let stats_file = dir.join("run-stats.json");
+    let stats_path = stats_file.to_str().expect("UTF-8 stats path");
+    let output = run_faber_binary(
+        &dir,
+        &[
+            "--device",
+            "cpu",
+            "--partitions",
+            "2",
+            "--stats",
+            "--stats-file",
+            stats_path,
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "engine: clif-jit"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line.starts_with("kernels: cpu,")),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = stdout
+        .lines()
+        .find(|line| line.starts_with("{\"kind\":\"faber-run-stats\","))
+        .expect("--stats JSON line");
+    let from_stdout: serde_json::Value = serde_json::from_str(json).expect("stdout JSON");
+    let from_file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stats_file).expect("read --stats-file artifact"))
+            .expect("stats-file JSON");
+    for artifact in [&from_stdout, &from_file] {
+        assert_eq!(artifact["host_engine"], "clif-jit");
+        assert_eq!(artifact["kernel_engine"], "cpu");
+        assert!(artifact["workers"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(artifact["partitions"], 2);
+    }
 }
 
 /// Drive the cargo-built `faber` binary (never PATH) for the process-level
@@ -603,7 +951,7 @@ device = "metal"
 
 // ── the kernel safe switch (operator ruling 2026-10-28) ──────────────────
 
-fn safe_package(label: &str, device_table: &str) -> PathBuf {
+fn safe_package(label: &str, device_table: &str) -> TestTempDir {
     let dir = temp_dir(label);
     std::fs::create_dir_all(dir.join("src")).expect("create src");
     std::fs::write(dir.join("src/main.fab"), "main { print 1 }\n").expect("write entry");
@@ -767,8 +1115,8 @@ fn sm<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R, C]> {
 main args args {
     let int rows ← args.rows
     let int cols ← args.cols
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [R, C]> x ← tf32[R, C] {}
     mut tensor<f32, [R, C]> y ← sm(x)
     print y[[0, 0]]
@@ -1018,7 +1366,7 @@ fn device_mode_command_probe() {
     crate::commands::dispatch(cli.command.expect("probe command"));
 }
 
-#[cfg(feature = "mir-fmir")]
+#[cfg(all(feature = "device", feature = "mir-fmir"))]
 #[test]
 fn device_mode_source_commands_reject_required_helpers_before_execution() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1080,9 +1428,10 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
             }
         }
     }
-    std::fs::remove_dir_all(root).expect("remove own scratch");
+    // TestTempDir owns this scratch tree and removes it on every exit path.
 }
 
+#[cfg(feature = "device")]
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1121,16 +1470,16 @@ mod default_engine_fallback_tests {
         }
     }
 
-    fn plain_file(label: &str, text: &str) -> PathBuf {
+    fn plain_file(label: &str, text: &str) -> (TestTempDir, PathBuf) {
         let dir = temp_dir(label);
         let path = dir.join("main.fab");
         std::fs::write(&path, text).expect("write source");
-        path
+        (dir, path)
     }
 
     #[test]
     fn the_reference_device_is_the_oracle_and_names_no_fallback() {
-        let path = plain_file("oracle", "main { print 1 }\n");
+        let (_dir, path) = plain_file("oracle", "main { print 1 }\n");
         let mut args = run_args(path.clone(), Some(DeviceChoice::Reference));
         assert_eq!(interpreter_reason(&args, &path), None);
         // The oracle stays quiet even when other interpreter-only options ride along.
@@ -1141,7 +1490,7 @@ mod default_engine_fallback_tests {
 
     #[test]
     fn interpreter_only_options_name_their_reason() {
-        let path = plain_file("options", "main { print 1 }\n");
+        let (_dir, path) = plain_file("options", "main { print 1 }\n");
         let mut args = run_args(path.clone(), None);
         args.stats = true;
         assert_eq!(interpreter_reason(&args, &path), Some(HostFallback::Stats));
@@ -1157,6 +1506,37 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/type/sermo/sermo-channel.fab")
+            .canonicalize()
+            .expect("known Cranelift-declined corpus source");
+        let refused = run_faber_binary(&path, &[]);
+        assert_eq!(refused.status.code(), Some(69), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "the program never ran");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("ENGINE001"), "{stderr}");
+        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
+
+        let reason = HostFallback::JitDeclined("test decline detail".to_owned());
+        let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+        assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+        assert_eq!(diagnostic.issue(), Some("refused"));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "detail",
+            "clif-jit declined: test decline detail"
+        )));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "guidance",
+            "; use `--device reference` to run on the interpreter"
+        )));
+
+        let reference = run_faber_binary(&path, &["--device", "reference"]);
+        assert_eq!(reference.status.code(), Some(0), "{reference:?}");
+        assert_eq!(reference.stdout, b"salve\n1\nvale\n");
+    }
+
+    #[test]
     fn a_zip_archive_names_the_package_route() {
         let dir = temp_dir("archive");
         let archive = dir.join("pack.zip");
@@ -1168,11 +1548,12 @@ mod default_engine_fallback_tests {
         );
     }
 
+    #[cfg(feature = "hir-rust")]
     #[test]
     fn a_sibling_import_the_package_preparation_cannot_resolve_is_left_to_the_interpreter() {
         // The JIT prepares a lone file with sibling imports like the interpreter's package route;
         // when that preparation fails, the interpreter route reports the same failure itself.
-        let imports = plain_file(
+        let (_imports_dir, imports) = plain_file(
             "sibling-import",
             "import from \"./jobs\" jobs\n\nmain { print jobs.answer() }\n",
         );
@@ -1184,7 +1565,7 @@ mod default_engine_fallback_tests {
 
     #[test]
     fn a_route_error_and_a_test_only_file_are_left_to_the_interpreter_to_report() {
-        let path = plain_file("route-error", "main { print 1 }\n");
+        let (_path_dir, path) = plain_file("route-error", "main { print 1 }\n");
         let mut args = run_args(path.clone(), Some(DeviceChoice::Metal));
         args.threads = Some(2);
         assert_eq!(
@@ -1192,7 +1573,7 @@ mod default_engine_fallback_tests {
             None,
             "`--threads` outside the cpu device is a usage error the interpreter route reports"
         );
-        let test_only = plain_file(
+        let (_test_only_dir, test_only) = plain_file(
             "test-only",
             "+++ faber test\nfn answer() \u{2192} int { return 42 }\n",
         );

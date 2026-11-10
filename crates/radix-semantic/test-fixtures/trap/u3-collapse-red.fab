@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 # u3 — same success and error type: legal under the tagged form (ruling
 # f9d8a611), because `R` and `T` are separate slots and the variants carry
 # the discrimination. The `trap_union_collapsed` guard retired with the
@@ -16,7 +16,9 @@ fn same() → Payload ⇥ Payload {
 }
 
 main {
-    let _ r ← trap { same() }
+    let _ r ← trap {
+        same()
+    }
     match r {
         case returned let value {
             print "returned"

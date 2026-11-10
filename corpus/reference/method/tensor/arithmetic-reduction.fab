@@ -9,10 +9,6 @@ syntax = "tensor.sum() | tensor.mean()"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
-+++ text stdout
-21.0
-3.5
-
 +++ faber
 # =============================================================================
 # tensor — Tensor reduction methods for summa and media.
@@ -47,3 +43,7 @@ main {
     print total
     print mean
 }
+
++++ text stdout
+21.0
+3.5

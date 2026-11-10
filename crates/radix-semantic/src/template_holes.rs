@@ -8,8 +8,8 @@
 //! escape convention in this helper.
 //!
 //! Scanning is total and emits no diagnostics or I/O: malformed named syntax falls back to
-//! a bare automatic marker and continues scanning its suffix; oversized numeric indexes saturate
-//! to `usize::MAX`. It does not decode string escapes: `\u{a7}` stays ordinary text, whereas
+//! a bare automatic marker and continues scanning its suffix; oversized numeric indexes remain
+//! literal text. It does not decode string escapes: `\u{a7}` stays ordinary text, whereas
 //! an actual marker character always starts a hole. Application lowering in
 //! `lower::expr` owns labeled-argument validation, mix warnings, and interning the erased text.
 //! This module neither validates value types nor guarantees that an application supplies
@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum HoleKind {
     /// `§`, which consumes the next automatic position.
     Auto,
-    /// `§N`, which addresses an explicit zero-based position. The scanner uses `usize::MAX`
-    /// for digit strings that overflow `usize`, indistinguishable here from that literal index.
+    /// `§N`, which addresses an explicit zero-based position. The scanner recognizes only
+    /// indexes that fit in `usize`; `usize::MAX` is valid when explicitly written.
     Index(usize),
     /// `§{label}`, whose first occurrence consumes an automatic position and whose repeats
     /// reuse it. Labels start with `_` or an alphabetic character, followed by `_` or
@@ -37,7 +37,8 @@ pub enum HoleKind {
 pub struct Hole {
     /// Recognized source form, retaining a label or parsed explicit index where present.
     pub kind: HoleKind,
-    /// Zero-based value slot after assignment; `usize::MAX` can represent an overflowed index.
+    /// Zero-based value slot after assignment. `usize::MAX` is a valid position for a manually
+    /// constructed result or a representable explicit index.
     pub position: usize,
 }
 
@@ -80,7 +81,8 @@ impl TemplateHoleAnalysis {
     /// addition, and the number of distinct addressed positions. No holes yields `(0, 0)`.
     /// Ordinarily `distinct < required` signals an unread slot. At `usize::MAX`, the required
     /// count saturates and cannot represent the mathematical number of values needed; it is
-    /// not an allocation bound or an application-validity check.
+    /// not an allocation bound or an application-validity check. Scanning never creates a hole
+    /// from an overflowing numeric spelling; manually constructed analyses may still use MAX.
     #[must_use]
     pub fn value_slots(&self) -> (usize, usize) {
         let Some(max_position) = self.holes.iter().map(|hole| hole.position).max() else {
@@ -129,8 +131,8 @@ impl TemplateHoleAnalysis {
     /// Returns the first unaddressed position there, or `None` if every position in that range
     /// is read (including the empty-template case). For `§0 §2`, this returns `Some(1)`:
     /// supplying three values would not by itself repair the unread middle slot.
-    /// The `usize::MAX` slot is outside that search range even when an explicit overflowing
-    /// index addresses it.
+    /// The `usize::MAX` slot is outside that search range; a manually constructed analysis may
+    /// address it, but the scanner treats overflowing numeric spellings as literal text.
     #[must_use]
     pub fn first_unread_slot(&self) -> Option<usize> {
         let (required, _) = self.value_slots();
@@ -150,8 +152,9 @@ impl TemplateHoleAnalysis {
 ///
 /// Named labels use the identifier predicate described on `HoleKind::Named`; malformed or
 /// unclosed labels fall back to an automatic marker and normal scanning of the suffix. Indexes use
-/// a maximal run of ASCII digits only; overflow becomes `usize::MAX` while the erased text
-/// keeps the digits, including leading zeros. Automatic counter increments saturate as well.
+/// a maximal run of ASCII digits only; an index that does not fit `usize` remains literal text,
+/// while representable indexes retain their digit spelling, including leading zeros. Automatic
+/// counter increments saturate as well.
 /// No argument-count/type check is performed, and `erased` is not a source round trip.
 /// The owned result does not borrow `template`; byte positions are used only inside the scan.
 ///
@@ -162,7 +165,7 @@ impl TemplateHoleAnalysis {
 /// §1 §{x}           [1, 0]         §1 §
 /// §{x} § §{x}       [0, 1, 0]      §0 §1 §0
 /// §{bad label}      [0]            §{bad label}
-/// ```
+/// ````
 #[must_use]
 pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut holes = Vec::new();
@@ -207,15 +210,18 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
             continue;
         }
 
-        // Preserve the digit spelling separately from its parsed value: overflow must not
-        // truncate the literal payload, and leading zeros are not normalized by erasure.
         if let Some((digits, end)) = indexed_hole_at(template, marker_end) {
-            let position = digits.parse::<usize>().unwrap_or(usize::MAX);
-            holes.push(Hole {
-                kind: HoleKind::Index(position),
-                position,
-            });
-            pieces.push(ErasePiece::Explicit(digits.to_owned()));
+            if let Ok(position) = digits.parse::<usize>() {
+                holes.push(Hole {
+                    kind: HoleKind::Index(position),
+                    position,
+                });
+                pieces.push(ErasePiece::Explicit(digits.to_owned()));
+            } else {
+                // An unrepresentable numbered slot is ordinary literal text, not a hole.
+                literal.push('§');
+                literal.push_str(digits);
+            }
             cursor = end;
             continue;
         }

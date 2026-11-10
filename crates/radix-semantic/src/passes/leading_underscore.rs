@@ -225,6 +225,15 @@ impl Checker<'_> {
                 };
                 self.binding(&decl.binding, kind);
             }
+            StmtKind::SizeDecl(decl) => {
+                let module_constant = decl.is_static && self.top_level_stmt == Some(stmt.id);
+                let kind = if module_constant {
+                    DeclarationKind::Static
+                } else {
+                    DeclarationKind::Local
+                };
+                self.ident(&decl.name, kind);
+            }
             StmtKind::Func(decl) => self.function(decl),
             StmtKind::Class(decl) => {
                 self.ident(&decl.name, DeclarationKind::Type);
@@ -271,8 +280,10 @@ impl Checker<'_> {
                 }
             }
             StmtKind::Itera(stmt) => {
-                for binding in &stmt.bindings {
-                    self.binding(binding, DeclarationKind::Local);
+                for group in &stmt.bindings {
+                    for binding in group {
+                        self.binding(binding, DeclarationKind::Local);
+                    }
                 }
                 self.catch_binding(stmt.catch.as_ref());
             }

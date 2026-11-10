@@ -321,7 +321,7 @@ fn local_links_for_unit(
             continue;
         };
         let import_path = unit.analysis.interner.resolve(import.path);
-        let ImportResolution::Local(target) =
+        let (ImportResolution::Local(target) | ImportResolution::Template { path: target, .. }) =
             resolve_import(&package.spec, library_resolver, &unit.path, import_path)
         else {
             continue;

@@ -9,9 +9,6 @@ syntax = "functio name<T, magnitudo Figura>(tensor<T, Figura> …) → tensor<T,
 related = ["tensor", "magnitudo", "functio", "vector"]
 locale = "la"
 
-+++ text stdout
-shape-generic sgd_step parata
-
 +++ faber
 # =============================================================================
 # tensor-shape-generic — shape-generic tensor functions (magnitudo Figura)
@@ -46,3 +43,6 @@ functio sgd_step<magnitudo Figura>(tensor<f32, Figura> param, tensor<f32, Figura
 }
 
 nota "shape-generic sgd_step parata"
+
++++ text stdout
+shape-generic sgd_step parata

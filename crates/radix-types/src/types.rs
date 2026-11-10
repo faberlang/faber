@@ -50,7 +50,7 @@
 //! ASSIGNABILITY
 //! =============
 //! Assignment is intentionally more permissive than equality. It allows
-//! numerus-to-fractus widening, values flowing into optional destinations, union
+//! integer-to-float widening, values flowing into optional destinations, union
 //! membership checks, and values flowing into `ignotum`. It does not allow
 //! `ignotum` to flow out into a concrete type without an explicit narrowing or
 //! cast elsewhere.
@@ -134,13 +134,15 @@ pub struct TypeTable {
     /// setting a bit, so a module that never writes a `bN` marker has none.
     authored_bits: u8,
     /// Inferred holes left without a type slot by a bare `{ field = value }`
-    /// literal.
+    /// literal, which defaults to a record shaped by its fields.
     ///
     /// The parser marks the literal's `TypeFormLevel` so the checker can tell
-    /// it from an explicit `_ { … }` hole: the bare literal defaults to a
-    /// record shaped by its fields, the explicit hole does not. Transient
-    /// per-analysis fact; never serialized into a [`TypeTableSnapshot`].
+    /// it from an explicit `_ { … }` hole. Transient per-analysis fact; never
+    /// serialized into a [`TypeTableSnapshot`].
     default_record_holes: FxHashSet<u32>,
+    /// Explicit `record<*>` holes, for which an empty field list has an
+    /// unambiguous empty-record type. Bare `{}` remains context-dependent.
+    default_empty_record_holes: FxHashSet<u32>,
 
     /// Parent enum definition for each variant constructor [`DefId`].
     ///
@@ -280,6 +282,7 @@ impl TypeTable {
             first_modular_word: None,
             authored_bits: 0,
             default_record_holes: FxHashSet::default(),
+            default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),
             resolved_generic_calls: Vec::new(),
             ordering_contract: None,
@@ -478,6 +481,19 @@ impl TypeTable {
         matches!(self.get(ty), Type::Infer(var) if self.default_record_holes.contains(&var.0))
     }
 
+    /// Whether `ty` is an inference hole marked by an explicit `record<*>`
+    /// constructor, so its empty field list can infer the empty record type.
+    #[must_use]
+    pub fn is_default_empty_record_hole(&self, ty: TypeId) -> bool {
+        matches!(self.get(ty), Type::Infer(var) if self.default_empty_record_holes.contains(&var.0))
+    }
+
+    /// Mark `var` as an explicit `record<*>` inference hole. Its empty field
+    /// list uniquely determines the empty record type, unlike bare `{}`.
+    pub fn mark_default_empty_record_hole(&mut self, var: InferVar) {
+        self.default_empty_record_holes.insert(var.0);
+    }
+
     /// Number of interned types, including the seeded primitives.
     #[must_use]
     pub fn type_count(&self) -> usize {
@@ -574,6 +590,7 @@ impl TypeTable {
             first_modular_word,
             authored_bits,
             default_record_holes: FxHashSet::default(),
+            default_empty_record_holes: FxHashSet::default(),
             variant_parent: FxHashMap::default(),
             resolved_generic_calls: Vec::new(),
             ordering_contract: None,
@@ -1426,8 +1443,8 @@ impl TypeTable {
 
     /// Return an existing sized-numeric id if one is already interned.
     ///
-    /// WHY: codegen holds `&TypeTable` (immutable) and cannot intern. The octeti
-    /// unify path routes octeti receivers through the lista codegen path with a
+    /// WHY: codegen holds `&TypeTable` (immutable) and cannot intern. The bytes
+    /// unify path routes bytes receivers through the list codegen path with a
     /// `numerus<u8>` element type; this lookup finds that id without mutation.
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
@@ -1972,7 +1989,7 @@ impl TypeTable {
             // ASCII machine text widens to Unicode `textus`. A character
             // literal `'x'` is `ascii<1>` (`BoundedAscii { capacity: 1 }`)
             // and uses the same payload widening. Multi-char `ascii<N>`
-            // reaches textus through the explicit bounded-string conversio,
+            // reaches text through the explicit bounded-string conversion,
             // not implicit widening.
             (from_ty, Type::Primitive(Primitive::Textus))
                 if self.ascii_payload_widens_to_textus_ty(from_ty) =>
@@ -2006,8 +2023,8 @@ impl TypeTable {
                 Type::Primitive(Primitive::Valor),
             ) => true,
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Valor)) => true,
-            // Octeti is semantic sugar for `lista<numerus<u8>>` and `lista<T>` widens to
-            // valor, so octeti widens to valor too.
+            // bytes is semantic sugar for `lista<numerus<u8>>` and `lista<T>` widens to
+            // value, so bytes widens to value too.
             (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
@@ -2153,7 +2170,7 @@ impl TypeTable {
     ///
     /// Bare `ascii` and the one-scalar string `'x'` (`ascii<1>`) qualify.
     /// Multi-char `ascii<N>` does not widen implicitly; the bounded-string
-    /// conversio owns bounded→unbounded conversion explicitly.
+    /// conversion owns bounded→unbounded conversion explicitly.
     #[must_use]
     pub fn ascii_payload_widens_to_textus(&self, from: TypeId) -> bool {
         self.ascii_payload_widens_to_textus_ty(self.get(from))

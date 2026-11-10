@@ -14,7 +14,7 @@ fn rust_code(result: crate::CompileResult) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_is_not_bare_octeti_and_keeps_n_in_emit() {
+fn bounded_bytes_is_not_bare_bytes_and_keeps_n_in_emit() {
     let result = compile_and_get_result_la(
         r"functio probe(lista<b8, magnitudo 8> bounded, lista<b8> unbounded) → vacuum {
     nota bounded
@@ -40,7 +40,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_scalar_index_is_o1_live_byte() {
+fn bounded_bytes_scalar_index_is_o1_live_byte() {
     let result = compile_and_get_result_la(
         r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
@@ -68,7 +68,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_conversions_follow_d7() {
+fn bounded_bytes_conversions_follow_d7() {
     let diagnostics = analyze_and_get_diagnostics_la(
         r"typus OctetiOcto = lista<b8, magnitudo 8>
 
@@ -127,11 +127,11 @@ incipit {
     );
 }
 
-/// TypeScript carries bounded octeti as the plain byte array with the capacity
+/// TypeScript carries bounded bytes as the plain byte array with the capacity
 /// erased at the type and checked at conversions.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn bounded_octeti_is_carried_on_typescript() {
+fn bounded_bytes_is_carried_on_typescript() {
     let source = r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
 }
@@ -155,12 +155,12 @@ incipit {
     );
 }
 
-/// Go carries bounded octeti as a plain byte slice with the capacity erased at
+/// Go carries bounded bytes as a plain byte slice with the capacity erased at
 /// the type and checked at conversions (need, sb425): it no longer
 /// declines with `go_type_unsupported`.
 #[cfg(feature = "hir-go")]
 #[test]
-fn bounded_octeti_is_carried_on_go() {
+fn bounded_bytes_is_carried_on_go() {
     let source = r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
 }
@@ -180,15 +180,15 @@ incipit {
     );
 }
 
-/// An octeti to tensor conversion whose extent is a size parameter that no
+/// An bytes to tensor conversion whose extent is a size parameter that no
 /// value binding supplies on TypeScript is declined by name, never emitted
 /// with a scalar shape. A tensor parameter whose axis names the size is the
 /// witness the entry scan binds it from, so that form emits.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn octeti_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
+fn bytes_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
     // No tensor parameter witnesses `N`, so no value binding supplies its
-    // extent: the octeti-to-tensor conversion must decline by name. (A
+    // extent: the bytes-to-tensor conversion must decline by name. (A
     // witnessing axis binds the size and the conversion emits; that case is
     // covered by the emission tests.)
     let source = r"functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
@@ -211,7 +211,7 @@ incipit {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn octeti_to_tensor_with_a_witnessed_size_extent_emits_on_typescript() {
+fn bytes_to_tensor_with_a_witnessed_size_extent_emits_on_typescript() {
     let source = r"functio decode<magnitudo N>(tensor<f32, [N]> proto, lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
     redde raw ↦ tensor<f32, [N]> via Le
 }

@@ -1,3 +1,5 @@
+#![allow(clippy::float_cmp)]
+
 //! Tests for pattern parsing: path patterns, binding lists, separator syntax, literal patterns.
 //!
 //! Contract: each pattern form parses to the expected `Pattern` variant.
@@ -64,7 +66,7 @@ fn parses_type_pattern_atoms_and_null_member() {
     assert!(matches!(stmt.arms[1].patterns[0], Pattern::Type(_, None)));
 }
 
-/// N7c: the retired `numerus<u8>` spelling re-emits as the bare marker, so a
+/// N7c: the retired `number<u8>` spelling re-emits as the bare marker, so a
 /// bare width marker (and fused sugar) must be a type pattern, not a binding.
 #[test]
 fn bare_width_markers_are_type_patterns() {
@@ -161,7 +163,7 @@ fn derived_width_pattern_bounds_parse_for_semantic_rejection() {
 }
 
 #[test]
-fn parses_ascii_and_octeti_literal_patterns() {
+fn parses_ascii_and_bytes_literal_patterns() {
     let result = parse_ok_la(
         r"
 discerne sig {
@@ -225,7 +227,7 @@ fn minus_before_a_non_number_is_not_a_pattern() {
 }
 
 #[test]
-fn nonnumerus_in_pattern_position_is_a_nan_literal_not_a_binding() {
+fn non_number_in_pattern_position_is_a_nan_literal_not_a_binding() {
     // D22.3: the NaN keyword claims the literal slot so lowering can reject
     // it, instead of silently binding a catch-all name.
     let result = parse_ok_la("discerne x {\n    casu nonnumerus { tacet }\n}");

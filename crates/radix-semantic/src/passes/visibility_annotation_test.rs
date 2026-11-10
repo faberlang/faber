@@ -35,7 +35,7 @@ fn expect_structured_error<'a>(
 }
 
 #[test]
-fn rejects_protecta_function_annotation() {
+fn rejects_protected_function_annotation() {
     let source = r"
 @ protecta
 functio secretum() → vacuum {
@@ -101,7 +101,7 @@ fn member_diagnostics(annotation: &str) -> Vec<SemanticError> {
 }
 
 #[test]
-fn member_privata_and_interna_are_accepted_now_that_privacy_is_enforced() {
+fn member_private_and_internal_are_accepted_now_that_privacy_is_enforced() {
     // D5.3 retired the D5.5 interim `member_privacy_unenforced` error: the
     // annotation is a real visibility, checked at access sites by typecheck.
     for annotation in ["@ privata", "@ interna"] {
@@ -122,7 +122,7 @@ fn member_mixing_visibility_tiers_is_a_conflict() {
 }
 
 #[test]
-fn member_publica_is_a_redundancy_warning() {
+fn member_public_is_a_redundancy_warning() {
     let errors = member_diagnostics("@ publica");
     assert_eq!(errors.len(), 2, "field and method each warned: {errors:?}");
     for err in &errors {
@@ -137,7 +137,7 @@ fn member_publica_is_a_redundancy_warning() {
 }
 
 #[test]
-fn member_publica_warning_survives_full_analysis_as_non_fatal() {
+fn member_public_warning_survives_full_analysis_as_non_fatal() {
     let result = crate::test_support::analyze_source(&member_source("@ publica"));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     assert!(
@@ -149,13 +149,13 @@ fn member_publica_warning_survives_full_analysis_as_non_fatal() {
 }
 
 #[test]
-fn member_privata_passes_full_analysis() {
+fn member_private_passes_full_analysis() {
     let result = crate::test_support::analyze_source(&member_source("@ privata"));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]
-fn top_level_interna_is_non_warning_metadata() {
+fn top_level_internal_is_non_warning_metadata() {
     let source = r"
 @ interna
 functio internal() → vacuum {
@@ -173,7 +173,7 @@ functio internal() → vacuum {
 }
 
 #[test]
-fn accepts_publica_on_function() {
+fn accepts_public_on_function() {
     let source = r"
 @ publica
 functio visible() → vacuum {
@@ -188,7 +188,7 @@ functio visible() → vacuum {
 }
 
 #[test]
-fn accepts_privata_on_function() {
+fn accepts_private_on_function() {
     let source = r"
 @ privata
 functio hidden() → vacuum {
@@ -264,7 +264,7 @@ functio duplicate() → vacuum {
 }
 
 #[test]
-fn ast_pass_rejects_protecta_visibility_annotation() {
+fn ast_pass_rejects_protected_visibility_annotation() {
     let source = r"
 @ protecta
 functio secretum() → vacuum {
@@ -288,7 +288,7 @@ functio secretum() → vacuum {
 }
 
 #[test]
-fn interface_method_protecta_is_rejected() {
+fn interface_method_protected_is_rejected() {
     let source = r"
 implendum Canens {
     @ protecta
@@ -309,7 +309,7 @@ implendum Canens {
 }
 
 #[test]
-fn interface_method_publica_and_privata_are_accepted() {
+fn interface_method_public_and_private_are_accepted() {
     for annotation in ["@ publica", "@ privata"] {
         let source = format!(
             r"

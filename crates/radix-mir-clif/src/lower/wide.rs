@@ -28,10 +28,11 @@
 //! Callers abandon a declined function; the enclosing lowerer seals any blocks created by guards.
 
 use super::{
-    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirFunction,
-    MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirStatementKind, MirTempId,
-    MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind, NumericWidth, Primitive, Rep,
-    RuntimeSymbol, Slot, Type, TypeTable, Value, abi, rep_of, resolve, trap_text, types,
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCallee,
+    MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
+    MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind,
+    NumericWidth, Primitive, Rep, RuntimeSymbol, Slot, Type, TypeTable, Value, abi, rep_of,
+    resolve, trap_text, types,
 };
 
 /// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
@@ -91,6 +92,16 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
         ))
 }
 
+/// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
+fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    conversion.store.is_none()
+        && super::wrapping_u64_to_u64(
+            table,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        )
+}
+
 /// Whether a statement converts the tracked exact `u64` to a trapping integer: a consumer that
 /// range-checks the full value, so it ends the exact flow without narrowing anything.
 fn exact_u64_consumer(
@@ -128,6 +139,158 @@ fn exact_u64_consumer(
     !recovery.hit
 }
 
+/// Whether a type is the sized `u64`, whose exact value needs more than the `i64` carrier.
+pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
+    matches!(
+        resolve(table, ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+    )
+}
+
+/// Which functions hand an exact `u64` across a call as its 64-bit pattern.
+///
+/// A `u64` above `i64::MAX` has no `I64` value, so it crosses a call as its bit pattern and each
+/// side restores the exact value in an `I128` of its own. Only the two shapes the lowering can
+/// prove exact are admitted: a function whose returned value is an exact flow (`returns`), and a
+/// by-value parameter read only by range-checked conversions to an integer (`params`). The
+/// callers of the first keep the result in an exact temporary and the callers of the second
+/// pass the exact value as its pattern, so a pattern never reaches a consumer that would read it
+/// as a signed number. Every other `u64` keeps the narrow carrier and its overflow trap.
+#[derive(Debug, Default)]
+pub(crate) struct PatternFacts {
+    /// Functions returning an exact `u64` as its pattern.
+    pub(super) returns: handroll::FxHashSet<MirFunctionId>,
+    /// `(function, parameter index)` pairs that take the pattern of an exact `u64`.
+    pub(super) params: handroll::FxHashSet<(MirFunctionId, usize)>,
+}
+
+impl PatternFacts {
+    /// Whether `function` returns its result as an exact `u64` pattern.
+    pub(super) fn returns(&self, function: MirFunctionId) -> bool {
+        self.returns.contains(&function)
+    }
+
+    /// Whether `function` takes parameter `index` as an exact `u64` pattern.
+    pub(super) fn param(&self, function: MirFunctionId, index: usize) -> bool {
+        self.params.contains(&(function, index))
+    }
+}
+
+/// The callee of a direct call, when the call names one.
+fn direct_callee(callee: &MirCallee) -> Option<MirFunctionId> {
+    match callee {
+        MirCallee::Function(id) => Some(*id),
+        _ => None,
+    }
+}
+
+/// Whether every tracked argument of a direct call lands on a parameter that takes the exact
+/// value as its pattern, with the callee operand itself reading nothing tracked.
+fn pattern_call_consumer(
+    callee: &MirCallee,
+    args: &[MirOperand],
+    slots: &handroll::FxHashSet<Slot>,
+    values: &handroll::FxHashSet<MirValueId>,
+    facts: &PatternFacts,
+) -> bool {
+    let Some(id) = direct_callee(callee) else {
+        return false;
+    };
+    args.iter().enumerate().all(|(index, arg)| {
+        let mut reads = TrackedReads {
+            slots,
+            values,
+            hit: false,
+        };
+        radix_mir::visit::MirVisitor::visit_operand(&mut reads, arg);
+        !reads.hit || (facts.param(id, index) && !matches!(arg, MirOperand::Constant(_)))
+    })
+}
+
+/// Whether any value returned by `function` is one of the tracked exact slots.
+pub(super) fn returns_tracked(function: &MirFunction, slots: &handroll::FxHashSet<Slot>) -> bool {
+    let values = handroll::FxHashSet::default();
+    function.blocks.iter().any(|block| {
+        let MirTerminatorKind::Return(Some(operand)) = &block.terminator.kind else {
+            return false;
+        };
+        let mut reads = TrackedReads {
+            slots,
+            values: &values,
+            hit: false,
+        };
+        radix_mir::visit::MirVisitor::visit_operand(&mut reads, operand);
+        reads.hit
+    })
+}
+
+/// Whether a by-value `u64` parameter is read only by range-checked conversions to an integer,
+/// never written, so its pattern can be zero-extended at each read.
+pub(super) fn u64_pattern_param(
+    table: &TypeTable,
+    function: &MirFunction,
+    index: usize,
+    cells: &handroll::FxHashSet<Slot>,
+) -> bool {
+    let Some(param) = function.params.get(index) else {
+        return false;
+    };
+    if !matches!(param.mode, MirParamMode::Owned | MirParamMode::Ref)
+        || function.is_generator
+        || !is_u64_sized(table, param.ty)
+    {
+        return false;
+    }
+    let slot = Slot::Local(param.local);
+    if cells.contains(&slot) {
+        return false;
+    }
+    let slots: handroll::FxHashSet<Slot> = std::iter::once(slot).collect();
+    let values = handroll::FxHashSet::default();
+    let writes = |place: &MirPlace| FunctionLower::base_slot(place) == slot;
+    for block in &function.blocks {
+        for statement in &block.statements {
+            let destination = match &statement.kind {
+                MirStatementKind::Assign { place, .. } => Some(place),
+                MirStatementKind::Call { destination, .. }
+                | MirStatementKind::RuntimeCall { destination, .. } => destination.as_ref(),
+                MirStatementKind::Construct { destination, .. } => Some(destination),
+            };
+            if destination.is_some_and(writes) {
+                return false;
+            }
+            let mut reads = TrackedReads {
+                slots: &slots,
+                values: &values,
+                hit: false,
+            };
+            radix_mir::visit::MirVisitor::visit_stmt(&mut reads, statement);
+            if reads.hit && !exact_u64_consumer(table, statement, &slots, &values) {
+                return false;
+            }
+        }
+        let mut reads = TrackedReads {
+            slots: &slots,
+            values: &values,
+            hit: false,
+        };
+        radix_mir::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
+        if reads.hit {
+            return false;
+        }
+        if let MirTerminatorKind::TryCall {
+            destination,
+            error_place,
+            ..
+        } = &block.terminator.kind
+            && (destination.as_ref().is_some_and(writes) || writes(error_place))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// The `b64 ↦ u64` conversions of a function: each one's destination, or `None` for a
 /// destination the exact-value flow cannot hold (no destination, a local or a projected place).
 ///
@@ -136,28 +299,56 @@ fn exact_u64_consumer(
 pub(super) fn bit_pattern_destinations(
     table: &TypeTable,
     function: &MirFunction,
+    facts: &PatternFacts,
 ) -> Option<handroll::FxHashSet<MirTempId>> {
     let mut destinations = handroll::FxHashSet::default();
+    let mut track = |destination: &Option<MirPlace>| match destination {
+        Some(MirPlace {
+            base: MirPlaceBase::Temp(id),
+            projections,
+        }) if projections.is_empty() => {
+            destinations.insert(*id);
+            true
+        }
+        _ => false,
+    };
     for block in &function.blocks {
         for statement in &block.statements {
-            let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
-                continue;
-            };
-            let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
-                continue;
-            };
-            if !bits_to_u64(table, conversion) {
-                continue;
-            }
-            match destination {
-                Some(MirPlace {
-                    base: MirPlaceBase::Temp(id),
-                    projections,
-                }) if projections.is_empty() => {
-                    destinations.insert(*id);
+            match &statement.kind {
+                MirStatementKind::RuntimeCall { destination, call } => {
+                    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                        continue;
+                    };
+                    if (bits_to_u64(table, conversion) || wrapping_u64_to_u64(table, conversion))
+                        && !track(destination)
+                    {
+                        return None;
+                    }
                 }
-                _ => return None,
+                // A call returning an exact `u64` pattern defines an exact value as well.
+                MirStatementKind::Call {
+                    destination,
+                    callee,
+                    ..
+                } if destination.is_some()
+                    && direct_callee(callee).is_some_and(|id| facts.returns(id))
+                    && !track(destination) =>
+                {
+                    return None;
+                }
+                _ => {}
             }
+        }
+        if let MirTerminatorKind::TryCall {
+            destination,
+            callee,
+            ..
+        } = &block.terminator.kind
+            && destination.is_some()
+            && direct_callee(callee).is_some_and(|id| facts.returns(id))
+            && !track(destination)
+        {
+            return None;
         }
     }
     Some(destinations)
@@ -188,10 +379,10 @@ impl radix_mir::visit::MirVisitor for TrackedReads<'_> {
 ///
 /// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, which no `I64` slot carries. The
 /// conversion is therefore admitted only when everything derived from it stays exact: it flows
-/// through copies and integer arithmetic, bit and shift results (themselves tracked) and ends in
-/// comparisons. Any other consumer (a call, a return, a projected store, a branch on it) would
-/// narrow the value at run time, so the flow reports `None` and the conversion declines before
-/// execution instead of trapping on some bit patterns.
+/// through copies and integer arithmetic, bit and shift results (themselves tracked), range-checked
+/// integer conversions, wide diagnostics, pattern calls or an exact `u64` return. Any other
+/// consumer would narrow the value at run time, so the conversion declines before execution
+/// instead of trapping on some bit patterns.
 ///
 /// On success returns the tracked slots; the caller declares the locals among them `I128` (the
 /// tracked temporaries are already in `wide_temps`). A tracked local is defined by plain
@@ -201,6 +392,8 @@ pub(super) fn bit_pattern_flow(
     function: &MirFunction,
     destinations: &handroll::FxHashSet<MirTempId>,
     wide_temps: &handroll::FxHashSet<MirTempId>,
+    facts: &PatternFacts,
+    may_return: bool,
 ) -> Option<handroll::FxHashSet<Slot>> {
     let mut slots: handroll::FxHashSet<Slot> =
         destinations.iter().map(|id| Slot::Temp(*id)).collect();
@@ -222,6 +415,20 @@ pub(super) fn bit_pattern_flow(
                 if exact_u64_consumer(table, statement, &slots, &values) {
                     continue;
                 }
+                // Reading an exact u64 as its same-width b64 pattern preserves all 64 bits.
+                if wide_u64_bits_consumer(table, statement) {
+                    continue;
+                }
+                // A wide formatter also consumes exact values without narrowing them.
+                if wide_text_consumer(statement) {
+                    continue;
+                }
+                // So does a call that takes the exact value as a pattern.
+                if let MirStatementKind::Call { callee, args, .. } = &statement.kind
+                    && pattern_call_consumer(callee, args, &slots, &values, facts)
+                {
+                    continue;
+                }
                 let MirStatementKind::Assign { place, value } = &statement.kind else {
                     return None;
                 };
@@ -241,8 +448,8 @@ pub(super) fn bit_pattern_flow(
                     MirValueKind::Unary {
                         op: MirUnOp::Neg | MirUnOp::BitNot,
                         ..
-                    } => true,
-                    MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
+                    }
+                    | MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
                     MirValueKind::Operand(MirOperand::Place(source))
                         if source.projections.is_empty() =>
                     {
@@ -265,7 +472,19 @@ pub(super) fn bit_pattern_flow(
             };
             radix_mir::visit::MirVisitor::visit_terminator(&mut reads, &block.terminator);
             if reads.hit {
-                return None;
+                let consumed = match &block.terminator.kind {
+                    // A function that returns the exact value hands over its pattern.
+                    MirTerminatorKind::Return(Some(_)) => {
+                        may_return && is_u64_sized(table, function.return_ty)
+                    }
+                    MirTerminatorKind::TryCall { callee, args, .. } => {
+                        pattern_call_consumer(callee, args, &slots, &values, facts)
+                    }
+                    _ => false,
+                };
+                if !consumed {
+                    return None;
+                }
             }
         }
         if (slots.len(), values.len()) == (slots_before, values_before) {
@@ -311,6 +530,41 @@ pub(super) fn bit_pattern_flow(
         }
     }
     Some(slots)
+}
+
+/// Whether a runtime conversion exposes an exact `u64` as its same-width b64 pattern.
+fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement) -> bool {
+    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+        return false;
+    };
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        return false;
+    };
+    conversion.store.is_none()
+        && conversion.recovery.is_none()
+        && call.args.len() == 1
+        && matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )
+        && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::Bits(BitsWidth::B64)
+        )
+}
+
+/// Whether a diagnostic or formatter consumes an exact integer through a wide display path.
+fn wide_text_consumer(statement: &radix_mir::MirStatement) -> bool {
+    matches!(
+        &statement.kind,
+        MirStatementKind::RuntimeCall { call, .. }
+            if matches!(
+                &call.intrinsic,
+                MirIntrinsic::Diagnostic(_)
+                    | MirIntrinsic::FormatString { .. }
+                    | MirIntrinsic::FormatValue { .. }
+            )
+    )
 }
 
 /// Comparison operators, whose result is a boolean rather than an integer.
@@ -412,7 +666,12 @@ pub(super) fn wide_temps(
                 ..
             } = &block.terminator.kind
             {
-                removed.extend(destination.as_ref().and_then(temp_of));
+                removed.extend(
+                    destination
+                        .as_ref()
+                        .and_then(temp_of)
+                        .filter(|id| !bit_pattern_dests.contains(id)),
+                );
                 removed.extend(temp_of(error_place));
             }
         }

@@ -10,11 +10,6 @@ syntax = "<expression>!.<name> | <expression>![<expression>] | <expression>!(<ar
 related = ["!.", "![", "!("]
 locale = "en"
 
-+++ text stdout
-Marcus
-Roma
-a
-
 +++ faber
 # =============================================================================
 # !. — Asserted member, index, and call access on known-present values.
@@ -53,3 +48,8 @@ main {
     let list<string, size 3> litterae ← ["a", "b", "c"]
     print litterae![0]
 }
+
++++ text stdout
+Marcus
+Roma
+a

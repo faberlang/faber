@@ -1,6 +1,6 @@
 //! Semantic laws for ordered prefix scans.
 
-use crate::test_support::{assert_rejects_with_issue_la, compile_and_get_result_la};
+use crate::test_support::compile_and_get_result_la;
 use radix_hir::{HirExpressionKind, HirItemKind, HirScanKeyDomain, HirStatementKind};
 use radix_types::NumericWidth;
 
@@ -64,29 +64,6 @@ functio widened(tensor<i32, [4]> xs, tensor<i32, [4]> keys) → tensor<i32, [4]>
             min: i128::from(i32::MIN) + 1,
             max: i128::from(i32::MAX) + 1,
         }
-    );
-}
-
-#[test]
-fn exclusive_extrema_and_unbounded_group_keys_are_named_refusals() {
-    assert_rejects_with_issue_la(
-        r#"
-@ nucleum
-functio minimum(tensor<f32, [4]> xs) → tensor<f32, [4]> {
-    redde scan via minima total exclusive ex xs apud [i] filum lane sit value { redde value }
-}
-"#,
-        "scan_exclusive_extremum_unsupported",
-    );
-    assert_rejects_with_issue_la(
-        r#"
-functio label() → inf { redde 18446744073709551616 }
-@ nucleum
-functio unbounded(tensor<f32, [4]> xs) → tensor<f32, [4]> {
-    redde scan via summa ex xs apud [i] pro label() filum lane sit value { redde value }
-}
-"#,
-        "scan_group_domain_unbounded",
     );
 }
 

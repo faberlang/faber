@@ -12,11 +12,12 @@
 //! the CPU device-session route. Otherwise an explicit target delegates to its engine; an absent
 //! compiled-target feature is a usage error. With no target, eligible inputs try Cranelift JIT when
 //! compiled in; a program that declares kernels runs its host half on the JIT against the device
-//! session the resolved `--device`, `--threads` and `--partitions` select. Only a compile-time
-//! decline permits interpretation: an execution failure is never retried. Runner-only options,
-//! ZIP archives, CLI entries, and certain imports prevent this JIT attempt. Every landing on the
-//! interpreter other than `--device reference` is announced once (`ENGINE001`) before the program
-//! starts, and `--strict-engine` or `[run] strict-engine` turns it into a refusal.
+//! session the resolved `--device`, `--threads` and `--partitions` select. A host JIT compile
+//! decline is refused before interpretation; an execution failure is never retried. Runner-only
+//! options, ZIP archives, CLI entries, and certain imports can select other interpreter routes.
+//! Host JIT declines are refused by default, while other interpreter landings are announced once
+//! (`ENGINE001`) and strict engine mode refuses them. `--device reference` explicitly selects the
+//! interpreter without an ENGINE diagnostic.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
 //! CLI counts must be positive; route resolution checks device/worker/partition compatibility
@@ -46,7 +47,7 @@ use radix::module::diagnostics::Diagnostic;
 use radix::module::mir::StdioHost;
 use radix::program::mir::DeviceSelection;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -76,7 +77,7 @@ use device_route::{finish_device_run, finish_failed_device_run, try_device_sessi
 /// own the process can exit instead. Requested statistics writes may replace an execution status
 /// with a reporting failure. Denial-code names are validated, but neither those codes nor
 /// `deny_warnings` are installed as an interpreter warning policy here.
-pub(super) fn cmd_run(args: RunArgs) {
+pub(super) fn cmd_run(args: &RunArgs) {
     if matches!(args.target, Some(crate::cli::RunTarget::Runner)) {
         eprintln!(
             "error: `runner` is no longer a `faber run` target; use `--device reference` to select the MIR runner"
@@ -105,6 +106,18 @@ pub(super) fn cmd_run(args: RunArgs) {
         exit_status::exit_usage();
     }
 
+    // Explicit compiled targets own dispatch and do not return. Name them before handing off.
+    match args.target {
+        Some(crate::cli::RunTarget::Python) => eprintln!("engine: compiled (python)"),
+        Some(crate::cli::RunTarget::C) => eprintln!("engine: compiled (c)"),
+        Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
+        Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
+        Some(crate::cli::RunTarget::Ts) => eprintln!("engine: compiled (typescript)"),
+        Some(crate::cli::RunTarget::LlvmHost) => eprintln!("engine: compiled (llvm)"),
+        Some(crate::cli::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
+        _ => {}
+    }
+
     // Fallbacks are announced (or, under strict engine mode, refused) from several depths of the
     // run, so the policy and the pack that renders it are installed once, before any route.
     faber_cli::engine_route::configure(
@@ -124,6 +137,7 @@ pub(super) fn cmd_run(args: RunArgs) {
     if args.cluster.is_some() {
         #[cfg(feature = "device-runtime")]
         {
+            eprintln!("engine: runner (cluster placement)");
             run_cluster(&args, &input_path, diagnostic_mode);
             return;
         }
@@ -134,18 +148,60 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     }
 
-    // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
-    // oracle (`--device reference`), or a failure the interpreter route reports without running.
+    // Emitted host programs take their worker policy to code generation, while the interpreter's
+    // device routes continue to resolve device workers below. Partitions have no emitted-device
+    // meaning and are deliberately ignored on these five host targets.
+    let emitted_workers = match args.target {
+        Some(
+            crate::cli::RunTarget::Python
+            | crate::cli::RunTarget::C
+            | crate::cli::RunTarget::Swift
+            | crate::cli::RunTarget::Go
+            | crate::cli::RunTarget::Ts,
+        ) => resolve_emitted_host_workers(&args, &input_path),
+        _ => radix::module::driver::HostWorkerCount::RuntimeDefault,
+    };
+
+    // `Some` names an interpreter landing that is announced or refused before execution; `None`
+    // is the oracle (`--device reference`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
-        // An explicit interpreter and a default-engine decline converge here; keep their execution
-        // and failure handling shared so fallback cannot acquire different semantics.
+        // An explicit interpreter and non-JIT fallback reasons converge here. Host JIT declines
+        // are refused by the shared diagnostic path before interpretation begins.
         Some(crate::cli::RunTarget::Runner) => None,
+        Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers,
+            &args.args,
+            diagnostic_mode,
+        ),
+        Some(crate::cli::RunTarget::C) => package::cmd_run_c(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers,
+            &args.args,
+            diagnostic_mode,
+        ),
+        Some(crate::cli::RunTarget::Swift) => package::cmd_run_swift(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers,
+            &args.args,
+            diagnostic_mode,
+        ),
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -162,6 +218,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
+            emitted_workers,
             &args.args,
             diagnostic_mode,
         ),
@@ -191,6 +248,19 @@ pub(super) fn cmd_run(args: RunArgs) {
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
         // before anything ran; the interpreter route below reports that failure, text and status.
         Some(crate::cli::RunTarget::ClifJit) => {
+            let (selection, workers) = match resolve_route_options(&args, &input_path) {
+                Ok(options) => options,
+                Err(diagnostic) => {
+                    let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                    eprint_run_diagnostics(
+                        std::slice::from_ref(diagnostic.as_ref()),
+                        diagnostic_mode,
+                        None,
+                        eprint_route_diagnostics,
+                    );
+                    std::process::exit(status);
+                }
+            };
             package::cmd_run_clif_jit(
                 &input_path,
                 args.locale.as_deref(),
@@ -203,7 +273,9 @@ pub(super) fn cmd_run(args: RunArgs) {
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
-                package_prep_reason(&input_path).is_some(),
+                selection,
+                cpu_device_shape(&args, workers),
+                package_prep_reason(&input_path, args.locale.as_deref()).is_some(),
                 &args.args,
                 diagnostic_mode,
             );
@@ -216,8 +288,9 @@ pub(super) fn cmd_run(args: RunArgs) {
             );
             exit_status::exit_usage();
         }
-        // The default engine tries the Cranelift JIT first and falls back to the MIR interpreter on
-        // any compile-time decline. Explicit reference runs stay on the interpreter.
+        // The default engine tries the Cranelift JIT first. An accepted image owns the run, while
+        // compile-time host declines are refused by default; explicit reference runs stay on the
+        // interpreter without an ENGINE diagnostic.
         None => match default_engine_route(&args, &input_path, diagnostic_mode) {
             EngineRoute::Interpret(fallback) => fallback,
             EngineRoute::Finished => return,
@@ -248,9 +321,17 @@ pub(super) fn cmd_run(args: RunArgs) {
     };
 
     if let Some(reason) = &fallback {
+        eprintln!("engine: runner ({})", reason.detail());
         faber_cli::engine_route::note_host_interpreter(reason);
+    } else if selection == DeviceSelection::Reference {
+        eprintln!("engine: runner (explicit reference)");
+    } else {
+        eprintln!("engine: device ({selection:?})");
     }
 
+    let decline_reason = fallback
+        .as_ref()
+        .map(faber_cli::engine_route::HostFallback::detail);
     interpret_path(
         &input_path,
         &args.args,
@@ -263,14 +344,16 @@ pub(super) fn cmd_run(args: RunArgs) {
         args.stats,
         args.stats_file.as_ref(),
         diagnostic_mode,
+        "runner",
+        decline_reason.as_deref(),
     );
 }
 
 /// What the no-target route's JIT attempt left for `cmd_run` to do.
 enum EngineRoute {
-    /// The interpreter route follows. `Some` names why the host half executes on the slow MIR
-    /// interpreter, to be announced before it starts; `None` is the oracle (`--device reference`)
-    /// or a failure the interpreter route reports itself without running anything.
+    /// The interpreter route follows. `Some` names a host interpreter landing to announce before it
+    /// starts; compile-time JIT declines are refused instead. `None` is the oracle
+    /// (`--device reference`) or a failure the interpreter route reports itself without running.
     Interpret(Option<faber_cli::engine_route::HostFallback>),
     /// The run is over: the JIT refused the host half of a kernel program and the interpreter
     /// already ran it, over the package preparation the JIT attempt had made. A failure of that
@@ -278,27 +361,30 @@ enum EngineRoute {
     Finished,
 }
 
-/// Run the no-target route's JIT attempt, or say why the run belongs to the interpreter.
+/// Decide whether the no-target route runs JIT, explicitly interprets, or refuses a host decline.
 ///
 /// `EngineRoute::Interpret(None)` means the interpreter route follows without an announcement:
 /// `--device reference` is the oracle by request, and a route-resolution, configuration, source or
 /// device-admission failure is reported by the interpreter route itself before any program code
-/// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
+/// runs. `Interpret(Some(_))` names a host interpreter landing; a host-side JIT compile decline
+/// is refused before interpretation.
 /// An accepted JIT image owns the process and never returns.
 ///
-/// Options only the interpreter serves (statistics, shuffle seeds, and ZIP archives) skip the
-/// attempt with their reason. A program that declares an `@ cli` entry, or a lone file that imports
-/// a sibling module, is attempted too: the JIT route prepares it like the interpreter's package
-/// route, which binds the authored operands and options and links the imports, and a bad operand
-/// ends the run with the interpreter route's own report. Every other input is attempted: a program that declares kernels runs its host half on the JIT against
+/// Options only the interpreter serves (shuffle seeds and ZIP archives) skip the attempt with their
+/// reason. Statistics on kernel packages ride the JIT device-session bridge; kernel-free inputs
+/// with stats still use the interpreter's host meter. A program that declares an `@ cli` entry, or
+/// a lone file that imports a sibling module, is attempted too: the JIT route prepares it like the
+/// interpreter's package route, which binds the authored operands and options and links the
+/// imports, and a bad operand ends the run with the interpreter route's own report. Every other
+/// input is attempted: a program that declares kernels runs its host half on the JIT against
 /// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
 /// other program compiles as one host program. Nothing here prepares the package a second time to
 /// choose the route: the kernel route decides from its single preparation, and when it must
 /// interpret a kernel program it does so over that same preparation (`Finished`).
 ///
-/// A declined attempt can still read and analyze inputs but never executes program code, except
-/// the kernel route's own interpreter run. Cluster placement is handled before this helper is
-/// called.
+/// A declined attempt can read and analyze inputs but never executes host program code. A
+/// kernel-host decline is refused by the device route before host interpretation. Cluster
+/// placement is handled before this helper is called.
 fn default_engine_route(
     args: &RunArgs,
     input_path: &Path,
@@ -311,9 +397,6 @@ fn default_engine_route(
     };
     if selection == DeviceSelection::Reference {
         return EngineRoute::Interpret(None);
-    }
-    if args.stats || args.stats_file.is_some() {
-        return EngineRoute::Interpret(Some(HostFallback::Stats));
     }
     if args.shuffle_seed.is_some() {
         return EngineRoute::Interpret(Some(HostFallback::ShuffleSeed));
@@ -338,12 +421,97 @@ fn default_engine_route(
             return EngineRoute::Interpret(None);
         };
         let counters = || enable_device_counter_report(args.debug);
-        let rendering = package::FailureRendering {
-            mode: if args.no_diagnostics {
-                radix::services::DiagnosticMode::Normal
+        let stats_requested = args.stats || args.stats_file.is_some();
+        #[cfg(not(feature = "device-runtime"))]
+        if stats_requested {
+            return EngineRoute::Interpret(Some(HostFallback::Stats));
+        }
+        #[cfg(feature = "device-runtime")]
+        let stats_reporter = {
+            let stats_metadata = if stats_requested {
+                match run_stats::package_metadata(input_path) {
+                    Ok(metadata) => Some(metadata),
+                    Err(_) => return EngineRoute::Interpret(Some(HostFallback::Stats)),
+                }
             } else {
-                radix::services::DiagnosticMode::Diagnostics
-            },
+                None
+            };
+            let stats_started = Instant::now();
+            stats_metadata.map(|metadata| {
+                let stdout_stats = args.stats;
+                let stats_file = args.stats_file.clone();
+                let started = stats_started;
+                std::rc::Rc::new(
+                    move |device: package::mir::DeviceRunReceipt,
+                          host: Option<radix_mir_runner::RunnerStats>,
+                          exit: i32| {
+                        let mut artifact = RunStatsArtifact::new(
+                            metadata.clone(),
+                            host.unwrap_or_default(),
+                            elapsed_wall_ms(started),
+                            exit,
+                        );
+                        let kernel_engine = (device.runtime.launch_count > 0
+                            || device.runtime.cpu_partitions.is_some()
+                            || device.runtime.cluster.is_some()
+                            || device.runtime.span.is_some())
+                        .then(|| {
+                            let cpu = device.runtime.cpu_partitions.as_ref();
+                            let partitions = cpu
+                                .map(|coverage| coverage.partitions)
+                                .or_else(|| {
+                                    device.runtime.span.as_ref().map(|span| span.partitions)
+                                })
+                                .unwrap_or(1);
+                            run_stats::KernelEngineMetadata {
+                                engine: if cpu.is_some() { "cpu" } else { "gpu" }.to_owned(),
+                                workers: cpu.map_or(0, |coverage| {
+                                    u32::try_from(coverage.workers).unwrap_or(u32::MAX)
+                                }),
+                                partitions: u32::try_from(partitions).unwrap_or(u32::MAX),
+                            }
+                        });
+                        artifact = artifact.with_engine("clif-jit", None, kernel_engine);
+                        artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
+                        let launch_note = format!(
+                            "device: launches cpu={} gpu={} total={}",
+                            device.runtime.cpu_launch_count,
+                            device.runtime.gpu_launch_count,
+                            device.runtime.launch_count
+                        );
+                        let peak_note = format!(
+                            "device: peak allocated {} bytes",
+                            device.runtime.peak_allocated_bytes
+                        );
+                        if stdout_stats {
+                            let mut stdout = io::stdout().lock();
+                            drop(writeln!(stdout, "device: dispatched (measured)"));
+                            drop(stdout.flush());
+                            eprintln!("{launch_note}");
+                            eprintln!("{peak_note}");
+                        } else {
+                            println!("device: dispatched (measured)");
+                            println!("{launch_note}");
+                            println!("{peak_note}");
+                        }
+                        if let Err(error) =
+                            run_stats::emit(&artifact, stdout_stats, stats_file.as_ref())
+                        {
+                            run_stats::exit_for_emit_error("run statistics", &error);
+                        }
+                    },
+                )
+                    as std::rc::Rc<
+                        dyn Fn(
+                            package::mir::DeviceRunReceipt,
+                            Option<radix_mir_runner::RunnerStats>,
+                            i32,
+                        ),
+                    >
+            })
+        };
+        let rendering = package::FailureRendering {
+            mode: diagnostic_mode,
             pack: diagnostics_locale_pack.clone(),
         };
         let routing = package::KernelRouting {
@@ -351,8 +519,11 @@ fn default_engine_route(
             selection,
             shape: cpu_device_shape(args, workers),
             before_interpreter: &counters,
-            package_prep: package_prep_reason(input_path),
+            package_prep: package_prep_reason(input_path, args.locale.as_deref()),
             rendering: &rendering,
+            stats: stats_requested,
+            #[cfg(feature = "device-runtime")]
+            stats_reporter,
         };
         match package::run_default_engine_or_decline(
             input_path,
@@ -380,7 +551,6 @@ fn default_engine_route(
     }
     #[cfg(not(feature = "mir-clif"))]
     {
-        let _ = (workers, diagnostic_mode);
         EngineRoute::Interpret(Some(HostFallback::NoJitInBuild))
     }
 }
@@ -391,7 +561,7 @@ fn default_engine_route(
 /// from `cmd_run` for an interpreter run, and from the kernel route when the JIT's refusal hands
 /// the run to the interpreter. Without the Metal device runtime it does nothing.
 fn enable_device_counter_report(debug: bool) {
-    let _ = debug;
+    let _debug = debug;
     #[cfg(all(feature = "device-runtime", target_os = "macos"))]
     if debug {
         radix_device_metal::set_report_counters(true);
@@ -466,7 +636,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         .cluster
         .as_deref()
         .unwrap_or_else(|| fail("cluster topology is absent".into()));
-    let (config, pack) = script_package_config(
+    let (config, pack) = runner_package_config(
         path,
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
@@ -553,6 +723,8 @@ fn interpret_path(
     stats: bool,
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
+    host_engine: &str,
+    decline_reason: Option<&str>,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -568,7 +740,7 @@ fn interpret_path(
                 exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
             }
         };
-        let (config, diagnostics_locale_pack) = match script_package_config(
+        let (config, diagnostics_locale_pack) = match runner_package_config(
             archive.package_input(),
             locale,
             diagnostics_locale,
@@ -656,6 +828,11 @@ fn interpret_path(
                         outcome.stats,
                         elapsed_wall_ms(started),
                         exit,
+                    )
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
                     );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
@@ -696,9 +873,9 @@ fn interpret_path(
         return;
     }
 
-    if is_package_interpret_input(path) {
+    if is_package_interpret_input_with_locale(path, locale) {
         let (config, diagnostics_locale_pack) =
-            match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+            match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -768,6 +945,11 @@ fn interpret_path(
                         outcome.stats,
                         elapsed_wall_ms(started),
                         exit,
+                    )
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
                     );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -818,7 +1000,7 @@ fn interpret_path(
     super::refuse_test_only_source(&path.display().to_string(), &source);
 
     let (config, diagnostics_locale_pack) =
-        match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+        match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -966,9 +1148,9 @@ fn script_package_config(
     )
 }
 
-/// The interpreter-shaped analysis configuration shared by the script runner and the
-/// clif-jit device route: TypeScript target identity (analysis only, no emission), the
-/// requested reader and diagnostics locales, and the supplied admission mode.
+/// The TypeScript target identity configures analysis, not source emission; this configuration is
+/// also shared with the CLIF JIT route. It carries the requested reader and diagnostics locales
+/// and supplied admission mode.
 ///
 /// # Errors
 ///
@@ -997,6 +1179,63 @@ fn analysis_config(
             diagnostics_locale_pack,
         )
     })
+}
+
+/// Build the MIR runner's interpreter analysis configuration for a source/package path.
+///
+/// Unlike `analysis_config`, which is also shared with the CLIF JIT route, this installs the
+/// MIR-stepper identity so MIR-only language lanes are admitted for reference execution.
+fn runner_analysis_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    package::config_with_locale(
+        radix::module::Target::MirStepper,
+        input,
+        locale,
+        diagnostics_locale,
+    )
+    .map(|(config, diagnostics_locale_pack)| {
+        (
+            config.with_device_mode(device_mode),
+            diagnostics_locale_pack,
+        )
+    })
+}
+
+/// Build runner configuration with package locales, development packs, and safe-kernel policy.
+fn runner_package_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+    safe: bool,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
+        |(config, diagnostics_locale_pack)| {
+            let config = config.with_dev_locale_root();
+            let config = if package::resolve_safe_kernels(safe, input) {
+                config.with_safe_kernels()
+            } else {
+                config
+            };
+            (config, diagnostics_locale_pack)
+        },
+    )
 }
 
 /// Probe the entry for an `@ cli` root using the script runner's declaration predicate.
@@ -1029,11 +1268,16 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
 /// needs either is prepared by the package route instead, which does both. The reason names what
 /// the interpreter would have been left to do, for builds that cannot prepare that way.
 #[cfg(feature = "mir-clif")]
-fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::HostFallback> {
+fn package_prep_reason(
+    input_path: &Path,
+    cli_locale: Option<&str>,
+) -> Option<faber_cli::engine_route::HostFallback> {
     use faber_cli::engine_route::HostFallback;
     if input_declares_cli_entry(input_path) {
         Some(HostFallback::CliEntry)
-    } else if package::manifestless_file_declares_non_kernel_import(input_path) {
+    } else if package::manifestless_file_declares_non_kernel_import_with_locale(
+        input_path, cli_locale,
+    ) {
         Some(HostFallback::FileImports)
     } else {
         None
@@ -1044,13 +1288,17 @@ fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::Hos
 ///
 /// True for a directory, a `faber.toml` filename (even if absent), or an existing file beneath a
 /// manifest. Also true for an existing `.fab` with a detected non-kernel, non-`norma:` import.
-/// The import probe uses the default reader and suppresses read/parse failures; detection under
-/// other reader locales is not verified here. `norma:` imports are linked by
-/// `script::run_with_session` even when this is false. This does not certify a valid program or
-/// classify archives; `interpret_path` handles archives first.
+/// The import probe lexes the top-level source once with the file's frontmatter locale, or the
+/// supplied CLI locale, and suppresses read/lex failures. It does not resolve imports or certify
+/// a valid program. `norma:` imports are linked by `script::run_with_session` even when this is
+/// false. This does not classify archives; `interpret_path` handles archives first.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
+    is_package_interpret_input_with_locale(path, None)
+}
+
+fn is_package_interpret_input_with_locale(path: &Path, cli_locale: Option<&str>) -> bool {
     package::is_manifest_backed_or_directory_package_input(path)
-        || package::manifestless_file_declares_non_kernel_import(path)
+        || package::manifestless_file_declares_non_kernel_import_with_locale(path, cli_locale)
 }
 
 /// Whether `path` is an existing file with exactly the UTF-8 extension `fab`.
@@ -1059,6 +1307,48 @@ pub(super) fn is_package_interpret_input(path: &Path) -> bool {
 #[cfg(any(test, feature = "mir-clif"))]
 pub(super) fn is_single_fab_file(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("fab")
+}
+
+/// Resolve the emitted-host worker option without changing device-route policy.
+///
+/// An explicit/reference manifest selection remains incompatible with an explicit CLI
+/// `--threads`, preserving the named `E_THREADS_REQUIRES_CPU` refusal. Otherwise the emitted
+/// target uses the shared flag > manifest > runtime-default order; device partitions are ignored.
+fn resolve_emitted_host_workers(
+    args: &RunArgs,
+    input_path: &Path,
+) -> radix::module::driver::HostWorkerCount {
+    let fail = |diagnostic: Box<Diagnostic>| -> ! {
+        let status = exit_status::status_for_run_diagnostic(&diagnostic);
+        eprint_run_diagnostics(
+            std::slice::from_ref(diagnostic.as_ref()),
+            if args.no_diagnostics {
+                radix::services::DiagnosticMode::Normal
+            } else {
+                radix::services::DiagnosticMode::Diagnostics
+            },
+            None,
+            eprint_route_diagnostics,
+        );
+        std::process::exit(status);
+    };
+    let selection = match package::resolve_device_selection(args.device, input_path) {
+        Ok(selection) => selection,
+        Err(diagnostic) => fail(diagnostic),
+    };
+    if args.threads.is_some() && selection == DeviceSelection::Reference {
+        let error = package::resolve_cpu_threads(args.threads, selection, input_path)
+            .expect_err("explicit threads on reference must be refused");
+        fail(error);
+    }
+    let workers = match package::resolve_emitted_host_threads(args.threads, input_path) {
+        Ok(workers) => workers,
+        Err(diagnostic) => fail(diagnostic),
+    };
+    workers.map_or(
+        radix::module::driver::HostWorkerCount::RuntimeDefault,
+        radix::module::driver::HostWorkerCount::Fixed,
+    )
 }
 
 /// Resolve device selection, then CPU workers, then partition compatibility before launch.
@@ -1301,7 +1591,7 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runner", feature = "hir-faber"))]
 #[path = "run_test.rs"]
 mod tests;
 

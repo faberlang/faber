@@ -9,10 +9,6 @@ syntax = "class Cista { mut int box; fn move(int yield) → int { let int match 
 related = ["keyword-as-ident", "fixum"]
 locale = "en"
 
-+++ text stdout
-35
-5
-
 +++ faber
 # =============================================================================
 # rust-reserved-names — names spelled like reserved words of a target language
@@ -57,3 +53,7 @@ main {
     print c.move(10, 20)
     print pack(4)
 }
+
++++ text stdout
+35
+5

@@ -29,6 +29,10 @@ use radix_types::TypeTable;
 
 pub use abi::ChunkEntry;
 
+#[cfg(test)]
+#[path = "lower_test.rs"]
+mod lower_tests;
+
 /// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
 /// the CPU device's `ElementKind` scalar members. Vector-lane elements are not
 /// admitted yet and decline at the adapter.
@@ -170,6 +174,11 @@ impl LaneKernelJit {
 /// Returns `Err(reason)` for any body shape this lowering does not admit; the
 /// caller keeps the interpreted engine for that kernel (a decline is a routing
 /// fact, not a diagnostic).
+///
+/// # Errors
+///
+/// Returns an error when the function body uses an operation the native lane lowering does not
+/// support or Cranelift rejects the generated module.
 ///
 /// # Panics
 ///

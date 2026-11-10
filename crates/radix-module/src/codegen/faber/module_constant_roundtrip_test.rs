@@ -60,7 +60,7 @@ fn en_format_is_stable() {
 }
 
 #[test]
-fn en_to_la_prints_fixum_and_round_trips() {
+fn en_to_la_prints_const_and_round_trips() {
     let la = reemit(&en_source(), "la");
     assert!(la.contains("fixum numerus LIMIT = 4 * 1024\n"), "{la}");
     assert!(la.contains("fixum _ INFERRED = 10\n"), "{la}");

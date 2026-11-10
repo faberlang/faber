@@ -9,6 +9,9 @@ related = ["‥", "…"]
 locale = "en"
 diagnostics = ["SEM010:membership_requires_collection", "SEM010:membership_operand_unresolved", "SEM010:common_type_mismatch", "SEM010:membership_over_text"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ∈ — membership decline (MG-6b)

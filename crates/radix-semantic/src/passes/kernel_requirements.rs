@@ -166,7 +166,7 @@ pub struct KernelWidthRequirement {
     /// synthesized lane-coordinate row. A declaration without an initializer
     /// or body can use `Span::default()`; propagated rows retain callee spans.
     pub span: Span,
-    /// Value family: `Numerus` (integer) or `Fractus` (float).
+    /// Value family: `Number` (integer) or `Float` (float).
     pub primitive: Primitive,
     /// The carrier width (`i32`, `u64`, `f32`, `d64`, …).
     pub width: NumericWidth,
@@ -1170,6 +1170,8 @@ fn analyze_kernel(
         ranges: FxHashMap::default(),
         parameter_types: FxHashMap::default(),
         parameter_aliases: FxHashMap::default(),
+        local_slot_types: FxHashMap::default(),
+        local_stores_bounded: FxHashMap::default(),
         range_only_bindings: FxHashSet::default(),
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
@@ -1324,6 +1326,8 @@ fn analyze_region(
         ranges: FxHashMap::default(),
         parameter_types: FxHashMap::default(),
         parameter_aliases: FxHashMap::default(),
+        local_slot_types: FxHashMap::default(),
+        local_stores_bounded: FxHashMap::default(),
         range_only_bindings: FxHashSet::default(),
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
@@ -1672,13 +1676,10 @@ impl HirVisitor for PolicyCallCollector<'_> {
 
 /// Index of a kernel report's target within [`DEVICE_TARGETS`].
 ///
-/// Panics for a non-device target. Callers use rows created by `target_rows`,
-/// which guarantees membership regardless of compiled-in backend features.
-fn device_target_index(target: Target) -> usize {
-    DEVICE_TARGETS
-        .iter()
-        .position(|device| *device == target)
-        .expect("all kernel reports use a device target")
+/// Returns `None` for a non-device target. Published kernel reports contain
+/// only `DEVICE_TARGETS`; callers fail closed by omitting an impossible row.
+fn device_target_index(target: Target) -> Option<usize> {
+    DEVICE_TARGETS.iter().position(|device| *device == target)
 }
 
 /// Whether a device target carries one width-and-policy lane in kernels.
@@ -1776,11 +1777,9 @@ fn propagate_callee_requirements(
     let target_summaries: FxHashMap<(DefId, usize), KernelTargetRequirement> = kernels
         .iter()
         .flat_map(|kernel| {
-            kernel.target_reports.iter().map(move |report| {
-                (
-                    (kernel.def_id, device_target_index(report.target)),
-                    report.clone(),
-                )
+            kernel.target_reports.iter().filter_map(move |report| {
+                device_target_index(report.target)
+                    .map(|target| ((kernel.def_id, target), report.clone()))
             })
         })
         .collect();
@@ -1821,7 +1820,9 @@ fn propagate_callee_requirements(
                     .failures
                     .push(KernelRequirementFailure::RecursiveCall);
             }
-            let target_index = device_target_index(report.target);
+            let Some(target_index) = device_target_index(report.target) else {
+                continue;
+            };
             for callee in &reached {
                 if let Some(callee_report) = target_summaries.get(&(*callee, target_index)) {
                     report.widths.extend(callee_report.widths.iter().cloned());
@@ -1978,6 +1979,12 @@ struct BodyFacts<'a> {
     /// `let` bindings whose initializer is a bare parameter: a derived value
     /// still names its parameter.
     parameter_aliases: FxHashMap<DefId, DefId>,
+    /// Declared cell types of mutable integer locals. Reads may use the type
+    /// range only while every observed store is proven or guarded.
+    local_slot_types: FxHashMap<DefId, TypeId>,
+    /// Whether every store seen for a mutable integer local is proven in its
+    /// cell range or has an explicit trapping-store guard requirement.
+    local_stores_bounded: FxHashMap<DefId, bool>,
     /// Bindings holding a launch extent or lane coordinate rather than a
     /// device value cell: recording their `int` source type would demand a
     /// 64-bit lane the value does not need.
@@ -2070,8 +2077,9 @@ impl BodyFacts<'_> {
                 );
                 if let Some(ty) = inc_dec.target.ty {
                     self.check_value_intermediate(stmt.span, value.clone(), Some(ty));
-                    let stored = self.check_store(stmt.span, ty, value);
+                    let (stored, bounded) = self.check_store_status(stmt.span, ty, value);
                     if let HirExpressionKind::Path(def_id) = inc_dec.target.kind {
+                        self.note_local_store(def_id, bounded);
                         self.ranges.insert(def_id, stored);
                     }
                 }
@@ -2141,13 +2149,21 @@ impl BodyFacts<'_> {
         {
             self.parameter_aliases.insert(local.def_id, parameter);
         }
-        let stored = declared.map_or(value.clone(), |ty| {
-            self.check_store(
+        let stored = if let Some(ty) = declared {
+            let (stored, bounded) = self.check_store_status(
                 local.init.as_ref().map_or(Span::default(), |e| e.span),
                 ty,
                 value,
-            )
-        });
+            );
+            if local.mutable && integer_slot(ty, self.types).is_some() {
+                self.local_slot_types.insert(local.def_id, ty);
+                self.local_stores_bounded
+                    .insert(local.def_id, local.init.is_some() && bounded);
+            }
+            stored
+        } else {
+            value
+        };
         self.ranges.insert(local.def_id, stored);
     }
 
@@ -2376,8 +2392,9 @@ impl BodyFacts<'_> {
                 let Some(slot) = lhs.ty else {
                     return value;
                 };
-                let stored = self.check_store(expr.span, slot, value);
+                let (stored, bounded) = self.check_store_status(expr.span, slot, value);
                 if let HirExpressionKind::Path(def_id) = lhs.kind {
+                    self.note_local_store(def_id, bounded);
                     self.ranges.insert(def_id, stored.clone());
                     if self.range_only_expression(rhs) && is_range_narrowable_type(slot, self.types)
                     {
@@ -2430,8 +2447,9 @@ impl BodyFacts<'_> {
                 let Some(slot) = target.ty else {
                     return value;
                 };
-                let stored = self.check_store(expr.span, slot, value);
+                let (stored, bounded) = self.check_store_status(expr.span, slot, value);
                 if let HirExpressionKind::Path(def_id) = target.kind {
+                    self.note_local_store(def_id, bounded);
                     self.ranges.insert(def_id, stored.clone());
                     if self.range_only_expression(source)
                         && is_range_narrowable_type(slot, self.types)
@@ -2522,11 +2540,13 @@ impl BodyFacts<'_> {
                 })
             }
             HirExpressionKind::Dum(cond, body) => {
-                // Loop-exit facts retain only unchanged incoming intervals.
-                // The body is scanned once here; it is not reanalyzed to a
-                // fixed point after a changed binding becomes unknown.
-                self.evaluate(cond);
+                // Each iteration starts from any value the checked local cell
+                // can hold, not merely the value observed on its first pass.
+                // The body is still scanned once, then loop joins discard
+                // changed facts as before.
                 let before = self.ranges.clone();
+                self.widen_checked_local_ranges();
+                self.evaluate(cond);
                 self.refine_condition(cond, true);
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
@@ -2537,6 +2557,7 @@ impl BodyFacts<'_> {
             }
             HirExpressionKind::Loop(body) => {
                 let before = self.ranges.clone();
+                self.widen_checked_local_ranges();
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
                 self.ranges = merge_loop_ranges(before, &after);
@@ -2585,6 +2606,7 @@ impl BodyFacts<'_> {
                     self.evaluate(range);
                 }
                 let before = self.ranges.clone();
+                self.widen_checked_local_ranges();
                 for (index, (def_id, _)) in bindings.iter().enumerate() {
                     let range = ranges
                         .get(index)
@@ -3026,6 +3048,7 @@ impl BodyFacts<'_> {
         group: Option<&HirExpression>,
     ) {
         let before = self.ranges.clone();
+        self.widen_checked_local_ranges();
         // A single counted range lowers as Itera, not IteraRange. Its
         // binder has the interval's bounds, not a tensor element's range.
         if matches!(iter.kind, HirExpressionKind::Intervallum { .. }) {
@@ -3065,6 +3088,7 @@ impl BodyFacts<'_> {
         body: &HirBlock,
     ) {
         let before = self.ranges.clone();
+        self.widen_checked_local_ranges();
         let dims = first
             .ty
             .map_or_else(Vec::new, |ty| shape_dimensions(ty, self.types));
@@ -3098,9 +3122,9 @@ impl BodyFacts<'_> {
     }
 
     /// Refine conjunctions known true, disjunctions known false, and negated
-    /// conditions, then ordering comparisons against singleton constant
-    /// bounds. Other truth/operator combinations leave the state unchanged;
-    /// this does not model short-circuit evaluation or prove reachability.
+    /// conditions, then ordering comparisons against bounded intervals. Other
+    /// truth/operator combinations leave the state unchanged; this does not model
+    /// short-circuit evaluation or prove reachability.
     fn refine_condition(&mut self, cond: &HirExpression, truth: bool) {
         match &cond.kind {
             HirExpressionKind::Binary(HirBinOp::And, lhs, rhs) if truth => {
@@ -3149,9 +3173,11 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// The bounds a counted range gives its binder. Only a step of exactly
-    /// one (or no step) is modeled; any other step conservatively yields
-    /// unknown.
+    /// The bounds a counted range gives its binder. A positive step only skips
+    /// values: `a ‥ b step s` visits a subset of what `a ‥ b` visits, so the
+    /// unit-step bounds hold. Only a positive literal step is modeled, the form
+    /// device lowering admits (it needs no run-time step check); any other step
+    /// conservatively yields unknown.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
             start,
@@ -3164,7 +3190,7 @@ impl BodyFacts<'_> {
         };
         if step
             .as_deref()
-            .is_some_and(|step| crate::passes::const_int_value(step) != Some(1))
+            .is_some_and(|step| crate::passes::const_int_value(step).is_none_or(|step| step <= 0))
         {
             return AbstractRange::unknown();
         }
@@ -3185,10 +3211,9 @@ impl BodyFacts<'_> {
         }))
     }
 
-    /// Refine a path variable's range from a comparison against a constant
-    /// bound, on either side of the operator (normalized so the variable is
-    /// on the left). Non-constant bounds and non-path operands refine
-    /// nothing.
+    /// Refine a path variable's range from a comparison against a bounded
+    /// interval, on either side of the operator (normalized so the variable
+    /// is on the left). A non-path operand or unknown bound refines nothing.
     fn refine_comparison(
         &mut self,
         op: HirBinOp,
@@ -3231,18 +3256,30 @@ impl BodyFacts<'_> {
         self.ranges.insert(def_id, AbstractRange(Some(next)));
     }
 
-    /// A path's range by precedence: the flow fact if present, else a folded
-    /// module constant, else the declared type's range, else unknown.
+    /// A path's range by precedence: a known flow fact; for checked mutable
+    /// locals whose flow fact was lost, the slot's declared range; otherwise a
+    /// folded module constant, flow fact, declared type range, or unknown.
     fn path_range(&self, def_id: DefId, ty: Option<TypeId>) -> AbstractRange {
-        self.ranges
+        if let Some(range) = self.ranges.get(&def_id)
+            && range.0.is_some()
+        {
+            return range.clone();
+        }
+        if let Some(local_ty) = self.local_slot_types.get(&def_id) {
+            if self.local_stores_bounded.get(&def_id) == Some(&true) {
+                return AbstractRange::from_type(*local_ty, self.types);
+            }
+            return self
+                .ranges
+                .get(&def_id)
+                .cloned()
+                .unwrap_or_else(AbstractRange::unknown);
+        }
+        self.const_values
             .get(&def_id)
-            .cloned()
-            .or_else(|| {
-                self.const_values
-                    .get(&def_id)
-                    .copied()
-                    .map(AbstractRange::exact)
-            })
+            .copied()
+            .map(AbstractRange::exact)
+            .or_else(|| self.ranges.get(&def_id).cloned())
             .or_else(|| ty.map(|ty| AbstractRange::from_type(ty, self.types)))
             .unwrap_or_else(AbstractRange::unknown)
     }
@@ -3570,43 +3607,47 @@ impl BodyFacts<'_> {
     }
 
     /// Check one value landing in a typed slot, and return the range the slot
-    /// holds afterwards.
-    ///
-    /// A whole-container store carries its element requirements where its
-    /// elements are stored, so the container itself checks nothing here. A
-    /// wrapping or saturating cell reduces to its slot range by its own
-    /// policy. An exact cell either provably fits (the slot keeps the proven
-    /// sub-range, which downstream stores rely on), provably does not fit
-    /// (`StoreOutOfRange`), fits only under launch extents (an extent
-    /// condition), or is unprovable and unknown — recorded as a trapping
-    /// store plus an `OptionFRequired` row.
-    ///
-    /// # Panics
-    ///
-    /// Panics if an integer slot's range has a non-constant endpoint;
-    /// `integer_slot` only yields ranges built from
-    /// `NumericWidth::integer_range`, which is constant for every integer
-    /// width.
+    /// holds afterwards. The second result says whether the store is proven
+    /// in range or has a trapping-store guard that prevents an out-of-range
+    /// value from being observed after the store.
     fn check_store(&mut self, span: Span, slot: TypeId, value: AbstractRange) -> AbstractRange {
+        self.check_store_status(span, slot, value).0
+    }
+
+    /// Store check with the safety fact used for mutable-local range recovery.
+    /// Static out-of-range stores are not guarded; an unknown exact store is
+    /// counted as bounded only because it records the explicit trapping-store
+    /// requirement (which still refuses the kernel until lowering exists).
+    fn check_store_status(
+        &mut self,
+        span: Span,
+        slot: TypeId,
+        value: AbstractRange,
+    ) -> (AbstractRange, bool) {
         if is_numeric_container(slot, self.types) {
-            return value;
+            return (value, true);
         }
         let Some((width, slot_range, is_wrapping, is_saturating)) = integer_slot(slot, self.types)
         else {
-            return value;
+            return (value, true);
         };
         if is_wrapping || is_saturating {
-            return AbstractRange(Some(slot_range));
+            return (AbstractRange(Some(slot_range)), true);
         }
         let Some(value_range) = value.0.as_ref() else {
             self.trapping_stores
                 .push(KernelTrappingStore { span, width });
             self.failures
                 .push(KernelRequirementFailure::OptionFRequired { span, width });
-            return AbstractRange(Some(slot_range));
+            return (AbstractRange(Some(slot_range)), true);
         };
-        let slot_min = constant(&slot_range.minimum).expect("integer slot has a constant minimum");
-        let slot_max = constant(&slot_range.maximum).expect("integer slot has a constant maximum");
+        let (Some(slot_min), Some(slot_max)) =
+            (constant(&slot_range.minimum), constant(&slot_range.maximum))
+        else {
+            // Integer slot ranges are constant by construction. Fail closed if
+            // that invariant changes rather than claiming a checked range.
+            return (AbstractRange::unknown(), false);
+        };
         let minimum = symbolic_bounds(&value_range.minimum);
         let maximum = symbolic_bounds(&value_range.maximum);
         let fixed_endpoint_out_of_range = constant(&value_range.minimum)
@@ -3622,9 +3663,10 @@ impl BodyFacts<'_> {
                     span,
                     range: value_range.clone(),
                 });
+            (AbstractRange(Some(value_range.clone())), false)
         } else if proven {
             // The full abstract interval fits the destination cell.
-            return AbstractRange(Some(value_range.clone()));
+            (AbstractRange(Some(value_range.clone())), true)
         } else if contains_shape(value_range) {
             // Symbolic: keep the store only as a launch condition when some
             // extent values could still fit; a range no extent can fit is a
@@ -3635,7 +3677,7 @@ impl BodyFacts<'_> {
                         span,
                         range: value_range.clone(),
                     });
-                return AbstractRange(Some(slot_range));
+                return (AbstractRange(Some(slot_range)), false);
             }
             self.conditions.push(KernelExtentCondition {
                 span,
@@ -3643,14 +3685,35 @@ impl BodyFacts<'_> {
                 minimum: slot_min,
                 maximum: slot_max,
             });
-            return AbstractRange(Some(value_range.clone()));
+            (AbstractRange(Some(value_range.clone())), true)
         } else {
             self.trapping_stores
                 .push(KernelTrappingStore { span, width });
             self.failures
                 .push(KernelRequirementFailure::OptionFRequired { span, width });
+            (AbstractRange(Some(slot_range)), true)
         }
-        AbstractRange(Some(slot_range))
+    }
+
+    /// Add a store result to the all-stores proof for a mutable integer local.
+    fn note_local_store(&mut self, def_id: DefId, bounded: bool) {
+        if let Some(all_bounded) = self.local_stores_bounded.get_mut(&def_id) {
+            *all_bounded &= bounded;
+        }
+    }
+
+    /// Widen checked mutable locals before analyzing a loop body. A loop can
+    /// revisit the body with any value in a local's cell even though this
+    /// structural walk scans only one iteration; condition refinement then
+    /// narrows that declared interval without assuming the first iteration's
+    /// value repeats.
+    fn widen_checked_local_ranges(&mut self) {
+        for (def_id, ty) in &self.local_slot_types {
+            if self.local_stores_bounded.get(def_id) == Some(&true) {
+                self.ranges
+                    .insert(*def_id, AbstractRange::from_type(*ty, self.types));
+            }
+        }
     }
 
     /// Size-name reads. A `size` parameter named in a kernel body reads as an
@@ -4851,44 +4914,35 @@ fn reverse_comparison(op: HirBinOp) -> HirBinOp {
     }
 }
 
-/// Narrow `current` by `var <op> constant` under `truth` (`<`, `≤`, and
-/// their negations). `None` when nothing refines: a non-constant bound, a
-/// non-ordering operator, or an interval the refinement would empty (an
-/// unsatisfiable branch, whose facts are then simply left unchanged).
+/// Narrow `current` by `var <op> bound` under `truth` (`<`, `≤`, and their
+/// negations), using the appropriate endpoint of `bound`'s interval. `None`
+/// means that the operator is not an ordering comparison.
 fn refine_interval(
     op: HirBinOp,
     current: KernelValueRange,
     bound: &KernelValueRange,
     truth: bool,
 ) -> Option<KernelValueRange> {
-    let (Some(bound_min), Some(bound_max)) = (constant(&bound.minimum), constant(&bound.maximum))
-    else {
-        return None;
-    };
-    if bound_min != bound_max {
-        return None;
-    }
-    let bound = bound_min;
     let range = match (op, truth) {
         (HirBinOp::Lt, true) | (HirBinOp::GtEq, false) => KernelValueRange {
             minimum: current.minimum,
             maximum: minimum(
                 current.maximum,
-                KernelRangeExpr::Constant(bound.checked_sub(1)?),
+                subtract(bound.maximum.clone(), KernelRangeExpr::Constant(1)),
             ),
         },
         (HirBinOp::Lt, false) | (HirBinOp::GtEq, true) => KernelValueRange {
-            minimum: maximum(current.minimum, KernelRangeExpr::Constant(bound)),
+            minimum: maximum(current.minimum, bound.minimum.clone()),
             maximum: current.maximum,
         },
         (HirBinOp::LtEq, true) | (HirBinOp::Gt, false) => KernelValueRange {
             minimum: current.minimum,
-            maximum: minimum(current.maximum, KernelRangeExpr::Constant(bound)),
+            maximum: minimum(current.maximum, bound.maximum.clone()),
         },
         (HirBinOp::LtEq, false) | (HirBinOp::Gt, true) => KernelValueRange {
             minimum: maximum(
                 current.minimum,
-                KernelRangeExpr::Constant(bound.checked_add(1)?),
+                add(bound.minimum.clone(), KernelRangeExpr::Constant(1)),
             ),
             maximum: current.maximum,
         },

@@ -74,23 +74,25 @@ main {
 
 ### Loops and reductions
 
-Ranges pick their direction from their bounds, a comma walks a Cartesian
-product or lists in lockstep, and a reduction is an expression with an optional
-body.
+Range bounds pick their direction. Nested `for range` clauses compose by comma:
+each comma opens the next loop inward, outermost first. `and` joins sources in
+a single lockstep `from` clause (`for from a and b let x and y`); commas never
+join sources. `at [...]` coordinates follow clause order, outer first. A
+reduction is an expression with an optional body.
 
 ```fab
 main {
     for range 10‥0 step 4 let i {
         print i
     }
-    for range 1…2, 1…3 let row, col {
+    for range 1…2, range 1…3 let row, col {
         print row * col
     }
 
     let list<int> price ← [4, 9, 2]
     let list<int> count ← [3, 1, 5]
     mut int bill ← 0
-    for from price, count let p, n {
+    for from price and count let p and n {
         bill ← bill + p * n
     }
     print bill
@@ -389,7 +391,7 @@ Cranelift declines the program. The choice is made before anything runs, so a
 program is never run twice.
 
 <!-- target-maturity:begin -->
-How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in `corpus-suites/full` (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
+How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in the corpus suites (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
 
 | Target | `-t` | Output | Evidence | Source |
 | --- | --- | --- | --- | --- |
@@ -478,7 +480,7 @@ This repository is the open-source core of Faber:
 - **The grammar** (`grammar/`) and **the locale packs** (`locale/`).
 - **The corpus** (`corpus/`): about 1,200 small programs, each with its
   expected output or the refusal it must produce, that document and test the
-  language, and the suites that run them (`corpus-suites/`).
+  language, and the suites that run them (each `corpus/<suite>/corpus.toml`).
 - **The simulations** (`corpus/simulations/`): four complete programs (fusion
   containment, drone missions, a decimal swarm and an H.264 encoder), each with
   a README, a small smoke and its provenance. Device routes and the native Rust
@@ -491,7 +493,7 @@ this repository (see Targets).
 
 Prebuilt `faber` binaries for macOS (Apple silicon) and Linux (x86-64) are
 published on the [releases page](https://github.com/faberlang/releases/releases);
-this one is [Faber 1.18.1](https://github.com/faberlang/releases/releases/tag/faber-v1.18.1).
+this one is [Faber 1.19.1](https://github.com/faberlang/releases/releases/tag/faber-v1.19.1).
 The installer downloads a release, verifies its SHA-256, installs it as
 `<prefix>/bin/faber-<version>`, and points a `faber` symlink at it:
 
@@ -504,7 +506,7 @@ or `--version` to choose another location or pin a release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.18.1 --prefix "$HOME/.local"
+  | sh -s -- --version 1.19.1 --prefix "$HOME/.local"
 ```
 
 Check for and install updates with:
@@ -526,8 +528,8 @@ The tarball holds a single file, `bin/faber`. Download the archive and its
 `.sha256` file into one directory, check it, and put `faber` on your `PATH`:
 
 ```sh
-shasum -a 256 -c faber-v1.18.1-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.18.1-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.19.1-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.19.1-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```
@@ -545,7 +547,7 @@ cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
-target/release/faber corpus corpus-suites/public --target runner
+target/release/faber corpus corpus/reference --target runner
 ```
 
 ## Status

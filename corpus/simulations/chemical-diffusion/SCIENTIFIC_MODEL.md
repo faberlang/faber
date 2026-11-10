@@ -110,6 +110,28 @@ uniform equilibrium, conservation of each species sum in periodic diffusion
 only, the discrete five-point Fourier multiplier, the analytic reaction-only
 solution, and first-order temporal convergence on the coupled fixture.
 
+## Phase-2 refinement rungs
+
+The frozen model fixes every grid spacing at 1.0, so `small` and `medium`
+are different physical domains, not refinements of one domain. Phase 2 adds
+two shapes that refine the `medium` domain itself, without changing any
+frozen constant:
+
+| Shape | Grid | Spacing h | Steps for T = 4 | dt | Seed thresholds (center/corner) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `refine1` | 66 × 70 | 0.5 | 160 | 0.025 | 4 / 2 cells |
+| `refine2` | 132 × 140 | 0.25 | 640 | 0.00625 | 8 / 4 cells |
+
+The physical domain of both rungs is the `medium` domain (33 × 35 units),
+the physical time is the phase-1 default `T = 4`, and `dt` scales with
+`h²`, so `dt · D · (2/h²)` — the five-point periodic linear stability
+number for the largest diffusivity — is identical on every rung. The seed
+rectangles keep their physical place; because seeds align to cell
+boundaries their physical width converges (5.0 → 4.5 → 4.25 units) rather
+than staying fixed, so the refinement study measures the scheme and the
+initial-condition discretization together. That is the claim this document
+makes: nothing here is fitted to an experiment.
+
 ## Scope and limitations
 
 This is a deterministic continuum reaction–diffusion model discretized on a
@@ -117,8 +139,19 @@ small uniform grid. It does not resolve individual molecules or stochastic
 reaction events. `F`, `k`, `Du`, and `Dv` are fixed dimensionless parameters;
 the fixtures do not constitute experimental calibration, a biological
 prediction, or a claim that these values describe a real chemical system.
-Spatial truncation error is present, and phase 1 freezes the grid rather than
-claiming mesh convergence. The reference tests check the discrete method and
-temporal behavior, not agreement with a physical experiment or an exact
-solution of the nonlinear PDE. The target tolerance is an implementation
-agreement contract, not a statement of physical accuracy.
+Spatial truncation error is present. Phase 1 froze the grid; the phase-2
+refinement rungs above measure the discretization of the `medium` domain
+under the documented ladder, and that measured statement — not an
+experimental claim — is what mesh convergence now means here. The reference
+tests check the discrete method and temporal behavior, not agreement with a
+physical experiment or an exact solution of the nonlinear PDE. The target
+tolerance is an implementation agreement contract, not a statement of
+physical accuracy.
+
+Stability reconciliation: the explicit linear check the executable applies
+is `dt · Du · (2/h²) ≤ 1/2` for the selected shape's spacing. At the frozen
+spacing `h = 1` this is the historical `dt · Du ≤ 0.25`, and the separate
+`dt ≤ 0.25` spike guard is what actually governs (implying `dt · Du ≤
+0.04`); under refinement the linear bound tightens with `h²` and becomes the
+governing guard. These linear diffusion bounds do not prove nonlinear
+stability or guarantee positivity; the implementation never clips.

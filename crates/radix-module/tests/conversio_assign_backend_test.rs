@@ -118,11 +118,11 @@ fn call_occurrences(code: &str, def_prefix: &str, name: &str) -> usize {
     count_occurrences(code, &format!("{name}()")) - count_occurrences(code, &format!("{def_prefix}{name}()"))
 }
 
-// ── R1 (textus → numerus) scalar assignment on each backend ────────────────
+// ── R1 (text → number) scalar assignment on each backend ────────────────
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_emits_conversio_assign_as_parse_then_store() {
+fn rust_emits_conversion_assign_as_parse_then_store() {
     let code =
         emit_rust("incipit {\n  sit textus raw ← \"42\"\n  varia numerus count ← 0\n  count ↤ raw\n  nota count\n}");
     assert!(
@@ -134,7 +134,7 @@ fn rust_emits_conversio_assign_as_parse_then_store() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_emits_conversio_assign_of_a_literal_as_its_value() {
+fn rust_emits_conversion_assign_of_a_literal_as_its_value() {
     let code = emit_rust("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
     assert!(
         code.contains("count = 42_i64;"),
@@ -146,7 +146,7 @@ fn rust_emits_conversio_assign_of_a_literal_as_its_value() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn ts_emits_conversio_assign_as_parse_then_store() {
+fn ts_emits_conversion_assign_as_parse_then_store() {
     let code = emit_ts("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
     assert!(
         code.contains("Number(") || code.contains("parseInt("),
@@ -161,7 +161,7 @@ fn ts_emits_conversio_assign_as_parse_then_store() {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_emits_conversio_assign_as_parse_then_store() {
+fn go_emits_conversion_assign_as_parse_then_store() {
     // Non-literal source so the conversion is not constant-folded at emit time.
     let source = "functio src() → textus {\n  redde \"42\"\n}\n\
                   incipit {\n  varia numerus count ← 0\n  count ↤ src()\n  nota count\n}";
@@ -179,7 +179,7 @@ fn go_emits_conversio_assign_as_parse_then_store() {
 
 #[cfg(feature = "hir-faber")]
 #[test]
-fn faber_emits_conversio_assign_verbatim() {
+fn faber_emits_conversion_assign_verbatim() {
     let code = emit_faber("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
     assert!(
         code.contains("count ↤ \"42\""),
@@ -190,7 +190,7 @@ fn faber_emits_conversio_assign_verbatim() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_emits_conversio_assign_as_conversion_then_store() {
+fn swift_emits_conversion_assign_as_conversion_then_store() {
     let code = emit_swift("incipit {\n  varia numerus count ← 0\n  count ↤ \"42\"\n  nota count\n}");
     assert!(
         code.contains("count = "),

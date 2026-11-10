@@ -450,7 +450,7 @@ fn identity_sum_fixture(
     let coordinate = MirLocalId(0);
     let term = MirLocalId(1);
     let helper_id = MirFunctionId(1);
-    let filum = MirFilumReduceOp {
+    let thread = MirFilumReduceOp {
         op: MirReduceOp::Sum,
         form: MirFilumForm::Grid,
         filum_binder: None,
@@ -481,7 +481,7 @@ fn identity_sum_fixture(
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(MirPlace::temp(MirTempId(1))),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::FilumReduce(filum),
+                    intrinsic: MirIntrinsic::FilumReduce(thread),
                     args: vec![
                         MirOperand::Place(MirPlace::local(source)),
                         MirOperand::Temp(MirTempId(0)),
@@ -676,6 +676,107 @@ fn guarded_radius_one_reads_produce_a_symmetric_lane_window_and_keep_bounds_guar
 }
 
 #[test]
+fn a_complete_transposed_lane_store_is_reported_as_not_a_lane_slice() {
+    let mut fixture = fixture(false);
+    let two = fixture.types.intern_index(IndexExpr::Literal(2));
+    let three = fixture.types.intern_index(IndexExpr::Literal(3));
+    let source_shape = fixture
+        .types
+        .intern_index(IndexExpr::Tuple(vec![two, three]));
+    let output_shape = fixture
+        .types
+        .intern_index(IndexExpr::Tuple(vec![three, two]));
+    let scalar = fixture
+        .types
+        .sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, source_shape));
+    let output_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, output_shape));
+    fixture.function.params[0].ty = source_ty;
+    fixture.function.params[1].ty = output_ty;
+    fixture.signature.dispatch_size.x = 6;
+    fixture.function.blocks[0].statements[0] = assign(
+        MirPlace::temp(MirTempId(0)),
+        MirValueId(0),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::GtEq,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+            rhs: MirOperand::Constant(MirConstant::Int(6)),
+        },
+    );
+    for id in 11..=14 {
+        fixture.function.temps.push(MirTemp {
+            id: MirTempId(id),
+            ty: fixture.scalar_ty,
+            span: Span::default(),
+        });
+    }
+    let lane = MirOperand::Place(MirPlace::local(MirLocalId(2)));
+    let coordinates = [
+        (MirTempId(11), MirValueId(13), MirBinOp::Mod, 3),
+        (MirTempId(12), MirValueId(14), MirBinOp::Div, 3),
+    ];
+    for (temp, value, op, extent) in coordinates {
+        fixture.function.blocks[2].statements.push(assign(
+            MirPlace::temp(temp),
+            value,
+            fixture.scalar_ty,
+            MirValueKind::Binary {
+                op,
+                lhs: lane.clone(),
+                rhs: MirOperand::Constant(MirConstant::Int(extent)),
+            },
+        ));
+    }
+    fixture.function.blocks[2].statements.push(assign(
+        MirPlace::temp(MirTempId(13)),
+        MirValueId(15),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::Mul,
+            lhs: MirOperand::Temp(MirTempId(11)),
+            rhs: MirOperand::Constant(MirConstant::Int(2)),
+        },
+    ));
+    fixture.function.blocks[2].statements.push(assign(
+        MirPlace::temp(MirTempId(14)),
+        MirValueId(16),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::Add,
+            lhs: MirOperand::Temp(MirTempId(13)),
+            rhs: MirOperand::Temp(MirTempId(12)),
+        },
+    ));
+    for block in [3, 4] {
+        let store = fixture.function.blocks[block]
+            .statements
+            .iter_mut()
+            .find(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { place, .. }
+                        if matches!(place.base, MirPlaceBase::Local(MirLocalId(1)))
+                )
+            })
+            .expect("fixture output store");
+        let MirStatementKind::Assign { place, .. } = &mut store.kind else {
+            unreachable!("filtered output store")
+        };
+        *place = indexed(MirLocalId(1), MirOperand::Temp(MirTempId(14)));
+    }
+    let validation = MirValidationContext::new(&fixture.types);
+    let maps = lane_write_maps(
+        &fixture.function,
+        &validation,
+        &fixture.signature,
+        MirLocalId(0),
+    )
+    .expect("recognized transposed write, but not a lane slice");
+    assert_eq!(maps.len(), 0);
+}
+
+#[test]
 fn a_conditional_store_does_not_prove_full_lane_coverage() {
     let mut fixture = fixture(false);
     fixture.function.blocks[4].statements.clear();
@@ -851,11 +952,11 @@ fn inline_identity_grid_sum_is_admitted_without_a_helper_function() {
     else {
         panic!("fixture has a grid sum call");
     };
-    let MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic else {
+    let MirIntrinsic::FilumReduce(thread) = &mut call.intrinsic else {
         panic!("fixture has a filum reduction");
     };
-    filum.term_captures = None;
-    filum.term_result = filum.term_binder;
+    thread.term_captures = None;
+    thread.term_result = thread.term_binder;
     call.args.pop();
     assert_eq!(analyze_identity_sum(&types, &program, &signature), Some(0));
 }
@@ -993,8 +1094,8 @@ fn rank_n_fixture(
                 }
             };
             let mut acc = coordinate(self, 0);
-            for axis in 1..dims.len() {
-                let extent = i64::try_from(dims[axis]).expect("small extent");
+            for (axis, dim) in dims.iter().enumerate().skip(1) {
+                let extent = i64::try_from(*dim).expect("small extent");
                 let next = coordinate(self, axis);
                 let scaled = self.binary(
                     MirBinOp::Mul,

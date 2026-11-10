@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+term = "itera-filum-return-thread-in-nested-body-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A nested closure is not the lane body; return from the lane at its top level or restructure the closure."
+no_expected = "rejects"
+diagnostics = ["SEM010:return_thread_in_nested_body"]
+
+[case.expect]
+check_only = true
+stderr_contains = "return_thread_in_nested_body"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A nested closure is not the lane body; return from the lane at its top level or restructure the closure.
+@ nucleum
+functio kernel(de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        sit (numerus) → vacuum f ← clausura numerus x → vacuum { redde filum }
+    }
+}
+incipit {}

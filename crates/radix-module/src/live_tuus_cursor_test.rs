@@ -55,7 +55,7 @@ fn resolve_name(sym: Symbol) -> &'static str {
 const TUUS_DEF_ID: DefId = DefId(42);
 
 /// Helper to make a `Type::Applied(Type::Struct(TUUS_DEF_ID), [`payload`])`.
-fn make_tuus_applied(types: &mut TypeTable, payload: TypeId) -> TypeId {
+fn make_recv_applied(types: &mut TypeTable, payload: TypeId) -> TypeId {
     let struct_id = types.intern(Type::Struct(TUUS_DEF_ID));
     types.intern(Type::Applied(struct_id, vec![AppliedArg::Type(payload)]))
 }
@@ -63,10 +63,10 @@ fn make_tuus_applied(types: &mut TypeTable, payload: TypeId) -> TypeId {
 // ── tuus_cursor_method_payload ──────────────────────────────────────────────
 
 #[test]
-fn valid_tuus_cursor_call_returns_payload_type() {
+fn valid_recv_cursor_call_returns_payload_type() {
     let mut types = TypeTable::new();
     let textus_ty = types.primitive(Primitive::Textus);
-    let applied_ty = make_tuus_applied(&mut types, textus_ty);
+    let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Path(DefId(100)),
@@ -97,7 +97,7 @@ fn ident_expr_returns_none() {
 fn wrong_method_name_returns_none() {
     let mut types = TypeTable::new();
     let textus_ty = types.primitive(Primitive::Textus);
-    let applied_ty = make_tuus_applied(&mut types, textus_ty);
+    let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Path(DefId(100)),
@@ -119,7 +119,7 @@ fn wrong_method_name_returns_none() {
 fn type_args_present_returns_none() {
     let mut types = TypeTable::new();
     let textus_ty = types.primitive(Primitive::Textus);
-    let applied_ty = make_tuus_applied(&mut types, textus_ty);
+    let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Path(DefId(100)),
@@ -141,7 +141,7 @@ fn type_args_present_returns_none() {
 fn args_present_returns_none() {
     let mut types = TypeTable::new();
     let textus_ty = types.primitive(Primitive::Textus);
-    let applied_ty = make_tuus_applied(&mut types, textus_ty);
+    let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Path(DefId(100)),
@@ -172,7 +172,7 @@ fn args_present_returns_none() {
 }
 
 #[test]
-fn wrong_tuus_def_id_returns_none() {
+fn wrong_recv_def_id_returns_none() {
     let mut types = TypeTable::new();
     let textus_ty = types.primitive(Primitive::Textus);
     let wrong_def_id = DefId(99);

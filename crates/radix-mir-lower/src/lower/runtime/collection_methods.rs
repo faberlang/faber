@@ -1,0 +1,534 @@
+//! Collection receiver methods: tensor `limes` and rope, list elementwise,
+//! negation and `ordina`, glyph products and collection ops, vector outer product, and SiLU.
+
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+impl FunctionBuilder<'_> {
+    /// Give an unsized float receiver the sized float result's width when contextual typing
+    /// selected it.
+    ///
+    /// Otherwise preserve the operand. This prevents same-as-receiver math intrinsics from carrying
+    /// inconsistent input/result widths; a missing receiver type returns `None`.
+    pub(super) fn settle_unsized_float_receiver(
+        &mut self,
+        receiver: &HirExpression,
+        lowered: MirOperand,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let receiver_ty = self.expr_ty(receiver)?;
+        let unsized_float = matches!(
+            self.normalized_type(receiver_ty.semantic_id()),
+            Type::Primitive(Primitive::Fractus)
+        );
+        let sized_float = matches!(
+            self.normalized_type(result_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Fractus, _)
+        );
+        if unsized_float && sized_float {
+            return Some(self.assign_temp(MirValueKind::Operand(lowered), result_ty, span));
+        }
+        Some(lowered)
+    }
+
+    /// Lower the analyzed tensor edge policy, queuing custom/deferred dispatch for later
+    /// resolution.
+    ///
+    /// No value arguments are allowed. Custom policies temporarily use a builtin tag keyed by the
+    /// result temp; missing policy facts, a non-temp result, or a poisoned pending queue diagnose.
+    pub(super) fn lower_tensor_limes(
+        &mut self,
+        receiver: &HirExpression,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if !args.is_empty() {
+            self.errors.push(MirError::validation(
+                expr.span,
+                "tensor edge resolution does not accept value arguments",
+            ));
+            return None;
+        }
+        let Some(policy) = self
+            .context
+            .tensor_edge_policies
+            .calls
+            .get(&expr.id)
+            .copied()
+        else {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "tensor edge resolution policy resolution is missing from semantic analysis",
+            ));
+            return None;
+        };
+        let (mir_policy, pending) = match policy {
+            radix_hir::ResolvedTensorEdgePolicy::Builtin(policy) => (
+                MirEdgePolicy::Builtin(match policy {
+                    radix_types::BuiltinTensorEdgePolicy::Clamp => MirBuiltinEdgePolicy::Clamp,
+                    radix_types::BuiltinTensorEdgePolicy::Reflect => MirBuiltinEdgePolicy::Reflect,
+                    radix_types::BuiltinTensorEdgePolicy::Wrap => MirBuiltinEdgePolicy::Wrap,
+                }),
+                None,
+            ),
+            radix_hir::ResolvedTensorEdgePolicy::Custom { policy_def, remap, transform } => (
+                // Staging tag only: pending dispatch must replace it before final validation.
+                MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp),
+                Some(super::PendingTensorLimesDispatch::Custom { policy_def, remap, transform }),
+            ),
+            radix_hir::ResolvedTensorEdgePolicy::Deferred { policy_type } => (
+                // Generic templates retain this tag until a concrete policy can be instantiated.
+                MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp),
+                Some(super::PendingTensorLimesDispatch::Deferred { policy_type }),
+            ),
+        };
+        let lowered_receiver = self.lower_expr_value(receiver)?;
+        let return_ty = self.expr_ty(expr)?;
+        let value = self.runtime_call_value(
+            MirIntrinsic::TensorLimes(mir_policy),
+            vec![lowered_receiver],
+            return_ty,
+            expr.span,
+        );
+        if let Some(dispatch) = pending {
+            let MirOperand::Temp(destination) = value else {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "custom tensor edge resolution did not lower to a value temporary",
+                ));
+                return None;
+            };
+            if let Ok(mut queue) = self.context.pending_tensor_limes.lock() {
+                queue.push(super::PendingTensorLimes {
+                    function: self.parent_function_id,
+                    destination,
+                    dispatch,
+                    span: expr.span,
+                });
+            } else {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "tensor edge resolution callback queue was poisoned during lowering",
+                ));
+                return None;
+            }
+        }
+        Some(value)
+    }
+
+    /// Emit the registry-selected rotary tensor operation with operands `[receiver, pos, dim,
+    /// table]`.
+    ///
+    /// Requires two value arguments and an explicit size argument. Concrete dimensions are integer
+    /// constants; symbolic dimensions remain `ShapeSize` terms until generic instantiation.
+    pub(super) fn lower_tensor_rope(
+        &mut self,
+        receiver: &HirExpression,
+        method: Symbol,
+        method_name: &str,
+        generic_args: &[TypeId],
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                format!("{method_name} method is not admitted for this receiver"),
+            ));
+            return None;
+        };
+        let (MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf) = op else {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                format!("{method_name} is not backed by a TensorRope MIR collection"),
+            ));
+            return None;
+        };
+        let [pos, rope_table] = args else {
+            self.errors.push(MirError::validation(
+                expr.span,
+                format!("{method_name} requires a position and an explicit rope table argument"),
+            ));
+            return None;
+        };
+        let receiver = self.lower_expr_value(receiver)?;
+        let pos = self.lower_expr_value(&pos.expr)?;
+        let rope_table = self.lower_expr_value(&rope_table.expr)?;
+        let dim = self.lower_rope_dim(method_name, generic_args, expr.span)?;
+        let ty = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(op),
+            vec![receiver, pos, dim, rope_table],
+            ty,
+            expr.span,
+        ))
+    }
+
+    /// Read the first explicit size argument as a natural dimension or an interned symbolic
+    /// witness.
+    ///
+    /// Missing/non-size arguments or names without a matching index parameter diagnose and return
+    /// `None`. This relies on semantic admission for dimension bounds and generic arity.
+    pub(super) fn lower_rope_dim(
+        &mut self,
+        method_name: &str,
+        generic_args: &[TypeId],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let Some(&generic_arg) = generic_args.first() else {
+            self.errors.push(MirError::validation(
+                span,
+                format!("{method_name} requires one concrete magnitudo generic argument"),
+            ));
+            return None;
+        };
+        let size = match self.types.get(generic_arg) {
+            Type::Param(symbol) => self
+                .context
+                .interner
+                .and_then(|interner| radix_types::parse_explicit_size(interner.resolve(*symbol))),
+            _ => None,
+        };
+        let name = match size {
+            Some(radix_types::ExplicitSize::Natural(value)) => {
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    reason = "Faber natural capacities are bounded before MIR lowering"
+                )]
+                return Some(MirOperand::Constant(MirConstant::Int(value as i64)));
+            }
+            Some(radix_types::ExplicitSize::Name(name)) => name,
+            Some(radix_types::ExplicitSize::Shape(_)) | None => {
+                self.errors.push(MirError::validation(
+                    span,
+                    format!("{method_name} generic dimension is not a magnitudo argument"),
+                ));
+                return None;
+            }
+        };
+        let symbol = self
+            .context
+            .interner
+            .and_then(|interner| interner.lookup(name));
+        let Some(shape) = symbol.and_then(|symbol| {
+            (0..self.types.index_count()).find_map(|ordinal| {
+                #[expect(clippy::cast_possible_truncation, reason = "IndexId is a bounded arena index")]
+                let id = IndexId(ordinal as u32);
+                matches!(self.types.get_index(id), IndexExpr::Param(found) if *found == symbol).then_some(id)
+            })
+        }) else {
+            self.errors.push(MirError::validation(
+                span,
+                format!("{method_name} generic dimension has no shape witness"),
+            ));
+            return None;
+        };
+        Some(MirOperand::Constant(MirConstant::ShapeSize { shape, axis: None }))
+    }
+
+    /// Lower admitted list arithmetic, comparisons, and Boolean pairs to one collection intrinsic.
+    ///
+    /// Operands are evaluated left to right and the result uses `expr`'s analyzed type. Live-length
+    /// agreement is runtime work, not inferred from bounded capacities. An unrecognized operator
+    /// records an unsupported error; failed/divergent operands or missing result types return
+    /// `None`.
+    pub(in crate::lower) fn lower_lista_elementwise(
+        &mut self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let collection_op = match op {
+            HirBinOp::Add => MirCollectionOp::ArrayAdd,
+            HirBinOp::Sub => MirCollectionOp::ArraySub,
+            HirBinOp::Mul | HirBinOp::Hadamard => MirCollectionOp::ArrayMul,
+            HirBinOp::Div | HirBinOp::HadamardDiv => MirCollectionOp::ArrayDiv,
+            HirBinOp::Mod => MirCollectionOp::ArrayMod,
+            HirBinOp::TrueDiv => MirCollectionOp::ArrayTrueDiv,
+            HirBinOp::Lt => MirCollectionOp::ArrayLt,
+            HirBinOp::Gt => MirCollectionOp::ArrayGt,
+            HirBinOp::LtEq => MirCollectionOp::ArrayLtEq,
+            HirBinOp::GtEq => MirCollectionOp::ArrayGtEq,
+            HirBinOp::ApproxEq => MirCollectionOp::ArrayValueEq,
+            HirBinOp::ApproxNotEq => MirCollectionOp::ArrayValueNotEq,
+            HirBinOp::And => MirCollectionOp::ArrayAnd,
+            HirBinOp::Or => MirCollectionOp::ArrayOr,
+            _ => {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "lista elementwise lowering received a non-arithmetic operator",
+                ));
+                return None;
+            }
+        };
+        let lhs_value = self.lower_expr_value(lhs)?;
+        let rhs_value = self.lower_expr_value(rhs)?;
+        let result_ty = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(collection_op),
+            vec![lhs_value, rhs_value],
+            result_ty,
+            expr.span,
+        ))
+    }
+
+    /// Probe list negation or Boolean complement after peeling access markers.
+    ///
+    /// The caller must supply `Neg` or `Not`. Outer `None` means no receiver type or no list
+    /// carrier; `Some(Err(_))` means a recognized list failed to lower; `Some(Ok(value))` is the
+    /// result.
+    pub(in crate::lower) fn lower_lista_negate(
+        &mut self,
+        op: HirUnOp,
+        operand: &HirExpression,
+        expr: &HirExpression,
+    ) -> LoweringProbe<MirOperand> {
+        let ty = operand.ty?;
+        let payload = self.types.peel_access_marker(ty).1;
+        if !matches!(
+            self.normalized_type(payload),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+        ) {
+            return None;
+        }
+        let lowered = (|| {
+            let value = self.lower_expr_value(operand)?;
+            let result_ty = self.expr_ty(expr)?;
+            Some(self.runtime_call_value(
+                MirIntrinsic::Collection(if op == HirUnOp::Not {
+                    MirCollectionOp::ArrayNot
+                } else {
+                    MirCollectionOp::ArrayNeg
+                }),
+                vec![value],
+                result_ty,
+                expr.span,
+            ))
+        })();
+        Some(lowered.ok_or(LoweringFailure))
+    }
+
+    /// Lower shaped arithmetic through vector/matrix/tensor method equivalents.
+    ///
+    /// Covers elementwise addition/subtraction, dot/cross, outer, and Hadamard operations; Kronecker
+    /// products are refused. Missing types/unsupported families diagnose. Selected routes evaluate
+    /// operands once; failure returns `None`.
+    pub(in crate::lower) fn lower_glyph_product(
+        &mut self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Some(lhs_ty_id) = lhs.ty else {
+            self.errors
+                .push(MirError::missing_type(expr.span, "glyph product lhs operand"));
+            return None;
+        };
+        let Some(rhs_ty_id) = rhs.ty else {
+            self.errors
+                .push(MirError::missing_type(expr.span, "glyph product rhs operand"));
+            return None;
+        };
+        let lhs_ty = self
+            .normalized_type(self.types.peel_access_marker(lhs_ty_id).1)
+            .clone();
+        let rhs_ty = self
+            .normalized_type(self.types.peel_access_marker(rhs_ty_id).1)
+            .clone();
+
+        if op == HirBinOp::TensorProduct {
+            if matches!((&lhs_ty, &rhs_ty), (Type::Vector(..), Type::Vector(..))) {
+                return self.lower_vector_outer(lhs, rhs, expr);
+            }
+            let detail = if matches!((&lhs_ty, &rhs_ty), (Type::Matrix(..), Type::Matrix(..))) {
+                "matrix tensor product (Kronecker)"
+            } else if matches!((&lhs_ty, &rhs_ty), (Type::Tensor(..), Type::Tensor(..))) {
+                "tensor tensor product (Kronecker)"
+            } else {
+                "tensor product"
+            };
+            self.glyph_fail_closed(detail, expr.span);
+            return None;
+        }
+
+        if op == HirBinOp::Dot && matches!((&lhs_ty, &rhs_ty), (Type::Vector(..), Type::Matrix(..))) {
+            return self.lower_vector_matrix_dot(lhs, rhs, expr);
+        }
+
+        let Some(method_name) = glyph_method_name(op, &lhs_ty, &rhs_ty) else {
+            self.glyph_fail_closed("glyph product operand types", expr.span);
+            return None;
+        };
+
+        match (&lhs_ty, &rhs_ty) {
+            (Type::Tensor(..), Type::Tensor(..)) => self.lower_glyph_collection_op(lhs, method_name, rhs, expr),
+            (Type::Vector(..), Type::Vector(..)) => {
+                let arg = HirCallArg { name: None, spread: false, marker: None, expr: rhs.clone(), span: rhs.span };
+                self.lower_vector_method(lhs, method_name, std::slice::from_ref(&arg), expr)
+                    .and_then(Result::ok)
+            }
+            (Type::Matrix(..), Type::Matrix(..) | Type::Vector(..)) => {
+                let arg = HirCallArg { name: None, spread: false, marker: None, expr: rhs.clone(), span: rhs.span };
+                self.lower_matrix_method(lhs, method_name, std::slice::from_ref(&arg), expr)
+            }
+            _ => {
+                self.glyph_fail_closed("glyph product operand types", expr.span);
+                None
+            }
+        }
+    }
+
+    /// Record unsupported shaped arithmetic instead of inventing a replacement intrinsic.
+    pub(super) fn glyph_fail_closed(&mut self, detail: &str, span: Span) {
+        self.errors.push(MirError::unsupported(
+            span,
+            format!("{detail} is not supported on the MIR target"),
+        ));
+    }
+
+    /// Reuse the tensor method registry for a binary glyph with one peer operand.
+    ///
+    /// A missing receiver type diagnoses; no matching row/op returns `None` without a new
+    /// diagnostic.
+    pub(super) fn lower_glyph_collection_op(
+        &mut self,
+        lhs: &HirExpression,
+        method_name: &str,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Some(receiver_ty) = lhs.ty else {
+            self.errors
+                .push(MirError::missing_type(expr.span, "glyph collection receiver"));
+            return None;
+        };
+        let receiver_ty = self.normalized_type(self.method_receiver_payload_id(receiver_ty));
+        let entry = radix_intrinsics::lookup_method_for_type(receiver_ty, method_name, 1)?;
+        let op = radix_intrinsics::mir_collection_op(entry)?;
+        let lowered_args = vec![self.lower_expr_value(lhs)?, self.lower_expr_value(rhs)?];
+        let ty = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, ty, expr.span))
+    }
+
+    /// Build row-major outer-product cells, evaluating each vector operand once.
+    ///
+    /// Requires literal widths and a result no larger than 4x4; other shapes diagnose. Cell
+    /// products use the left vector's element type and the aggregate uses the analyzed result type.
+    pub(super) fn lower_vector_outer(
+        &mut self,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let (Type::Vector(lhs_elem, lhs_width), Type::Vector(_, rhs_width)) =
+            (self.normalized_type(lhs.ty?).clone(), self.normalized_type(rhs.ty?).clone())
+        else {
+            self.errors
+                .push(MirError::unsupported(expr.span, "outer product requires vector operands"));
+            return None;
+        };
+        let Some(rows) = radix_semantic::literal_vector_width(lhs_width, self.types) else {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "outer product with non-literal width before MIR lowering",
+            ));
+            return None;
+        };
+        let Some(columns) = radix_semantic::literal_vector_width(rhs_width, self.types) else {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "outer product with non-literal width before MIR lowering",
+            ));
+            return None;
+        };
+        if rows > 4 || columns > 4 {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "outer product matrix register exceeds 4x4 CPU subset",
+            ));
+            return None;
+        }
+        let lhs_operand = self.lower_expr_value(lhs)?;
+        let lhs_place = self.value_base_place(lhs_operand, MirType::semantic(lhs.ty?), lhs.span);
+        let rhs_operand = self.lower_expr_value(rhs)?;
+        let rhs_place = self.value_base_place(rhs_operand, MirType::semantic(rhs.ty?), rhs.span);
+        let elem_ty = MirType::semantic(lhs_elem);
+        let matrix_ty = self.expr_ty(expr)?;
+        let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+        for row in 0..rows {
+            for column in 0..columns {
+                let lhs = vector_lane_operand(&lhs_place, row);
+                let rhs = vector_lane_operand(&rhs_place, column);
+                let value = self.assign_temp(MirValueKind::Binary { op: MirBinOp::Mul, lhs, rhs }, elem_ty, expr.span);
+                fields.push(MirAggregateItem::Operand(value));
+            }
+        }
+        self.construct_temp(
+            MirAggregateKind::Matrix,
+            MirAggregateFields::Ordered(fields),
+            matrix_ty,
+            expr.span,
+        )
+        .into()
+    }
+
+    /// Compose `x / (1 + exp(-x))` from existing tensor/unary intrinsics, evaluating `x` once.
+    pub(super) fn lower_tensor_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let tensor_ty = self.expr_ty(expr)?;
+        let x = self.lower_expr_value(receiver)?;
+        let negated = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorNeg),
+            vec![x.clone()],
+            tensor_ty,
+            expr.span,
+        );
+        let exponent =
+            self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: negated }, tensor_ty, expr.span);
+        let denominator = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+            vec![exponent, MirOperand::Constant(MirConstant::Float(1.0))],
+            tensor_ty,
+            expr.span,
+        );
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorDiv),
+            vec![x, denominator],
+            tensor_ty,
+            expr.span,
+        ))
+    }
+
+    /// Replace an addressable plain list with its sorted result for zero-argument `ordina`.
+    ///
+    /// Access markers are peeled for dispatch. Other receivers/methods/arities return `None`; the
+    /// successful operation stores back to the receiver and yields unit.
+    pub(super) fn lower_lista_ordina(
+        &mut self,
+        receiver: &HirExpression,
+        method_name: &str,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if method_name != "ordina" || !args.is_empty() {
+            return None;
+        }
+        let payload_ty = self.method_receiver_payload_id(receiver.ty?);
+        if !matches!(self.normalized_type(payload_ty), Type::Array(_)) {
+            return None;
+        }
+
+        let collection_ty = self.expr_ty(receiver)?;
+        let (place, ty) = self.lower_assignment_place_with_fallback(receiver, collection_ty)?;
+        let sorted = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Sort),
+            vec![MirOperand::Place(place.clone())],
+            ty,
+            expr.span,
+        );
+        self.assign(place, sorted, ty, expr.span);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+}

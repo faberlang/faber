@@ -10,6 +10,10 @@ related = ["numerus", "d64"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:postfix_inc_dec_numerus_operand"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # d64 increment — postfix ↑/↓ reject on decimal operands

@@ -66,7 +66,7 @@ fn array_source(id: u32, elements: u64, element_ty: crate::semantic::TypeId) -> 
 }
 
 #[test]
-fn route_facts_enumerate_literal_ab_ranges_in_source_order() {
+fn route_facts_enumerate_literal_range_ranges_in_source_order() {
     let types = TypeTable::new();
     let source = interval(1, 0, 3, None, false);
 
@@ -120,7 +120,7 @@ fn route_facts_decline_non_positive_explicit_steps() {
 }
 
 #[test]
-fn route_facts_decline_non_literal_and_de_mode_sources() {
+fn route_facts_decline_non_literal_and_ref_mode_sources() {
     let types = TypeTable::new();
     let path_source = expr(1, HirExpressionKind::Path(crate::hir::DefId(7)));
     assert!(unroll_route_facts(HirIteraMode::Ab, 0, &path_source, &types).is_none());
@@ -206,6 +206,11 @@ fn route_facts_decline_unknown_shapes() {
     let mut source = expr(1, HirExpressionKind::Path(crate::hir::DefId(9)));
     source.ty = Some(tensor);
 
+    assert!(unroll_route_facts(HirIteraMode::Ex, 0, &source, &types).is_none());
+
+    let empty_shape = types.intern_index(IndexExpr::Tuple(vec![]));
+    let empty_tensor = types.tensor_with_shape(numerus, empty_shape);
+    source.ty = Some(empty_tensor);
     assert!(unroll_route_facts(HirIteraMode::Ex, 0, &source, &types).is_none());
 }
 

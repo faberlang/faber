@@ -8,6 +8,10 @@ syntax = "reduce via sum from <tf32[32]> at [i] thread f let s { return <term> }
 related = ["summa", "filum", "tensor"]
 locale = "en"
 no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # sum thread — distributed sum-reduce admit inside @ kernel
@@ -25,7 +29,7 @@ no_expected = "needs-device"
 # See also: sum, thread, kernel, at, tensor
 # =============================================================================
 
-@ public { }
+@ public
 kernel column_dot(tensor<f32, [33]> a, mut tensor<f32, [1]> out) → void {
     let f32 total ← reduce via sum from a at [i] thread f let s {
         mut f32 t ← s * 1.4140625

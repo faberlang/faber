@@ -8,9 +8,6 @@ syntax = "lista<T, magnitudo N> ↦ lista<T, magnitudo M>"
 related = ["↦", "lista", "bounded"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 # =============================================================================
 # bounded lista resize — compile-admitted capacity route
@@ -31,3 +28,6 @@ main {
     let list<int, size 4> out ← raw ↦ list<int, size 4>
     print out
 }
+
++++ text stdout
+[1, 2]

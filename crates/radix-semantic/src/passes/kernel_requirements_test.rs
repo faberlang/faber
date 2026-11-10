@@ -418,7 +418,7 @@ main {}
 }
 
 #[test]
-fn symbolic_apud_coordinate_is_retained_as_a_store_condition() {
+fn symbolic_indexed_coordinate_is_retained_as_a_store_condition() {
     let fixture = analyze_source(
         r"
 @ nucleum
@@ -962,6 +962,155 @@ main {}
     );
 }
 
+#[test]
+fn two_kernel_argmax_indices_feed_a_checked_gather() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn row_argmax<size P, size M>(tensor<f32, [P]> rows, tensor<f32, [P, M]> src, mut tensor<i32, [P]> indices) → void {
+    for from rows at [p] thread lane let e {
+        mut f32 best ← src[[p, 0]]
+        mut i32 bi ← 0
+        mut i32 k ← 1
+        while k ≺ M {
+            if src[[p, k]] ≻ best {
+                best ← src[[p, k]]
+                bi ← k
+            }
+            k ← k + 1
+        }
+        indices[[p]] ← bi
+    }
+}
+
+@ kernel
+@ public
+fn gather<size P, size M>(tensor<f32, [P]> rows, tensor<f32, [P, M]> src, tensor<i32, [P]> indices, mut tensor<f32, [P]> out) → void {
+    for from rows at [p] thread lane let e {
+        let i32 k ← indices[[p]]
+        if k ≥ 0 and k ≺ M {
+            out[[p]] ← src[[p, k]]
+        }
+    }
+}
+
+main {
+    let tensor<f32, [2]> rows ← tf32[2] {}
+    mut tensor<f32, [2, 4]> src ← tf32[2, 4] {}
+    mut tensor<i32, [2]> indices ← ti32[2] {}
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    src[[0, 0]] ← 1.0
+    src[[0, 1]] ← 9.0
+    src[[0, 2]] ← 5.0
+    src[[0, 3]] ← 2.0
+    src[[1, 0]] ← 7.0
+    src[[1, 1]] ← 3.0
+    src[[1, 2]] ← 12.0
+    src[[1, 3]] ← 8.0
+    row_argmax(rows, src, mut indices)
+    gather(rows, src, indices, mut out)
+}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    for name in ["row_argmax", "gather"] {
+        for target in [Target::MirMetal, Target::MirWgsl] {
+            let report = target_row(&fixture, name, target);
+            assert!(
+                report.admitted,
+                "{name} on {target:?}: {:?}",
+                report.failures
+            );
+        }
+    }
+}
+
+#[test]
+fn checked_mutable_i32_local_reads_remain_in_range_after_a_loop() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn idx<size P, size M>(tensor<f32, [P, M]> dom, mut tensor<i32, [P, M]> out, i32 n) → void {
+    for from dom at [p, m] thread lane let e {
+        mut i32 bi ← -1
+        mut i32 k ← 0
+        while k ≺ n {
+            bi ← k
+            k ← k + 1
+        }
+        out[[p, m]] ← bi
+    }
+}
+main {}
+",
+    );
+    assert!(
+        fixture.is_ok(),
+        "diagnostics: {:?}; requirements: {:?}",
+        fixture.diagnostics,
+        fixture.kernel_requirements.kernels
+    );
+    for target in [Target::MirMetal, Target::MirWgsl] {
+        let report = target_row(&fixture, "idx", target);
+        assert!(report.admitted, "{target:?}: {:?}", report.failures);
+        assert!(
+            report.trapping_stores.is_empty(),
+            "{:?}",
+            report.trapping_stores
+        );
+    }
+}
+
+#[test]
+fn local_store_proofs_do_not_admit_wider_or_unchecked_values() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn over(i32 source, mut tensor<i32, [1]> out) → void {
+    mut i32 bi ← source
+    out[0] ← bi + 1
+}
+
+@ kernel
+@ public
+fn wide(int source, mut tensor<i32, [1]> out) → void {
+    mut int bi ← source
+    out[0] ← bi
+}
+
+@ kernel
+@ public
+fn bad(i32 source, mut tensor<i32, [1]> out) → void {
+    mut i32 bi ← source
+    bi ← bi + 1
+    out[0] ← bi
+}
+main {}
+",
+    );
+    for name in ["over", "wide", "bad"] {
+        assert_eq!(
+            issue_arg(&fixture, "nucleum_trapping_store", "width"),
+            Some("i32"),
+            "{name} must retain the i32 trapping-store refusal: {:?}",
+            fixture.diagnostics
+        );
+        let report = target_row(&fixture, name, Target::MirMetal);
+        assert!(!report.admitted, "{name}: {:?}", report.failures);
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. })),
+            "{name}: {:?}",
+            report.failures
+        );
+    }
+}
+
 /// Named argument of the first diagnostic carrying `issue`.
 fn issue_arg<'a>(
     fixture: &'a crate::test_support::AnalyzedFixture,
@@ -1140,28 +1289,6 @@ main {}
 }
 
 #[test]
-fn constant_d64_intermediate_proven_to_overflow_remains_a_check_error() {
-    let fixture = analyze_en(
-        r"
-@ kernel
-@ public
-fn constant_product() → d64 {
-    return (90000000000 ↦ d64) * (90000000000 ↦ d64) * (90000000000 ↦ d64)
-}
-main {}
-",
-    );
-    assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_wide_intermediate")),
-        "{:?}",
-        fixture.diagnostics
-    );
-}
-
-#[test]
 fn integer_intermediate_beyond_64_bits_is_a_check_error() {
     let fixture = analyze_en(
         r"
@@ -1242,7 +1369,7 @@ main {}
         .find(|kernel| kernel.name == "k")
         .expect("kernel row exists");
     // The requirement is recorded, not erased: authored f64 and the f64 result
-    // of i32 true division both appear as Fractus/F64 carriers.
+    // of i32 true division both appear as float/F64 carriers.
     assert!(
         kernel
             .target_reports

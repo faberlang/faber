@@ -9,14 +9,6 @@ syntax = "\"§{n} and §{n}\"(n: <value>)"
 related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 
-+++ text stdout
-evaluated
-x and x
-evaluated
-x or x or x
-evaluated
-x, y, x
-
 +++ faber
 # =============================================================================
 # scriptum — a repeated hole reads one value, evaluated once
@@ -55,3 +47,11 @@ main {
     # A second position keeps its own value.
     print "§{a}, §{b}, §{a}"(a: pick(), b: "y")
 }
+
++++ text stdout
+evaluated
+x and x
+evaluated
+x or x or x
+evaluated
+x, y, x

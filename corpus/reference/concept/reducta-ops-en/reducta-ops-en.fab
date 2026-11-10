@@ -6,13 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
 canonical = true
 
-+++ text stdout
-18.0
-2
-true
-false
-3.0
-
 +++ faber
 fn total(tf32[4] a) → f32 {
     return reduce via product from a
@@ -49,3 +42,10 @@ main {
     print some_huge(a)
     print peak(a, 0.0)
 }
+
++++ text stdout
+18.0
+2
+true
+false
+3.0

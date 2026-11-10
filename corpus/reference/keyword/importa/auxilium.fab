@@ -9,9 +9,6 @@ syntax = "importa ex \"<path>\" (<name> [ut <alias>] | *)"
 related = ["importa", "ex"]
 locale = "en"
 
-+++ text stdout
-Salve, auxilium!
-
 +++ faber
 # =============================================================================
 # importa — Sibling module consumed by importa ex …
@@ -45,7 +42,7 @@ Salve, auxilium!
 #
 # BACKEND: importa/importa.fab whitelisted when compiled alone (no sibling link).
 
-@ public { }
+@ public
 fn saluta(string nomen) → string {
     return "Salve, §!"(nomen)
 }
@@ -53,3 +50,6 @@ fn saluta(string nomen) → string {
 main {
     print saluta("auxilium")
 }
+
++++ text stdout
+Salve, auxilium!

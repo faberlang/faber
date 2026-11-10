@@ -10,6 +10,10 @@ related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:ranged_policy_range_outside_width"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ‥ — the range must fit inside the width

@@ -9,10 +9,6 @@ syntax = "n ↦ d64"
 related = ["↦", "⇥", "int", "d64"]
 locale = "en"
 
-+++ text stdout
-5
-caught
-
 +++ faber
 # =============================================================================
 # d64 — integer ↦ d64 takes the error channel
@@ -27,12 +23,9 @@ caught
 #     conversio failure recover; the channel is part of the function type,
 #     so every call must sit inside a handler.
 #
-# The unhandled side is deliberately NOT taught here: a widen call outside a
-# channel handler traps (nonzero exit), and that trap is already pinned by
-# the Rust golden test
-# `decimal_golden_test::integer_to_d64_conversio_takes_the_error_channel_and_still_traps_outside`
-# in crates/radix-hir-go. A trapping exemplum would need separate
-# exit-code plumbing, so this exemplum pins only the handled path.
+# The unhandled side is taught by the sibling `conversio_uncaught.fab`: the
+# same out-of-range widening outside a channel handler traps with a nonzero
+# exit, and that exemplar pins the runner's stdout, stderr and exit code.
 #
 # Common mistakes:
 #   • expecting `92233720369` to widen — the scaled value does not fit the
@@ -63,3 +56,7 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+5
+caught

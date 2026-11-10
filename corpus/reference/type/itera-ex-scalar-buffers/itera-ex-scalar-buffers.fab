@@ -5,10 +5,14 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "Value iteration over runtime-length list<b8, size N> / ascii<size N> / string<size N> (N <= 10) lowers to a static split on len; arm k unrolls k lanes; spare slots are never read."
-syntax = "for from list<b8, size N> | ascii<size N> | string<size N> let x { }"
+syntax = "for from list<b8 and size N> | ascii<size N> | string<size N> let x { }"
 related = ["list<b8>", "ascii", "string", "ex", "itera", "longitudo"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # itera-ex-scalar-buffers — Route B runtime-len scalar buffer iteration.

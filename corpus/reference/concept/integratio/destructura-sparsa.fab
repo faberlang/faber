@@ -9,10 +9,6 @@ syntax = "integratio — multi-feature happy path"
 related = ["ex", "sparge", "lista"]
 locale = "en"
 
-+++ text stdout
-caput: 0 1 2
-36
-
 +++ faber
 # =============================================================================
 # integratio — Destructuring, sparge, and lista methodi in one program
@@ -65,3 +61,7 @@ main {
     })
     print summa(aucta)
 }
+
++++ text stdout
+caput: 0 1 2
+36

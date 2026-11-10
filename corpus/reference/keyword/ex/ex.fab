@@ -10,10 +10,6 @@ syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
 related = ["de", "ut", "ceteri"]
 locale = "en"
 
-+++ text stdout
-Marcus
-30
-
 +++ faber
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
@@ -53,3 +49,7 @@ main {
     print nomen
     print aetas
 }
+
++++ text stdout
+Marcus
+30

@@ -47,11 +47,11 @@ const_init ::= insere_expr | expression
 # [018] insere_expr
 insere_expr ::= 'अंतःस्थापित' STRING
 # [019] fixum_decl
-fixum_decl ::= ('स्थिर' type_annotation IDENTIFIER '=' const_init) | ('चर' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl ::= ('स्थिर' 'आकार' IDENTIFIER '=' NATURAL) | ('स्थिर' type_annotation IDENTIFIER '=' const_init) | ('चर' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [020] figendum_decl
 figendum_decl ::= ('रुको_स्थिर' | 'रुको_चर') type_annotation IDENTIFIER '←' expression
 # [021] sit_decl
-sit_decl ::= 'बैठा' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl ::= ('बैठा' 'आकार' IDENTIFIER '←' expression) | ('बैठा' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [022] ref_decl
 ref_decl ::= 'से' concrete_type IDENTIFIER '←' expression
 # [023] array_destruct
@@ -259,7 +259,7 @@ sized_range_argument ::= 'आकार' range_argument
 # [124] range_glyph
 range_glyph ::= '‥' | '…'
 # [125] range_bound
-range_bound ::= '-'? NATURAL | '-'? '∞' | 'आकार'? IDENTIFIER
+range_bound ::= '-'? NATURAL | '-'? '∞' | 'आकार'? IDENTIFIER (('+' | '-') NATURAL)?
 # [126] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [127] shape_suffix
@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause ((',' | 'और') itera_clause)* | 'से' expression) apud_clause? filum_clause? ('बैठा' | 'चर') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('बैठा' | 'चर') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('सेवन' | 'सीमा') expression
+itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('और' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'पर' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -419,7 +419,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [204] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
 # [205] unary_expr
-unary_expr ::= ('-' | '¬' | 'नहीं' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '¬' | 'नहीं' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [206] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [207] gradient_expr
@@ -459,7 +459,7 @@ call_marker ::= 'से' | 'चर' | 'स्वामित्व' | 'प्र
 # [224] template_argument
 template_argument ::= 'फैलाओ'? IDENTIFIER ':' expression
 # [225] literal
-literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'nan'
+literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'nan' | 'π' | 'ℯ'
 # [226] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 # [227] primary
@@ -569,60 +569,62 @@ praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैय
 # [279] fac_stmt
 fac_stmt ::= 'करो' fac_modifier? block_stmt cape_clause? ('जबतक' expression)?
 # [280] fac_modifier
-fac_modifier ::= 'सभी' | 'उपकरण' | 'योग्य'
+fac_modifier ::= 'सभी' | 'gregatim' | 'उपकरण' | 'योग्य'
 # [281] IDENTIFIER
 IDENTIFIER ::=
-# [282] NUMBER
+# [282] MATH_WORD
+MATH_WORD ::=
+# [283] NUMBER
 NUMBER ::=
-# [283] NATURAL
+# [284] NATURAL
 NATURAL ::=
-# [284] STRING
+# [285] STRING
 STRING ::=
-# [285] ASCII_STRING
+# [286] ASCII_STRING
 ASCII_STRING ::=
-# [286] BACKTICK_STRING
+# [287] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [287] OCTETI_STRING
+# [288] OCTETI_STRING
 OCTETI_STRING ::=
-# [288] REGEX_TYPE_WORD
+# [289] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [289] REGEX_BODY
+# [290] REGEX_BODY
 REGEX_BODY ::=
-# [290] NEWLINE
+# [291] NEWLINE
 NEWLINE ::=
-# [291] WIDTH_MARKER
+# [292] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [292] LISTA_WIDTH_SUGAR
+# [293] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [293] TENSOR_WIDTH_SUGAR
+# [294] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [294] SPARSA_WIDTH_SUGAR
+# [295] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [295] VECTOR_WIDTH_SUGAR
+# [296] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [296] MATRIX_WIDTH_SUGAR
+# [297] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [297] FRONTMATTER_DELIMITER
+# [298] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [298] TOML_LINES
+# [299] TOML_LINES
 TOML_LINES ::=
-# [299] TOML_MARKER
+# [300] TOML_MARKER
 TOML_MARKER ::=
-# [300] FABER_MARKER
+# [301] FABER_MARKER
 FABER_MARKER ::=
-# [301] FABER_TEST_MARKER
+# [302] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [302] STREAM_MARKER
+# [303] STREAM_MARKER
 STREAM_MARKER ::=
-# [303] STREAM_LINES
+# [304] STREAM_LINES
 STREAM_LINES ::=
-# [304] ANNOTATION_NAME
+# [305] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [305] ANNOTATION_FIELD_NAME
+# [306] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [306] NON_NEWLINE_TOKEN
+# [307] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [307] NO_NEWLINE
+# [308] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -631,6 +633,7 @@ NO_NEWLINE ::=
 | ID | Anchor | Status |
 |---|---|---|
 | [`IDENTIFIER`](#identifier) | `#identifier` | capture-pending |
+| [`MATH_WORD`](#math-word) | `#math-word` | capture-pending |
 | [`NUMBER`](#number) | `#number` | capture-pending |
 | [`NATURAL`](#natural) | `#natural` | capture-pending |
 | [`STRING`](#string) | `#string` | capture-pending |
@@ -946,6 +949,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | Terminal | Status | Capture notes |
 |---|---|---|
 | `IDENTIFIER` | `capture-pending` | Lexical tier. Empty RHS; status is capture-pending. radix-lexer / driver / parser is the authority (crates/radix-lexer/src/). Not a second lexer spec. scan.rs scan_identifier; Unicode XID_Start or '_' then XID_Continue or '_'; NFKC intern; TokenKind::Ident (keywords also lex as identifiers) |
+| `MATH_WORD` | `capture-pending` | not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved |
 | `NUMBER` | `capture-pending` | scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when the value fits u64, TokenKind::BigInteger(text) when an integer literal is longer (no upper bound on length; inf track, F9 ruling 34) or Float(f64); a BigInteger is legal only where an expression literal or a `स्थिति` constant pattern stands (its value must then fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); scan.rs also lexes the glyph '∞' as Float(+inf), never an `inf` value |
 | `NATURAL` | `capture-pending` | not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `परीक्षण` modifier (`समय`, `पुनरावृत्ति`, `नाज़ुक`; a float is `test_modifier_integer`), and as a function's `निर्गम` code (no fraction/exponent) |
 | `STRING` | `capture-pending` | scan.rs scan_string / scan_guillemet_block_string; double-quoted or guillemet block; TokenKind::String |
@@ -1033,6 +1037,7 @@ productions. It is not a second keyword authority.
 | Declarations | `फलन` | function |
 | Testing | `लंबित` | future |
 | Declarations | `वर्ग` | class |
+| Control | `gregatim` | `करो` deferred-fault modifier (en `batch`); contextual |
 | Error | `इधरफेंको` | throw |
 | Error | `फेंकता` | throws marker |
 | Control | `योग्य` | device-eligibility modifier after `करो` (en `eligible`); contextual |
@@ -1069,7 +1074,7 @@ productions. It is not a second keyword authority.
 | Literals | `अभाव` | null |
 | Expression | `गिनती` | count reduction operator (en `count`) |
 | Testing | `छोड़ो` | skip |
-| Params | `सभी` | all reduction operator / glob |
+| Control | `सभी` | legacy `करो` deferred-fault modifier (en `all`); contextual |
 | Params | `चयन` | options modifier |
 | Expression | `क्रमबद्ध_करो` | sort expression head (en `sort`; contextual) |
 | Declarations | `क्रम` | enum |
@@ -1209,11 +1214,20 @@ trailing spaces or a missing final newline, which the text rule ignores.
 
 Every marker opens a section. There are no closers: a section runs to the next
 marker line or the end of the file. Each section, and each stream whatever its
-format, appears at most once, and the
-order is free, except that the header is always on line 1. Any other line that
+format, appears at most once, in any order; the parser accepts any order, except
+that the header is always on line 1. One empty line immediately before each
+marker after the first line is a separator, not section content. Any additional
+empty lines before a marker belong to the section above it. The reader removes
+exactly the one separator line and preserves the others. Any other line that
 starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
+
+`faber format` writes the header first, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+its position, and repeated sections of the same kind keep their order. The
+formatter preserves section payload bytes while sorting and normalizing
+separators; an unknown kind stays among the same neighbours and is reported.
 
 Where the program is:
 
@@ -1233,8 +1247,8 @@ error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
 
 `check`, `run`, `build` and `emit` compile only the program section and ignore
 the others; programs cannot read any section. Diagnostics point at lines of the
-original file. `format` rewrites only the program section and keeps every
-other section's bytes, and the order of the sections, unchanged. Structural
+original file. `format` rewrites the program section and writes recognized
+sections in the canonical order above, keeping their payload bytes unchanged. Structural
 errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 `unknown_section_format`, `unknown_section_name`, `duplicate_section`,
 `toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
@@ -1340,10 +1354,13 @@ use a top-level function.
   `_` is the explicit request to infer, and the type-omitted `बैठा name ← e`
   (likewise `चर name`, `से name`, `स्थिर name`) is `PARSE010`
   `binding_type_slot_required`. It may be declared without an initializer and
-  assigned exactly once later, then frozen. `चर` (en `mut`) = writable name
+  assigned exactly once later, then frozen, except a size witness, which needs
+  its initializer immediately. `चर` (en `mut`) = writable name
   (reassignable). `स्थिर` (en `const`) = compile-time constant only, and it goes
   with `=`: a run-time `स्थिर T name ← e` is `PARSE010` `runtime_const_retired`
-  (write `बैठा`), and the old English spelling `var` is `PARSE010` `var_retired`
+  (write `बैठा`); the same holds for `स्थिर आकार N ← e` (write
+  `बैठा आकार N ← e`). `स्थिर आकार N = 64` remains a static size
+  constant. The old English spelling `var` is `PARSE010` `var_retired`
   (write `mut`).
 - `से T name ← place` (en `ref T name ← place`) is a re-pointable name that
   reads through to a place: the name may be bound to another place, a write
@@ -1352,11 +1369,12 @@ use a top-level function.
   (`PARSE010` `ref_local_value_marker`).
 - `रुको_स्थिर` / `रुको_चर` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
-- `↢` is the await-directed initializer for an ordinary declaration:
-  `स्थिर T name ↢ future`, `चर T name ↢ future`, or `बैठा _ name ↢ future`.
-  It has the same await and alternate-propagation semantics as
+- `↢` is the await-directed initializer for an ordinary run-time declaration:
+  `चर T name ↢ future` or `बैठा T name ↢ future`. It has the same await and
+  alternate-propagation semantics as `रुको_चर T name ← future` or
   `रुको_स्थिर T name ← future`, but it is not a general expression operator and
-  cannot target an existing place.
+  cannot target an existing place. `स्थिर`/`const` has no await initializer:
+  compile-time constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `चर _ name ← value`
 - `बैठा _ name ← value` is the inferred write-once local; `बैठा T name ← value` is the typed one
 - `बैठा _ name` (no initializer) is the inferred deferred
@@ -1371,7 +1389,12 @@ use a top-level function.
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `स्थिर u8 d = 300` is a compile
   error even for `saturating<u8>`. `स्थिर _ x = 10` infers `int`. The result is
-  an ordinary immutable local of type `T`. `चर` never takes `=`
+  an ordinary immutable local of type `T`. For a size, `स्थिर आकार N = 64`
+  is its compile-time form; `बैठा आकार N ← e` (en `let size N ← e`) is a
+  write-once run-time size witness that may appear in type dimensions. It must
+  have an initializer; deferred `बैठा आकार N`, `चर आकार N` and
+  `से आकार N` are not witnesses. The retired `स्थिर आकार N ← e`
+  spelling is `PARSE010 runtime_const_retired`. `चर` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, SEM060).
 - Deferred init: `बैठा numerus x` or `बैठा x` declares an uninitialized immutable
@@ -1383,18 +1406,18 @@ use a top-level function.
 A plain `←` bind into a writable name shares the source value; `प्रतिलिपि` and
 `स्वामित्व` are the two legal ways to detach it. Binding a shareable payload — a
 collection or a genus value, including an `Option` or alias of one — from a
-read-only source (a `स्थिर` local or a module constant) into a writable
+read-only source (a `बैठा` or `स्थिर` local, or a module constant) into a writable
 `चर` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
-| Binding (target `चर b`) | `स्थिर` / module-constant source | `चर` source |
-| -------------------------- | -------------------------------- | -------------- |
+| Binding (target `चर b`) | `बैठा` / `स्थिर` / module-constant source | `चर` source |
+| -------------------------- | --------------------------------------- | -------------- |
 | `चर T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `चर T b ← प्रतिलिपि a` (en `प्रतिलिपि`) | accepted — `b` is an independent value | accepted — independent value |
 | `चर T b ← स्वामित्व a` (en `स्वामित्व`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `सेवन a चर x, बाकी r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `बाकी` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `बाकी` shares the whole source; the source evaluates once |
 
-- An immutable target never triggers SEM065: `स्थिर T b ← a` is accepted for
+- An immutable target never triggers SEM065: `बैठा T b ← a` is accepted for
   every source.
 - An unmarked or `से`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
@@ -1558,8 +1581,7 @@ rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
 merge.
 
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
-`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28).
 `कर्नेल name(...) { ... }` is the default tier.
 `कर्नेल name(...) शिथिल { ... }` (en `kernel name(...) relaxed { ... }`) adds
 approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
@@ -1793,9 +1815,8 @@ Faber-preferred for language, stdlib, host routes, or compiler-owned intrinsic A
 Prefer one word. If one word cannot carry the meaning, use snake_case only in
 rare cases. If neither shape works, the method probably does not belong in the
 core surface unless it is critical. Stdlib encode/decode uses the
-mechanical verb trio `pange` / `solve` / `tempta` across modules — see
-`docs/stdlib/stdlib-mechanical-verbs.md`. The public text library is
-`norma:chorda` — see `docs/stdlib/chorda-methods.md`.
+mechanical verb trio `pange` / `solve` / `tempta` across modules. The public
+text library is `norma:text`.
 
 ### Modules (`क्षेत्र`)
 
@@ -1992,20 +2013,24 @@ scalars on the host; tensors and kernels follow the same store rule
 per element, with the device profile of ruling 18.
 
 **Exact values, checked stores.** Integer arithmetic computes the exact
-mathematical result; an expression is a number, not a container. Every
-intermediate of bounded operands must lie in one 64-bit range, [−2⁶³, 2⁶⁴ − 1]
-(it fits some 64-bit integer, signed or unsigned); outside it the operation
-traps. The only way past that cap is an operand typed `inf`, the opt-in
-unbounded integer (see The unbounded integer `inf`). Overflow is therefore
-observed only where a value **lands in a
-typed slot**, and every such store applies the slot's policy: declaration,
-assignment, `↑`/`↓`, field, argument, `लौटाओ`, `आगेबढ़ो`, collection element, and
-the other store positions of the spec (a `print`, a `§` hole, a `¶`, a
-comparison or a condition has no slot and never traps for size). `x * 3 / 2`
-with `x: u8 = 100` computes 150 and fits; with 200 it computes 300, which traps
-at the store, not at the multiply. A check is omitted only where the compiler
-proves the value fits. A value known at compile time is checked at compile
-time.
+mathematical result; an expression is a number, not a container. For bounded
+operands, exact intermediates are subject to the carrier range
+[−2⁶³, 2⁶⁴ − 1] (the union of signed and unsigned 64-bit values). The exception
+is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `¬` that flows
+directly into a `wrapping<W>` slot: the store takes the exact result modulo
+2^W, and this chain does not trap at the carrier cap, no matter how large its
+exact intermediate becomes. A backend may instead compute each step modulo
+2^W, because the final bits are identical. The cap still applies wherever an
+intermediate is read exactly — by `print` (including a `§` hole or `¶` format),
+comparison, `/`, `%` or `⇒` — and where the result is stored into a
+plain/trapping or saturating slot. Outside the wrapping-store exception, an
+`inf` operand remains the opt-in way to do exact arithmetic beyond the cap
+(see The unbounded integer `inf`). Every store applies its slot's policy:
+declaration, assignment, `↑`/`↓`, field, argument, `लौटाओ`, `आगेबढ़ो`, collection
+element, and the other store positions of the spec. `x * 3 / 2` with `x: u8 =
+100` computes 150 and fits; with 200 it computes 300, which traps at a plain
+store, not at the multiply. A check is omitted only where the compiler proves
+the value fits. A value known at compile time is checked at compile time.
 
 **Slot policies.** The policy lives in the type, read once at the declaration:
 
@@ -2024,8 +2049,7 @@ happens in the ether): `(a + b) / 2` with `wrapping<u8>` 200 and 100 is
 `+ - * ⇐ ∧ ∨ ⊻ ¬` that feed a store directly, reducing once at the end equals
 reducing each step, so, for number types, a backend may keep per-operation
 modular arithmetic there, where no one can observe the difference (raw bits
-`b8`..`b64` are not numbers and act at their width, `docs/design/numeric-model.md`
-section 8); the operand of `⇒`, `/`, `%`
+`b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
 and a comparison is read, so it is exact. Ported hash and crypto code keeps its
 results by storing into a `wrapping<W>` slot before dividing, shifting right or
 comparing. Within one policy
@@ -2033,8 +2057,7 @@ family a store into a narrower width applies the slot's policy
 (`wrapping<u32>` into `wrapping<u8>` reduces); crossing policy families needs
 `↦` (superseded 2026-10-27 by ruling 51, ruled and not yet built: a value read
 from any cell is a number and the destination's policy applies to the exact
-value whatever the source's policy; `docs/design/numeric-model.md` section 8,
-*Store policy belongs to the destination*; until it is built the compiler still
+value whatever the source's policy; until it is built the compiler still
 refuses a store from another policy). A constant stored with `←` follows the slot's policy
 (`saturating<u8> w ← 300` is 255, `wrapping<u8> w ← -1` is 255, and a trapping
 slot's certain trap is a compile error); a constant in an `=` position
@@ -2086,8 +2109,9 @@ parser continues to accept the earlier tight spelling.
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
-  and a float, decimal or `inf` width are named `SEM008` refusals.
+  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
+  arbitrary expressions are not admitted as bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -2150,8 +2174,8 @@ from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
 `u8`. Only trapping types grow. A `मॉड्यूल<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
-mid-expression (number types only: raw bits `b8`..`b64` act at their width,
-`docs/design/numeric-model.md` section 8). Growth stops at the 64-bit containers: past them the
+mid-expression (number types only: raw bits `b8`..`b64` act at their width).
+Growth stops at the 64-bit containers: past them the
 type keeps the sign of the range (`i64` if it can be negative, else `u64`), so
 `u64 - u64` is `i64` (operator ruling 2026-09-30: it does not become `inf`;
 write `a ↦ inf - b` for the exact difference). `_` slots take the expression's
@@ -2241,7 +2265,7 @@ width, NaN converting to `0` (the cross-tier Rust `as` status quo); integer
 `W` arithmetic traps on overflow while float→integer conversion
 clamps. Overflow policy lives in the type. For number types there are no per-operation
 checked, wrapping, or saturating method families (raw bits `b8`..`b64` act at
-their width, `docs/design/numeric-model.md` section 8). To ask "does this fit?" of untrusted
+their width). To ask "does this fit?" of untrusted
 input, convert it to the narrow type with `↦` and handle the failure through the
 error channel. The `inf` rows are in The unbounded integer `inf`.
 
@@ -2392,7 +2416,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `जाल` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `मिलाओ` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `पकड़ो` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `बैठा आकार N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `स्थिर आकार N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -2408,7 +2432,7 @@ Construct multi-dimensional tensors via `structa` / `↦`, or build the typed ze
 
 Tensor index/shape intrinsic slots (`accipe`, `ponde`, `forma`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
-Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant (see `docs/design/type-hole-union.md`). Tagged unions use `विभेद`.
+Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant. Tagged unions use `विभेद`.
 `copia.unio()` is a set method, not a type constructor.
 
 ### Type Sugar
@@ -2490,7 +2514,7 @@ prefer sugar. Choose per module or file.
 
 
 - `जबतक` = while
-- `दोहराओ` has explicit source clauses: every clause starts with `सेवन` or `सीमा`; comma-separated clauses mean nested loops, while `और` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `दोहराओ सीमा r1, सीमा r2 बैठा i, j { … }` is nested range iteration, while `दोहराओ सेवन a और सेवन b बैठा x, y { … }` walks both sources together. `दोहराओ से …` remains unary key iteration. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
+- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
 - In an `दोहराओ ... धागा` lane body, `लौटाओ धागा` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `लौटाओ` stays forbidden there; `लौटाओ धागा` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `जारी` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `प्रति`).** The bounds alone pick the
@@ -2691,6 +2715,33 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
+**Math constants (`π` `ℯ`):** `π` and `ℯ` are literal atoms, the exact real
+numbers, not binary floats: each store rounds them once into the receiving
+width, like a decimal literal. `π` is `3.141592653589793` in an `f64`,
+`3.1415927` in an `f32` and `3.14159265` in a `d64`; `ℯ` is
+`2.718281828459045`, `2.7182817` and `2.71828183`. A store with no expected
+type is `f64`. The glyphs are always these atoms, never names: `ℯ` is claimed
+before identifier normalization, which would otherwise read it as `e`, so a
+binding named `e` is unaffected. There is no implicit multiplication:
+`2 * π * r`, never `2πr`. Faber re-emission keeps the glyph.
+
+**Prefix math words (`अन्यथायदि x`):** the twelve trigonometric functions read as
+prefix words that bind like the radicals, so `अन्यथायदि x * y` is `(अन्यथायदि x) * y` and
+`अन्यथायदि (x * y)` takes the parenthesized operand. A word is sugar for the method
+of the same name exactly where that method is legal: `अन्यथायदि x` is `x.अन्यथायदि()`,
+`atanh x` is `x.atanh()`. The set is closed: `अन्यथायदि cos tan`, the inverses
+`asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
+`asinh acosh atanh`. These are the standard math names, and the canonical
+catalog keys, so en and la spell them alike, as they do `matmul` and `norm`.
+Each word is the code locale's method name, so a pack that translates the
+method translates the word too. A word is
+a prefix only in a unary operand slot, when whitespace separates it from a
+token on the same line that can only start an operand: a non-keyword name, a
+number, `(`, a radical or a rounding opener. It is never reserved, so a
+binding named `अन्यथायदि` keeps working: `अन्यथायदि(x)` with no space is a call, and
+`अन्यथायदि -x` is `अन्यथायदि - x` (write `अन्यथायदि (-x)` for the math form). `atan2` takes two
+operands and stays the method `y.atan2(x)`.
+
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
 `.sqrt()` exactly where that method is legal (floats and float tensors; an
@@ -2705,7 +2756,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `और` / `या` / `नहीं` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `डिफ़ॉल्ट` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 अन्यथायदि cos tan` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sinus cosinus tangens`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `और` / `या` / `नहीं` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `डिफ़ॉल्ट` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 अन्यथायदि cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis अन्यथायदि cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
@@ -3278,16 +3329,27 @@ call, never the intrinsic.
 
 ### Comments
 
-Faber accepts **line comments only**: `#` through end of line. The `#` must be the
-first non-whitespace token on the logical line (optional leading ASCII spaces or
-tabs only — other Unicode space separators are not skipped by the lexer).
-A `#` that follows any other token on the same line is a **lex error** with the
-message `# comments must start a line; move this comment above the code`.
+Faber accepts line comments from `#` through the end of the line. A line-start
+comment (after optional ASCII spaces or tabs) attaches forward as
+`leading_trivia` to the next statement or declaration. An end-of-line comment
+is also accepted after code only when the code on that same line completes a
+statement or declaration, or ends at `{` opening a block. It attaches as
+trailing trivia to the completed statement/declaration or to the block opener;
+a comment after `}` belongs to the statement or declaration that closes the
+block. A comment inside a multi-line unfinished expression, or after an
+operator that leaves the expression unfinished, is refused with
+`LEX007:inline_hash_after_code`: “# comments may end a line that ends a
+statement or opens a block.”
 
-Valid line-start comments attach forward as `leading_trivia` on the following
-statement or declaration (see comment-preservation). `#` inside string literals,
-`ascii` literals, `forma` templates, and other delimited literals is **not** a
-comment.
+Placement shorthand (comments are trivia, not grammar tokens):
+
+```ebnf
+line-comment = '#' *(non-newline)
+inline-placement = line-start | complete-statement line-comment | block-opener line-comment
+```
+
+`#` inside string literals, `ascii` literals, `forma` templates, and other
+delimited literals is **not** a comment.
 
 ---
 
@@ -3464,13 +3526,13 @@ en reader spelling is "at": `दोहराओ सेवन grid पर [r, c]`
   (element iteration); `दोहराओ सीमा` range loops and `दोहराओ से` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`धागा` lane binder (FLD K2).** An optional `धागा IDENTIFIER` clause
-  (`filum_clause`, shared with `समेटो`) follows the `पर` clause and
-  precedes the mutability marker: `दोहराओ सेवन t पर [i, j] धागा f बैठा v { … }`.
-  The clause also parses without `पर` (`दोहराओ सेवन t धागा f बैठा v { … }`).
-  The parser claims `धागा` only in that slot, so a binder named `धागा` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`धागा` binder/stores (FLD K2).** Optional `धागा IDENTIFIER` follows
+  `पर` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<टपल<K1, …, Kn>, V>`,
@@ -3495,11 +3557,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `करो { ... }` is the explicit `do` block and executes its body once.
 - `करो { ... } जबतक condition` is the post-test loop form; postfix `जबतक` attaches only to `करो`, not arbitrary preceding blocks.
 - `पकड़ो` is an attachment shared by several structured forms, not a semantic mode owned by `करो`. A plain `करो` is often used when an otherwise unattached block needs a local handler: `करो { ... } पकड़ो err { ... }`.
-- The modifier slot directly after `करो` holds at most one of `सभी` (en `do all`), `उपकरण` (en `do device`), or `योग्य` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- The modifier slot directly after `करो` holds at most one of `gregatim` (en `do batch`), legacy `सभी` (en `do all`), `उपकरण` (en `do device`), or `योग्य` (en `do eligible`). `gregatim` and `सभी` both defer recoverable kernel errors; the spelling is preserved, and legacy `सभी` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
 - `करो योग्य` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `करो` fault timing and restores surrounding permission on exit. In a trailing-`जबतक` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `करो योग्य` activates permission when executed.
-- In runner/device execution, `करो सभी { ... } पकड़ो err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
-- With a `जबतक` tail, delivery occurs per iteration. Because the `पकड़ो` on `करो सभी { ... } पकड़ो ... जबतक condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `जबतक` loop can instead let the outer loop continue.
-- `करो उपकरण { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `करो सभी` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `जबतक` / `दोहराओ सीमा` loops are unchanged. A `जबतक` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `में` scalar or genus is device state). The block's own `पकड़ो` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `जबतक` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `करो उपकरण` (`fac_machina_nested`), a `लौटाओ` / `तोड़ो` / `जारी` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `धागा` loop or `समेटो` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `जबतक` condition (`nucleum_region_device_read_not_built`), or a device-dependent `जबतक` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `करो सभी`, so every device route is unchanged.
+- In runner/device execution, `करो gregatim { ... } पकड़ो err { ... }` and legacy `करो सभी { ... } पकड़ो err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
+- With a `जबतक` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `पकड़ो` on `करो gregatim` or `करो सभी` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `जबतक` loop can instead let the outer loop continue.
+- `करो उपकरण { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `करो gregatim` or `करो सभी` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `जबतक` / `दोहराओ सीमा` loops are unchanged. A `जबतक` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `में` scalar or genus is device state). The block's own `पकड़ो` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `जबतक` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `करो उपकरण` (`fac_machina_nested`), a `लौटाओ` / `तोड़ो` / `जारी` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `धागा` loop or `समेटो` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `जबतक` condition (`nucleum_region_device_read_not_built`), or a device-dependent `जबतक` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `करो सभी`, so every device route is unchanged.
 
 ---
 

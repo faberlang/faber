@@ -93,7 +93,8 @@ pub enum BoundaryAbiKind {
     Observation,
     /// A discovered callee cannot be represented by the direct prepared-region call.
     /// Direct function IDs, constant-function operands, and closures are admitted;
-    /// semantic-definition callees are rejected after their kernel targets resolve.
+    /// semantic-definition callees are admitted only when they have no explicit
+    /// type arguments and uniquely resolve to one program function.
     CallsiteShape,
 }
 
@@ -284,7 +285,7 @@ impl fmt::Display for BoundaryAbiError {
             ),
             Self::UnlowerableCallsiteShape { host, kernel } => write!(
                 f,
-                "boundary call f{} → kernel f{} goes through a callee the direct region-call ABI cannot lower (a Definition or non-function Value callee) — the prepared-region direct call is the only emitted boundary form (unsupported callsite shape)",
+                "boundary call f{} → kernel f{} goes through a Definition callee that cannot be mapped to one direct function (ambiguous source or explicit type arguments) — the prepared-region direct call is the only emitted boundary form (unsupported callsite shape)",
                 host.0, kernel.0
             ),
         }
@@ -772,33 +773,54 @@ fn validate_host_calls(
                     }
                     let destination_local = destination.as_ref().and_then(place_base_local);
 
-                    // A resolved semantic definition is not an emitted kernel body.
-                    // Reject it before the consumer attempts a direct region call.
-                    if !matches!(
-                        callee,
+                    // A semantic definition is safe only when it identifies exactly
+                    // this one emitted kernel. Multiple specializations may share a
+                    // source definition, in which case the prepared-region call cannot
+                    // select a single kernel body at this callsite.
+                    let lowerable_callsite = match callee {
                         MirCallee::Function(_)
-                            | MirCallee::Value(MirOperand::Constant(MirConstant::Function(_)))
-                            | MirCallee::Closure(_)
-                    ) {
+                        | MirCallee::Value(MirOperand::Constant(MirConstant::Function(_)))
+                        | MirCallee::Closure(_) => true,
+                        MirCallee::Definition { type_args, .. } => {
+                            type_args.is_empty() && targets.as_slice() == [kernel.id]
+                        }
+                        MirCallee::Value(_) => false,
+                    };
+                    if !lowerable_callsite {
                         return Err(BoundaryAbiError::UnlowerableCallsiteShape {
                             host: host.id,
                             kernel: kernel.id,
                         });
                     }
 
+                    // Kernel lane coordinates are launch builtins, not source call arguments.
+                    // The prepared-region launcher supplies each lane independently.
+                    let boundary_params = kernel
+                        .params
+                        .iter()
+                        .filter(|param| param.mode != crate::MirParamMode::Lane)
+                        .collect::<Vec<_>>();
                     // Establish arity before per-argument code indexes parameters;
                     // this also fixes error precedence ahead of type/shape checks.
-                    if args.len() != kernel.params.len() {
+                    if args.len() != boundary_params.len() {
                         return Err(BoundaryAbiError::Arity {
                             host: host.id,
                             kernel: kernel.id,
-                            expected: kernel.params.len(),
+                            expected: boundary_params.len(),
                             found: args.len(),
                         });
                     }
 
                     let arg_locals = args.iter().map(operand_base_local).collect::<Vec<_>>();
-                    check_call_argument_boundary(args, kernel, host, validation, &values, &scope)?;
+                    check_call_argument_boundary(
+                        args,
+                        &boundary_params,
+                        kernel,
+                        host,
+                        validation,
+                        &values,
+                        &scope,
+                    )?;
 
                     check_call_observation(
                         args,
@@ -871,6 +893,7 @@ fn validate_host_calls(
 /// the declared count resolves; unresolved element types skip exact comparison.
 fn check_call_argument_boundary(
     args: &[MirOperand],
+    kernel_params: &[&crate::MirParam],
     kernel: &MirFunction,
     host: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -886,7 +909,7 @@ fn check_call_argument_boundary(
         let Some(argument_ty) = operand_ty(scope, values, argument) else {
             continue;
         };
-        let declared = &kernel.params[position];
+        let declared = kernel_params[position];
 
         let argument_element = element_type_of(argument_ty, validation);
         let declared_element = element_type_of(declared.ty, validation);

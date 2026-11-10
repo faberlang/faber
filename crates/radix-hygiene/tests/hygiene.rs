@@ -416,7 +416,7 @@ fn collect_render_text_assertions(
         if !contains_rendered_diagnostic_text(line) {
             continue;
         }
-        let allowed = index.checked_sub(2).map_or(0, |start| start)..=index;
+        let allowed = index.saturating_sub(2)..=index;
         if allowed
             .filter_map(|line_index| lines.get(line_index))
             .any(|line| line.contains("ALLOW_DIAGNOSTIC_RENDER_TEXT"))
@@ -559,7 +559,7 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // and la packs and pin the localized prose, the same pack-template
         // contract as `crates/radix-module/src/locale_test.rs`.
         || rel == "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs"
-        || rel == "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs"
+        || rel == "crates/radix-semantic/src/passes/typecheck/list_operator_test.rs"
         // Renderer contract (PKG001 empty-message regression): pins that the
         // interface_export_unrepresentable template resolves to non-empty prose
         // in default `faber check` output; the machine identity is asserted via
@@ -605,6 +605,10 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.
         || rel == "crates/radix-device-core/src/error_display_test.rs"
+        // Schema contract: locale pack scaffold envelope uses its diagnostic
+        // code as the message with no help; issue-only parents may omit a
+        // message, and parsed issue messages are preserved verbatim.
+        || rel == "crates/radix-semantic/src/locale_schema_test.rs"
         // Renderer contract: the eligibility report's INFO001 issue row must
         // resolve to nonempty localized message text in both installed packs.
         || rel == "crates/faber/src/package/device_eligibility_report_test.rs"

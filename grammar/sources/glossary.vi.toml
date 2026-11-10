@@ -45,6 +45,7 @@ et = "và"
 ex = "từ"
 exitus = "thoát"
 fac = "làm"
+gregatim = "gregatim" # Canonical interim rendering; this locale has no pack row yet.
 factum = "tích"
 false = "false"
 falsum = "sai"

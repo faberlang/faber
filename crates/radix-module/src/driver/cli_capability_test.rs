@@ -25,7 +25,7 @@ fn refused_by_capability_gate(diagnostics: &[Diagnostic]) -> bool {
 
 #[test]
 fn cli_capability_gate_refuses_incapable_targets_by_name() {
-    for target in [Target::HirSwift] {
+    for target in [Target::MirLlvm] {
         if !target.is_available() {
             continue;
         }
@@ -51,7 +51,15 @@ fn cli_capability_gate_refuses_incapable_targets_by_name() {
 
 #[test]
 fn cli_capability_gate_admits_capable_targets() {
-    for target in [Target::HirRust, Target::HirGo, Target::HirTypeScript, Target::HirPython] {
+    for target in [
+        Target::HirRust,
+        Target::HirGo,
+        Target::HirTypeScript,
+        Target::HirPython,
+        Target::HirSwift,
+        Target::HirC,
+        Target::MirSexp,
+    ] {
         if !target.is_available() {
             continue;
         }

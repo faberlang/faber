@@ -1,5 +1,5 @@
 use crate::{MirConstant, MirOperand, MirTempId, MirType, ty::tuple_index_projection};
-use radix_types::{Primitive, Type, TypeTable};
+use radix_types::{IndexExpr, Primitive, SemanticMutability, Type, TypeTable};
 
 fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::TypeId) {
     let mut types = TypeTable::new();
@@ -7,6 +7,24 @@ fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::Typ
     let second = types.primitive(Primitive::Textus);
     let tuple = types.intern(Type::Tuple(vec![first, second]));
     (types, MirType::semantic(tuple), first, second)
+}
+
+#[test]
+fn index_projection_result_type_resolves_through_access_markers() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor = types.intern(Type::Tensor(element, shape));
+    let expected = Ok(MirType::semantic(element));
+
+    for mutability in [SemanticMutability::Immutable, SemanticMutability::Mutable] {
+        let marked = types.reference(mutability, tensor);
+        assert_eq!(
+            crate::ty::index_projection_result_ty(MirType::semantic(marked), &types),
+            expected,
+            "indexed tensor argument with {mutability:?} access must resolve its element type"
+        );
+    }
 }
 
 #[test]
@@ -32,7 +50,6 @@ fn tuple_index_projection_rejects_out_of_range_index() {
         .expect_err("index at arity is out of range");
 
     assert_eq!(error.issue, "mir_type_tuple_index_out_of_bounds");
-    assert_eq!(error.message, "tuple index 2 out of bounds for arity 2");
 }
 
 #[test]
@@ -42,7 +59,6 @@ fn tuple_index_projection_rejects_negative_index() {
         .expect_err("negative index is out of range");
 
     assert_eq!(error.issue, "mir_type_tuple_index_out_of_bounds");
-    assert_eq!(error.message, "tuple index -1 out of bounds for arity 2");
 }
 
 #[test]
@@ -52,10 +68,6 @@ fn tuple_index_projection_rejects_nonconstant_index() {
         .expect_err("runtime operand is not a tuple constant");
 
     assert_eq!(error.issue, "mir_type_tuple_index_not_constant");
-    assert_eq!(
-        error.message,
-        "tuple subscript requires compile-time constant index"
-    );
 }
 
 #[test]

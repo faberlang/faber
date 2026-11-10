@@ -10,11 +10,6 @@ syntax = "saturating<u8, 0 … 255>"
 related = ["‥", "…", "saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 
-+++ text stdout
-255
-200
-44
-
 +++ faber
 # =============================================================================
 # ‥ … — the existing spellings are the whole-width range
@@ -53,3 +48,8 @@ main {
     let wrapping<u8, 0 … 255> wr ← w
     print wr
 }
+
++++ text stdout
+255
+200
+44

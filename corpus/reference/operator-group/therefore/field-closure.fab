@@ -8,12 +8,6 @@ syntax = "<object>.<field>(<args>)"
 related = ["∴", "clausura", "genus", "function-types"]
 locale = "en"
 
-+++ text stdout
-13
-23
-8
-3
-
 +++ faber
 # =============================================================================
 # ∴ — A closure held in a class field is called through the field, and a field closure can capture an outer binding.
@@ -51,3 +45,9 @@ main {
     box.fallback ← int x → int ∴ x - 1
     print box.fallback(4)
 }
+
++++ text stdout
+13
+23
+8
+3

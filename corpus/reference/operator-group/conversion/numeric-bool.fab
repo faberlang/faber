@@ -9,14 +9,6 @@ syntax = "<expression> ↦ <numeric-or-bivalens-type>"
 related = ["↦", "numerus", "fractus", "bivalens"]
 locale = "en"
 
-+++ text stdout
-3
-true
-true
-1
-1.0
-true
-
 +++ faber
 # =============================================================================
 # ↦ — Scalar numeric and bivalens primitive conversio.
@@ -63,3 +55,11 @@ main {
     let bool fromAscii ← token ↦ bool
     print fromAscii
 }
+
++++ text stdout
+3
+true
+true
+1
+1.0
+true

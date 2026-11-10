@@ -8,16 +8,6 @@ syntax = "f32"
 related = ["f32", "f64", "policy-float"]
 locale = "en"
 
-+++ text stdout
-16777216.0
-16777216.0
-16777218.0
-16777218.0
-0.3
-0.30000000000000004
-inf
-NaN
-
 +++ faber
 # =============================================================================
 # f32 — f32 arithmetic rounds to single precision after every operation; nothing traps or clamps.
@@ -58,3 +48,13 @@ main {
     let f32 sq ← m * m
     print sq - sq
 }
+
++++ text stdout
+16777216.0
+16777216.0
+16777218.0
+16777218.0
+0.3
+0.30000000000000004
+inf
+NaN

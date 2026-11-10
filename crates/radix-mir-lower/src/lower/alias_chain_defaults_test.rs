@@ -67,7 +67,7 @@ fn defaults_survive_a_two_alias_chain() {
 }
 
 #[test]
-fn json_and_valor_defaults_reach_local_and_imported_nullable_payloads() {
+fn json_and_value_defaults_reach_local_and_imported_nullable_payloads() {
     const IMPORTED: DefId = DefId(81);
     const ENVELOPE: DefId = DefId(82);
     let mut types = TypeTable::new();

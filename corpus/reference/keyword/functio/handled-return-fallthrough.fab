@@ -9,15 +9,6 @@ syntax = "fac { <body with redde> } cape <name> { <handler> }  (in a ⇥ functio
 related = ["functio", "⇥", "fac", "cape", "redde"]
 locale = "en"
 
-+++ text stdout
-ok 1
-caught
-ok 2
-recovering: too big
-fell through
-ok 3
-outer: wrapped: too big
-
 +++ faber
 # =============================================================================
 # functio — A handler that falls through continues after the block
@@ -100,3 +91,12 @@ main {
         print "outer: §"(err)
     }
 }
+
++++ text stdout
+ok 1
+caught
+ok 2
+recovering: too big
+fell through
+ok 3
+outer: wrapped: too big

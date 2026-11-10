@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+fn pack(int n, float x, string name, list<b8> buf) → string {
+    let int count ← n
+    let float scale ← x
+    let string label ← name
+    let list<b8> payload ← buf
+    print count
+    print scale
+    print label
+    print payload.length()
+    return label
+}

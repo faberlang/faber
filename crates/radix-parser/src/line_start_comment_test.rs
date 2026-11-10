@@ -1,74 +1,67 @@
-//! Line-start `#` comment policy: lexer rejects mid-line `#`; parser surfaces LEX007.
+//! Inline `#` tokens are accepted by the lexer and admitted only at parser boundaries.
 
-use crate::test_support::args_have_no_legacy_message;
-use crate::{ParseErrorKind, parse};
-use radix_lexer::{INLINE_COMMENT_ISSUE, LexErrorKind, lex};
+use crate::ParseErrorKind;
+use radix_diagnostics::PhaseErrorKind;
+use radix_lexer::{LexErrorKind, TokenKind};
+use radix_syntax::StmtKind;
 
-const BRACE_INLINE_FIXTURE: &str = "functio f() → vacuum { sit numerus x ← 1  # inline }\n";
-
-fn inline_hash_offset(source: &str) -> u32 {
-    u32::try_from(source.find('#').expect("# in fixture"))
-        .expect("test fixture byte offset fits u32")
-}
-
-fn assert_lex_inline_comment(source: &str) {
-    let lex_result = lex(source);
-    assert!(!lex_result.success());
-    let err = lex_result
-        .errors
-        .iter()
-        .find(|err| err.kind == LexErrorKind::InlineComment)
-        .expect("inline comment diagnostic");
-    assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == INLINE_COMMENT_ISSUE)
-    );
-    assert_eq!(err.span.start, inline_hash_offset(source));
+#[test]
+fn lexer_marks_a_hash_after_code_as_inline_trivia() {
+    let result = crate::test_support::lex_source_la("sit numerus x ← 1 # note\n");
+    assert!(result.success(), "{:?}", result.errors);
+    assert!(result.tokens.iter().any(|token| {
+        matches!(token.kind, TokenKind::InlineLineComment(_)) && token.kind.is_trivia()
+    }));
 }
 
 #[test]
-fn brace_swallow_reports_inline_comment_not_missing_brace() {
-    let hash_offset = inline_hash_offset(BRACE_INLINE_FIXTURE);
+fn statement_trailing_comment_is_retained() {
+    let result = crate::test_support::parse_program_la("sit numerus x ← 1 # note\n");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    let comment = program.statements[0]
+        .trailing_comment
+        .as_ref()
+        .expect("trailing comment");
+    assert_eq!(result.interner.resolve(comment.text), " note");
+}
 
-    assert_lex_inline_comment(BRACE_INLINE_FIXTURE);
-
-    let parse_result = parse(lex(BRACE_INLINE_FIXTURE));
-    assert!(!parse_result.success());
-    assert_eq!(parse_result.errors.len(), 1, "{:?}", parse_result.errors);
-    assert_eq!(parse_result.errors[0].kind, ParseErrorKind::LexError);
+#[test]
+fn inline_comment_in_unfinished_expression_is_lex007() {
+    let result = crate::test_support::parse_program_la("sit numerus x ← 1 + # not complete\n  2\n");
+    assert!(!result.success());
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    let error = &result.errors[0];
+    assert_eq!(error.kind, ParseErrorKind::LexError);
+    assert_eq!(
+        error.error_kind,
+        Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment))
+    );
     assert!(
-        parse_result.errors[0]
+        error
             .args
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == INLINE_COMMENT_ISSUE),
-        "parser lex passthrough should preserve structured lexer args: {:?}",
-        parse_result.errors[0].args
-    );
-    assert!(
-        args_have_no_legacy_message(&parse_result.errors[0].args),
-        "parser lex passthrough should not preserve lexer prose: {:?}",
-        parse_result.errors[0].args
-    );
-    assert_eq!(parse_result.errors[0].span.start, hash_offset);
-    assert!(
-        !parse_result
-            .errors
-            .iter()
-            .any(|err| err.kind != ParseErrorKind::LexError),
-        "parse errors should surface the lexer diagnostic, not a missing brace: {:?}",
-        parse_result.errors
+            .any(|arg| { arg.name == "issue" && arg.value == "inline_hash_after_code" })
     );
 }
 
 #[test]
-fn indented_line_start_comment_before_stmt_still_parses() {
-    let result = parse(lex("  # indented comment\nnota 0\n"));
+fn line_start_comments_and_literal_hashes_keep_their_old_lexing() {
+    let result =
+        crate::test_support::parse_program_la("# lead\nsit textus x ← \"hello # world\"\n");
     assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    assert!(matches!(program.statements[0].kind, StmtKind::Var(_)));
+    assert!(
+        program.statements[0]
+            .leading_trivia
+            .iter()
+            .any(|item| matches!(item, radix_syntax::Trivia::CommentLine(_)))
+    );
 }
 
 #[test]
 fn leading_comment_before_functio_still_parses() {
-    let result = parse(lex("# lead\nfunctio f() → vacuum { }\n"));
+    let result = crate::test_support::parse_program_la("# lead\nfunctio f() → vacuum { }\n");
     assert!(result.success(), "{:?}", result.errors);
 }

@@ -10,12 +10,6 @@ syntax = "reducta via prima ex <source> [apud [coords]] sit <binder> { redde <pr
 related = ["nihil", "summa"]
 locale = "la"
 
-+++ text stdout
-5.0
-nihil
-nihil
-2.0
-
 +++ faber
 # =============================================================================
 # reducta via prima — total first-match selection over a tensor or matrix
@@ -80,3 +74,9 @@ incipit {
     sit tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
     nota elige_cellam(m)
 }
+
++++ text stdout
+5.0
+nihil
+nihil
+2.0

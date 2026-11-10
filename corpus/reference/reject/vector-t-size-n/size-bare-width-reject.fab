@@ -10,6 +10,10 @@ related = ["vector<T, size N>", "vf32[N]", "size"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:vector_width_needs_size"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # vector<T, N> — the bare lane count is retired

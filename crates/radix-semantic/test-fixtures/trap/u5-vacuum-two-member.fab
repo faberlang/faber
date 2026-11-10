@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 # u5 — `trap` over `→ void ⇥ E`: the `R` slot stays the explicit `void`
 # (it is a slot, not a member to normalize away), so `returned` and
 # `thrown` stay distinguishable.
@@ -11,7 +11,9 @@ fn nothing() → void ⇥ string {
 }
 
 main {
-    let _ r ← trap { nothing() }
+    let _ r ← trap {
+        nothing()
+    }
     match r {
         case returned let value {
             print "returned"

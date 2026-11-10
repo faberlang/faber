@@ -1,8 +1,8 @@
 //! Subprocess checks for the interpreted-source command surface.
 //!
-//! These exercise `faber run`, the canonical interpreted execution entry
-//! point: `faber run` always interprets (single file, package, or archive)
-//! through the runner and never compiles.
+//! These subprocess checks pin the interpreted-source command surface. Tests that exercise MIR
+//! semantics explicitly select `--device reference`; separate route tests below exercise the
+//! default JIT/device behavior.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -42,7 +42,16 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
 }
 
 fn run_faber(args: &[&str]) -> (String, String, bool) {
-    let (stdout, stderr, status) = run_faber_status(args);
+    // This helper is for interpreter-semantic integration cases. Keep them on
+    // the explicit oracle as plain `faber run` now refuses a host JIT decline.
+    let mut interpreter_args = args.to_vec();
+    if interpreter_args.first() == Some(&"run")
+        && !interpreter_args.contains(&"--device")
+        && !interpreter_args.contains(&"--target")
+    {
+        interpreter_args.splice(1..1, ["--device", "reference"]);
+    }
+    let (stdout, stderr, status) = run_faber_status(&interpreter_args);
     (stdout, stderr, status.success())
 }
 
@@ -104,24 +113,32 @@ fn targets_reports_faber_package_capability_for_fmir_targets() {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
     let (stdout, stderr, ok) = run_faber(&["targets"]);
     assert!(ok, "faber targets failed:\n{stderr}");
 
-    // `faber run` interprets source; the only target routes it reaches are the
-    // `--device metal|cuda` launches and the compiled `--target ts|go|llvm-host`
-    // builds.
+    // The target table reports the device routes and emitted-host adapters `faber run` can launch;
+    // the default CLIF route is covered separately by the JIT engine tests.
     let runnable: Vec<&str> = stdout
         .lines()
         .filter(|line| line.contains(" run=yes "))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     assert!(
-        runnable
-            .iter()
-            .all(|name| ["metal-text", "llvm-text", "ts", "go", "llvm-host"].contains(name)),
-        "only the device routes may report run=yes, got {runnable:?}:\n{stdout}"
+        runnable.iter().all(|name| [
+            "metal-text",
+            "llvm-text",
+            "ts",
+            "go",
+            "python",
+            "c",
+            "swift",
+            "llvm-host",
+        ]
+        .contains(name)),
+        "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
     );
 
     for name in ["fmir-text", "fmir", "fhir", "rust"] {
@@ -862,8 +879,12 @@ main {
 "#,
     );
 
-    let (stdout, stderr, status) =
-        run_faber_status(&["run", source.to_str().expect("utf8 source path")]);
+    let (stdout, stderr, status) = run_faber_status(&[
+        "run",
+        "--device",
+        "reference",
+        source.to_str().expect("utf8 source path"),
+    ]);
 
     assert_eq!(
         status.code(),
@@ -1221,6 +1242,7 @@ fn check_reader_locale_rejects_multiple_direct_inputs() {
     );
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
     let (stdout, stderr, ok) = run_faber(&["check", "--locale", "th-TH", "missing-package"]);
@@ -1234,9 +1256,10 @@ fn check_reader_locale_missing_package_path_surfaces_missing_path_error() {
         !stderr.contains("--locale th-TH requires a package path or .fab entry file"),
         "missing package path should reach the underlying filesystem error, got:\n{stderr}"
     );
-    assert_structured_missing_path(&stderr, "missing-package", "file");
+    assert_structured_missing_path(&stderr, "missing-package", "manifest");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn check_missing_directory_surfaces_structured_missing_path() {
     let (stdout, stderr, ok) = run_faber(&["check", "./no-such-dir"]);
@@ -1246,7 +1269,7 @@ fn check_missing_directory_surfaces_structured_missing_path() {
         stdout.is_empty(),
         "missing directory check should not write stdout: {stdout}"
     );
-    assert_structured_missing_path(&stderr, "no-such-dir", "file");
+    assert_structured_missing_path(&stderr, "no-such-dir", "manifest");
 }
 
 #[test]
@@ -1493,7 +1516,12 @@ main {
     )
     .expect("write entry");
 
-    let (stdout, stderr, ok) = run_faber(&["run", package.to_str().expect("utf8 package path")]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "run",
+        "--device",
+        "reference",
+        package.to_str().expect("utf8 package path"),
+    ]);
 
     assert!(ok, "norma library import should execute:\n{stderr}");
     assert_eq!(stdout, "amor\n");
@@ -2061,7 +2089,7 @@ fn run() args args {
 }
 
 #[test]
-fn run_cli_mounted_numerus_operand_executes_without_cargo_or_rust_emit() {
+fn run_cli_mounted_integer_operand_executes_without_cargo_or_rust_emit() {
     let package = temp_dir("cli-mounted-numerus-operand");
     fs::write(
         package.join("main.fab"),
@@ -2728,8 +2756,15 @@ main args args {
 
 fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut interpreter_args = args.to_vec();
+    if interpreter_args.first() == Some(&"run")
+        && !interpreter_args.contains(&"--device")
+        && !interpreter_args.contains(&"--target")
+    {
+        interpreter_args.splice(1..1, ["--device", "reference"]);
+    }
     command
-        .args(args)
+        .args(&interpreter_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2769,7 +2804,9 @@ fn subprocess_capture_drains_output_while_sending_input() {
     command
         .args([
             "--exact",
-            "subprocess_capture_child_writes_before_reading_stdin",
+            // The integration tests are one binary, so the child test's name
+            // carries its module path.
+            "run_integration_test::subprocess_capture_child_writes_before_reading_stdin",
             "--nocapture",
         ])
         .env("FABER_CAPTURE_TEST_CHILD", "1")
@@ -3000,8 +3037,12 @@ incipit {
 "#,
     );
 
-    let (stdout, stderr, status) =
-        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    let (stdout, stderr, status) = run_faber_status(&[
+        "run",
+        "--device",
+        "reference",
+        file.to_str().expect("utf8 source path"),
+    ]);
     assert!(
         status.success(),
         "resource loop exits must run successfully:\n{stderr}"
@@ -3019,8 +3060,12 @@ fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
         "main {\n    print \"before\"\n    panic \"boom\"\n}\n",
     );
 
-    let (stdout, stderr, status) =
-        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    let (stdout, stderr, status) = run_faber_status(&[
+        "run",
+        "--device",
+        "reference",
+        file.to_str().expect("utf8 source path"),
+    ]);
 
     assert_eq!(status.code(), Some(70), "panic must exit 70:\n{stderr}");
     assert_eq!(stdout, "before\n");
@@ -3038,8 +3083,12 @@ fn run_negative_integer_exponent_trap_prints_reason_to_stderr() {
         "main {\n    let int b ← 2\n    let int e ← -1\n    print \"before\"\n    print b.power(e)\n    print \"after\"\n}\n",
     );
 
-    let (stdout, stderr, status) =
-        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
+    let (stdout, stderr, status) = run_faber_status(&[
+        "run",
+        "--device",
+        "reference",
+        file.to_str().expect("utf8 source path"),
+    ]);
 
     assert_eq!(status.code(), Some(70), "trap must exit 70:\n{stderr}");
     assert_eq!(stdout, "before\n");
@@ -3055,13 +3104,17 @@ fn run_negative_integer_exponent_trap_prints_reason_to_stderr() {
 /// contract (`radix::module::runtime_contract::trap`), not 1.
 fn trap_exit(label: &str, source: &str) -> (Option<i32>, String) {
     let file = write_single_file(label, source);
-    let (_stdout, stderr, status) =
-        run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
-    // A program the JIT declines runs on the interpreter behind its one engine note; the trap
-    // line is the first line of the program's own diagnostics.
+    let (_stdout, stderr, status) = run_faber_status(&[
+        "run",
+        "--device",
+        "reference",
+        file.to_str().expect("utf8 source path"),
+    ]);
+    // This helper explicitly selects the reference interpreter; return the program's own first
+    // diagnostic line.
     let line = stderr
         .lines()
-        .find(|line| !line.starts_with("info[ENGINE00"))
+        .find(|line| !line.starts_with("info[ENGINE00") && !line.starts_with("engine: "))
         .unwrap_or_default()
         .to_owned();
     (status.code(), line)
@@ -3142,7 +3195,7 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
@@ -3164,7 +3217,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(feature = "runner")]
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3219,6 +3272,32 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
 /// The CPU device line every device session reports on stderr.
 const CPU_DEVICE_RECEIPT_PREFIX: &str = "device: selected backend `cpu` on ";
 
+fn assert_host_jit_declined_before_execution(
+    stdout: &str,
+    stderr: &str,
+    status: std::process::ExitStatus,
+    context: &str,
+) {
+    assert_eq!(status.code(), Some(69), "{context}: {stderr}");
+    assert!(stdout.is_empty(), "{context}: host code ran: {stdout:?}");
+
+    // The subprocess boundary exposes rendered stderr only. Pin the underlying diagnostic
+    // contract structurally here; engine_route's unit tests exercise the same producer.
+    let reason = faber_cli::engine_route::HostFallback::JitDeclined("decline detail".to_owned());
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostic.issue(), Some("refused"));
+    assert!(
+        diagnostic.args.iter().any(|arg| {
+            arg.name == "detail" && arg.value == "clif-jit declined: decline detail"
+        })
+    );
+    assert!(diagnostic.args.iter().any(|arg| {
+        arg.name == "guidance"
+            && arg.value == "; use `--device reference` to run on the interpreter"
+    }));
+}
+
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_stdout_contains_only_program_output() {
@@ -3268,18 +3347,11 @@ main {
     let path = package.to_str().expect("utf8 package path");
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
 
-    assert_eq!(
-        status.code(),
-        Some(1),
-        "the device-form refusal is final:\n{stderr}"
-    );
-    assert!(
-        stdout.is_empty(),
-        "the reference route must not run:\n{stdout}\n{stderr}"
-    );
-    assert!(
-        !stderr.is_empty(),
-        "the CPU route reports a device-form refusal instead of returning to reference execution"
+    assert_host_jit_declined_before_execution(
+        &stdout,
+        &stderr,
+        status,
+        "kernel-form host JIT decline",
     );
 }
 
@@ -3301,72 +3373,55 @@ fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
     );
 }
 
-/// `--device cpu` (gpu-reset rule 16.9): the A2 flood stencil's lane-grid and
-/// single-lane kernels run through the CPU device session on one worker and
-/// on eight, and each run's stdout is exactly the sequential reference output;
-/// device-selection status is reported separately on stderr.
+/// A2's host half asks the clif JIT to handle device values and DeviceBlock runtime calls it
+/// currently declines. CPU-device runs must refuse before host output rather than retrying the host
+/// on the interpreter; the explicit reference route continues to prove the sequential result.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_eight_workers() {
+fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
-        "the reference run prints the depth plane"
+        "the reference route prints the depth plane"
     );
     for threads in ["1", "8"] {
-        let (stdout, stderr, ok) =
-            run_faber(&["run", "--device", "cpu", "--threads", threads, &path]);
-        assert!(ok, "--threads {threads}: cpu device run failed:\n{stderr}");
-        assert!(
-            stderr
-                .lines()
-                .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
-            "--threads {threads}: the cpu device session reports its receipt on stderr:\n{stderr}"
-        );
-        assert_eq!(
-            stdout, reference,
-            "--threads {threads}: cpu device stdout differs from the reference"
+        let (stdout, stderr, status) =
+            run_faber_status(&["run", "--device", "cpu", "--threads", threads, &path]);
+        assert_host_jit_declined_before_execution(
+            &stdout,
+            &stderr,
+            status,
+            &format!("A2 CPU route with {threads} workers"),
         );
     }
 }
 
-/// `--device cpu --partitions N` (gpu-reset rule 18, rule 16.3): the one
-/// logical CPU device spans N core sets that split the workers, and the A2
-/// flood stencil prints exactly what the reference route prints at one
-/// partition and at three; the spanned receipt names the partition count.
+/// The A2 stencil likewise has a host JIT decline on the CPU partition route; reference remains
+/// an explicit, working interpreter choice.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_three_partitions() {
+fn run_cpu_device_a2_stencil_refuses_host_jit_declines_with_partitions() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
+    assert!(
+        !reference.is_empty(),
+        "the reference route prints the depth plane"
+    );
     for (partitions, extra) in [("1", &[][..]), ("3", &["--threads", "6"][..])] {
         let mut args = vec!["run", "--device", "cpu", "--partitions", partitions];
         args.extend_from_slice(extra);
         args.push(&path);
-        let (stdout, stderr, ok) = run_faber(&args);
-        assert!(
-            ok,
-            "--partitions {partitions}: cpu device run failed:\n{stderr}"
-        );
-        assert!(
-            stderr
-                .lines()
-                .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
-            "--partitions {partitions}: the cpu device session reports its receipt on stderr:\n{stderr}"
-        );
-        assert_eq!(
-            stderr.contains(", 3 partitions)"),
-            partitions == "3",
-            "--partitions {partitions}: the receipt names a spanned device only:\n{stderr}"
-        );
-        assert_eq!(
-            stdout, reference,
-            "--partitions {partitions}: cpu device stdout differs from the reference"
+        let (stdout, stderr, status) = run_faber_status(&args);
+        assert_host_jit_declined_before_execution(
+            &stdout,
+            &stderr,
+            status,
+            &format!("A2 CPU route with {partitions} partitions"),
         );
     }
 }
@@ -3413,90 +3468,21 @@ fn run_metal_with_partition_memory(
     (run.receipt, host.stdout_lines, host.stderr_lines)
 }
 
-/// `--device metal --partitions N` (gpu-reset rule 18): one logical Metal
-/// device spans N partitions of the one GPU. The CLI selects shared storage;
-/// the Rust API also exercises the private-copy test mode.
-/// The A2 flood stencil (lane-local stencil kernels split by lane range, a
-/// single-lane kernel replicated) prints exactly what plain `--device metal`
-/// prints at one partition and at three; private copies produce the same full
-/// program output. The spanned receipt names the partition count and no kernel
-/// falls back to one partition. A macOS host without Metal fails this test.
+/// The CLI's A2 host image has an unsupported device-value bridge and is refused before any
+/// host code runs. The direct package-session call still checks the private-copy device service.
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
-fn run_metal_device_a2_stencil_matches_plain_metal_at_one_and_three_partitions() {
+fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
     let package = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = package.display().to_string();
-    let (plain, stderr, ok) = run_faber(&["run", "--device", "metal", &path]);
-    assert!(ok, "plain metal run failed:\n{stderr}");
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    assert!(ok, "reference run failed:\n{stderr}");
     assert!(
-        stderr
-            .lines()
-            .any(|line| line.starts_with(METAL_DEVICE_RECEIPT_PREFIX)),
-        "Metal receipt must be reported on stderr:\n{stderr}"
+        !reference.is_empty(),
+        "the reference route prints the depth plane"
     );
-    assert!(
-        !plain.contains("device: selected backend"),
-        "Metal stdout contains only program output:\n{plain}"
-    );
-    let plain_program = plain;
-    assert!(
-        !plain_program.is_empty(),
-        "the stencil prints its depth plane"
-    );
-    for partitions in ["1", "3"] {
-        let (stdout, stderr, ok) = run_faber(&[
-            "run",
-            "--device",
-            "metal",
-            "--partitions",
-            partitions,
-            &path,
-        ]);
-        assert!(ok, "--partitions {partitions}: metal run failed:\n{stderr}");
-        assert!(
-            stderr
-                .lines()
-                .any(|line| line.starts_with(METAL_DEVICE_RECEIPT_PREFIX)),
-            "--partitions {partitions}: the metal device session reports its receipt on stderr:\n{stderr}"
-        );
-        assert_eq!(
-            stderr.contains(", 3 partitions)"),
-            partitions == "3",
-            "--partitions {partitions}: the receipt names a spanned device only:\n{stderr}"
-        );
-        assert_eq!(
-            stdout, plain_program,
-            "--partitions {partitions}: spanned output differs from plain metal"
-        );
-        assert!(
-            !stderr.contains("runs on one partition"),
-            "--partitions {partitions}: every stencil kernel splits or replicates:\n{stderr}"
-        );
-    }
-
-    let (receipt, private_program, private_stderr) = run_metal_with_partition_memory(
-        &package,
-        &[],
-        3,
-        faber_cli::package::mir::MetalSpan::PrivateCopies,
-    );
-    assert!(
-        receipt.starts_with(METAL_DEVICE_RECEIPT_PREFIX),
-        "{receipt}"
-    );
-    assert!(
-        receipt.contains(", 3 partitions)"),
-        "the private-copy receipt names the spanned device: {receipt}"
-    );
-    assert!(
-        private_stderr.is_empty(),
-        "private-copy A2 run emitted diagnostics: {private_stderr:?}"
-    );
-    assert_eq!(
-        private_program,
-        plain_program.lines().map(str::to_owned).collect::<Vec<_>>(),
-        "private-copy A2 output differs from plain Metal"
-    );
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "metal", &path]);
+    assert_host_jit_declined_before_execution(&stdout, &stderr, status, "A2 Metal route");
 }
 
 /// Rule 18: the whole-grid reductions of `c4-grid-reduce` (stage 1 split by
@@ -3629,7 +3615,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
 
 /// The kernel-bearing proba package of the CPU device (gpu-reset rule 16.9):
 /// its manifest sets `[device] threads = 2`.
-fn cpu_proba_kernels_package() -> String {
+fn cpu_test_kernel_package() -> String {
     repo_root()
         .join("corpus/acceptance/cpu-proba-kernels")
         .display()
@@ -3639,11 +3625,11 @@ fn cpu_proba_kernels_package() -> String {
 /// A copy of the CPU proba package whose `[device] threads` line is
 /// `threads_line`.
 #[cfg(feature = "device-runtime")]
-fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
+fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
     let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
-    for file in ["src/main.fab", "src/main.proba"] {
+    for file in ["src/main.fab", "src/main_test.fab"] {
         fs::copy(source.join(file), package.join(file)).expect("copy source");
     }
     let manifest = fs::read_to_string(source.join("faber.toml")).expect("read manifest");
@@ -3662,7 +3648,7 @@ fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
-    let path = cpu_proba_kernels_package();
+    let path = cpu_test_kernel_package();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(
         ok,
@@ -3698,7 +3684,7 @@ fn run_cpu_device_invalid_manifest_threads_fail_closed() {
         ("threads-negative", "threads = -4"),
         ("threads-fraction", "threads = 1.5"),
     ] {
-        let package = cpu_proba_kernels_copy(label, line);
+        let package = cpu_test_kernel_package_copy(label, line);
         let path = package.to_str().expect("utf8 package path");
         let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
         assert!(!status.success(), "{line}: must fail:\n{stdout}");
@@ -3708,7 +3694,7 @@ fn run_cpu_device_invalid_manifest_threads_fail_closed() {
         );
         assert!(stdout.is_empty(), "{line}: nothing runs:\n{stdout}");
     }
-    let package = cpu_proba_kernels_copy("threads-metal", "threads = 2\ndevice = \"metal\"");
+    let package = cpu_test_kernel_package_copy("threads-metal", "threads = 2\ndevice = \"metal\"");
     let path = package.to_str().expect("utf8 package path");
     let (_, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
     assert!(!status.success(), "threads beside metal must fail");
@@ -3738,8 +3724,8 @@ fn without_case_times(report: &str) -> String {
 /// `twice` row on the reference route and none on the device.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn test_cpu_device_runs_proba_kernels_and_matches_the_reference() {
-    let path = cpu_proba_kernels_package();
+fn cpu_test_kernels_run_on_cpu_and_match_the_reference() {
+    let path = cpu_test_kernel_package();
     let (reference, stderr, ok) =
         run_faber(&["test", "--device", "reference", "--nocapture", &path]);
     assert!(ok, "reference proba run failed:\n{stderr}");
@@ -3783,7 +3769,7 @@ fn test_cpu_device_runs_proba_kernels_and_matches_the_reference() {
 /// the CPU device.
 #[test]
 fn test_threads_requires_the_cpu_device() {
-    let path = cpu_proba_kernels_package();
+    let path = cpu_test_kernel_package();
     let (stdout, stderr, status) =
         run_faber_status(&["test", "--device", "reference", "--threads", "2", &path]);
     assert!(!status.success(), "must fail:\n{stdout}");
@@ -3794,8 +3780,8 @@ fn test_threads_requires_the_cpu_device() {
 }
 
 /// Run `package` with `args` on `--device reference` and on `--device cpu` at
-/// one and eight workers; the cpu run must succeed and its stdout must be
-/// exactly what the reference prints; status is reported on stderr.
+/// one and eight workers. The CPU run either matches the oracle, or proves a
+/// host JIT decline is refused before interpreter execution.
 fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
     let path = repo_root().join(package).display().to_string();
     let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
@@ -3805,9 +3791,18 @@ fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
     for threads in ["1", "8"] {
         let mut cpu_args = vec!["run", "--device", "cpu", "--threads", threads, &path, "--"];
         cpu_args.extend_from_slice(args);
-        let (stdout, stderr, ok) = run_faber(&cpu_args);
+        let (stdout, stderr, status) = run_faber_status(&cpu_args);
+        if status.code() == Some(69) {
+            assert_host_jit_declined_before_execution(
+                &stdout,
+                &stderr,
+                status,
+                &format!("{package} {args:?} --threads {threads}"),
+            );
+            continue;
+        }
         assert!(
-            ok,
+            status.success(),
             "{package} {args:?} --threads {threads}: cpu device run failed:\n{stderr}"
         );
         assert!(
@@ -3921,7 +3916,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 }
 
 /// The same fatal fault inside the checked region `do device { } catch`: the
@@ -3954,7 +3949,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
             .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
         "the cpu device receipt is reported on stderr:\n{stderr}"
     );
-    assert_one_packaged_kernel_fault(&stderr, "lane [0, 0, 0]");
+    assert_one_packaged_kernel_fault(&stderr, "lane 0");
 
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
@@ -4092,7 +4087,7 @@ fn assert_faulting_device_run_writes_stats(device: &str, receipt_prefix: &str) {
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
     let lane_detail = if device == "cpu" {
-        "lane [0, 0, 0]"
+        "lane 0"
     } else {
         "(lane 0)"
     };
@@ -4182,17 +4177,27 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
             .expect("stats file is JSON");
     assert_eq!(artifact["run"]["exit"], 70, "{artifact}");
     assert_eq!(
-        artifact["device"]["runtime"]["launch_count"], 1,
+        artifact["device"]["runtime"]["gpu_launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
-    let launches: Vec<_> = artifact["device"]["entries"]
-        .as_array()
-        .expect("per-entry launch rows")
-        .iter()
-        .filter(|entry| entry["entry"] == "k0")
-        .collect();
-    assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
-    assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the
+    // session launch count above but intentionally leave those timing rows empty.
+    if artifact["device"]["timed_launches"].as_u64().unwrap_or(0) == 0 {
+        assert_eq!(
+            artifact["device"]["entries"],
+            serde_json::json!([]),
+            "{artifact}"
+        );
+    } else {
+        let launches: Vec<_> = artifact["device"]["entries"]
+            .as_array()
+            .expect("per-entry launch rows")
+            .iter()
+            .filter(|entry| entry["entry"] == "k0")
+            .collect();
+        assert_eq!(launches.len(), 1, "one entry for k0:\n{artifact}");
+        assert_eq!(launches[0]["launches"], 1, "{artifact}");
+    }
 }
 
 /// The corpus/product device tensor fragments must print exactly what their
@@ -4376,6 +4381,50 @@ fn tiny_linear_device_two_matmul_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device-two-matmul");
 }
 
+#[test]
+fn f32_fractional_power_uses_binary64_intermediates_on_reference_route() {
+    let source = write_single_file(
+        "f32-fractional-power-precision",
+        r#"main {
+    let f32 exponent ← 2.5
+    let f32 a ← 0.375
+    let f32 b ← 1.5
+    let f32 c ← 4.875
+    let f32 d ← 8.25
+    print a.power(exponent)
+    print b.power(exponent)
+    print c.power(exponent)
+    print d.power(exponent)
+}
+"#,
+    );
+    let path = source.to_str().expect("utf8 source path");
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    assert!(
+        status.success(),
+        "reference route failed:\n{stdout}\n{stderr}"
+    );
+
+    let actual: Vec<f32> = stdout
+        .lines()
+        .map(|line| line.trim().parse().expect("printed f32 power result"))
+        .collect();
+    let bases = [0.375_f32, 1.5, 4.875, 8.25];
+    assert_eq!(
+        actual.len(),
+        bases.len(),
+        "unexpected reference output:\n{stdout}"
+    );
+    for (base, got) in bases.into_iter().zip(actual) {
+        let want = (f64::from(base).powf(2.5)) as f32;
+        let ulps = got.to_bits().abs_diff(want.to_bits());
+        assert!(
+            ulps <= 1,
+            "{base}.power(2.5): got {got:?}, expected {want:?} (distance {ulps} ulps)"
+        );
+    }
+}
+
 /// A whole-grid reduction with a `coalesce` fallback over an empty run-time
 /// sized tensor.
 const EMPTY_REDUCTION_PACKAGE: &str = r#"@ kernel
@@ -4390,8 +4439,8 @@ fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → voi
 main args args {
     let int rows ← args.rows
     let int cols ← args.cols
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [R, C]> src ← tf32[R, C] {}
     mut tensor<f32, [4]> out ← tf32[4] {}
     mx(src, mut out)

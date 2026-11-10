@@ -1,0 +1,463 @@
+//! Shape obligations at call, store, entry and return boundaries, and runtime shape
+//! expressions and their sources.
+
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+impl FunctionBuilder<'_> {
+    /// Emit call-boundary obligations and runtime size bindings recorded for `site`.
+    ///
+    /// `arguments` are already lowered in ABI order; `callee_parameter_offset` skips an implicit
+    /// receiver when mapping source parameter ordinals. Missing tables or empty obligations emit
+    /// nothing. Returns `None` after an unsupported shape source is diagnosed; success may emit a
+    /// `TensorShapeCheck` even when only size bindings, and no relations, remain.
+    pub(in crate::lower) fn emit_call_shape_check(
+        &mut self,
+        site: radix_hir::HirId,
+        arguments: &[MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Option<()> {
+        let Some(relations) = self.context.shape_calls.get(&site).cloned() else {
+            let bindings = self
+                .context
+                .call_size_bindings
+                .get(&site)
+                .cloned()
+                .unwrap_or_default();
+            if bindings.is_empty() {
+                return Some(());
+            }
+            return self.emit_shape_check(
+                &[],
+                &bindings,
+                ShapeRelationBoundary::Call,
+                arguments,
+                None,
+                callee_parameter_offset,
+                span,
+            );
+        };
+        let bindings = self
+            .context
+            .call_size_bindings
+            .get(&site)
+            .cloned()
+            .unwrap_or_default();
+        self.emit_shape_check(
+            &relations,
+            &bindings,
+            ShapeRelationBoundary::Call,
+            arguments,
+            None,
+            callee_parameter_offset,
+            span,
+        )
+    }
+
+    /// Check recorded store relations against the already lowered value of `expression`.
+    ///
+    /// The HIR ID and operand must describe the same expression. No recorded relations is a no-op;
+    /// `None` reports a shape-source failure without rollback.
+    pub(in crate::lower) fn emit_store_shape_check(
+        &mut self,
+        expression: radix_hir::HirId,
+        value: MirOperand,
+        span: Span,
+    ) -> Option<()> {
+        let relations = self
+            .context
+            .shape_stores
+            .get(&expression)
+            .cloned()
+            .unwrap_or_default();
+        if relations.is_empty() {
+            return Some(());
+        }
+        self.emit_shape_check(
+            &relations,
+            &[],
+            ShapeRelationBoundary::Store,
+            &[],
+            Some(&(expression.0, value)),
+            0,
+            span,
+        )
+    }
+
+    /// Emit this function's entry-boundary shape relations using its MIR parameter locals.
+    ///
+    /// Empty relations succeed without emission; shape-lowering failures diagnose and return
+    /// `None`.
+    pub(in crate::lower) fn emit_function_entry_shape_check(&mut self, span: Span) -> Option<()> {
+        let relations = self.function_shape_relations.clone();
+        self.emit_shape_check(&relations, &[], ShapeRelationBoundary::FunctionEntry, &[], None, 0, span)
+    }
+
+    /// Emit return relations relevant to the analyzed `expression` and its lowered `value`.
+    ///
+    /// Relations tied only to other result expressions are skipped. Parameter sources refer to this
+    /// function's locals. An empty retained set succeeds without emission; `None` denotes failure.
+    pub(in crate::lower) fn emit_function_return_shape_check(
+        &mut self,
+        expression: u32,
+        value: MirOperand,
+        span: Span,
+    ) -> Option<()> {
+        let relations = self.function_shape_relations.clone();
+        let expression_value = (expression, value);
+        self.emit_shape_check(
+            &relations,
+            &[],
+            ShapeRelationBoundary::FunctionReturn,
+            &[],
+            Some(&expression_value),
+            0,
+            span,
+        )
+    }
+
+    /// Translate the selected boundary's relations and bindings into one shape-check intrinsic.
+    ///
+    /// Bindings are lowered before relations so all operand references share one argument vector.
+    /// The first retained relation supplies the check span; a bindings-only check uses `span`.
+    /// Unavailable or unresolved extents append an unsupported error and return `None`.
+    pub(super) fn emit_shape_check(
+        &mut self,
+        relations: &[ShapeRelation],
+        size_bindings: &[RuntimeSizeBinding],
+        boundary: ShapeRelationBoundary,
+        arguments: &[MirOperand],
+        expression_value: Option<&(u32, MirOperand)>,
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Option<()> {
+        let retained: Vec<_> = relations
+            .iter()
+            .filter(|relation| relation.boundary == boundary)
+            .filter(|relation| {
+                boundary != ShapeRelationBoundary::FunctionReturn
+                    || expression_value.is_none_or(|(expression, _)| {
+                        shape_relation_applies_to_return(self.types, relation, *expression)
+                    })
+            })
+            .copied()
+            .collect();
+        if retained.is_empty() && size_bindings.is_empty() {
+            return Some(());
+        }
+        let mut check_arguments = arguments.to_vec();
+        let mut lowered = Vec::with_capacity(retained.len());
+        let mut lowered_bindings = Vec::with_capacity(size_bindings.len());
+        for binding in size_bindings {
+            let witness = match self.lower_shape_expr(
+                binding.witness,
+                &mut check_arguments,
+                expression_value,
+                boundary,
+                callee_parameter_offset,
+            ) {
+                Ok(expression) => expression,
+                Err(message) => {
+                    self.errors
+                        .push(MirError::unsupported(binding.span, message));
+                    return None;
+                }
+            };
+            lowered_bindings.push(MirShapeBinding { parameter: binding.parameter, witness });
+        }
+        for relation in &retained {
+            let left = match self.lower_shape_expr(
+                relation.left,
+                &mut check_arguments,
+                expression_value,
+                boundary,
+                callee_parameter_offset,
+            ) {
+                Ok(expression) => expression,
+                Err(message) => {
+                    self.errors
+                        .push(MirError::unsupported(relation.span, message));
+                    return None;
+                }
+            };
+            let right = match self.lower_shape_expr(
+                relation.right,
+                &mut check_arguments,
+                expression_value,
+                boundary,
+                callee_parameter_offset,
+            ) {
+                Ok(expression) => expression,
+                Err(message) => {
+                    self.errors
+                        .push(MirError::unsupported(relation.span, message));
+                    return None;
+                }
+            };
+            lowered.push(MirShapeRelation { left, right });
+        }
+        let check_span = retained.first().map_or(span, |relation| relation.span);
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::TensorShapeCheck(MirShapeCheck { relations: lowered, size_bindings: lowered_bindings }),
+            check_arguments,
+            MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+            check_span,
+        );
+        Some(())
+    }
+
+    /// Translate a scalar semantic index into an operand-indexed MIR shape expression.
+    ///
+    /// `arguments` starts with ABI operands (empty outside calls); witness operands are deduplicated
+    /// into it. `expression_value` exposes one HIR expression at stores/returns; `None` exposes none.
+    /// Call ordinals use `callee_parameter_offset`; other boundaries use formal locals. Known size
+    /// parameters without usable witnesses retain `ShapeSize` placeholders for substitution.
+    ///
+    /// # Errors
+    /// Returns text for unresolved/unbound indices, tuple-valued dimensions, zero divisors,
+    /// unavailable witnesses, or unaddressable ordinals. Caller diagnoses; appended operands are not
+    /// rolled back. Indices must be valid and acyclic in the builder's type table.
+    pub(in crate::lower) fn lower_shape_expr(
+        &mut self,
+        index: IndexId,
+        arguments: &mut Vec<MirOperand>,
+        expression_value: Option<&(u32, MirOperand)>,
+        boundary: ShapeRelationBoundary,
+        callee_parameter_offset: u32,
+    ) -> Result<MirShapeExpr, String> {
+        match self.types.get_index(index).clone() {
+            IndexExpr::Literal(value) => Ok(MirShapeExpr::Literal(value)),
+            IndexExpr::Runtime(source) => {
+                self.lower_runtime_shape_source(source, arguments, expression_value, boundary, callee_parameter_offset)
+            }
+            IndexExpr::Affine { base, offset } => Ok(MirShapeExpr::Affine {
+                base: Box::new(self.lower_shape_expr(
+                    base,
+                    arguments,
+                    expression_value,
+                    boundary,
+                    callee_parameter_offset,
+                )?),
+                offset,
+            }),
+            IndexExpr::Divide { numerator, divisor } if divisor != 0 => Ok(MirShapeExpr::Divide {
+                numerator: Box::new(self.lower_shape_expr(
+                    numerator,
+                    arguments,
+                    expression_value,
+                    boundary,
+                    callee_parameter_offset,
+                )?),
+                divisor,
+            }),
+            IndexExpr::Divide { .. } => Err("runtime shape division has a zero divisor".to_owned()),
+            IndexExpr::Param(symbol) => {
+                if let Some(source) = self.size_param_source(symbol) {
+                    return self.lower_shape_expr(
+                        source,
+                        arguments,
+                        expression_value,
+                        boundary,
+                        callee_parameter_offset,
+                    );
+                }
+
+                let known_size_parameter = self.size_params.iter().any(|(_, name)| *name == symbol);
+                if !known_size_parameter {
+                    return Err("runtime shape relation retains an unbound generic dimension".to_owned());
+                }
+
+                // An affine parameter cannot be recovered by simply reading a formal tensor axis.
+                // Keep the placeholder until instantiation substitutes the actual size argument.
+                let operand = MirOperand::Constant(MirConstant::ShapeSize { shape: index, axis: None });
+                let argument = if let Some(position) = arguments.iter().position(|existing| existing == &operand) {
+                    u32::try_from(position).map_err(|_| "runtime shape check has too many operands".to_owned())?
+                } else {
+                    let position = u32::try_from(arguments.len())
+                        .map_err(|_| "runtime shape check has too many operands".to_owned())?;
+                    arguments.push(operand);
+                    position
+                };
+                Ok(MirShapeExpr::ScalarArgument { argument })
+            }
+            IndexExpr::Tuple(_) => Err("runtime shape relation expected a scalar dimension".to_owned()),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => {
+                Err("runtime shape relation retains an unresolved dimension".to_owned())
+            }
+        }
+    }
+
+    /// Map call/formal parameter extents to operands before resolving lexical/expression sources.
+    ///
+    /// The same semantic ordinal names a call argument at `Call`, but a local parameter elsewhere.
+    /// Both implicit-receiver offsets and operand bounds are checked before constructing a
+    /// reference.
+    pub(super) fn lower_runtime_shape_source(
+        &mut self,
+        source: RuntimeExtentId,
+        arguments: &mut Vec<MirOperand>,
+        expression_value: Option<&(u32, MirOperand)>,
+        boundary: ShapeRelationBoundary,
+        callee_parameter_offset: u32,
+    ) -> Result<MirShapeExpr, String> {
+        let formal_operand = |this: &Self, parameter: u32| -> Result<MirOperand, String> {
+            let ordinal = parameter
+                .checked_add(this.formal_parameter_offset)
+                .ok_or_else(|| "runtime shape formal parameter ordinal overflow".to_owned())?;
+            let param = this
+                .params
+                .get(
+                    usize::try_from(ordinal)
+                        .map_err(|_| "runtime shape formal ordinal is not addressable".to_owned())?,
+                )
+                .ok_or_else(|| "runtime shape formal parameter is out of range".to_owned())?;
+            Ok(MirOperand::Place(MirPlace::local(param.local)))
+        };
+        let call_operand = |arguments: &[MirOperand], parameter: u32| -> Result<u32, String> {
+            let ordinal = parameter
+                .checked_add(callee_parameter_offset)
+                .ok_or_else(|| "runtime shape call argument ordinal overflow".to_owned())?;
+            if usize::try_from(ordinal).map_or(true, |index| index >= arguments.len()) {
+                return Err("runtime shape call argument is out of range".to_owned());
+            }
+            Ok(ordinal)
+        };
+        let parameter_shape = |this: &Self,
+                               arguments: &mut Vec<MirOperand>,
+                               parameter: u32,
+                               axis: Option<(Vec<Symbol>, u32)>|
+         -> Result<MirShapeExpr, String> {
+            if boundary == ShapeRelationBoundary::Call {
+                let argument = call_operand(arguments, parameter)?;
+                return Ok(match axis {
+                    Some((fields, axis)) => MirShapeExpr::TensorFieldAxis { argument, fields, axis },
+                    None => MirShapeExpr::ScalarArgument { argument },
+                });
+            }
+            let argument = append_runtime_shape_argument(arguments, formal_operand(this, parameter)?)?;
+            Ok(match axis {
+                Some((fields, axis)) => MirShapeExpr::TensorFieldAxis { argument, fields, axis },
+                None => MirShapeExpr::ScalarArgument { argument },
+            })
+        };
+        match source {
+            RuntimeExtentId::CallArgumentAxis { argument, axis } => {
+                let argument = if boundary == ShapeRelationBoundary::Call {
+                    argument
+                        .checked_add(callee_parameter_offset)
+                        .ok_or_else(|| "runtime shape call-argument ordinal overflow".to_owned())?
+                } else {
+                    argument
+                };
+                if usize::try_from(argument).map_or(true, |index| index >= arguments.len()) {
+                    return Err("runtime shape call-argument axis is out of range".to_owned());
+                }
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
+            }
+            RuntimeExtentId::CallArgumentFieldAxis { argument, fields, axis } => {
+                let argument = if boundary == ShapeRelationBoundary::Call {
+                    argument
+                        .checked_add(callee_parameter_offset)
+                        .ok_or_else(|| "runtime shape call-argument ordinal overflow".to_owned())?
+                } else {
+                    argument
+                };
+                if usize::try_from(argument).map_or(true, |index| index >= arguments.len()) {
+                    return Err("runtime shape call-argument field axis is out of range".to_owned());
+                }
+                Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis })
+            }
+            RuntimeExtentId::ScalarParameter { parameter } => parameter_shape(self, arguments, parameter, None),
+            RuntimeExtentId::FunctionParameterAxis { parameter, axis } => {
+                if boundary == ShapeRelationBoundary::Call {
+                    let argument = call_operand(arguments, parameter)?;
+                    Ok(MirShapeExpr::TensorAxis { argument, axis })
+                } else {
+                    let argument = append_runtime_shape_argument(arguments, formal_operand(self, parameter)?)?;
+                    Ok(MirShapeExpr::TensorAxis { argument, axis })
+                }
+            }
+            RuntimeExtentId::FunctionParameterFieldAxis { parameter, fields, axis } => {
+                parameter_shape(self, arguments, parameter, Some((fields, axis)))
+            }
+            other => self.lower_runtime_shape_leaf_source(other, arguments, expression_value),
+        }
+    }
+
+    /// Resolve lexical/captured bindings or the one exposed expression to shape operands.
+    ///
+    /// Captured projections take precedence over locals. Appends deduplicated operands; returns an
+    /// error for unavailable sources or families owned by the parameter dispatcher.
+    pub(super) fn lower_runtime_shape_leaf_source(
+        &self,
+        source: RuntimeExtentId,
+        arguments: &mut Vec<MirOperand>,
+        expression_value: Option<&(u32, MirOperand)>,
+    ) -> Result<MirShapeExpr, String> {
+        match source {
+            RuntimeExtentId::ScalarBinding(binding) => {
+                let operand = self
+                    .runtime_shape_binding_operand(binding)
+                    .ok_or_else(|| "runtime scalar extent binding is unavailable in MIR".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::ScalarArgument { argument })
+            }
+            RuntimeExtentId::TensorBindingAxis { binding, axis } => {
+                let operand = self
+                    .runtime_shape_binding_operand(binding)
+                    .ok_or_else(|| "runtime tensor extent binding is unavailable in MIR".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
+            }
+            RuntimeExtentId::TensorFieldAxis { binding, fields, axis } => {
+                let operand = self
+                    .runtime_shape_binding_operand(binding)
+                    .ok_or_else(|| "runtime tensor-field extent binding is unavailable in MIR".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis })
+            }
+            RuntimeExtentId::ScalarExpression { expression } => {
+                let operand = expression_value
+                    .filter(|(available, _)| *available == expression)
+                    .map(|(_, operand)| operand.clone())
+                    .ok_or_else(|| "runtime scalar expression source is unavailable at this boundary".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::ScalarArgument { argument })
+            }
+            RuntimeExtentId::ExpressionAxis { expression, axis } => {
+                let operand = expression_value
+                    .filter(|(available, _)| *available == expression)
+                    .map(|(_, operand)| operand.clone())
+                    .ok_or_else(|| "runtime shape expression source is unavailable at this boundary".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
+            }
+            RuntimeExtentId::ExpressionFieldAxis { expression, fields, axis } => {
+                let operand = expression_value
+                    .filter(|(available, _)| *available == expression)
+                    .map(|(_, operand)| operand.clone())
+                    .ok_or_else(|| {
+                        "runtime tensor-field expression source is unavailable at this boundary".to_owned()
+                    })?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis })
+            }
+            _ => Err("runtime shape relation reached an unexpected extent source".to_owned()),
+        }
+    }
+
+    /// Read the captured place, otherwise the lexical local, named by a shape binding.
+    ///
+    /// `None` means this builder cannot provide the binding; no expression is re-evaluated.
+    pub(super) fn runtime_shape_binding_operand(&self, binding: DefId) -> Option<MirOperand> {
+        if let Some(place) = self.captured_bindings.get(&binding) {
+            Some(MirOperand::Place(place.clone()))
+        } else {
+            self.bindings
+                .get(&binding)
+                .map(|binding| MirOperand::Place(MirPlace::local(binding.local)))
+        }
+    }
+}

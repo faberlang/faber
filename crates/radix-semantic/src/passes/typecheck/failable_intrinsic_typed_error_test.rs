@@ -39,7 +39,7 @@ fn with_conversion(function: &str) -> String {
 // --- layer 1: no handler, no conversion -----------------------------------
 
 #[test]
-fn accipe_in_a_typed_error_function_without_a_conversion_is_rejected() {
+fn get_in_a_typed_error_function_without_a_conversion_is_rejected() {
     test_support::assert_rejects_with_issue(
         &without_conversion(&read("redde t.accipe([i])")),
         "failable_call_conversion_absent",
@@ -47,7 +47,7 @@ fn accipe_in_a_typed_error_function_without_a_conversion_is_rejected() {
 }
 
 #[test]
-fn ponde_in_a_typed_error_function_without_a_conversion_is_rejected() {
+fn put_in_a_typed_error_function_without_a_conversion_is_rejected() {
     test_support::assert_rejects_with_issue(
         &without_conversion(&store("t.ponde([i], 2.0)")),
         "failable_call_conversion_absent",
@@ -57,36 +57,36 @@ fn ponde_in_a_typed_error_function_without_a_conversion_is_rejected() {
 // --- layer 2: a text → E conversion row ------------------------------------
 
 #[test]
-fn accipe_in_a_typed_error_function_with_a_conversion_checks() {
+fn get_in_a_typed_error_function_with_a_conversion_checks() {
     let _ = test_support::analyze_ok(&with_conversion(&read("redde t.accipe([i])")));
 }
 
 #[test]
-fn ponde_in_a_typed_error_function_with_a_conversion_checks() {
+fn put_in_a_typed_error_function_with_a_conversion_checks() {
     let _ = test_support::analyze_ok(&with_conversion(&store("t.ponde([i], 2.0)")));
 }
 
 // --- layer 3: the row and a spot handler; the spot wins ---------------------
 
 #[test]
-fn accipe_default_at_the_spot_checks_with_a_conversion_declared() {
+fn get_default_at_the_spot_checks_with_a_conversion_declared() {
     let _ = test_support::analyze_ok(&with_conversion(&read("redde t.accipe([i]) ⊥ 0.0")));
 }
 
 #[test]
-fn accipe_default_at_the_spot_checks_without_a_conversion() {
+fn get_default_at_the_spot_checks_without_a_conversion() {
     let _ = test_support::analyze_ok(&without_conversion(&read("redde t.accipe([i]) ⊥ 0.0")));
 }
 
 #[test]
-fn ponde_cape_at_the_spot_checks_with_a_conversion_declared() {
+fn put_catch_at_the_spot_checks_with_a_conversion_declared() {
     let _ = test_support::analyze_ok(&with_conversion(&store(
         "fac {\n        t.ponde([i], 2.0)\n    } cape err {\n        nota err\n    }",
     )));
 }
 
 #[test]
-fn accipe_cape_at_the_spot_checks_without_a_conversion() {
+fn get_catch_at_the_spot_checks_without_a_conversion() {
     let _ = test_support::analyze_ok(&without_conversion(&read(
         "fac {\n        nota t.accipe([i])\n    } cape err {\n        nota err\n    }\n    redde 0.0",
     )));
@@ -95,7 +95,7 @@ fn accipe_cape_at_the_spot_checks_without_a_conversion() {
 // --- accipe mirrors ponde's failability rule (K11-b) ------------------------
 
 #[test]
-fn accipe_runtime_index_outside_main_without_a_handler_is_rejected() {
+fn get_runtime_index_outside_main_without_a_handler_is_rejected() {
     test_support::assert_rejects_with_issue(
         &format!("functio lege(numerus i) → fractus {{\n    {TENSOR}    redde t.accipe([i])\n}}\n"),
         "failable_call_requires_handler",
@@ -103,7 +103,7 @@ fn accipe_runtime_index_outside_main_without_a_handler_is_rejected() {
 }
 
 #[test]
-fn accipe_literal_in_range_needs_no_handler_and_rejects_a_default() {
+fn get_literal_in_range_needs_no_handler_and_rejects_a_default() {
     let _ = test_support::analyze_ok(&format!(
         "functio lege() → fractus {{\n    {TENSOR}    redde t.accipe([3])\n}}\n"
     ));
@@ -114,7 +114,7 @@ fn accipe_literal_in_range_needs_no_handler_and_rejects_a_default() {
 }
 
 #[test]
-fn accipe_literal_out_of_range_is_rejected_once_at_compile_time() {
+fn get_literal_out_of_range_is_rejected_once_at_compile_time() {
     test_support::assert_rejects_with_issue(
         &format!("functio lege() → fractus {{\n    {TENSOR}    redde t.accipe([4])\n}}\n"),
         "index_provably_out_of_bounds",

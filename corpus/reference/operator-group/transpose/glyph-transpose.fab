@@ -8,12 +8,6 @@ syntax = "<rank-2 tensor expression>ᵀ"
 related = ["tensor", "matmul"]
 locale = "en"
 
-+++ text stdout
-1.0
-3.0
-2.0
-4.0
-
 +++ faber
 # =============================================================================
 # ᵀ — rank-2 postfix transpose.
@@ -49,3 +43,9 @@ main {
     print output.get([1, 0])
     print output.get([1, 1])
 }
+
++++ text stdout
+1.0
+3.0
+2.0
+4.0

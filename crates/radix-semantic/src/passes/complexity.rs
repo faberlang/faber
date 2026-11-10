@@ -48,7 +48,8 @@ pub const DEFAULT_KERNEL_COMPLEXITY_BUDGET: u32 = DEFAULT_COMPLEXITY_BUDGET;
 /// # Panics
 ///
 /// Score accumulation uses ordinary `u32` arithmetic. A body whose count or final base-point
-/// addition overflows can panic with overflow checks enabled; scores are not saturated.
+/// addition overflows can panic with overflow checks enabled; scores are not saturated. A single
+/// guard section with more clauses than fit in `u32` also panics rather than truncating its count.
 #[must_use]
 pub fn function_complexity(func: &HirFunction) -> Option<u32> {
     func.body
@@ -108,9 +109,12 @@ impl HirVisitor for DecisionPointCounter {
     }
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        // Guard clauses: +1 per `custodi` clause.
+        // Guard clauses: +1 per `custodi` clause. The score saturates rather than
+        // panics: it is a lint metric, and any count past u32 is already far over
+        // every threshold.
         if let HirStatementKind::Custodi(custodi) = &stmt.kind {
-            self.0 += u32::try_from(custodi.clauses.len()).unwrap_or(u32::MAX);
+            let clauses = u32::try_from(custodi.clauses.len()).unwrap_or(u32::MAX);
+            self.0 = self.0.saturating_add(clauses);
         }
         walk_stmt(self, stmt);
     }

@@ -9,11 +9,6 @@ syntax = "@ conversion fn f(A a) → B [⇥ E] { … } … a ↦ B [⊥ <default
 related = ["↦", "⊥", "⇥"]
 locale = "en"
 
-+++ text stdout
-212.0
-7
-0
-
 +++ faber
 # =============================================================================
 # conversio-functio — A registered conversion function serves an explicit ↦.
@@ -74,3 +69,8 @@ main {
     let Gauged fallback ← Reading { value = -4 } ↦ Gauged ⊥ Gauged { value = 0 }
     print fallback.value
 }
+
++++ text stdout
+212.0
+7
+0

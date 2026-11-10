@@ -1,0 +1,51 @@
++++ toml
+term = "performance-host-thread-kernel"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "shape_suffix", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "assignment", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
+category = "tensor"
+summary = "Shows sequential host, host-threaded, and lane-kernel mappings over identical tensor elements."
+syntax = "for range … | for from … thread worker | kernel … thread lane"
+related = ["itera", "thread", "kernel", "machina", "performance-fast-forms"]
+locale = "en"
+
++++ faber
+# Sequential, host-threaded, and kernel forms perform the same elementwise map.
+fn map_sequential(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
+    for range 0 ‥ 16 let i {
+        output[[i]] ← source[[i]] * 2.0
+    }
+}
+
+fn map_host_threads(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
+    for from source at [i] thread worker let value {
+        output[[i]] ← value * 2.0
+    }
+}
+
+@ public
+kernel map_lanes(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
+    for from source at [i] thread lane let value {
+        output[[i]] ← value * 2.0
+    }
+}
+
+main args args {
+    mut tensor<f32, [16]> source ← tf32[16] {}
+    mut tensor<f32, [16]> output ← tf32[16] {}
+    for range 0 ‥ 16 let i {
+        source[[i]] ← i ↦ f32
+    }
+    if args.length() ≻ 0 and args[0] ≡ "host-thread" {
+        map_host_threads(source, mut output)
+    }
+    elif args.length() ≻ 0 and args[0] ≡ "kernel" {
+        map_lanes(source, mut output)
+    }
+    else {
+        map_sequential(source, mut output)
+    }
+    print output[[15]]
+}
+
++++ text stdout
+30.0

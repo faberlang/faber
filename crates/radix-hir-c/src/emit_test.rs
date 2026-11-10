@@ -233,10 +233,36 @@ fn the_runtime_is_included_not_inlined() {
 }
 
 #[test]
-/// A variable divisor can be zero or -1, so the exact helper stays.
-fn remainder_by_a_variable_uses_the_exact_helper() {
-    let code = emitted("main {\n    mut int n ← 7\n    mut int d ← 2\n    print n % d\n}");
-    assert!(code.contains("faber_rem(l_n, l_d)"), "{code}");
+/// A variable divisor uses native remainder unless its zero/-1 edge needs exact handling.
+fn remainder_by_a_variable_has_a_checked_narrow_path_and_exact_fallback() {
+    let code = emitted(
+        "main {\n    mut int n ← 7\n    mut int d ← 2\n    let int r ← n % d\n    print r\n}",
+    );
+    assert!(code.contains("faber_fmod_o(l_n, l_d, &faber_o)"), "{code}");
+    assert!(
+        code.contains("faber_o ? faber_fit_i64(faber_rem(l_n, l_d)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn effectful_and_modular_remainder_stay_exact() {
+    let effectful = emitted(
+        "fn divisor() → int {\n    print \"divisor\"\n    return 2\n}\nmain {\n    mut int n ← 7\n    let int r ← n % divisor()\n    print r\n}",
+    );
+    assert!(!effectful.contains("faber_fmod_o"), "{effectful}");
+    assert!(
+        effectful.contains(
+            "int64_t faber_t0 = l_n; int64_t faber_t1 = f_divisor(); faber_rem(faber_t0, faber_t1);"
+        ),
+        "{effectful}"
+    );
+
+    let modular = emitted(
+        "main {\n    mut wrapping<u8> n ← 255\n    mut wrapping<u8> d ← 2\n    let wrapping<u8> r ← n % d\n    print r\n}",
+    );
+    assert!(!modular.contains("faber_fmod_o"), "{modular}");
+    assert!(modular.contains("faber_rem_wide"), "{modular}");
 }
 
 #[test]
@@ -301,8 +327,24 @@ fn a_callable_entry_exit_returns_its_value_as_the_process_status() {
     let code = emitted(
         "fn status() → int {\n    return 3\n}\nmain exit status() {\n    print \"done\"\n}",
     );
-    assert!(code.contains("    return (int)(f_status());\n"), "{code}");
-    assert!(!code.contains("(void)f_status();"), "{code}");
+    assert!(
+        code.contains("int64_t faber_t0 = (f_status());"),
+        "exit value is evaluated once: {code}"
+    );
+    assert!(
+        code.contains(
+            "if (faber_t0 < 0 || faber_t0 > 255) faber_trap(\"main exit code outside 0..255\");"
+        ),
+        "status range guard: {code}"
+    );
+    assert!(
+        code.contains("return (int)faber_t0;"),
+        "only the checked status is narrowed: {code}"
+    );
+    assert!(
+        !code.contains("(void)f_status();"),
+        "the status call is not discarded: {code}"
+    );
 }
 
 /// C leaves argument and operand order unspecified; Faber is left to right,
@@ -597,14 +639,14 @@ fn a_mut_list_parameter_passes_the_callers_list() {
 }
 
 #[test]
-fn genus_program_is_pinned() {
+fn class_program_is_pinned() {
     let source = include_str!("../tests/fixtures/run/genus.fab");
     let source = crate::test_support::program("genus.fab", source);
     assert_eq!(source, GENUS);
 }
 
 #[test]
-fn genus_nested_program_is_pinned() {
+fn class_nested_program_is_pinned() {
     let source = include_str!("../tests/fixtures/run/genus_nested.fab");
     let source = crate::test_support::program("genus_nested.fab", source);
     assert_eq!(source, GENUS_NESTED);
@@ -613,7 +655,7 @@ fn genus_nested_program_is_pinned() {
 /// A Faber field may be a C keyword, so members take `m_`; a genus is a
 /// forward-declared struct handled by pointer.
 #[test]
-fn genus_members_are_prefixed_and_forward_declared() {
+fn class_members_are_prefixed_and_forward_declared() {
     let code = emitted(
         "class Pouch {\n    mut int default = 1\n    mut int static = 2\n}\nmain {\n    let Pouch p ← { default = 5 }\n    print p.default, p.static\n}",
     );
@@ -645,7 +687,7 @@ fn methods_take_the_receiver_after_the_arena() {
 
 /// The show function exists only when a genus is printed or shown.
 #[test]
-fn genus_show_is_emitted_only_when_shown() {
+fn class_show_is_emitted_only_when_shown() {
     let quiet = emitted(
         "class P {\n    mut int x = 0\n}\nmain {\n    let P p ← { x = 1 }\n    print p.x\n}",
     );

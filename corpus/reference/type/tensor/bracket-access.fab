@@ -9,13 +9,6 @@ syntax = "tensor[index] | tensor[index] ← value"
 related = ["tensor", "accipe", "ponde", "lista"]
 locale = "en"
 
-+++ text stdout
-3.0
-3.0
-4.0
-4.0
-4.0
-
 +++ faber
 # =============================================================================
 # tensor — Tensor bracket read yields T or traps; bracket write lowers to ponde.
@@ -64,3 +57,10 @@ main {
     print elementum
     print elementumMethod
 }
+
++++ text stdout
+3.0
+3.0
+4.0
+4.0
+4.0

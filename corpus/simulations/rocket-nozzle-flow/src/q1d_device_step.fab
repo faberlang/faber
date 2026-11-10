@@ -147,7 +147,7 @@ kernel sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> sour
 }
 
 @ public
-kernel gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, mut tensor<f32, [14]> diagnostics) → void {
+kernel gather_flux_pair<size F, size L>(tensor<f32, [F]> face_flux, f32 output_offset, mut tensor<f32, [L]> diagnostics) → void {
     for from diagnostics at [slot] thread lane let unused {
         let f32 selected_slot ← slot ↦ f32
         if selected_slot ≡ output_offset {
@@ -160,11 +160,76 @@ kernel gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, m
 }
 
 @ public
-kernel gather_source_value(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32, [14]> diagnostics) → void {
+kernel gather_source_value<size L>(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32, [L]> diagnostics) → void {
     for from diagnostics at [slot] thread lane let unused {
         let f32 selected_slot ← slot ↦ f32
         if selected_slot ≡ output_slot {
             diagnostics[[slot]] ← source[[0]]
+        }
+    }
+}
+
+# The batched step's accept condition, computed identically by every lane
+# from the same reduced device values. A stride step is acceptable only when
+# the resident state passed its boundary summary, both RK2 stages produced
+# admissible cells, the endpoint states are valid, the CFL dt is positive and
+# finite, and no earlier step in the stride halted.
+kernel step_accepts<size L>(tensor<f32, [1]> stage_maximum, tensor<f32, [1]> candidate_maximum, tensor<i32, [2]> boundary_summary, tensor<i32, [2]> endpoint_validity, tensor<f32, [1]> dt_lane, tensor<i32, [L]> status_log, i32 k) → bool {
+    let f32 zero ← 0.0
+    let f32 finite_limit ← 3.4028234e38
+    let f32 dt ← dt_lane[[0]]
+    let bool dt_valid ← dt ≡ dt and dt ≤ finite_limit and dt ≥ -finite_limit and dt ≻ 0.0
+    let bool flags_valid ← stage_maximum[[0]] ≡ zero and candidate_maximum[[0]] ≡ zero
+    let bool endpoints_valid ← endpoint_validity[[0]] ≢ 0 and endpoint_validity[[1]] ≢ 0
+    let bool spatial_valid ← boundary_summary[[0]] ≢ 0 and boundary_summary[[1]] ≢ 0
+    # A halt at any earlier stride step stops every later step; the previous
+    # slot carries this step's inherited halt state.
+    mut f32 halted_before ← 0.0
+    if k ≢ 0 {
+        halted_before ← (status_log.get([k - 1 ∷ i32]) ⊥ 1 ∷ i32) ↦ f32
+    }
+    return halted_before ≡ zero and dt_valid and flags_valid and endpoints_valid and spatial_valid
+}
+
+# One batched step's device-side verdict. Every lane computes the same
+# decision; lane `k` logs the accepted dt and status at its own coordinate.
+@ public
+kernel step_verdict<size L>(tensor<f32, [1]> stage_maximum, tensor<f32, [1]> candidate_maximum, tensor<i32, [2]> boundary_summary, tensor<i32, [2]> endpoint_validity, tensor<f32, [1]> dt_lane, i32 k, mut tensor<f32, [L]> dt_log, mut tensor<i32, [L]> status_log) → void {
+    let bool accept ← step_accepts(stage_maximum, candidate_maximum, boundary_summary, endpoint_validity, dt_lane, status_log, k)
+    for from dt_log at [slot] thread lane let unused {
+        if slot ≡ k {
+            dt_log[[slot]] ← dt_lane[[0]]
+            if accept {
+                status_log[[slot]] ← 0 ∷ i32
+            }
+            else {
+                status_log[[slot]] ← 1 ∷ i32
+            }
+        }
+    }
+}
+
+# Pre-fill this stride's status slots with the pending sentinel; one launch
+# replaces one host upload per slot, so the replay never reads a stale entry.
+@ public
+kernel stride_pending<size L>(mut tensor<i32, [L]> status_log, i32 count) → void {
+    let i32 pending ← 2 ∷ i32
+    for from status_log at [slot] thread lane let unused {
+        if slot ≺ count {
+            status_log[[slot]] ← pending
+        }
+    }
+}
+
+@ public
+kernel commit_candidate<size N, size L>(tensor<i32, [L]> status_log, i32 k, tensor<f32, [N]> candidate_density, tensor<f32, [N]> candidate_momentum, tensor<f32, [N]> candidate_energy, mut tensor<f32, [N]> density, mut tensor<f32, [N]> momentum_x, mut tensor<f32, [N]> total_energy) → void {
+    let i32 accepted ← 0 ∷ i32
+    let i32 halt_default ← 1 ∷ i32
+    for from density at [cell] thread lane let unused {
+        if status_log.get([k]) ⊥ halt_default ≡ accepted {
+            density[[cell]] ← candidate_density[[cell]]
+            momentum_x[[cell]] ← candidate_momentum[[cell]]
+            total_energy[[cell]] ← candidate_energy[[cell]]
         }
     }
 }
@@ -249,6 +314,11 @@ fn finite_positive_f32(f32 value) → bool {
 }
 
 fn minimum_f64(f64 left, f64 right) → f64 {
+    if left ≺ right then return left
+    return right
+}
+
+fn minimum_int(int left, int right) → int {
     if left ≺ right then return left
     return right
 }
@@ -515,8 +585,10 @@ fn advance_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [
 # A single call owns one resident RK2 workspace for the full segment. The
 # explicit seed carries the global clock and convergence history across bounded
 # continuation segments; the caller's tensors are the exact f32 checkpoint.
+# Failures land in the result fields; the error channel carries only a
+# can't-happen stride failure (the argument checks upstream rule those out).
 @ public
-fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [N]> momentum_x, mut tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [F]> face_x, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, f32 back_pressure, i32 order, CaseRunOptions options, CaseRunSeed seed) → CaseBatchResult {
+fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [N]> momentum_x, mut tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [F]> face_x, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, f32 back_pressure, i32 order, CaseRunOptions options, CaseRunSeed seed) → CaseBatchResult ⇥ string {
     mut CaseBatchResult result ← empty_case_batch_result()
     let f32 zero ← 0.0
     mut list<f64> diagnostic_times ← empty
@@ -654,6 +726,41 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
     mut tensor<f32, [32]> energy_partials ← tf32[32] {}
     mut tensor<f32, [3]> residual_sums ← tf32[3] {}
     mut tensor<f32, [2]> outlet_values ← tf32[2] {}
+    # Batched-stride workspace. The log tensors hold one entry per stride step
+    # (the diagnostic slots are 14 per step); the backups hold the resident
+    # state so a stride that crossed an event time can be undone exactly.
+    mut tensor<f32, [1]> stride_stage_maximum ← tf32[1] {}
+    mut tensor<i32, [2]> stride_boundary_summary ← ti32[2] {}
+    mut tensor<f32, [512]> stride_dt_log ← tf32[512] {}
+    mut tensor<i32, [512]> stride_status_log ← ti32[512] {}
+    mut tensor<f32, [7168]> stride_diagnostics ← tf32[7168] {}
+    mut tensor<f32, [N]> stride_backup_density ← tf32[N] {}
+    mut tensor<f32, [N]> stride_backup_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> stride_backup_energy ← tf32[N] {}
+    # The flow workspace is allocated once and reused by every stride step;
+    # per-call allocation made the device bridge churn buffers and sync.
+    mut tensor<i32, [N]> stride_inlet_validity ← ti32[N] {}
+    mut tensor<i32, [N]> stride_outlet_validity ← ti32[N] {}
+    mut tensor<f32, [N]> stride_left_face_x ← tf32[N] {}
+    mut tensor<f32, [N]> stride_right_face_x ← tf32[N] {}
+    mut tensor<f32, [N]> stride_rho_left ← tf32[N] {}
+    mut tensor<f32, [N]> stride_velocity_left ← tf32[N] {}
+    mut tensor<f32, [N]> stride_pressure_left ← tf32[N] {}
+    mut tensor<f32, [N]> stride_rho_right ← tf32[N] {}
+    mut tensor<f32, [N]> stride_velocity_right ← tf32[N] {}
+    mut tensor<f32, [N]> stride_pressure_right ← tf32[N] {}
+    mut tensor<f32, [N]> stride_inlet_density ← tf32[N] {}
+    mut tensor<f32, [N]> stride_inlet_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> stride_inlet_energy ← tf32[N] {}
+    mut tensor<f32, [N]> stride_outlet_density ← tf32[N] {}
+    mut tensor<f32, [N]> stride_outlet_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> stride_outlet_energy ← tf32[N] {}
+    mut tensor<f32, [F]> stride_density_left ← tf32[F] {}
+    mut tensor<f32, [F]> stride_momentum_left ← tf32[F] {}
+    mut tensor<f32, [F]> stride_energy_left ← tf32[F] {}
+    mut tensor<f32, [F]> stride_density_right ← tf32[F] {}
+    mut tensor<f32, [F]> stride_momentum_right ← tf32[F] {}
+    mut tensor<f32, [F]> stride_energy_right ← tf32[F] {}
     q1d_step.invalid_flags(density, momentum_x, total_energy, gamma, mut bad_flags)
     q1d_time.partial_maxima(bad_flags, mut bad_partials)
     q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
@@ -673,6 +780,111 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
     mut int segment_steps ← 0
     let f64 normalized_mdot_choked ← options.mdot_choked_scale
     while accepted_steps ≺ options.max_steps and segment_steps ≺ options.segment_steps and time ≺ options.horizon and not failed and not finished {
+        # ---- Batched stride: the clean fast path. ----
+        # One host launch loop runs whole steps with every step decision made
+        # on the device (step_verdict + commit_candidate), so no per-step
+        # value crosses to the host. The host then reads the per-stride log
+        # once and replays it: accepted steps advance the f64 clock in the
+        # same order and with the same dt bits the one-step controller would
+        # have produced. The stride is bounded to stop before the next
+        # diagnostic, snapshot or horizon event; a logged halt (a step the
+        # device would retry) or a crossing falls through to the one-step
+        # controller, which owns retries, event clipping and sampling.
+        if not initial_snapshot_pending and result.accepted_dt.length() ≻ 0 {
+            let f64 next_event ← minimum_f64(options.horizon, minimum_f64(next_diagnostic_time, next_snapshot_time))
+            let f64 remaining ← next_event - time
+            let f64 last_dt ← (result.accepted_dt[result.accepted_dt.length() - 1] ↦ f64)
+            let int event_steps ← (remaining / last_dt) ↦ int via Floor ⊥ 0
+            let int step_allowance ← minimum_int(options.max_steps - accepted_steps, options.segment_steps - segment_steps)
+            let int stride_steps ← minimum_int(minimum_int(event_steps, step_allowance), 512)
+            if stride_steps ≥ 1 {
+                q1d_step.copy_component(density, mut stride_backup_density)
+                q1d_step.copy_component(momentum_x, mut stride_backup_momentum)
+                q1d_step.copy_component(total_energy, mut stride_backup_energy)
+                stride_pending(mut stride_status_log, stride_steps ↦ i32 ⊥ 0)
+                for range 0‥stride_steps let k {
+                    device_fields.spatial_operator_flow(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs, mut stride_boundary_summary, mut stride_inlet_validity, mut stride_outlet_validity, mut stride_left_face_x, mut stride_right_face_x, mut stride_rho_left, mut stride_velocity_left, mut stride_pressure_left, mut stride_rho_right, mut stride_velocity_right, mut stride_pressure_right, mut stride_inlet_density, mut stride_inlet_momentum, mut stride_inlet_energy, mut stride_outlet_density, mut stride_outlet_momentum, mut stride_outlet_energy, mut stride_density_left, mut stride_momentum_left, mut stride_energy_left, mut stride_density_right, mut stride_momentum_right, mut stride_energy_right)
+                    momentum_source_partials(cell_pressure, face_area, mut source_partials)
+                    sum_momentum_source(source_partials, mut source_start)
+                    q1d_time.spectral_radii(density, momentum_x, total_energy, area_left, area_right, cell_volume, gamma, mut radius)
+                    q1d_time.partial_maxima(radius, mut radius_partials)
+                    q1d_time.reduce_maximum(radius_partials, mut maximum_radius)
+                    q1d_time.make_dt(maximum_radius, options.cfl, mut dt_lane)
+                    q1d_step.stage1_component(density, current_density_rhs, dt_lane, mut stage_density)
+                    q1d_step.stage1_component(momentum_x, current_momentum_rhs, dt_lane, mut stage_momentum)
+                    q1d_step.stage1_component(total_energy, current_energy_rhs, dt_lane, mut stage_energy)
+                    q1d_step.invalid_flags(stage_density, stage_momentum, stage_energy, gamma, mut bad_flags)
+                    q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                    q1d_time.reduce_maximum(bad_partials, mut stride_stage_maximum)
+                    device_fields.spatial_operator_flow(stage_density, stage_momentum, stage_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut stage_mass_flux, mut stage_momentum_flux, mut stage_energy_flux, mut stage_density_rhs, mut stage_momentum_rhs, mut stage_energy_rhs, mut stride_boundary_summary, mut stride_inlet_validity, mut stride_outlet_validity, mut stride_left_face_x, mut stride_right_face_x, mut stride_rho_left, mut stride_velocity_left, mut stride_pressure_left, mut stride_rho_right, mut stride_velocity_right, mut stride_pressure_right, mut stride_inlet_density, mut stride_inlet_momentum, mut stride_inlet_energy, mut stride_outlet_density, mut stride_outlet_momentum, mut stride_outlet_energy, mut stride_density_left, mut stride_momentum_left, mut stride_energy_left, mut stride_density_right, mut stride_momentum_right, mut stride_energy_right)
+                    momentum_source_partials(cell_pressure, face_area, mut source_partials)
+                    sum_momentum_source(source_partials, mut source_stage)
+                    q1d_step.stage2_component(density, stage_density, stage_density_rhs, dt_lane, mut candidate_density)
+                    q1d_step.stage2_component(momentum_x, stage_momentum, stage_momentum_rhs, dt_lane, mut candidate_momentum)
+                    q1d_step.stage2_component(total_energy, stage_energy, stage_energy_rhs, dt_lane, mut candidate_energy)
+                    q1d_step.invalid_flags(candidate_density, candidate_momentum, candidate_energy, gamma, mut bad_flags)
+                    q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                    q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                    boundary.inlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_validity)
+                    boundary.outlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, back_pressure, mut outlet_validity)
+                    device_fields.boundary_validity_summary(inlet_validity, outlet_validity, mut endpoint_validity)
+                    step_verdict(stride_stage_maximum, bad_maximum, stride_boundary_summary, endpoint_validity, dt_lane, k ↦ i32 ⊥ 0, mut stride_dt_log, mut stride_status_log)
+                    commit_candidate(stride_status_log, k ↦ i32 ⊥ 0, candidate_density, candidate_momentum, candidate_energy, mut density, mut momentum_x, mut total_energy)
+                    gather_flux_pair(current_mass_flux, (k * 14) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(current_momentum_flux, (k * 14 + 2) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(current_energy_flux, (k * 14 + 4) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(stage_mass_flux, (k * 14 + 6) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(stage_momentum_flux, (k * 14 + 8) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(stage_energy_flux, (k * 14 + 10) ↦ f32, mut stride_diagnostics)
+                    gather_source_value(source_start, (k * 14 + 12) ↦ f32, mut stride_diagnostics)
+                    gather_source_value(source_stage, (k * 14 + 13) ↦ f32, mut stride_diagnostics)
+                }
+                # Replay: accept logged steps while their dt bits keep the
+                # host clock clear of the next event; a halt or a pending
+                # slot stops the replay at that step.
+                let list<i32> logged_status ← stride_status_log.flatten()
+                let list<f32> logged_dt ← stride_dt_log.flatten()
+                let list<f32> logged_flux ← stride_diagnostics.flatten()
+                mut f64 stride_clock ← time
+                mut int replay_steps ← 0
+                mut bool stride_crossed ← false
+                while replay_steps ≺ stride_steps {
+                    if logged_status[replay_steps] ≢ 0 {
+                        break
+                    }
+                    let f64 dt_value ← (logged_dt[replay_steps] ↦ f64)
+                    let f64 step_remaining ← next_event - stride_clock
+                    if not finite_f64(step_remaining) or step_remaining ≤ dt_value {
+                        stride_crossed ← true
+                        break
+                    }
+                    stride_clock ← stride_clock + dt_value
+                    replay_steps ← replay_steps + 1
+                }
+                if stride_crossed {
+                    q1d_step.copy_component(stride_backup_density, mut density)
+                    q1d_step.copy_component(stride_backup_momentum, mut momentum_x)
+                    q1d_step.copy_component(stride_backup_energy, mut total_energy)
+                }
+                for range 0‥replay_steps let i {
+                    result.accepted_dt.append(logged_dt[i])
+                    result.retry_counts.append(0)
+                    for range 0‥14 let slot {
+                        result.boundary_diagnostics.append(logged_flux[i * 14 + slot])
+                    }
+                }
+                accepted_steps ← accepted_steps + replay_steps
+                segment_steps ← segment_steps + replay_steps
+                time ← stride_clock
+                current_spatial_ready ← false
+                if replay_steps ≡ stride_steps and not stride_crossed {
+                    continue
+                }
+                # A partial replay (a device halt, an event crossing, or a
+                # mid-stride throw) lands here: the one-step controller redoes
+                # that step with its own decisions, byte for byte.
+            }
+        }
         mut bool current_spatial_valid ← true
         do {
             device_fields.spatial_operator(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs)

@@ -9,6 +9,9 @@ related = ["nucleum", "publica", "nota"]
 locale = "en"
 diagnostics = ["SEM008:nucleum_host_effect", "SEM008:nucleum_host_call", "SEM008:nucleum_host_type", "SEM008:nucleum_private_host_call", "SEM008:nucleum_raw_lane_id"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — kernel legality is decided by `faber check`

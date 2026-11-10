@@ -8,13 +8,6 @@ syntax = "<lista>.all(<predicate>) | <lista>.any(<predicate>)"
 related = ["omnia", "quilibet", "filtrata", "requirit", "reice"]
 locale = "en"
 
-+++ text stdout
-true
-false
-false
-true
-caught: negative dimension
-
 +++ faber
 # =============================================================================
 # omnia / quilibet — list predicate method twins.
@@ -59,3 +52,10 @@ main {
         print "caught: §"(err)
     }
 }
+
++++ text stdout
+true
+false
+false
+true
+caught: negative dimension

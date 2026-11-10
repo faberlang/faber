@@ -9,6 +9,10 @@ related = ["mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM052:use_while_mutably_borrowed"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — use while mutably borrowed (MU-4)

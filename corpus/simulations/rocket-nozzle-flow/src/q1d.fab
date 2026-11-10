@@ -35,8 +35,8 @@ fn run_case(
     let int cells ← selected_cells(input_case)
     let q1d_geometry.Geometry source_geometry ← q1d_geometry.build_geometry(input_case, cells)
     let q1d_case.NormalizedCase normalized ← q1d_case.normalize_case(input_case, source_geometry)
-    const size N ← normalized.geometry.cells
-    const size F ← N + 1
+    let size N ← normalized.geometry.cells
+    let size F ← N + 1
 
     mut tensor<f32, [N]> density ← tf32[N] {}
     mut tensor<f32, [N]> momentum_x ← tf32[N] {}
@@ -373,6 +373,12 @@ fn emit_snapshot_budgets(
         }
         if interval_dt.length() ≡ 0 or interval_clock ≢ interval_end {
             throw "q1d.snapshot_interval_step_partition_mismatch"
+        }
+        let f64 scaled_start_s ← interval_start * normalized.scales.time_s
+        let f64 scaled_end_s ← interval_end * normalized.scales.time_s
+        if scaled_end_s ≡ scaled_start_s {
+            print "budget_skipped,interval_index,§,accepted_steps,§,reason,vacuous_scaled_interval"(interval, interval_dt.length())
+            continue
         }
         let report.StockTotals start ← stock_at_snapshot(result, interval, normalized)
         let report.StockTotals end ← stock_at_snapshot(result, interval + 1, normalized)

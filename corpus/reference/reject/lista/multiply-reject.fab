@@ -10,6 +10,10 @@ related = ["lista", "⊙"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:lista_multiply_requires_glyph"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Multiplying two lists with `*` is refused by name.
 # The operator does not select elementwise multiplication.

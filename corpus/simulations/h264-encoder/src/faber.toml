@@ -7,8 +7,5 @@ edition = "2026"
 source = "."
 entry = "chroma_stage_check.fab"
 
-[build]
-kind = "bin"
-
 [locale]
 locale = "en"

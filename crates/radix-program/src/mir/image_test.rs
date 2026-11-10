@@ -530,7 +530,7 @@ fn validation_metadata_survives_apply_then_snapshot() {
 }
 
 #[test]
-fn validation_metadata_preserves_canonical_sermo_definitions() {
+fn validation_metadata_preserves_canonical_language_definitions() {
     let types = radix_types::TypeTable::new();
     let mut source = radix_mir::MirValidationContext::new(&types);
     source.sermo_def = Some(DefId(20));

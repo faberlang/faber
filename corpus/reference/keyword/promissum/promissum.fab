@@ -2,7 +2,7 @@
 term = "promissum"
 explains = ["promissum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "failable_promissum_type"]
 category = "async"
 canonical = true
 summary = "Promise-like result type associated with async finite functions."
@@ -10,9 +10,6 @@ syntax = "promissum<T> | promissum<T ⇥ E>"
 aliases = ["promise"]
 related = ["fiet", "futura", "figendum", "tacebit"]
 locale = "en"
-
-+++ text stdout
-promissum typus notus
 
 +++ faber
 # =============================================================================
@@ -43,6 +40,10 @@ promissum typus notus
 # EXPECTED OUTPUT:
 #   promissum typus notus (promissum.expected).
 
+fn pass_failable(promise<int ⇥ string> pending) → promise<int ⇥ string> {
+    return pending
+}
+
 fn compute() async → int {
     return 7
 }
@@ -50,3 +51,6 @@ fn compute() async → int {
 main {
     print "promissum typus notus"
 }
+
++++ text stdout
+promissum typus notus

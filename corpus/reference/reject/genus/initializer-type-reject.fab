@@ -10,6 +10,10 @@ related = ["genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:field_initializer_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # genus — a field initializer has the wrong type for the declared field

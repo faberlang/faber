@@ -10,6 +10,10 @@ related = ["bits", "↦", "via"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:bits_via_clause_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bits — A list<b8> bulk conversion names its byte order: via Le or via Be.

@@ -9,11 +9,6 @@ syntax = "sit T name ↢ future"
 related = ["figendum", "variandum", "fiet", "promissum"]
 locale = "la"
 
-+++ text stdout
-7
-9
-9
-
 +++ faber
 # =============================================================================
 # ↢ — Await-directed binding initializer
@@ -41,3 +36,8 @@ incipiet {
     nota mutabile
     nota illatum
 }
+
++++ text stdout
+7
+9
+9

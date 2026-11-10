@@ -9,17 +9,6 @@ syntax = "t.length() | t.rank() | t.norm() | v.length() | v.norm() | m.length()"
 related = ["tensor", "vector", "matrix", "lista", "magnitudines"]
 locale = "en"
 
-+++ text stdout
-6
-2
-5.0
-6
-3
-5.0
-4
-5.0
-4
-
 +++ faber
 # =============================================================================
 # tensor — length is the element count; rank and norm are named methods
@@ -57,3 +46,14 @@ main {
     let mf32[2, 2] m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
     print m.length()
 }
+
++++ text stdout
+6
+2
+5.0
+6
+3
+5.0
+4
+5.0
+4

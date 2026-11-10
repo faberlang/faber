@@ -12,6 +12,63 @@ fn cli_long_help_includes_llm_guidance_and_output_contract() {
 }
 
 #[test]
+fn cli_debug_group_is_hidden_from_root_commands_but_has_a_help_entry() {
+    let mut command = Cli::command();
+    let root_help = command.render_long_help().to_string();
+    let visible_commands = root_help
+        .split("LLM Guidance:")
+        .next()
+        .unwrap_or(&root_help);
+    for hidden in ["debug", "lex", "parse", "hir", "mir", "cli-ir"] {
+        assert!(
+            !visible_commands.lines().any(|line| line.trim() == hidden),
+            "{hidden} should not be a root command entry:\n{visible_commands}"
+        );
+    }
+    assert!(root_help.contains("Developer tools"));
+    assert!(root_help.contains("faber debug"));
+
+    let debug = command
+        .find_subcommand_mut("debug")
+        .expect("hidden debug command remains discoverable to explicit callers");
+    let debug_help = debug.render_long_help().to_string();
+    for subcommand in ["lex", "parse", "hir", "mir", "cli-ir", "abi"] {
+        assert!(
+            debug_help.contains(subcommand),
+            "missing {subcommand}: {debug_help}"
+        );
+    }
+}
+
+#[test]
+fn cli_parses_debug_and_hidden_phase_dump_spellings() {
+    let debug =
+        Cli::try_parse_from(["faber", "debug", "lex", "sample.fab"]).expect("parse debug lex");
+    assert!(matches!(
+        debug.command,
+        Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+            command: crate::cli::DebugCommand::Lex(_)
+        }))
+    ));
+
+    let alias = Cli::try_parse_from(["faber", "lex", "sample.fab"])
+        .expect("parse hidden top-level lex alias");
+    assert!(matches!(alias.command, Some(crate::cli::Command::Lex(_))));
+
+    let abi = Cli::try_parse_from(["faber", "debug", "abi", "--format", "rust", "-o", "abi.rs"])
+        .expect("parse debug abi");
+    assert!(matches!(
+        abi.command,
+        Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+            command: crate::cli::DebugCommand::Abi(crate::cli::AbiArgs {
+                format: crate::cli::AbiFormat::Rust,
+                ..
+            })
+        }))
+    ));
+}
+
+#[test]
 fn cli_parses_c_one_liner_without_subcommand() {
     let cli = Cli::try_parse_from(["faber", "-c", "incipit { nota 1 }"]).expect("parse -c");
     assert!(cli.command.is_none());
@@ -335,6 +392,7 @@ fn cli_leaves_build_target_unset_when_omitted() {
         panic!("expected build subcommand");
     };
     assert_eq!(args.target, None);
+    assert_eq!(args.out_dir, None);
     assert_eq!(args.input, "pkg");
 }
 
@@ -355,12 +413,68 @@ fn cli_parses_build_output_and_mode_flags() {
     let Some(crate::cli::Command::Build(args)) = build.command else {
         panic!("expected build subcommand");
     };
-    assert_eq!(args.out_dir, std::path::PathBuf::from("dist"));
+    assert_eq!(args.out_dir, Some(std::path::PathBuf::from("dist")));
     assert!(args.package);
     assert!(args.release);
     assert!(args.format);
     assert!(args.linter);
     assert_eq!(args.input, "pkg");
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn cli_build_package_rust_binary_is_copied_to_out_dir() {
+    use std::fs;
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().expect("temporary workspace");
+    let package = temp.path().join("package");
+    let source = package.join("src");
+    let out_dir = temp.path().join("artifacts");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"cli-artifact\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write package manifest");
+    fs::write(source.join("main.fab"), "main { }\n").expect("write entry source");
+
+    let build = Command::new(crate::commands::format_test::faber_binary())
+        .args(["build", "-t", "rust", "-o"])
+        .arg(&out_dir)
+        .arg(&package)
+        .output()
+        .expect("run faber package build");
+    assert!(
+        build.status.success(),
+        "faber build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let published = out_dir.join("cli-artifact");
+    assert!(
+        published.is_file(),
+        "missing output artifact at {}",
+        published.display()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&build.stdout).trim(),
+        published.to_string_lossy()
+    );
+    let package_binary = package.join("target/debug/cli-artifact");
+    assert!(
+        package_binary.is_file(),
+        "Cargo's package artifact is retained"
+    );
+    assert!(package.join("target/faber/src/main.rs").is_file());
+    let run = Command::new(&published)
+        .output()
+        .expect("run published binary");
+    assert!(
+        run.status.success(),
+        "published artifact failed to run: {run:?}"
+    );
 }
 
 #[test]

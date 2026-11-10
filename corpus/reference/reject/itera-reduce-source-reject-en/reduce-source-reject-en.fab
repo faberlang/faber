@@ -8,6 +8,10 @@ canonical = false
 summary = "A bare reduce expression is refused as a loop source; bind it to a name first."
 no_expected = "rejects"
 diagnostic = "PARSE030:itera_source_sort_reduce_unbound"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: a reduce expression is never

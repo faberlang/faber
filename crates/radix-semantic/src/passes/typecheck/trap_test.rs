@@ -73,7 +73,7 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
 }
 
 #[test]
-fn trap_of_vacuum_success_keeps_the_success_slot_explicit() {
+fn trap_of_unit_success_keeps_the_success_slot_explicit() {
     // `capta` over `→ vacuum ⇥ E`: the `R` slot stays `vacuum` (it is a slot,
     // not a union member to normalize away), so `returned { value }` and
     // `thrown { error }` stay distinguishable whatever the two types are.
@@ -137,7 +137,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
         "    }\n",
         "}\n",
     ));
-    // And the witness is real: a textus-only member access inside the
+    // And the witness is real: a text-only member access inside the
     // `returned` arm is a typed error, not an open hole.
     test_support::assert_rejects_with_issue(
         concat!(
@@ -155,7 +155,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
 }
 
 #[test]
-fn trap_captures_iace_payload() {
+fn trap_captures_raise_payload() {
     // An explicit `iace` inside the body is an alternate exit toward the
     // same `T` slot — no channel-specific typing.
     let result = test_support::analyze_ok(concat!(

@@ -39,7 +39,7 @@ incipit {
 }
 
 #[test]
-fn baseline_summa_mut_out_shape_is_legal() {
+fn baseline_sum_mut_out_shape_is_legal() {
     let _ = analyze_ok_la(
         r"
 functio summa(tf32[256] a, varia tf32[1] out, u32 id) → vacuum {

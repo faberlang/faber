@@ -8,9 +8,6 @@ syntax = "list<u8, size N> ↦ list<b8, size M>"
 related = ["↦", "lista", "list<b8>", "u8"]
 locale = "en"
 
-+++ text stdout
-[0x01, 0x02]
-
 +++ faber
 # =============================================================================
 # bounded list<u8, size N> to list<b8, size M> — compile-admitted byte carrier route
@@ -31,3 +28,6 @@ main {
     let list<b8, size 8> out ← raw ↦ list<b8, size 8>
     print out
 }
+
++++ text stdout
+[0x01, 0x02]

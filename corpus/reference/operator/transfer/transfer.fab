@@ -10,11 +10,6 @@ aliases = ["transfer", "copy-into"]
 related = ["tensor"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0]
-[1.0, 3.0, 2.0, 4.0]
-[2.0, 4.0, 6.0, 8.0]
-
 +++ faber
 # =============================================================================
 # ⇇ — copy-into (EBNF row [158] transfer, consumed by row [159] assignment).
@@ -84,3 +79,8 @@ main {
     target ⇇ source + source
     print target.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]
+[1.0, 3.0, 2.0, 4.0]
+[2.0, 4.0, 6.0, 8.0]

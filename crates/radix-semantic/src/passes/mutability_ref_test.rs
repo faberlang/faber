@@ -120,7 +120,7 @@ incipit {
 }
 
 #[test]
-fn genus_field_projection_is_a_ref_view() {
+fn record_field_projection_is_a_ref_view() {
     let result = analyze_ok_la(
         r"
 genus Persona {
@@ -160,7 +160,7 @@ fn field_expr_ty(expr: &radix_hir::HirExpression) -> Option<crate::TypeId> {
 }
 
 #[test]
-fn genus_field_mutating_receiver_rejects() {
+fn record_field_mutating_receiver_rejects() {
     assert_rejects_with_issue_la(
         r"
 genus Persona {
@@ -176,7 +176,7 @@ incipit {
 }
 
 #[test]
-fn genus_field_projection_assignment_rejects() {
+fn record_field_projection_assignment_rejects() {
     assert_rejects_with_issue_la(
         r"
 genus Persona {
@@ -192,7 +192,7 @@ incipit {
 }
 
 #[test]
-fn ref_param_field_write_has_no_de_parameter_report() {
+fn ref_param_field_write_has_no_reference_parameter_report() {
     let src = "genus Punctum { varia numerus x }\nfunctio f(de Punctum p) → vacuum { p.x ← 1 }\nincipit { }";
     let result = crate::test_support::analyze_source_la(src);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
@@ -207,15 +207,6 @@ fn ref_param_field_write_has_no_de_parameter_report() {
             .iter()
             .all(|e| crate::test_support::issue(e) != Some("assign_to_de_parameter")),
         "one fault, one report: {errors:?}"
-    );
-}
-
-#[test]
-fn ref_param_whole_value_write_re_points_the_name() {
-    // Binding-words ruling 2026-10-15: a ref (or bare) parameter's name is
-    // re-pointable inside the callee; only a write through it is refused.
-    crate::test_support::assert_accepts_la(
-        "functio f(de numerus n) → vacuum { n ← 1 }\nincipit { }",
     );
 }
 
@@ -242,14 +233,5 @@ fn ref_param_index_write_reports_exactly_one_diagnostic() {
         crate::test_support::issue(errors[0]),
         Some(ISSUE_ASSIGN_THROUGH_REF),
         "{errors:?}"
-    );
-}
-
-#[test]
-fn ref_param_whole_value_write_re_points_the_parameter() {
-    // Binding-words ruling 2026-10-15: `p ← q` re-points the ref parameter's
-    // name (callee-local); it is not a second assignment.
-    crate::test_support::assert_accepts_la(
-        "genus Punctum { varia numerus x }\nfunctio f(de Punctum p, Punctum q) → vacuum { p ← q }\nincipit { }",
     );
 }

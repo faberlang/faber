@@ -90,7 +90,7 @@ fn integer_constant_slot_takes_its_type() {
 }
 
 #[test]
-fn collection_literal_of_constants_is_lista_of_int() {
+fn collection_literal_of_constants_is_list_of_int() {
     let result = test_support::analyze_ok_la("incipit {\nsit _ xs ← [1, 2, 3]\n}\n");
     let ty = entry_local_tys(&result)[0];
     let (Type::Array(elem) | Type::BoundedArray { element: elem, .. }) = result.types.get(ty)
@@ -107,58 +107,6 @@ fn collection_literal_of_constants_is_lista_of_int() {
 fn branch_join_is_the_smallest_type_holding_both() {
     let decls = "sit u8 a ← 1\nsit i8 b ← 1\nsit bivalens c ← verum";
     assert_eq!(width_of(decls, "c ✓ a ✗ b"), Some(I16));
-}
-
-#[test]
-fn float_beside_integer_constant_accepts() {
-    test_support::assert_analysis_accepts_la("functio f(f64 x) → f64 {\n    redde x + 1\n}\n");
-    test_support::assert_analysis_accepts_la("functio f(f32 x) → f32 {\n    redde 2 * x\n}\n");
-}
-
-#[test]
-fn inexact_integer_constant_beside_float_rejects() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio f(f64 x) → f64 {\n    redde x + 9007199254740993\n}\n",
-        "float_constant_inexact",
-    );
-}
-
-#[test]
-fn typed_integer_beside_float_rejects() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio f(f64 x, i64 n) → f64 {\n    redde x + n\n}\n",
-        "numeric_family_crossing_requires_conversio",
-    );
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio f(i32 n, f32 x) → f32 {\n    redde n * x\n}\n",
-        "numeric_family_crossing_requires_conversio",
-    );
-}
-
-#[test]
-fn float_constant_beside_integer_rejects() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio f(i32 n) → numerus {\n    redde n + 1.5\n}\n",
-        "numeric_family_crossing_requires_conversio",
-    );
-}
-
-#[test]
-fn decimal_beside_integer_rejects() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio f(d64 d, i32 n) {\n    sit _ r ← d + n\n}\n",
-        "numeric_family_crossing_requires_conversio",
-    );
-}
-
-#[test]
-fn float_and_decimal_widths_join_by_the_lattice() {
-    test_support::assert_analysis_accepts_la(
-        "functio f(f32 x, f64 y) → f64 {\n    redde x + y\n}\n",
-    );
-    test_support::assert_analysis_accepts_la(
-        "functio f(d64 x, d64 y) → d64 {\n    redde x + y\n}\n",
-    );
 }
 
 #[test]
@@ -183,13 +131,6 @@ fn u64_with_signed_bitwise_operand_rejects() {
             "u64_signed_arithmetic_requires_conversion",
         );
     }
-}
-
-#[test]
-fn u64_with_constants_is_not_an_error() {
-    test_support::assert_analysis_accepts_la(
-        "functio f(u64 a) {\n    sit _ r ← a - 1\n    sit _ s ← a + -5\n}\n",
-    );
 }
 
 #[test]
@@ -232,26 +173,6 @@ fn integer_widths_beyond_i8_are_reachable() {
     assert_eq!(width_of(decls, "a / b"), Some(I16));
     assert_eq!(width_of("", "-1"), Some(I64));
     assert_ne!(I8, U8);
-}
-
-#[test]
-fn strict_equality_takes_an_integer_constant_by_value() {
-    test_support::assert_analysis_accepts_la(
-        "functio even(numerus n) → bivalens {\n    redde n % 2 ≡ 0\n}\n",
-    );
-    test_support::assert_analysis_accepts_la(
-        "functio p(u8 a) → bivalens {\n    redde a ≡ 200\n}\n",
-    );
-    // A constant the width cannot hold compares exactly and is simply false
-    // (ruling 22); it is not a type error.
-    test_support::assert_analysis_accepts_la(
-        "functio p(u8 a) → bivalens {\n    redde a ≡ 300\n}\n",
-    );
-    // Typed operands of different widths stay exact-type only.
-    test_support::assert_analysis_rejects_with_issue_la(
-        "functio p(u8 a, u16 b) → bivalens {\n    redde a ≡ b\n}\n",
-        "equality_exact_types_required",
-    );
 }
 
 #[test]

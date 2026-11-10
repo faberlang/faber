@@ -175,6 +175,7 @@ fn prepare(
             .iter()
             .map(|(def, name)| (*def, name.clone()))
             .collect(),
+        json_keys: validation.json_struct_field_keys.clone(),
         enum_variants: validation
             .enum_variants
             .iter()
@@ -392,9 +393,10 @@ fn admits_none(table: &TypeTable, ty: radix_types::TypeId) -> bool {
 /// The result is keyed by program-scoped callee ID and zero-based parameter index; absence
 /// means no widening was inferred, not proof that an argument is always present. Only pairs
 /// whose parameter type changes are stored. Adds optional types to `table` without changing
-/// MIR. Lowering currently refuses signatures with these entries because defaults and
-/// none-tolerant reads are not implemented. Thus an unreachable call can still cause a
-/// reachable callee to be refused; this is not reachability-sensitive omission analysis.
+/// MIR. Lowering passes and holds each such parameter as its optional box; an ordinary read
+/// unwraps it and option operations read the box. Thus an unreachable call can still make a
+/// reachable callee's parameter boxed; this is not reachability-sensitive omission analysis.
+/// An omitted argument staged as `%t = const nil` in a plain-typed temp counts as none-like.
 fn optional_params(
     program: &MirProgram,
     table: &mut TypeTable,
@@ -414,20 +416,43 @@ fn optional_params(
             .iter()
             .map(|temp| (temp.id, temp.ty))
             .collect();
+        // EDGE: an omitted bare-optional argument is staged as `%t = const nil` in a temp typed
+        // by the parameter's plain type, so the slot's declared type alone does not show it.
+        let mut nil_locals = handroll::FxHashSet::default();
+        let mut nil_temps = handroll::FxHashSet::default();
+        for block in &function.blocks {
+            for statement in &block.statements {
+                if let MirStatementKind::Assign { place, value } = &statement.kind
+                    && place.projections.is_empty()
+                    && matches!(
+                        value.kind,
+                        radix_mir::MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil))
+                    )
+                {
+                    match place.base {
+                        MirPlaceBase::Local(id) => nil_locals.insert(id),
+                        MirPlaceBase::Temp(id) => nil_temps.insert(id),
+                    };
+                }
+            }
+        }
         // These are declared slot types, not the last assigned values: an option-typed slot
         // counts even if this particular path happens to contain a present value.
         let none_like = |table: &TypeTable, operand: &MirOperand| match operand {
             MirOperand::Constant(MirConstant::Nil) => true,
             MirOperand::Place(place) if place.projections.is_empty() => {
-                let ty = match place.base {
-                    MirPlaceBase::Local(id) => locals.get(&id),
-                    MirPlaceBase::Temp(id) => temps.get(&id),
+                let (staged, ty) = match place.base {
+                    MirPlaceBase::Local(id) => (nil_locals.contains(&id), locals.get(&id)),
+                    MirPlaceBase::Temp(id) => (nil_temps.contains(&id), temps.get(&id)),
                 };
-                ty.is_some_and(|ty| admits_none(table, ty.semantic_id()))
+                staged || ty.is_some_and(|ty| admits_none(table, ty.semantic_id()))
             }
-            MirOperand::Temp(id) => temps
-                .get(id)
-                .is_some_and(|ty| admits_none(table, ty.semantic_id())),
+            MirOperand::Temp(id) => {
+                nil_temps.contains(id)
+                    || temps
+                        .get(id)
+                        .is_some_and(|ty| admits_none(table, ty.semantic_id()))
+            }
             _ => false,
         };
         let mut calls: Vec<(radix_mir::MirFunctionId, &[MirOperand])> = Vec::new();
@@ -586,10 +611,10 @@ mod tests {
     fn none_and_unions_with_none_admit_none() {
         let mut table = TypeTable::new();
         let nihil = table.primitive(Primitive::Nihil);
-        let numerus = table.primitive(Primitive::Numerus);
+        let number = table.primitive(Primitive::Numerus);
         assert!(admits_none(&table, nihil));
-        assert!(!admits_none(&table, numerus));
-        let union = table.intern(Type::Union(vec![numerus, nihil]));
+        assert!(!admits_none(&table, number));
+        let union = table.intern(Type::Union(vec![number, nihil]));
         assert!(admits_none(&table, union));
     }
 }

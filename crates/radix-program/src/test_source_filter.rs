@@ -193,32 +193,33 @@ pub fn path_pattern_matches(pattern: &str, rel: &str) -> bool {
 
 /// Full-string byte matching for the single-wildcard dialect.
 ///
-/// Byte comparison is sufficient for literal UTF-8 text; `*` has no character
-/// or directory-boundary constraints. Multiple stars can revisit the same
-/// suffixes, so this is not a linear-time glob implementation.
+/// A wildcard consumes any number of bytes, including `/`. The matcher retries
+/// from the most recent `*` when a later literal fails, avoiding recursive
+/// backtracking and its exponential work/stack growth on patterns with many stars.
 fn glob_match(pattern: &str, text: &str) -> bool {
-    // Keeping the star in the consuming branch lets it absorb any number of bytes;
-    // advancing it first lets the remaining literal suffix decide when to stop.
-    // Each recursive step shortens a slice, so matching terminates on finite inputs, but
-    // recursion depth still grows with pattern/text byte length; there is no stack-depth guard.
-    fn rec(p: &[u8], t: &[u8]) -> bool {
-        match (p.first(), t.first()) {
-            (None, None) => true,
-            (Some(b'*'), _) => {
-                // Retain the star while consuming input, allowing it to span `/`.
-                if rec(&p[1..], t) {
-                    return true;
-                }
-                if !t.is_empty() && rec(p, &t[1..]) {
-                    return true;
-                }
-                false
-            }
-            (Some(pc), Some(tc)) if pc == tc => rec(&p[1..], &t[1..]),
-            _ => false,
+    let pattern = pattern.as_bytes();
+    let text = text.as_bytes();
+    let (mut pattern_index, mut text_index) = (0, 0);
+    let (mut last_star, mut star_text_index) = (None, 0);
+
+    while text_index < text.len() {
+        if pattern.get(pattern_index) == Some(&text[text_index]) {
+            pattern_index += 1;
+            text_index += 1;
+        } else if pattern.get(pattern_index) == Some(&b'*') {
+            last_star = Some(pattern_index);
+            pattern_index += 1;
+            star_text_index = text_index;
+        } else if let Some(star) = last_star {
+            pattern_index = star + 1;
+            star_text_index += 1;
+            text_index = star_text_index;
+        } else {
+            return false;
         }
     }
-    rec(pattern.as_bytes(), text.as_bytes())
+
+    pattern[pattern_index..].iter().all(|byte| *byte == b'*')
 }
 
 #[cfg(test)]

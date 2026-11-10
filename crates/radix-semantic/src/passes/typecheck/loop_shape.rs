@@ -33,7 +33,7 @@ pub(super) const ISSUE_LOOP_COLLECTION_SHAPE_CHANGE: &str = "loop_collection_sha
 /// particular call only replaces a value. Matching the receiver kind as well as
 /// the name avoids rejecting unrelated methods with the same spelling.
 const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, &str)] = &[
-    // lista: append (appende and its sink twin immerge), extend, remove first/last,
+    // list: append (appende and its sink twin immerge), extend, remove first/last,
     // in-place reverse, in-place sort.
     (IntrinsicReceiver::Lista, "appende"),
     (IntrinsicReceiver::Lista, "immerge"),

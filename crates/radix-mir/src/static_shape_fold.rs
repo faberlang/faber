@@ -483,7 +483,7 @@ fn fold_statement(
             Ok(MirStatement {
                 kind: MirStatementKind::Construct {
                     destination: place.clone(),
-                    aggregate: shape_lista_construct(call.return_ty, &dims),
+                    aggregate: shape_list_construct(call.return_ty, &dims),
                 },
                 span: statement.span,
             })
@@ -662,7 +662,7 @@ fn fill_receiver_for_create(
 
 /// A constant `lista<numerus>` construct of the literal dims (the folded
 /// `magnitudines()` result).
-fn shape_lista_construct(ty: MirType, dims: &[i64]) -> MirAggregate {
+fn shape_list_construct(ty: MirType, dims: &[i64]) -> MirAggregate {
     MirAggregate {
         kind: MirAggregateKind::Array,
         ty,

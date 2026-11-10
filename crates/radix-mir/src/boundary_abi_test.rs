@@ -16,12 +16,12 @@ use crate::{
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
-/// f32 (`fractus<f32>`) — the fixture's scalar surface.
+/// f32 (`float<f32>`) — the fixture's scalar surface.
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
 }
 
-/// f16 (`fractus<f16>`) — a host value that widens into f32 in ordinary MIR
+/// f16 (`float<f16>`) — a host value that widens into f32 in ordinary MIR
 /// but carries the wrong element type at the typed boundary.
 fn f16(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16))
@@ -191,6 +191,42 @@ fn boundary_abi_accepts_exact_scalar_call() {
     validate_boundary_abi(&program, &calls, &context).expect("the exact scalar call is valid");
 }
 
+/// A compiler-injected lane is a launch builtin, not a user argument at the host boundary.
+#[test]
+fn boundary_abi_ignores_the_implicit_lane_parameter() {
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let mut kernel_function = kernel(1, vec![param(10, f32_ty)], f32_ty);
+    kernel_function.params.push(MirParam {
+        local: MirLocalId(11),
+        name: None,
+        ty: u32_ty,
+        mode: MirParamMode::Lane,
+        span: Span::default(),
+    });
+    let program = MirProgram {
+        functions: vec![
+            kernel_function,
+            host_with_calls(
+                2,
+                vec![param(20, f32_ty)],
+                vec![local(30, f32_ty)],
+                vec![call_stmt(
+                    1,
+                    Some(30),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
+                )],
+                f32_ty,
+            ),
+        ],
+    };
+    let context = MirValidationContext::new(&types);
+    let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
+    validate_boundary_abi(&program, &calls, &context)
+        .expect("the launch supplies the implicit lane value");
+}
+
 /// Wrong type: an f16 value crosses a boundary that declares f32. General MIR
 /// allows the widening; the typed boundary requires the exact carried element
 /// type fact.
@@ -316,22 +352,71 @@ fn boundary_abi_rejects_observing_own_output() {
 
 // ── DDCP3-U5 (gate 6): unsupported callsite shapes ─────────────────────────
 
-/// Red: a boundary call through a `Definition` callee — a callee the direct
-/// region-call ABI cannot lower to the prepared-region symbol. The lane
-/// emits exactly ONE boundary form (the direct call to the region symbol
-/// with bounded numeric fields); a callsite shape it cannot map to that form
-/// is rejected before emission (never a module that calls a never-emitted
-/// kernel body).
+/// Red: a boundary call through a `Definition` shared by multiple program
+/// functions cannot identify one emitted kernel for the prepared-region call.
+/// Ambiguous definitions fail closed before the consumer can reference a kernel
+/// body directly.
 #[test]
-fn boundary_abi_rejects_definition_callee_callsite_shape() {
+fn boundary_abi_rejects_ambiguous_definition_callee_callsite_shape() {
     let mut types = TypeTable::default();
     let f32_ty = f32(&mut types);
+    let mut first_kernel = kernel(1, vec![param(10, f32_ty)], f32_ty);
+    first_kernel.source = Some(radix_hir::DefId(1));
+    let second_kernel = MirFunction {
+        source: Some(radix_hir::DefId(1)),
+        ..kernel(3, vec![param(11, f32_ty)], f32_ty)
+    };
     let program = MirProgram {
         functions: vec![
-            MirFunction {
-                source: Some(radix_hir::DefId(1)),
-                ..kernel(1, vec![param(10, f32_ty)], f32_ty)
-            },
+            first_kernel,
+            second_kernel,
+            host_with_calls(
+                2,
+                vec![param(20, f32_ty)],
+                vec![local(30, f32_ty)],
+                vec![MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::local(MirLocalId(30))),
+                        callee: MirCallee::Definition {
+                            source: radix_hir::DefId(1),
+                            type_args: Vec::new(),
+                        },
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
+                    },
+                    span: Span::default(),
+                }],
+                f32_ty,
+            ),
+        ],
+    };
+    let context = MirValidationContext::new(&types);
+    let calls = derive_boundary_calls(&program, &[MirFunctionId(1), MirFunctionId(3)]);
+
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].region.kernels,
+        vec![MirFunctionId(1), MirFunctionId(3)]
+    );
+    match validate_boundary_abi(&program, &calls, &context) {
+        Err(BoundaryAbiError::UnlowerableCallsiteShape { kernel, .. }) => {
+            assert_eq!(kernel, MirFunctionId(1));
+        }
+        other => panic!("expected an ambiguous CallsiteShape violation, got {other:?}"),
+    }
+}
+
+/// A uniquely resolved semantic definition is a valid direct boundary shape:
+/// the LLVM host lane can replace its source-level callee with the prepared
+/// region call without ever emitting the device kernel body as host-callable.
+#[test]
+fn boundary_abi_accepts_uniquely_resolved_definition_callee() {
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let mut kernel_function = kernel(1, vec![param(10, f32_ty)], f32_ty);
+    kernel_function.source = Some(radix_hir::DefId(1));
+    let program = MirProgram {
+        functions: vec![
+            kernel_function,
             host_with_calls(
                 2,
                 vec![param(20, f32_ty)],
@@ -353,16 +438,9 @@ fn boundary_abi_rejects_definition_callee_callsite_shape() {
     };
     let context = MirValidationContext::new(&types);
     let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
-
-    // The Definition callee resolves to the kernel, so the boundary derives
-    // one call through it — and the gate rejects the unsupported shape.
     assert_eq!(calls.len(), 1);
-    match validate_boundary_abi(&program, &calls, &context) {
-        Err(BoundaryAbiError::UnlowerableCallsiteShape { kernel, .. }) => {
-            assert_eq!(kernel, MirFunctionId(1));
-        }
-        other => panic!("expected a CallsiteShape violation, got {other:?}"),
-    }
+    validate_boundary_abi(&program, &calls, &context)
+        .expect("the unique Definition callee maps to the prepared region");
 }
 
 /// Green: a function-constant value callee (`call kernel(_0)` lowered as a
@@ -412,7 +490,7 @@ fn boundary_abi_version_is_carried() {
         .expect("empty partition derives");
     assert!(!partition.has_device());
     assert_eq!(partition.call_abi_version, HOST_CALL_ABI_VERSION);
-    assert!(partition.boundary_calls.is_empty());
+    assert_eq!(partition.boundary_calls.len(), 0);
 }
 
 // ── NGAB1-U4: batch compatible call shapes ────────────────────────────────

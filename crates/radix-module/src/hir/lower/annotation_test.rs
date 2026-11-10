@@ -3,7 +3,7 @@ use crate::hir::{HirAnnotation, HirAnnotationField, HirAnnotationValue, HirAvail
 use crate::lexer::{Interner, Span};
 
 #[test]
-fn test_try_parse_nondum_annotation_positive() {
+fn test_try_parse_unstable_annotation_positive() {
     let mut interner = Interner::new();
     let family = interner.intern("nondum");
     let name_target = interner.intern("target");
@@ -40,7 +40,7 @@ fn test_try_parse_nondum_annotation_positive() {
 }
 
 #[test]
-fn test_try_parse_nondum_annotation_wrong_family_returns_none() {
+fn test_try_parse_unstable_annotation_wrong_family_returns_none() {
     let mut interner = Interner::new();
     let family = interner.intern("optio");
 

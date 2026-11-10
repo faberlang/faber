@@ -9,8 +9,8 @@ syntax = "incipit argumenta <name> <block>"
 related = ["argumenta", "incipit", "cli"]
 locale = "la"
 
-+++ text stdout
-["a", "b"]
+[case]
+args = ["a", "b"]
 
 +++ faber
 # =============================================================================
@@ -33,3 +33,6 @@ locale = "la"
 incipit argumenta args {
     nota args
 }
+
++++ text stdout
+["a", "b"]

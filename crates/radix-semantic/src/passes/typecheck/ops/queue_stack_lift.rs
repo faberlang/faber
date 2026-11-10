@@ -13,7 +13,7 @@
 //! an unsupported pair emits a glyph diagnostic and returns `Some(error_type)` rather
 //! than falling through to scalar rules. Helpers may intern types/indices but neither
 //! rewrite HIR nor perform I/O. Runtime pairing and target admission belong to later
-//! HIR consumers or MIR lowering, not this type rule. List glyphs live in `lista_lift.rs`.
+//! HIR consumers or MIR lowering, not this type rule. List glyphs live in `list_lift.rs`.
 
 use super::{
     GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED,
@@ -75,9 +75,13 @@ impl TypeChecker<'_> {
         }
         // There is no symbolic-minimum index constructor on this path. Rejecting an
         // uncombinable pair avoids publishing a guessed result bound to later stores.
-        let Some(capacity) = self.queue_stack_min_capacity(left.capacity, right.capacity) else {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
-            return Some(self.error_type);
+        let capacity = match self.queue_stack_min_capacity(left.capacity, right.capacity) {
+            super::QueueStackCapacity::Conflict => {
+                self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+                return Some(self.error_type);
+            }
+            super::QueueStackCapacity::Unbounded => None,
+            super::QueueStackCapacity::Bounded(capacity) => Some(capacity),
         };
         Some(self.queue_stack_result(left.kind, left.element, capacity))
     }

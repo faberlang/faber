@@ -28,11 +28,36 @@ use radix_lexer::Span;
 
 /// Every source must have an interval type; a non-range member diagnoses here.
 const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
-/// N ranges bind N binders; a count mismatch never binds partially.
+/// Source and binder counts must match; recovery installs only paired bindings.
 const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
     "itera_range_source_binder_arity_mismatch";
 /// A binder spelling may not also name an extent reference.
 const ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING: &str = "itera_range_extent_binder_shadowing";
+
+/// Reject a one-range loop whose binder spelling also appears in its extent.
+pub(super) fn check_range_extent_binder_shadowing(
+    checker: &mut TypeChecker<'_>,
+    range: &HirExpression,
+    binder_name: Symbol,
+) {
+    let mut collector = ExtentReferenceCollector::default();
+    collector.visit_expr(range);
+    for def in collector.defs {
+        let referenced = checker
+            .binding_names
+            .get(&def)
+            .copied()
+            .or_else(|| checker.resolver.get_symbol(def).map(|symbol| symbol.name));
+        if referenced == Some(binder_name) {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING,
+                range.span,
+            );
+            break;
+        }
+    }
+}
 
 /// Check a range product, type its scoped binders and body, and return `vacuum`.
 ///
@@ -112,7 +137,7 @@ pub(super) fn check_range_product_expr(
             );
             // Recovery placeholder: the binder still gets a numeric type so
             // the body reports its own errors instead of cascading this one.
-            element_tys.push(checker.numerus_type());
+            element_tys.push(checker.number_type());
         }
     }
 

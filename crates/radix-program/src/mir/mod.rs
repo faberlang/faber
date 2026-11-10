@@ -868,6 +868,7 @@ mod helper_order_device_tests;
 #[path = "sibling_generic_device_entry_test.rs"]
 mod sibling_generic_device_entry_tests;
 
+#[cfg(test)]
 #[path = "generic_device_link_test.rs"]
 mod generic_device_link_tests;
 

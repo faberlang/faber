@@ -95,7 +95,7 @@ class Params {
 }
 
 # What the host needs from terrain.json (the rest of the file is provenance).
-@ json { }
+@ json
 @ public
 class GeoMeta {
     let int step
@@ -103,7 +103,7 @@ class GeoMeta {
     let int height
 }
 
-@ json { }
+@ json
 @ public
 class Meta {
     let int width

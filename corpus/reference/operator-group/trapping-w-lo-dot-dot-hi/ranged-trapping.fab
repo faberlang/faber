@@ -10,17 +10,6 @@ syntax = "trapping<i32, -2 ‥ 3>"
 related = ["saturating<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
-+++ text stdout
-2
--2
-4
-2
--2
-5
-7
-30
-200
-
 +++ faber
 # =============================================================================
 # trapping<W, lo ‥ hi> — a store outside the range traps
@@ -82,3 +71,14 @@ main {
     let u8 plain ← same
     print plain
 }
+
++++ text stdout
+2
+-2
+4
+2
+-2
+5
+7
+30
+200

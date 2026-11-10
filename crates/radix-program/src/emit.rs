@@ -86,7 +86,11 @@ pub struct PackageModuleEmission {
 /// primary output on refusal. The single-stream wrapper may merge these sources;
 /// multi-file consumers retain them. The callback owns any I/O and panics.
 #[cfg(feature = "hir-go")]
-pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
+pub type GoPackageEmit = fn(
+    &AnalyzedProgram,
+    &Path,
+    Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult;
 
 /// Product callback for assembling an already analyzed TypeScript package.
 ///
@@ -95,7 +99,8 @@ pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 /// Report refusals as diagnostics without output. The callback owns any I/O and
 /// panics. Outer wrappers enforce final warning policy after the callback returns.
 #[cfg(feature = "hir-ts")]
-pub type TsPackageEmit = fn(&AnalyzedProgram, &Path) -> CompileResult;
+pub type TsPackageEmit =
+    fn(&AnalyzedProgram, &Path, Option<radix_codegen_shared::HostWorkerCount>) -> CompileResult;
 
 /// Product callback for assembling an analyzed package as separate Python modules.
 ///
@@ -105,7 +110,11 @@ pub type TsPackageEmit = fn(&AnalyzedProgram, &Path) -> CompileResult;
 /// boundaries rather than merging Python source. The callback owns any I/O and
 /// panics; it must reject unsafe output paths and filename collisions itself.
 #[cfg(feature = "hir-python")]
-pub type PythonPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageModuleEmission;
+pub type PythonPackageEmit = fn(
+    &AnalyzedProgram,
+    &Path,
+    Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageModuleEmission;
 
 /// Product-supplied analysis policy and feature-enabled package assemblers.
 ///
@@ -441,7 +450,7 @@ fn compile_package_internal(
     }
 
     if config.target == Target::HirGo {
-        return compile_package_go(&package, input, seams);
+        return compile_package_go(&package, input, seams, config.host_worker_count);
     }
 
     // Text Wasm assembly writes the entry and siblings as separate modules;
@@ -451,11 +460,11 @@ fn compile_package_internal(
     }
 
     if config.target == Target::HirTypeScript {
-        return compile_package_ts(&package, input, seams);
+        return compile_package_ts(&package, input, seams, config.host_worker_count);
     }
 
     if config.target == Target::HirPython {
-        return compile_package_python(&package, input, seams);
+        return compile_package_python(&package, input, seams, config.host_worker_count);
     }
 
     if config.target != Target::HirRust {
@@ -504,6 +513,7 @@ fn compile_package_go(
     package: &AnalyzedProgram,
     input: &Path,
     seams: &EmissionSeams,
+    host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageCompileResult {
     #[cfg(not(feature = "hir-go"))]
     return compile_failure(vec![
@@ -521,7 +531,7 @@ fn compile_package_go(
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        (seams.emit_go)(package, input)
+        (seams.emit_go)(package, input, host_worker_count)
     }
 }
 
@@ -531,6 +541,7 @@ fn compile_package_ts(
     package: &AnalyzedProgram,
     input: &Path,
     seams: &EmissionSeams,
+    host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageCompileResult {
     #[cfg(not(feature = "hir-ts"))]
     return compile_failure(vec![
@@ -549,7 +560,7 @@ fn compile_package_ts(
             return unsupported_plan_failure(plan, input);
         }
         PackageCompileResult {
-            compile_result: (seams.emit_ts)(package, input),
+            compile_result: (seams.emit_ts)(package, input, host_worker_count),
             #[cfg(feature = "hir-go")]
             go_modules: Vec::new(),
             python_modules: Vec::new(),
@@ -563,6 +574,7 @@ fn compile_package_python(
     package: &AnalyzedProgram,
     input: &Path,
     seams: &EmissionSeams,
+    host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageCompileResult {
     #[cfg(not(feature = "hir-python"))]
     return compile_failure(vec![
@@ -580,7 +592,7 @@ fn compile_package_python(
         if !plan.supported {
             return unsupported_plan_failure(plan, input);
         }
-        let emission = (seams.emit_python)(package, input);
+        let emission = (seams.emit_python)(package, input, host_worker_count);
         PackageCompileResult {
             compile_result: emission.compile_result,
             #[cfg(feature = "hir-go")]
@@ -726,12 +738,16 @@ fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompil
             Ok(build) => build,
             Err(diagnostics) => return compile_failure(diagnostics),
         };
-        let entry_wat = build
+        let Some(entry_wat) = build
             .modules
             .iter()
             .find(|module| module.is_entry)
             .map(|module| module.wat.clone())
-            .unwrap_or_default();
+        else {
+            return compile_failure(vec![crate::package_diagnostic_error(
+                "internal invariant: Wasm package build contains no entry module",
+            )]);
+        };
         PackageCompileResult {
             compile_result: CompileResult {
                 output: Some(radix_module::Output::WasmText(

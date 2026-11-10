@@ -75,7 +75,7 @@ fn binding_pattern_span(pattern: &radix_syntax::BindingPattern) -> Span {
 /// types. Outer `None` means the annotation did not have that shape; an inner
 /// `None` is an unlabeled tuple position. `Some` can contain an empty or entirely
 /// unlabeled vector. Annotation symbols must belong to `interner`.
-fn lista_element_labels(
+fn list_element_labels(
     ty: &radix_syntax::TypeExpr,
     interner: &radix_lexer::Interner,
 ) -> Option<Vec<Option<radix_lexer::Symbol>>> {
@@ -168,8 +168,11 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: true,
-                size_static: decl.is_static,
+                size: if decl.is_static {
+                    radix_hir::HirLocalSize::Static
+                } else {
+                    radix_hir::HirLocalSize::Runtime
+                },
             })
         }
         StmtKind::Expr(expr) => lowerer.lower_expr_stmt(expr),
@@ -491,8 +494,7 @@ impl Lowerer<'_> {
                 is_await,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span,
         };
@@ -546,8 +548,7 @@ impl Lowerer<'_> {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span,
         }
@@ -724,19 +725,18 @@ impl Lowerer<'_> {
         out
     }
 
-    /// Build a record-rest constructor from the subject's explicit local type.
-    ///
-    /// `initializer` identifies the original binding; `subject` is the possibly
-    /// hoisted expression used for reads. Only an identifier or one parenthesized
-    /// identifier is recognized. Returns `None`, without a diagnostic, if lookup
-    /// or `local_types` has no entry, or following type aliases does not reach a
-    /// record. It does not infer a record shape from a constructor or nominal type.
+    /// Build a record-rest constructor from the subject's explicit local or
+    /// callable result type. `subject` is the possibly hoisted expression used
+    /// for reads, so a call is evaluated once. Aliases and applied classes are
+    /// peeled to their underlying nominal shape; generic class field types are
+    /// substituted with the applied type arguments.
     ///
     /// On success, source field names listed in `fields` are excluded regardless
     /// of alias names. Remaining fields are sorted by symbol ID, interned as a
     /// record type, and initialized by projections in an untyped `Verte` node.
-    /// Even an empty remainder is `Some`: it constructs an empty record rather
-    /// than asking the caller to fall back to the whole subject.
+    /// Even an empty remainder constructs an empty record rather than asking the
+    /// caller to fall back to the whole subject. Field visibility is checked by
+    /// the ordinary typechecker on each synthesized projection.
     fn lower_record_rest_initializer(
         &mut self,
         initializer: &radix_syntax::Expr,
@@ -744,27 +744,10 @@ impl Lowerer<'_> {
         fields: &[radix_syntax::ExField],
         span: Span,
     ) -> Option<HirExpression> {
-        let source_def = match &initializer.kind {
-            radix_syntax::ExprKind::Ident(ident) => self.lookup_name(ident.name)?,
-            radix_syntax::ExprKind::Paren(inner) => match &inner.kind {
-                radix_syntax::ExprKind::Ident(ident) => self.lookup_name(ident.name)?,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let mut source_ty = *self.local_types.get(&source_def)?;
-        let source_fields = loop {
-            match self.types.get(source_ty) {
-                crate::Type::Record(fields) => break fields.clone(),
-                crate::Type::Alias(_, inner) => source_ty = *inner,
-                _ => return None,
-            }
-        };
+        let source_ty = self.destructure_source_type(initializer)?;
+        let mut remaining = self.destructure_source_fields(source_ty)?;
         let excluded: Vec<_> = fields.iter().map(|field| field.name.name).collect();
-        let mut remaining: Vec<_> = source_fields
-            .into_iter()
-            .filter(|(name, _)| !excluded.contains(name))
-            .collect();
+        remaining.retain(|(name, _)| !excluded.contains(name));
         // Fix constructor order independently of hash-map iteration. Symbol IDs
         // give a stable order within this interner, not a cross-module identity.
         remaining.sort_by_key(|(name, _)| name.0);
@@ -799,6 +782,133 @@ impl Lowerer<'_> {
             },
             ty: None,
             span,
+        })
+    }
+
+    /// Find a known type for a destructuring subject. Identifier declarations
+    /// use their explicit local type; a direct free-function call uses the
+    /// resolver's declared return type. Other inferred expression types remain
+    /// unavailable at this lowering stage.
+    fn destructure_source_type(&self, expr: &radix_syntax::Expr) -> Option<crate::TypeId> {
+        match &expr.kind {
+            radix_syntax::ExprKind::Ident(ident) => {
+                let def = self.lookup_name(ident.name)?;
+                self.local_types
+                    .get(&def)
+                    .copied()
+                    .or_else(|| self.resolver.get_symbol(def).and_then(|symbol| symbol.ty))
+            }
+            radix_syntax::ExprKind::Paren(inner) => self.destructure_source_type(inner),
+            radix_syntax::ExprKind::Call(call) => {
+                let radix_syntax::ExprKind::Ident(callee) = &call.callee.kind else {
+                    return None;
+                };
+                let def = self.lookup_name(callee.name)?;
+                self.destructure_callable_returns
+                    .get(&def)
+                    .copied()
+                    .or_else(|| {
+                        let ty = self.resolver.get_symbol(def)?.ty?;
+                        match self.types.get(ty) {
+                            crate::Type::Func(signature) => Some(signature.ret),
+                            _ => None,
+                        }
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve the readable field shape carried by a structural record or
+    /// nominal class type, including aliases and applied generic classes.
+    fn destructure_source_fields(
+        &mut self,
+        source_ty: crate::TypeId,
+    ) -> Option<Vec<(radix_lexer::Symbol, crate::TypeId)>> {
+        let mut current = source_ty;
+        let mut applied_args = None;
+        loop {
+            match self.types.get(current).clone() {
+                crate::Type::Alias(_, inner) => current = inner,
+                crate::Type::Applied(base, args) => {
+                    applied_args = Some(args);
+                    current = base;
+                }
+                crate::Type::Record(fields) => return Some(fields.into_iter().collect()),
+                crate::Type::Struct(def_id) => {
+                    let shape = self.destructure_struct_shape(def_id)?;
+                    let substitutions: handroll::FxHashMap<_, _> = applied_args
+                        .unwrap_or_default()
+                        .into_iter()
+                        .zip(shape.type_params.iter())
+                        .filter_map(|(arg, (name, kind))| match (arg, kind) {
+                            (
+                                radix_types::AppliedArg::Type(ty),
+                                radix_syntax::GenericParamKind::Typus,
+                            ) => Some((*name, ty)),
+                            _ => None,
+                        })
+                        .collect();
+                    return Some(
+                        shape
+                            .fields
+                            .into_iter()
+                            .map(|(name, ty)| {
+                                let ty = if substitutions.is_empty() {
+                                    ty
+                                } else {
+                                    crate::index::substitute_alias_params(
+                                        self.types,
+                                        ty,
+                                        &substitutions,
+                                    )
+                                };
+                                (name, ty)
+                            })
+                            .collect(),
+                    );
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Read local or imported class field metadata in the current type arena.
+    fn destructure_struct_shape(
+        &self,
+        def_id: radix_hir::DefId,
+    ) -> Option<super::DestructureStructShape> {
+        if let Some(shape) = self.destructure_struct_shapes.get(&def_id) {
+            return Some(shape.clone());
+        }
+        let (imported_def, fields, _, type_params) = self
+            .resolver
+            .imported_file_structs()
+            .into_iter()
+            .find(|(candidate, _, _, _)| *candidate == def_id)?;
+        let kinds = self
+            .resolver
+            .generic_param_kinds(imported_def)
+            .unwrap_or_default();
+        Some(super::DestructureStructShape {
+            fields: fields
+                .into_iter()
+                .filter(|field| field.modifier != Some(radix_syntax::FieldModifier::Const))
+                .map(|field| (field.name, field.ty))
+                .collect(),
+            type_params: type_params
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    (
+                        name,
+                        kinds
+                            .get(index)
+                            .copied()
+                            .unwrap_or(radix_syntax::GenericParamKind::Typus),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -844,10 +954,11 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Expand `ex` extraction into source-field locals and an optional whole-source local.
+    /// Expand `ex` extraction into source-field locals and an optional remainder record.
     ///
-    /// Field order and aliases are preserved. Unlike object-pattern rest, extraction
-    /// rest reads the whole source, not a reconstructed remainder. Non-place sources
+    /// Field order and aliases are preserved. Nominal/record rest uses the same
+    /// remaining-field constructor as object-pattern rest when the source type is
+    /// known; otherwise it reads the whole source as before. Non-place sources
     /// are hoisted once by `destructure_subject`; places are re-lowered per use.
     /// All resulting bindings have the extraction's mutability and no explicit type.
     /// No destructuring witness is recorded because this is not a binding pattern.
@@ -876,19 +987,21 @@ impl Lowerer<'_> {
         }
 
         if let Some(rest) = &stmt.is_rest {
+            let init = self
+                .lower_record_rest_initializer(&stmt.source, subject, &stmt.fields, rest.span)
+                .unwrap_or_else(|| self.lower_expr(subject));
             let def_id = self.next_def_id();
             self.bind_local(rest.name, def_id);
             let local = radix_hir::HirLocal {
                 def_id,
                 name: rest.name,
                 ty: None,
-                init: Some(self.lower_expr(subject)),
+                init: Some(init),
                 mutable: stmt.mutability == radix_syntax::AstMutability::Mutable,
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             };
             out.push(HirStatement {
                 id: self.next_hir_id(),
@@ -933,7 +1046,7 @@ impl Lowerer<'_> {
                         def_id,
                         ty,
                     );
-                    if let Some(labels) = lista_element_labels(ty, self.interner) {
+                    if let Some(labels) = list_element_labels(ty, self.interner) {
                         self.list_element_labels.insert(def_id, labels);
                     }
                 }
@@ -975,8 +1088,7 @@ impl Lowerer<'_> {
                     is_await: decl.is_await(),
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 })
             }
             radix_syntax::BindingPattern::Wildcard(span) => {
@@ -1109,13 +1221,11 @@ impl Lowerer<'_> {
 
     /// Select an iteration HIR shape and lower a single-source loop when applicable.
     ///
-    /// More than one source or binder routes `ab` to the Cartesian range-product
-    /// helper and other modes to the lockstep helper. Otherwise the source lowers
-    /// before opening the loop-head scope, so it cannot refer to the new binders.
-    /// Identifier binders name the loop element directly; array/object binders use
-    /// a synthetic element plus projection locals at the front of the body.
-    /// Coordinates, optional lane binding, and element mutability stay on `Itera`.
-    /// An authored `cape` wraps the completed loop, not its body on each iteration.
+    /// A single clause lowers on the established paths: `ex` source series use
+    /// the lockstep node, while a unary `ab` keeps the ordinary range node.
+    /// `ab` source joins are refused by name. A malformed multi-binder range
+    /// still reaches its existing arity checker, and an authored `cape` wraps
+    /// the completed loop rather than its body on each iteration.
     ///
     /// Parser output has at least one source and binder. An absent binder or
     /// top-level wildcard diagnoses `itera_binder_pattern_unsupported` and returns
@@ -1123,30 +1233,77 @@ impl Lowerer<'_> {
     /// access instead. Source/binder counts, iterable typing, coordinate rules,
     /// and body legality otherwise remain downstream checks.
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
-        // Keep series counts on dedicated nodes for mode-specific typechecking:
-        // `ab` is a Cartesian range product, while lockstep iteration pairs sources.
-        // Either a source series or a binder series must select that representation,
-        // even when the counts disagree.
-        if iter_stmt.sources.len() > 1 || iter_stmt.bindings.len() > 1 {
-            if matches!(iter_stmt.mode, radix_syntax::IteraMode::Ab) {
+        if iter_stmt.clauses.is_empty() || iter_stmt.bindings.len() != iter_stmt.clauses.len() {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_binder_clause_shape_mismatch",
+                )],
+                self.current_span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        // Parsing and AST construction admit nested clauses, but this stage
+        // deliberately keeps the existing single-clause lowering contract.
+        // The nested-loop lowering unit will replace this named refusal.
+        if iter_stmt.clauses.len() > 1 {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_nested_clause_unsupported",
+                )],
+                self.current_span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        let clause = &iter_stmt.clauses[0];
+        let bindings = &iter_stmt.bindings[0];
+        if matches!(clause.mode, radix_syntax::IteraMode::Ex)
+            && clause.sources.len() > 1
+            && let Some(source) = clause
+                .sources
+                .iter()
+                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Intervallum(_)))
+        {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_lockstep_mixed_source_modes",
+                )],
+                source.span,
+            );
+            return HirStatementKind::Expr(error_expr(self, source.span));
+        }
+        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() > 1 {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_range_lockstep_sources_unsupported",
+                )],
+                clause.sources[1].span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        // Ex series use the lockstep typecheck node; range clauses are unary.
+        if clause.sources.len() > 1 || bindings.len() > 1 {
+            if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
                 return self.lower_range_product_itera(iter_stmt);
             }
             return self.lower_lockstep_itera(iter_stmt);
         }
-        let mode = match iter_stmt.mode {
+        let mode = match clause.mode {
             radix_syntax::IteraMode::Ex => radix_hir::HirIteraMode::Ex,
             radix_syntax::IteraMode::De => radix_hir::HirIteraMode::De,
             radix_syntax::IteraMode::Ab => radix_hir::HirIteraMode::Ab,
         };
 
         let binding = self.next_def_id();
-        let iter = self.lower_expr(&iter_stmt.sources[0]);
-        // The parser always supplies one binder; fail closed if it did not.
-        let Some(first_binding) = iter_stmt.bindings.first() else {
+        let iter = self.lower_expr(&clause.sources[0]);
+        let Some(first_binding) = bindings.first() else {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
-                    "itera_binder_pattern_unsupported",
+                    "itera_binder_clause_shape_mismatch",
                 )],
                 iter.span,
             );
@@ -1183,9 +1340,10 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, filum_binding, body) = enter_itera_scope(
+        let (coordinate_bindings, thread_binding, body) = enter_itera_scope(
             self,
             iter_stmt,
+            clause,
             first_binding,
             binding_name,
             binding,
@@ -1196,9 +1354,10 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::Itera {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: filum_binding,
+                filum: thread_binding,
                 binding,
                 binding_name,
+                binding_ty: None,
                 iter: Box::new(iter),
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
@@ -1215,7 +1374,7 @@ impl Lowerer<'_> {
     /// Lower a lockstep series with ordered source, coordinate, and element lists.
     ///
     /// Pattern/wildcard binders diagnose `itera_lockstep_binder_pattern_unsupported`;
-    /// a `filum` clause diagnoses `itera_filum_requires_single_source`. Both return
+    /// a `filum` clause diagnoses `itera_thread_requires_single_source`. Both return
     /// an error expression before lowering sources or the body. This node carries
     /// only name bindings, not per-binder patterns or lane metadata.
     ///
@@ -1237,16 +1396,20 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
-        let Some(bindings) =
-            self.lower_itera_name_bindings(iter_stmt, "itera_lockstep_binder_pattern_unsupported")
-        else {
+        let clause = &iter_stmt.clauses[0];
+        let Some(bindings) = self.lower_itera_name_bindings(
+            &iter_stmt.bindings[0],
+            "itera_lockstep_binder_pattern_unsupported",
+        ) else {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         };
 
         self.push_scope();
         let coordinate_bindings = iter_stmt
             .apud
-            .iter()
+            .first()
+            .into_iter()
+            .flatten()
             .map(|ident| {
                 let def_id = self.next_def_id();
                 self.bind_local(ident.name, def_id);
@@ -1256,7 +1419,7 @@ impl Lowerer<'_> {
         for (def_id, name) in &bindings {
             self.bind_local(*name, *def_id);
         }
-        let sources = iter_stmt
+        let sources = clause
             .sources
             .iter()
             .map(|source| self.lower_expr(source))
@@ -1281,19 +1444,14 @@ impl Lowerer<'_> {
         HirStatementKind::Expr(expr)
     }
 
-    /// Allocate, but do not scope-bind, the ordered name-only series binders.
-    ///
-    /// The first array/object/wildcard binder records `unsupported_issue` at its
-    /// pattern span and returns `None`. Previously allocated IDs are not reclaimed.
-    /// `Some(empty)` means there were no binders; count validation belongs to the
-    /// caller's downstream typecheck path, not this shape conversion.
+    /// Allocate, but do not scope-bind, an ordered name-only binder series.
     fn lower_itera_name_bindings(
         &mut self,
-        iter_stmt: &radix_syntax::IteraStmt,
+        source_bindings: &[radix_syntax::BindingPattern],
         unsupported_issue: &'static str,
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
         let mut bindings = Vec::new();
-        for binding in &iter_stmt.bindings {
+        for binding in source_bindings {
             let radix_syntax::BindingPattern::Ident(ident) = binding else {
                 self.error_with_args_at(
                     vec![radix_diagnostics::DiagnosticArg::new(
@@ -1319,14 +1477,14 @@ impl Lowerer<'_> {
     ///
     /// The node has neither coordinates nor lane metadata. Any `apud` clause
     /// diagnoses `itera_apud_requires_ex`, any `filum` clause diagnoses
-    /// `itera_filum_requires_single_source`, and non-name binders also diagnose;
+    /// `itera_thread_requires_single_source`, and non-name binders also diagnose;
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
     fn lower_range_product_itera(
         &mut self,
         iter_stmt: &radix_syntax::IteraStmt,
     ) -> HirStatementKind {
-        if let Some(coordinate) = iter_stmt.apud.first() {
+        if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
@@ -1348,13 +1506,14 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
+        let bindings = &iter_stmt.bindings[0];
         let Some(bindings) =
-            self.lower_itera_name_bindings(iter_stmt, "itera_binder_pattern_unsupported")
+            self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
         else {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         };
 
-        let ranges = iter_stmt
+        let ranges = iter_stmt.clauses[0]
             .sources
             .iter()
             .map(|source| self.lower_expr(source))
@@ -1550,8 +1709,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -2051,7 +2209,7 @@ impl Lowerer<'_> {
     ///
     /// Shared by statement lowering and `ClausuraBody::Fac` in expression lowering.
     /// The authored body lowers in its own lexical scope. Without `while_`, it
-    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacMachina`, or
+    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacBatch`, `FacMachina`, or
     /// `FacIdonea` according to the modifier. With `while_`, its statements become
     /// a `Loop` body followed by `si non cond { rumpe }`; testing at the bottom
     /// retains the post-test shape. The condition lowers after the body scope has
@@ -2071,6 +2229,7 @@ impl Lowerer<'_> {
         let mut block = self.lower_block(&stmt.body);
         block.breakable = Some(match stmt.modifier {
             radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
+            radix_syntax::FacModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
             radix_syntax::FacModifier::Machina => radix_hir::HirBreakableKind::FacMachina,
             radix_syntax::FacModifier::Idonea => radix_hir::HirBreakableKind::FacIdonea,
             radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
@@ -2125,6 +2284,9 @@ impl Lowerer<'_> {
                 radix_syntax::FacModifier::Omnia => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacOmniaLoop);
                 }
+                radix_syntax::FacModifier::Batch => {
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacBatchLoop);
+                }
                 radix_syntax::FacModifier::Machina => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);
                 }
@@ -2172,7 +2334,7 @@ type IteraScopeResult = (
 /// Lower a single-source loop body under its coordinate, lane, and element bindings.
 ///
 /// The caller supplies the chosen element name/ID and synthetic syntax referring
-/// to that name. `iter_stmt.sources` must be nonempty, and a top-level wildcard
+/// to that name. `clause.sources` must be nonempty, and a top-level wildcard
 /// must already have been rejected. Coordinates bind first, then the optional
 /// lane, then the element. Object binders may copy the iterable's annotation
 /// labels onto that element before projecting it.
@@ -2186,6 +2348,7 @@ type IteraScopeResult = (
 fn enter_itera_scope(
     lowerer: &mut Lowerer,
     iter_stmt: &radix_syntax::IteraStmt,
+    clause: &radix_syntax::IteraClause,
     first_binding: &radix_syntax::BindingPattern,
     binding_name: radix_lexer::Symbol,
     binding: radix_hir::DefId,
@@ -2194,7 +2357,9 @@ fn enter_itera_scope(
     lowerer.push_scope();
     let coordinate_bindings = iter_stmt
         .apud
-        .iter()
+        .first()
+        .into_iter()
+        .flatten()
         .map(|ident| {
             let def_id = lowerer.next_def_id();
             lowerer.bind_local(ident.name, def_id);
@@ -2204,14 +2369,14 @@ fn enter_itera_scope(
     // Keep lane identity alongside the other loop-head bindings even though
     // this expansion emits no local for it; later target lowering reads the
     // loop node's metadata rather than rediscovering the authored lane name.
-    let filum_binding = iter_stmt.filum.as_ref().map(|ident| {
+    let thread_binding = iter_stmt.filum.as_ref().map(|ident| {
         let def_id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, def_id);
         (def_id, ident.name)
     });
     lowerer.bind_local(binding_name, binding);
     if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {
-        lowerer.record_itera_element_labels(&iter_stmt.sources[0], binding);
+        lowerer.record_itera_element_labels(&clause.sources[0], binding);
     }
     let pattern_locals = match first_binding {
         radix_syntax::BindingPattern::Array { .. } => lowerer.lower_array_destructure_pattern(
@@ -2234,7 +2399,7 @@ fn enter_itera_scope(
     let mut body = lowerer.lower_ergo_body(&iter_stmt.body);
     body.statements.splice(0..0, pattern_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, filum_binding, body)
+    (coordinate_bindings, thread_binding, body)
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

@@ -43,7 +43,10 @@ fn unwrap_aborts_on_none() {
     let code = emitted(
         "class Box {\n    mut int n\n}\nmain {\n    let Box ∪ none b ← null\n    print b!.n\n}",
     );
-    assert!(code.contains("faber_abort(\"unwrap of nihil\");"), "{code}");
+    assert!(
+        code.contains("faber_abort_class(\"unwrap of nihil\", 70);"),
+        "{code}"
+    );
 }
 
 #[test]
@@ -56,7 +59,7 @@ fn an_optional_result_returns_the_struct() {
 }
 
 #[test]
-fn a_creo_hook_runs_on_the_finished_object() {
+fn latin_creo_hook_runs_on_the_finished_object() {
     let code = crate::test_support::emitted(
         "class Box {\n    mut int n = 0\n    fn creo() → void {\n        if self.n ≻ 9 {\n            self.n ← 9\n        }\n    }\n}\nmain {\n    let Box b ← Box { n = 50 }\n    print b.n\n}",
     );
@@ -66,7 +69,7 @@ fn a_creo_hook_runs_on_the_finished_object() {
 }
 
 #[test]
-fn a_sponte_parameter_is_the_optional_of_its_declared_type() {
+fn latin_sponte_parameter_is_optional_of_its_declared_type() {
     // The bare `optional` slot: the C storage is the optional, a body read
     // keeps the none (the runner holds the omitted nil for coalesce), and an
     // omitted call passes none.
@@ -106,7 +109,7 @@ fn an_assertion_index_reads_the_element() {
 }
 
 #[test]
-fn a_sponte_parameter_that_is_ignored_is_marked_used() {
+fn latin_sponte_parameter_that_is_ignored_is_marked_used() {
     let code = emitted(
         "fn greet(string nomen, string titulus optional) → string {\n    return nomen\n}\nmain {\n    print greet(\"a\")\n}",
     );
@@ -120,7 +123,7 @@ fn a_bare_none_prints_the_none_word() {
 }
 
 #[test]
-fn a_ref_cursor_over_an_optional_genus_is_the_pointer() {
+fn a_ref_cursor_over_an_optional_class_is_the_pointer() {
     // `ref Node ∪ none` is a re-bindable pointer: the loop test narrows it and
     // `cur ← cur.next` moves it.
     let code = emitted(

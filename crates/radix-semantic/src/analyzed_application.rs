@@ -63,6 +63,11 @@ pub struct PackageImportIdentities {
     /// it with the matching import map; this public carrier does not prevent cross-unit reuse.
     /// An empty map means no device-bearing local import interfaces were supplied.
     pub device_interfaces: BTreeMap<String, crate::file_interface::FileInterface>,
+    /// Linked imported nominal methods, keyed by the caller's imported struct definition and
+    /// canonical method spelling. Ordinary method calls are rewritten to these synthetic
+    /// definitions before lowering; sink-into needs the same target while preserving its
+    /// operator-specific failure behavior.
+    pub method_targets: std::collections::HashMap<(radix_hir::DefId, String), radix_hir::DefId>,
 }
 
 /// Borrowed analyzed-HIR inputs for MIR lowering, including driver-owned companion facts.
@@ -699,10 +704,10 @@ pub fn qualify_for_target(
         ));
     }
 
-    let has_borrow_errors = borrow_diagnostics
-        .iter()
-        .any(super::error::SemanticError::is_error);
     if matches!(target, radix_target::Target::HirRust) {
+        let has_borrow_errors = borrow_diagnostics
+            .iter()
+            .any(super::error::SemanticError::is_error);
         if has_borrow_errors {
             gap_slugs.push("rust_target_borrow_lifetime_rejected");
             notes.push("rust borrow/lifetime qualification rejected the unit".to_owned());

@@ -303,7 +303,15 @@ fn synthetic_namespace_function_types(
     {
         for import_item in &import.items {
             let binding = import_item.alias.unwrap_or(import_item.name);
-            let exports = analysis.resolver.namespace_file_function_exports(binding);
+            let mut exports = analysis.resolver.namespace_file_function_exports(binding);
+            // Resolver exports come from a hash map. Interning in their returned order would make
+            // caller type IDs, and therefore emitted MIR metadata, depend on the hash seed.
+            exports.sort_by(|(left, _), (right, _)| {
+                analysis
+                    .interner
+                    .resolve(*left)
+                    .cmp(analysis.interner.resolve(*right))
+            });
             if exports.is_empty() {
                 continue;
             }
@@ -560,7 +568,10 @@ fn link_package_unit_imports(
             let resolution =
                 resolve_import(&package.spec, library_resolver, &unit.path, import_path);
             match resolution {
-                ImportResolution::Local(target_path) => {
+                ImportResolution::Local(target_path)
+                | ImportResolution::Template {
+                    path: target_path, ..
+                } => {
                     let Some(sibling) = units_by_path.get(&target_path).copied() else {
                         continue;
                     };
@@ -1597,6 +1608,14 @@ pub(super) fn rewrite_analysis_namespace_calls(
     let targets = &targets;
     let data_member_targets = &data_member_targets;
     let namespaces = &namespaces;
+
+    // Sink-into is intentionally retained as its own HIR operation so lowering can make a
+    // failing write panic rather than expose the method's recoverable error. Carry the same
+    // linked method targets ordinary calls use into the analyzed package identity record.
+    if let Some(package_identities) = analysis.package_import_identities.as_mut() {
+        package_identities.method_targets =
+            method_targets.get(unit_path).cloned().unwrap_or_default();
+    }
 
     // Imported enum variants already have caller-side nominal identities. Resolve their value
     // paths before the general member walk so they use variant construction, not const linking.

@@ -1,7 +1,7 @@
 use super::cli_bind::{FmirTextCliBinding, patch_fmir_text_cli_record};
 use super::cli_plan::{fmir_text_cli_value_type, fmir_text_runtime_cli_value_type};
 use super::lower::{append_shifted_parts, checked_shifted_function_id};
-use super::manifest::escape_manifest_value;
+use super::manifest::escape_toml_basic_string;
 use super::requirements::{is_known_fmir_kernel_requirement, is_known_fmir_runtime_requirement};
 use super::*;
 use radix_mir::MirTempId;
@@ -372,34 +372,37 @@ fn fnv1a64_long_input_is_deterministic() {
     assert_eq!(fnv1a64(long), fnv1a64(long));
 }
 
-// ── escape_manifest_value ──────────────────────────────────────────────────
+// ── escape_toml_basic_string ──────────────────────────────────────────────────
 
 #[test]
-fn escape_manifest_value_passes_through_plain_text() {
-    assert_eq!(escape_manifest_value("hello"), "hello");
+fn escape_toml_basic_string_passes_through_plain_text() {
+    assert_eq!(escape_toml_basic_string("hello"), "hello");
 }
 
 #[test]
-fn escape_manifest_value_escapes_backslashes() {
-    assert_eq!(escape_manifest_value("a\\b"), "a\\\\b");
+fn escape_toml_basic_string_escapes_backslashes() {
+    assert_eq!(escape_toml_basic_string("a\\b"), "a\\\\b");
 }
 
 #[test]
-fn escape_manifest_value_escapes_double_quotes() {
-    assert_eq!(escape_manifest_value("say \"hello\""), "say \\\"hello\\\"");
-}
-
-#[test]
-fn escape_manifest_value_escapes_both_backslashes_and_quotes() {
+fn escape_toml_basic_string_escapes_double_quotes() {
     assert_eq!(
-        escape_manifest_value("path\\to\\\"file\""),
+        escape_toml_basic_string("say \"hello\""),
+        "say \\\"hello\\\""
+    );
+}
+
+#[test]
+fn escape_toml_basic_string_escapes_both_backslashes_and_quotes() {
+    assert_eq!(
+        escape_toml_basic_string("path\\to\\\"file\""),
         "path\\\\to\\\\\\\"file\\\""
     );
 }
 
 #[test]
-fn escape_manifest_value_escapes_empty_string() {
-    assert_eq!(escape_manifest_value(""), "");
+fn escape_toml_basic_string_escapes_empty_string() {
+    assert_eq!(escape_toml_basic_string(""), "");
 }
 
 // ── relative_or_display ────────────────────────────────────────────────────
@@ -487,7 +490,7 @@ fn is_known_fmir_kernel_requirement_rejects_missing_verb() {
 }
 
 #[test]
-fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
+fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     use super::cli_values::{
         cli_record_type, is_package_mir_supported_operand, is_package_mir_supported_option,
     };
@@ -504,7 +507,7 @@ fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
         default: None,
         span: Span::default(),
     };
-    // A plain and a final rest octeti operand are both package-MIR operands.
+    // A plain and a final rest byte operand are both package-MIR operands.
     assert!(is_package_mir_supported_operand(&operand(false), true));
     assert!(is_package_mir_supported_operand(&operand(true), true));
     assert!(!is_package_mir_supported_operand(&operand(true), false));
@@ -534,7 +537,7 @@ fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
 // ── fmir_text_cli_value_type ───────────────────────────────────────────────
 
 #[test]
-fn fmir_text_cli_value_type_maps_textus_and_ignotum() {
+fn fmir_text_cli_value_type_maps_text_and_unknown() {
     assert!(matches!(
         fmir_text_cli_value_type(&radix_module::cli::CliType::Textus),
         Some(FmirTextCliValueType::Textus)
@@ -566,7 +569,7 @@ fn fmir_text_cli_value_type_maps_bivalens() {
 }
 
 #[test]
-fn fmir_text_cli_value_type_maps_lista_textus() {
+fn fmir_text_cli_value_type_maps_list_text() {
     assert!(matches!(
         fmir_text_cli_value_type(&radix_module::cli::CliType::ListaTextus),
         Some(FmirTextCliValueType::ListaTextus)
@@ -574,7 +577,7 @@ fn fmir_text_cli_value_type_maps_lista_textus() {
 }
 
 #[test]
-fn fmir_text_runtime_cli_value_type_maps_rest_textus_to_lista() {
+fn fmir_text_runtime_cli_value_type_maps_rest_text_to_list() {
     let operand = radix_module::cli::CliOperand {
         binding: "files".to_owned(),
         binding_symbol: radix_module::lexer::Interner::default().intern("files"),

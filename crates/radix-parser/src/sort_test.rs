@@ -1,12 +1,13 @@
 //! Parser pins for the contextual `ordinata via Direction` sort expression.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue, assert_parse_error_matches, parse_ok, parse_program,
+    ParseExpectation, assert_parse_error_issue_la, assert_parse_error_matches_la, parse_ok_la,
+    parse_program_la,
 };
 use radix_syntax::{ExprKind, SortDirection, SortExpr, SortSourceMode, StmtKind};
 
 fn first_sort(source: &str) -> (radix_syntax::Program, radix_lexer::Interner) {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     (result.program.expect("program"), result.interner)
 }
 
@@ -69,9 +70,9 @@ fn sort_head_requires_via_direction_and_source_word() {
             "sort_requires_source",
         ),
     ] {
-        assert_parse_error_issue(source, issue);
+        assert_parse_error_issue_la(source, issue);
     }
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "functio t(lista<numerus> xs) → lista<numerus> { ordinata via incognitum ex xs }",
         ParseExpectation::Arg {
             name: "directions",
@@ -84,7 +85,7 @@ fn sort_head_requires_via_direction_and_source_word() {
 fn itera_binder_is_not_claimed_as_a_sort_body() {
     // The bare sort source is refused (`itera_source_sort_reduce_unbound`,
     // need); the loop still parses, and the binder stays the loop's.
-    let result = parse_program(
+    let result = parse_program_la(
         "functio t(tabula<textus, numerus> m) → vacuum { itera ex ordinata via ascendens de m sit k { scribe k } }",
     );
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
@@ -101,7 +102,7 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
     let StmtKind::Itera(itera) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    let ExprKind::Sort(sort) = &itera.sources[0].kind else {
+    let ExprKind::Sort(sort) = &itera.clauses[0].sources[0].kind else {
         panic!("expected sort source");
     };
     assert!(sort.body.is_none(), "the loop binder stays the loop's");
@@ -118,7 +119,7 @@ fn sort_words_and_list_method_remain_contextual_identifiers() {
         "functio t(lista<numerus> xs) → lista<numerus> { redde xs.ordinata() }",
     ] {
         assert!(
-            parse_program(source).success(),
+            parse_program_la(source).success(),
             "source did not parse: {source}"
         );
     }

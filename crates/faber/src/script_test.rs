@@ -34,7 +34,7 @@ fn print_run_source_error_accepts_runner_failures() {
 }
 
 #[test]
-fn run_source_executes_salve_fixture() {
+fn run_source_executes_greeting_fixture() {
     let mut host = BufferHost::default();
     let status = run_source(
         r#"
@@ -50,7 +50,7 @@ main {
 }
 
 #[test]
-fn bounded_lista_for_ref_runs_indices_end_to_end() {
+fn bounded_list_for_ref_runs_indices_end_to_end() {
     let mut host = BufferHost::default();
     let status = run_source(
         r#"
@@ -69,6 +69,32 @@ main {
         host.stdout_lines,
         vec!["0".to_owned(), "1".to_owned(), "2".to_owned()]
     );
+}
+
+#[test]
+fn run_named_admits_air_functions_on_the_mir_runner() {
+    let mut host = BufferHost::default();
+    let status = run_named(
+        "air-runner.fab",
+        r#"+++
+locale = "la"
++++
+@ radix { lane = "air" }
+functio elige(tf32[4] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 0.0
+    }
+}
+
+incipit {
+    nota "ok"
+}
+"#,
+        &mut host,
+    )
+    .expect("AIR function should analyze and lower for the MIR runner");
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(host.stdout_lines, vec!["ok"]);
 }
 
 #[test]
@@ -203,7 +229,7 @@ fn runner_failure_issue(source: &str) -> (Vec<String>, String) {
 }
 
 #[test]
-fn vector_runtime_index_sums_the_lanes_then_traps_like_a_lista() {
+fn vector_runtime_index_sums_the_lanes_then_traps_like_a_list() {
     let (printed, vector_issue) = runner_failure_issue(
         r"
 fn lane(vector<f32, size 3> v, int i) → f32 {

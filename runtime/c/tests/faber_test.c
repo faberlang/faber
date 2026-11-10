@@ -4,6 +4,7 @@
  * with what the MIR runner prints for the same operation.
  */
 #include "faber.h"
+#include "faber_regex.h"
 
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
@@ -11,6 +12,9 @@ FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
 FABER_TEXT_LITERAL(faber_LXE, "x=", 2, 2);
 FABER_TEXT_LITERAL(faber_LBANG, "!", 1, 1);
 FABER_TEXT_LITERAL(faber_LQE, "q\"\\\n\t\r\x1b" "e", 8, 8);
+
+FABER_TEXT_LITERAL(faber_LUNICODE, " Héllo ", 8, 7);
+FABER_TEXT_LITERAL(faber_LUNICODE_UPPER, " HÉLLO ", 8, 7);
 
 typedef int *faber_test_genus_pointer;
 FABER_LIST_FAMILY(test_genus_pointer, faber_test_genus_pointer, NULL)
@@ -48,9 +52,24 @@ int main(int argc, char **argv) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--trap-class") == 0) {
+        char *end = NULL;
+        long exit_class = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || exit_class < 64 || exit_class > 77) {
+            fprintf(stderr, "invalid trap class\n");
+            return 2;
+        }
+        faber_trap_class("runtime class test", (int)exit_class);
+    }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity]\n");
+        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    (void)faber_alloc(&arena, 1);
+    if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
+        fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
+        failures++;
     }
 
     /* Floor division and remainder take the divisor's sign. */
@@ -62,10 +81,60 @@ int main(int argc, char **argv) {
     check_int("fmod -7%-3", faber_fmod_i64(-7, -3), -1);
     check_int("fmod max%-2", faber_fmod_i64(INT64_MAX, -2), -1);
     check_int("fdiv min/2", faber_fdiv_i64(INT64_MIN, 2), INT64_MIN / 2);
+    {
+        int retry = 0;
+        check_int("fmod_o -7%2", faber_fmod_o(-7, 2, &retry), 1);
+        check_int("fmod_o 7%-2", faber_fmod_o(7, -2, &retry), -1);
+        check_int("fmod_o -7%-2", faber_fmod_o(-7, -2, &retry), -1);
+        check_int("fmod_o ordinary does not retry", retry, 0);
+        (void)faber_fmod_o(INT64_MIN, -1, &retry);
+        check_int("fmod_o signed edge retries", retry, 1);
+        retry = 0;
+        (void)faber_fmod_o(7, 0, &retry);
+        check_int("fmod_o zero divisor retries", retry, 1);
+    }
 
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
     check_text("i128 text", faber_i128_text(-((faber_i128)1 << 63), buffer), "-9223372036854775808");
+    check_int("absolute signed minimum follows runner", faber_abs(INT64_MIN), INT64_MIN);
+    {
+        bool done = false;
+        faber_i128 current = faber_range_advance((faber_i128)INT64_MIN + 1, INT64_MIN, 1,
+                                                 false, true, &done);
+        check_int("range reaches signed minimum", current, INT64_MIN);
+        check_int("range endpoint remains active", done, false);
+        current = faber_range_advance(current, INT64_MIN, 1, false, true, &done);
+        check_int("range terminal update is held", current, INT64_MIN);
+        check_int("range terminal update completes", done, true);
+    }
+    {
+        bool done = false;
+        int64_t current = faber_range_advance_i64(0, 3, 1, true, false, &done);
+        check_int("native range ascends", current, 1);
+        check_int("native range remains active", done, false);
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, true, &done);
+        check_int("native range reaches signed maximum", current, INT64_MAX);
+        check_int("native range maximum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MAX, 1, true, true, &done);
+        check_int("native range maximum update is held", current, INT64_MAX);
+        check_int("native range maximum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MIN + 1, INT64_MIN, 1, false, true, &done);
+        check_int("native range reaches signed minimum", current, INT64_MIN);
+        check_int("native range minimum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MIN, 1, false, true, &done);
+        check_int("native range minimum update is held", current, INT64_MIN);
+        check_int("native range minimum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 2, true, true, &done);
+        check_int("native range overflowing step is held", current, INT64_MAX - 1);
+        check_int("native range overflowing step completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, false, &done);
+        check_int("native range exclusive endpoint is held", current, INT64_MAX - 1);
+        check_int("native range exclusive endpoint completes", done, true);
+    }
 
     /* The fast path flags overflow and keeps going without UB. */
     (void)faber_mul_o(INT64_MAX, 2, &overflow);
@@ -75,6 +144,144 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+    check_text("text uppercase latin-1", faber_text_case(&arena, faber_LUNICODE.s, true), " HÉLLO ");
+    check_text("text lowercase latin-1", faber_text_case(&arena, faber_LUNICODE_UPPER.s, false), " héllo ");
+
+    /* Tagged valor nodes and strict conversions use the same arena as the program. */
+    {
+        faber_valor *nil = faber_valor_nihil(&arena);
+        faber_valor *truth = faber_valor_bivalens(&arena, true);
+        faber_valor *number = faber_valor_numerus(&arena, 42);
+        faber_valor *floating = faber_valor_fractus(&arena, 1.0);
+        faber_valor *text = faber_valor_textus(&arena, "salve");
+        faber_valor *list = faber_valor_lista_new(&arena, 2);
+        faber_valor *table = faber_valor_tabula_new(&arena, 3);
+        int64_t extracted = 0;
+        double widened = 0.0;
+        faber_list_i64 *converted;
+        faber_map_text_i64 *mapped;
+        faber_valor_lista_set(list, 0, number);
+        faber_valor_lista_set(list, 1, text);
+        faber_valor_tabula_put(table, "z", number);
+        faber_valor_tabula_put(table, faber_LTA.s, number);
+        check_text("valor nihil display", faber_valor_show(&arena, nil, "verum", "falsum", "nihil"), "nihil");
+        check_text("valor bool display", faber_valor_show(&arena, truth, "verum", "falsum", "nihil"), "verum");
+        check_text("valor numerus display", faber_valor_show(&arena, number, "verum", "falsum", "nihil"), "42");
+        check_text("valor fractus display", faber_valor_show(&arena, floating, "verum", "falsum", "nihil"), "1.0");
+        check_text("valor textus display", faber_valor_show(&arena, text, "verum", "falsum", "nihil"), "salve");
+        check_text("valor lista display", faber_valor_show(&arena, list, "verum", "falsum", "nihil"), "[42, salve]");
+        check_text("valor tabula display", faber_valor_show(&arena, table, "verum", "falsum", "nihil"), "{\"a\": 42, \"z\": 42}");
+        if (!faber_valor_numerus_i64(number, &extracted) || extracted != 42 ||
+            faber_valor_numerus_i64(text, &extracted) ||
+            !faber_valor_numerus_f64(number, &widened) || widened != 42.0) {
+            fprintf(stderr, "FAIL valor strict scalar extraction\n");
+            failures++;
+        }
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted != NULL) {
+            fprintf(stderr, "FAIL valor strict list rejects text member\n");
+            failures++;
+        }
+        faber_valor_lista_set(list, 1, faber_valor_numerus(&arena, 7));
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted == NULL || converted->len != 2 || converted->items[1] != 7) {
+            fprintf(stderr, "FAIL valor numeric list extraction\n");
+            failures++;
+        }
+        mapped = faber_valor_tabula_numerus(&arena, table);
+        if (mapped == NULL || mapped->values->len != 2 || mapped->values->items[0] != 42 ||
+            mapped->values->items[1] != 42) {
+            fprintf(stderr, "FAIL valor numeric table extraction\n");
+            failures++;
+        }
+        faber_valor_tabula_put(table, "bad", text);
+        if (faber_valor_tabula_numerus(&arena, table) != NULL) {
+            fprintf(stderr, "FAIL valor strict table rejects text member\n");
+            failures++;
+        }
+    }
+
+    /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
+    {
+        const char *error = NULL;
+        unsigned options = 0;
+        const char *translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "^([0-9]+)$") != 0 || error != NULL) {
+            fprintf(stderr, "FAIL regex digit translation: got [%s] (%s)\n",
+                    translated == NULL ? "<rejected>" : translated,
+                    error == NULL ? "no error" : error);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)\\w+", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[A-Za-z0-9_]+") != 0 ||
+            (options & FABER_REGEX_CASE_INSENSITIVE) == 0) {
+            fprintf(stderr, "FAIL regex inline flags: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "a.b", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]b") != 0) {
+            fprintf(stderr, "FAIL regex dot translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?s:a.b).c", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "(a.b)[^\\n]c") != 0 || options != 0) {
+            fprintf(stderr, "FAIL regex scoped flag restoration: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?x)a # ignored\n .", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]") != 0 ||
+            (options & FABER_REGEX_VERBOSE) == 0) {
+            fprintf(stderr, "FAIL regex verbose flag: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "[[:alpha:]\\d]", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[[:alpha:]0-9]") != 0) {
+            fprintf(stderr, "FAIL regex class translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?=x)", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "lookahead is not supported") != 0) {
+            fprintf(stderr, "FAIL regex lookahead rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)", "ii", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "duplicate regex flag") != 0) {
+            fprintf(stderr, "FAIL regex duplicate flag rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(x", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
+            fprintf(stderr, "FAIL regex unclosed group rejection\n");
+            failures++;
+        }
+        {
+            faber_regex *literal = faber_regex_literal(&arena, "x+", "im");
+            faber_regex *flagged = faber_regex_literal(&arena, "(?i)\\d+", "");
+            faber_regex *malformed_literal = faber_regex_literal(&arena, "(", "");
+            faber_regex *dynamic = faber_regex_from_text(&arena, "\\d+");
+            faber_regex *invalid = faber_regex_from_text(&arena, "(");
+            check_text("regex literal pattern", literal->pattern, "x+");
+            check_text("regex literal flags", literal->flags, "im");
+            check_text("regex literal translated", flagged->translated, "[0-9]+");
+            check_text("regex dynamic translated", dynamic->translated, "[0-9]+");
+            check_int("regex flags carrier", literal->options,
+                      FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_MULTILINE);
+            if ((flagged->options & FABER_REGEX_CASE_INSENSITIVE) == 0 ||
+                flagged->error != NULL || malformed_literal->error == NULL ||
+                strcmp(malformed_literal->error, "unclosed group") != 0 ||
+                strcmp(malformed_literal->pattern, "(") != 0 || malformed_literal->translated != NULL ||
+                literal->error != NULL || dynamic->error != NULL || invalid->error == NULL ||
+                strcmp(invalid->error, "unclosed group") != 0 || invalid->translated != NULL) {
+                fprintf(stderr, "FAIL regex deferred scanner error\n");
+                failures++;
+            }
+        }
+    }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
     {
@@ -211,6 +418,36 @@ int main(int argc, char **argv) {
             want[325] = '5';
             want[326] = '\0';
             check_text("f64 tiny", faber_f64_text(5e-324, text), want);
+        }
+        {
+            faber_list_f64 *empty = faber_list_f64_new(&arena, 0);
+            faber_list_f64 *ordinary =
+                faber_list_f64_of(&arena, 2, (double[]){1.5, 2.5});
+            faber_list_f64 *cancellation =
+                faber_list_f64_of(&arena, 3, (double[]){1.0e16, 1.0, -1.0e16});
+            faber_list_f64 *tie =
+                faber_list_f64_of(&arena, 2, (double[]){1.0, 0x1p-53});
+            faber_list_f64 *above_tie =
+                faber_list_f64_of(&arena, 3, (double[]){1.0, 0x1p-53, 0x1p-107});
+            faber_list_f64 *subnormal =
+                faber_list_f64_of(&arena, 1, (double[]){0x0.0000000000001p-1022});
+            faber_list_f32 *singles =
+                faber_list_f32_of(&arena, 2, (float[]){1.5F, 2.5F});
+            check_text("empty f64 list sum", faber_f64_text(faber_list_f64_sum(empty), text),
+                       "0.0");
+            check_text("f64 list sum", faber_f64_text(faber_list_f64_sum(ordinary), text),
+                       "4.0");
+            check_text("exact f64 list cancellation",
+                       faber_f64_text(faber_list_f64_sum(cancellation), text), "1.0");
+            check_text("f64 list halfway rounds even",
+                       faber_f64_text(faber_list_f64_sum(tie), text), "1.0");
+            check_text("f64 list above halfway rounds up",
+                       faber_f64_text(faber_list_f64_sum(above_tie), text),
+                       "1.0000000000000002");
+            check_int("f64 list least subnormal",
+                      faber_list_f64_sum(subnormal) == 5e-324, 1);
+            check_text("f32 list sum", faber_f64_text(faber_list_f32_sum(singles), text),
+                       "4.0");
         }
     }
     check_int("fmod -7.5%2", (faber_i128)(faber_fmod_f64(-7.5, 2.0) * 10), 5);
@@ -355,6 +592,50 @@ int main(int argc, char **argv) {
         check_int("stress map final len", map->keys->len, 1);
         check_int("stress map get survivor", faber_map_i64_i64_get(map, 199, &value), 1);
         check_int("stress map survivor value", value, 199 * 3);
+    }
+
+    /* The typed integer sort keeps numeric order across extremes and duplicates,
+     * returns an independent sorted copy, and sorts the same storage in place. */
+    {
+        const int64_t unordered[] = {3, -1, 3, INT64_MIN, 0, INT64_MAX, -1};
+        const int64_t expected[] = {INT64_MIN, -1, -1, 0, 3, 3, INT64_MAX};
+        faber_list_i64 *list = faber_list_i64_of(&arena, 7, unordered);
+        faber_list_i64 *sorted = faber_list_i64_sorted(&arena, list);
+        int64_t *storage = list->items;
+        check_int("i64 sorted copy is independent", sorted != list, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 sorted copy value", sorted->items[index], expected[index]);
+            check_int("i64 sorted source value", list->items[index], unordered[index]);
+        }
+        faber_list_i64_sort(list);
+        check_int("i64 sort keeps storage", list->items == storage, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 in-place value", list->items[index], expected[index]);
+        }
+    }
+
+    /* Past the insertion-sort cutoff, compare partitioned input, reversed input,
+     * and already sorted input against the original qsort comparator. */
+    {
+        int64_t unordered[257];
+        faber_list_i64 *control;
+        faber_list_i64 *list;
+        for (index = 0; index < 257; index++) {
+            unordered[index] = (index * 73 % 41) - 20;
+        }
+        control = faber_list_i64_of(&arena, 257, unordered);
+        list = faber_list_i64_of(&arena, 257, unordered);
+        qsort(control->items, 257, sizeof *control->items, faber_list_i64_compare);
+        faber_list_i64_sort(list);
+        check_int("i64 partition sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_reverse(list);
+        faber_list_i64_sort(list);
+        check_int("i64 reversed sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_sort(list);
+        check_int("i64 sorted input matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
     }
 
     /* `push_all` reserves once and copies in bulk; a spread of a list into

@@ -213,6 +213,26 @@ fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>
         stats_requested,
         shape,
     ) {
+        Ok(None) if stats_requested && selection != DeviceSelection::Auto => {
+            // An explicit GPU request with stats must not silently become an ordinary host run
+            // just because preparation found no kernels. Ask the device route to report its
+            // normal admission/no-admitted-kernel refusal; no program body has run and no stats
+            // artifact is emitted on this setup failure.
+            Some(
+                match package::mir::run_package_on_device_session_shaped(
+                    config,
+                    input,
+                    selection,
+                    registry.registry(),
+                    host,
+                    true,
+                    shape,
+                ) {
+                    Ok(run) => finish_device_run(run, metadata, started, stats, stats_file, out, 0),
+                    Err(failure) => Err(failure.diagnostics),
+                },
+            )
+        }
         Ok(None) => None,
         Ok(Some(run)) => Some(finish_device_run(
             run, metadata, started, stats, stats_file, out, 0,
@@ -408,6 +428,40 @@ pub(super) fn finish_device_run(
         device,
         ..
     } = run;
+    let kernel_engine = (device.runtime.launch_count > 0
+        || device.runtime.cpu_partitions.is_some()
+        || device.runtime.cluster.is_some()
+        || device.runtime.span.is_some())
+    .then(|| {
+        let cpu = device.runtime.cpu_partitions.as_ref();
+        let cluster = device.runtime.cluster.as_ref();
+        let partitions = cpu
+            .map(|coverage| coverage.partitions)
+            .or_else(|| cluster.map(|coverage| coverage.global_partitions))
+            .or_else(|| device.runtime.span.as_ref().map(|span| span.partitions))
+            .unwrap_or(1);
+        let workers = cpu
+            .map(|coverage| coverage.workers)
+            .or_else(|| cluster.map(|coverage| coverage.configured_workers))
+            .unwrap_or(0);
+        let engine = if cluster.is_some() {
+            "cpu-cluster"
+        } else if cpu.is_some() {
+            "cpu"
+        } else {
+            "gpu"
+        };
+        let metadata = run_stats::KernelEngineMetadata {
+            engine: engine.to_owned(),
+            workers: u32::try_from(workers).unwrap_or(u32::MAX),
+            partitions: u32::try_from(partitions).unwrap_or(u32::MAX),
+        };
+        eprintln!(
+            "kernels: {}, {} workers, {} partitions",
+            metadata.engine, metadata.workers, metadata.partitions
+        );
+        metadata
+    });
     if let (Some(metadata), Some(runner_stats)) = (metadata, run_stats_value) {
         writeln!(out, "{DEVICE_STATS_MARKER}").ok();
         // `--stats` frames JSON on stdout alongside the device marker and any program output.
@@ -422,8 +476,20 @@ pub(super) fn finish_device_run(
         } else {
             writeln!(out, "{peak_note}").ok();
         }
+        let launch_note = format!(
+            "device: launches cpu={} gpu={} total={}",
+            device.runtime.cpu_launch_count,
+            device.runtime.gpu_launch_count,
+            device.runtime.launch_count
+        );
+        if stats {
+            eprintln!("{launch_note}");
+        } else {
+            writeln!(out, "{launch_note}").ok();
+        }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
+                .with_engine("runner", None, kernel_engine)
                 .with_cold_start(run_stats::ColdStartMetadata {
                     image_build_ns: phases.image_build_ns,
                     emission_ns: phases.image_emission_ns,

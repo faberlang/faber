@@ -57,7 +57,7 @@ impl KeywordSurface for EnSurface {
             "fixum" => "const",
             "sit" => "let",
             "varia" => "mut",
-            // The `en` pack's filum row (`filum = "thread"`), as emitted by
+            // The `en` pack's `filum` row (`filum = "thread"`), as emitted by
             // the locale-backed surface bridge.
             "filum" => "thread",
             key => key,
@@ -98,6 +98,20 @@ impl KeywordPack for EnPack {
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
         None
+    }
+
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        match latin_key {
+            "itera" => Some("for"),
+            "ex" => Some("from"),
+            "ab" => Some("range"),
+            "apud" => Some("at"),
+            "fixum" => Some("const"),
+            "sit" => Some("let"),
+            "varia" => Some("mut"),
+            "filum" => Some("thread"),
+            _ => None,
+        }
     }
 }
 
@@ -182,15 +196,33 @@ fn assert_round_trips(code: &str, sources: usize, binders: usize, english: bool)
         panic!("expected itera statement, got:\n{code}");
     };
     assert_eq!(
-        std::mem::discriminant(&iter.mode),
-        std::mem::discriminant(&IteraMode::Ab),
-        "emitted head must keep the ab mode, got:\n{code}"
+        iter.clauses.len(),
+        sources,
+        "nested clause count, got:\n{code}"
     );
-    assert_eq!(iter.sources.len(), sources, "source count, got:\n{code}");
-    assert_eq!(iter.bindings.len(), binders, "binder count, got:\n{code}");
+    assert!(
+        iter.clauses
+            .iter()
+            .all(|clause| { matches!(clause.mode, IteraMode::Ab) && clause.sources.len() == 1 })
+    );
+    assert_eq!(
+        iter.clauses
+            .iter()
+            .map(|clause| clause.sources.len())
+            .sum::<usize>(),
+        sources,
+        "source count, got:\n{code}"
+    );
+    assert_eq!(
+        iter.bindings.len(),
+        binders,
+        "binder group count, got:\n{code}"
+    );
+    assert!(iter.bindings.iter().all(|group| group.len() == 1));
     assert!(
         iter.bindings
             .iter()
+            .flatten()
             .all(|b| matches!(b, BindingPattern::Ident(_))),
         "series binders must stay name binders, got:\n{code}"
     );
@@ -202,7 +234,7 @@ fn latin_two_series_round_trips() {
     let product = ctx.range_product(vec![int_range(0, 3), int_range(5, 7)], &["i", "j"]);
     let code = ctx.render(&product, &LatinSurface);
     assert!(
-        code.starts_with("itera ab 0 ‥ 3, 5 ‥ 7 sit i, j {"),
+        code.starts_with("itera ab 0 ‥ 3, ab 5 ‥ 7 sit i, j {"),
         "N=2 Latin head must preserve the series, got:\n{code}"
     );
     assert_round_trips(&code, 2, 2, false);
@@ -217,7 +249,7 @@ fn latin_three_series_round_trips() {
     );
     let code = ctx.render(&product, &LatinSurface);
     assert!(
-        code.starts_with("itera ab 0 ‥ 2, 4 ‥ 6, 8 ‥ 10 sit i, j, p {"),
+        code.starts_with("itera ab 0 ‥ 2, ab 4 ‥ 6, ab 8 ‥ 10 sit i, j, p {"),
         "N=3 Latin head must preserve the series, got:\n{code}"
     );
     assert_round_trips(&code, 3, 3, false);
@@ -229,7 +261,7 @@ fn english_two_series_round_trips() {
     let product = ctx.range_product(vec![int_range(0, 3), int_range(5, 7)], &["i", "j"]);
     let code = ctx.render(&product, &EnSurface);
     assert!(
-        code.starts_with("for range 0 ‥ 3, 5 ‥ 7 let i, j {"),
+        code.starts_with("for range 0 ‥ 3, range 5 ‥ 7 let i, j {"),
         "N=2 English head must keep the documented `for range` form, got:\n{code}"
     );
     assert!(
@@ -248,7 +280,7 @@ fn english_three_series_round_trips() {
     );
     let code = ctx.render(&product, &EnSurface);
     assert!(
-        code.starts_with("for range 0 ‥ 2, 4 ‥ 6, 8 ‥ 10 let i, j, p {"),
+        code.starts_with("for range 0 ‥ 2, range 4 ‥ 6, range 8 ‥ 10 let i, j, p {"),
         "N=3 English head must keep the documented `for range` form, got:\n{code}"
     );
     assert_round_trips(&code, 3, 3, true);
@@ -271,7 +303,7 @@ fn latin_mutable_binder_emits_varia() {
     let product = mutable_range_product(&mut ctx);
     let code = ctx.render(&product, &LatinSurface);
     assert!(
-        code.starts_with("itera ab 0 ‥ 3, 5 ‥ 7 varia i, j {"),
+        code.starts_with("itera ab 0 ‥ 3, ab 5 ‥ 7 varia i, j {"),
         "mutable Latin head must keep varia, got:\n{code}"
     );
     assert_round_trips(&code, 2, 2, false);
@@ -283,27 +315,28 @@ fn english_mutable_binder_emits_mut() {
     let product = mutable_range_product(&mut ctx);
     let code = ctx.render(&product, &EnSurface);
     assert!(
-        code.starts_with("for range 0 ‥ 3, 5 ‥ 7 mut i, j {"),
+        code.starts_with("for range 0 ‥ 3, range 5 ‥ 7 let mut i, j {"),
         "mutable English head must keep mut, got:\n{code}"
     );
     assert_round_trips(&code, 2, 2, true);
 }
 
 #[test]
-fn filum_lane_binder_round_trips_on_single_source_itera() {
+fn thread_lane_binder_round_trips_on_single_source_itera() {
     // BUG-4D4D0AE9 (K2): the declared lane binder re-emits in the shared
     // clause position (after `apud`, before the mutability marker) in both
     // surfaces, and the emitted head re-parses with the binder preserved.
     let build = |ctx: &mut Ctx| {
         let (binding, binding_name) = ctx.binder("v");
-        let (filum_def, filum_name) = ctx.binder("f");
+        let (thread_def, thread_name) = ctx.binder("f");
         let coordinates = vec![ctx.binder("i")];
         expr(HirExpressionKind::Itera {
             mode: HirIteraMode::Ex,
             coordinates,
-            filum: Some((filum_def, filum_name)),
+            filum: Some((thread_def, thread_name)),
             binding,
             binding_name,
+            binding_ty: None,
             iter: Box::new(int_range(0, 3)),
             body: HirBlock::simple(Vec::new(), None, Span::new(0, 0)),
             mutable: false,
@@ -328,8 +361,8 @@ fn filum_lane_binder_round_trips_on_single_source_itera() {
     let StmtKind::Itera(iter) = &program.statements[0].kind else {
         panic!("expected itera statement, got:\n{code}");
     };
-    let filum = iter.filum.as_ref().expect("filum clause survives re-parse");
-    assert_eq!(parsed.interner.resolve(filum.name), "f");
+    let thread_binding = iter.filum.as_ref().expect("filum clause survives re-parse");
+    assert_eq!(parsed.interner.resolve(thread_binding.name), "f");
 
     let mut ctx = Ctx::new();
     let lane_itera = build(&mut ctx);
@@ -349,6 +382,6 @@ fn filum_lane_binder_round_trips_on_single_source_itera() {
     let StmtKind::Itera(iter) = &program.statements[0].kind else {
         panic!("expected itera statement, got:\n{code}");
     };
-    let filum = iter.filum.as_ref().expect("filum clause survives re-parse");
-    assert_eq!(parsed.interner.resolve(filum.name), "f");
+    let thread_binding = iter.filum.as_ref().expect("filum clause survives re-parse");
+    assert_eq!(parsed.interner.resolve(thread_binding.name), "f");
 }

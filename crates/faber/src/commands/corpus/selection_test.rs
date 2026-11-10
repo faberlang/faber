@@ -9,9 +9,11 @@ fn case(id: &str, category: Option<&str>) -> Case {
         id: id.to_owned(),
         category: category.map(str::to_owned),
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -20,6 +22,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -29,6 +32,8 @@ fn case(id: &str, category: Option<&str>) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -205,11 +210,10 @@ fn corpus_selection_tags_are_checked_against_the_table() {
 /// category selector selects exactly the cases tagged with it.
 #[test]
 fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
-    // The `full` suite is a private-tree fixture (it pins every target,
-    // device lanes included), so its leg compiles out of the public cut.
+    // Every corpus suite that declares domains; all three ship in the public cut.
     fn every_domain_selects_the_suite(name: &str) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus-suites")
+            .join("../../corpus")
             .join(name);
         let loaded = load_suite(&root, "runner").unwrap_or_else(|message| panic!("{message}"));
         let table = loaded.domains.expect("committed suite defines domains");
@@ -225,7 +229,7 @@ fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
         let picked: BTreeSet<String> = picked.iter().map(|case| case.id.clone()).collect();
         assert_eq!(picked, all, "suite {name}");
     }
-    every_domain_selects_the_suite("public");
-    #[cfg(feature = "device")]
-    every_domain_selects_the_suite("full");
+    for name in ["reference", "product", "simulations"] {
+        every_domain_selects_the_suite(name);
+    }
 }

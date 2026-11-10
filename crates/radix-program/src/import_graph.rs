@@ -533,14 +533,18 @@ pub fn detect_import_cycles(spec: &PackageSpec, files: &[PackageFile]) -> Vec<Di
 
 /// Routing result for one import specifier, before source loading or interface analysis.
 ///
-/// This is not a backend-selection result. Callers enqueue `Local` paths, build library bindings
-/// for `Library`, and diagnose `Unsupported` rather than treating it as an optional import. Neither
-/// successful variant establishes that the source parses or has an admissible export surface.
+/// This is not a backend-selection result. Callers enqueue `Local` paths and `Template` paths,
+/// build library bindings for `Library`, and diagnose `Unsupported` rather than treating it as an
+/// optional import. Template results retain the manifest alias and local path. Neither successful
+/// local variant establishes that the source parses or has an admissible export surface.
 #[derive(Debug)]
 pub enum ImportResolution {
     /// Existing local candidate, lexically normalized; not necessarily a regular or canonical file.
     /// Provider-qualified self-imports also use this route to avoid duplicate library analysis.
     Local(PathBuf),
+    /// A local candidate reached through a manifest template; preserve the alias for naming and
+    /// other package consumers rather than erasing the import's stable namespace at resolution.
+    Template { alias: String, path: PathBuf },
     /// Resolved external library source descriptor, not a compiled artifact or analyzed interface.
     Library(ResolvedLibraryModule),
     /// No candidate was handled, including missing files or invalid template suffixes.
@@ -556,11 +560,12 @@ pub enum ImportResolution {
 ///
 /// `spec` and `from_file` must refer to the same discovered path context. Local forms are
 /// `§name/rest` under declared templates, dot-prefixed paths relative to the importer, and bare
-/// paths relative to the source root. An explicit extension selects only that candidate; otherwise
-/// precedence is `name.fab`, `name/main.fab`, then `name/mod.fab`. A found candidate is committed
-/// before containment: a rejected `name.fab` does not permit retrying `name/main.fab`. Existence
-/// does not require a regular file. No source contents are loaded; library resolution may inspect
-/// installed directories/manifests. Results are not memoized here.
+/// paths relative to the source root. A template result retains its alias alongside the resolved
+/// path; ordinary local results carry only the path. An explicit extension selects only that
+/// candidate; otherwise precedence is `name.fab`, `name/main.fab`, then `name/mod.fab`. A found
+/// candidate is committed before containment: a rejected `name.fab` does not permit retrying
+/// `name/main.fab`. Existence does not require a regular file. No source contents are loaded;
+/// library resolution may inspect installed directories/manifests. Results are not memoized here.
 ///
 /// Kernel-only imports and explicit/resolved `.proba` paths are refused before entering analysis.
 /// Library lookup failures stop resolution rather than falling back to local files. A library
@@ -624,7 +629,19 @@ pub fn resolve_import(
                     import_path,
                 ));
             }
-            ImportResolution::Local(target)
+            if import_path.starts_with('§') {
+                let alias = import_path
+                    .get(2..)
+                    .and_then(|rest| rest.split('/').next())
+                    .unwrap_or_default()
+                    .to_owned();
+                ImportResolution::Template {
+                    alias,
+                    path: target,
+                }
+            } else {
+                ImportResolution::Local(target)
+            }
         }
         Ok(None) => ImportResolution::Unsupported,
         Err(diagnostic) => ImportResolution::Error(diagnostic),

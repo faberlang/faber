@@ -8,13 +8,6 @@ syntax = "fn fill(own list<int> xs) → int { xs.append(9) }"
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-4
-2
-7
-5
-2
-
 +++ faber
 # =============================================================================
 # mutabilitas — own parameter is writable
@@ -65,3 +58,10 @@ main {
     print store(own Cell {})
     print step(own Cell {})
 }
+
++++ text stdout
+4
+2
+7
+5
+2

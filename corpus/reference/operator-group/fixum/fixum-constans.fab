@@ -10,11 +10,6 @@ aliases = ["const T x = e", "local constant"]
 related = ["fixum", "varia", "←", "praefixum"]
 locale = "en"
 
-+++ text stdout
-11
-27
-200
-
 +++ faber
 # =============================================================================
 # fixum T x = e — a typed local compile-time constant
@@ -75,3 +70,8 @@ main {
     const u8 top = 200
     print top
 }
+
++++ text stdout
+11
+27
+200

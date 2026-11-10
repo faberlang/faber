@@ -1753,7 +1753,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
 }
 
 /// A runtime-shaped row-op signature; the output's source local names the
-/// statement destination for the RowMapped eligibility proof.
+/// statement destination for the `RowMapped` eligibility proof.
 fn runtime_transformer_signature() -> MirKernelSignature {
     let mut signature =
         transformer_signature(RUNTIME_SHAPED_ELEMENT_COUNT, RUNTIME_SHAPED_ELEMENT_COUNT);
@@ -2170,7 +2170,7 @@ fn layer_norm_resolves_layer_normalization_plan() {
     plan.validate().expect("the resolved plan validates");
 }
 
-/// A rank-2 RMSNorm fixture with the mandatory rank-1 affine gamma peer:
+/// A rank-2 `RMSNorm` fixture with the mandatory rank-1 affine gamma peer:
 /// `t = rmsnorm(x, 1, 1e-5, gamma)` over `[dims]` (the fourth operand is the
 /// gamma local the plan resolution cross-checks against the last axis).
 fn rms_norm_transformer_function(types: &mut TypeTable, dims: [u64; 2]) -> MirFunction {
@@ -3744,7 +3744,7 @@ fn simdgroup_admission_refuses_non_class_shapes() {
 }
 
 /// Normalization and causal-softmax row-reduction admissions share 32-lane
-/// workgroups. LayerNorm's backend emitter may use its own block-independent mapping, but
+/// workgroups. `LayerNorm`'s backend emitter may use its own block-independent mapping, but
 /// launch geometry still honors an admitted row-reduction signature.
 #[test]
 fn row_reduction_admission_covers_pinned_family_and_refuses_others() {

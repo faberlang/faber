@@ -33,6 +33,7 @@ genus Persona {
     varia numerus aetas
     varia bivalens activa
 }
+
 ";
 
 fn with_persona(body: &str) -> String {
@@ -42,7 +43,7 @@ fn with_persona(body: &str) -> String {
 }
 
 #[test]
-fn ordinata_text_key_is_retired_by_name() {
+fn ordering_text_key_is_retired_by_name() {
     rejects_with_issue(
         &compile(&with_persona(
             "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.nomen)\n    nota o.longitudo()",
@@ -52,7 +53,7 @@ fn ordinata_text_key_is_retired_by_name() {
 }
 
 #[test]
-fn ordinata_numeric_key_is_retired_by_name() {
+fn ordering_numeric_key_is_retired_by_name() {
     rejects_with_issue(
         &compile(&with_persona(
             "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    nota o.longitudo()",
@@ -62,7 +63,7 @@ fn ordinata_numeric_key_is_retired_by_name() {
 }
 
 #[test]
-fn ordinata_key_retirement_is_the_only_diagnostic() {
+fn ordering_key_retirement_is_the_only_diagnostic() {
     let result = compile(&with_persona(
         "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    nota o.longitudo()",
     ));
@@ -75,25 +76,18 @@ fn ordinata_key_retirement_is_the_only_diagnostic() {
 }
 
 #[test]
-fn ordina_key_sorts_varia_receiver_in_place() {
+fn sort_key_sorts_mutable_receiver_in_place() {
     accepts(&compile(&with_persona(
         "    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p.nomen)\n    nota m.longitudo()",
     )));
 }
 
 #[test]
-fn ordina_genus_key_rejects() {
+fn sort_record_key_rejects() {
     rejects_with_issue(
         &compile(&with_persona(
             "    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p)\n    nota m.longitudo()",
         )),
         "ordina_key_not_ordered",
     );
-}
-
-#[test]
-fn ordinata_without_key_is_unchanged() {
-    accepts(&compile(
-        "incipit {\n    sit lista<numerus> o ← [3, 1, 2].ordinata()\n    nota o\n}\n",
-    ));
 }

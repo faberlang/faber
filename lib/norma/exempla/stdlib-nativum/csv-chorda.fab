@@ -7,6 +7,7 @@ summary = "norma:csv v1 round-trip via transitive norma:chorda."
 syntax = "csv.parse(<wire>)"
 related = ["csv", "chorda", "stdlib-nativum"]
 locale = "en"
+
 +++ faber
 # stdlib-nativum/csv-chorda — user imports only norma:csv; chorda is transitive
 #

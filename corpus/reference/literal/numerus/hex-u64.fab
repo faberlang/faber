@@ -9,14 +9,6 @@ syntax = "let u64 a ← 0xFFFFFFFFFFFFFFFF"
 related = ["numerus", "bits", "float-fold"]
 locale = "en"
 
-+++ text stdout
-18446744073709551615
-18446744073709551615
-36893488147419103231
-127
-255
--1
-
 +++ faber
 main {
     let u64 a ← 18446744073709551615
@@ -32,3 +24,11 @@ main {
     let wrapping<i8> x ← 255
     print x
 }
+
++++ text stdout
+18446744073709551615
+18446744073709551615
+36893488147419103231
+127
+255
+-1

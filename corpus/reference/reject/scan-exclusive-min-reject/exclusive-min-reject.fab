@@ -7,6 +7,10 @@ canonical = false
 summary = "Exclusive scans refuse min and max; use an inclusive extrema scan instead."
 no_expected = "rejects"
 diagnostic = "SEM010:scan_exclusive_extremum_unsupported"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 @ kernel

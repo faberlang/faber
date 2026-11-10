@@ -233,7 +233,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Require a direct tensor operand and a bare or sized `numerus` result.
+    /// Require a direct tensor operand and a bare or sized `number` result.
     ///
     /// When `static_tensor_rank` can recover the rank, `axis` must be below it. An inferred
     /// or unspecified shape leaves that bound unchecked. No extent is evaluated, and these
@@ -248,7 +248,7 @@ impl Validator<'_, '_> {
     ) {
         let tensor_ty = self.validate_operand(scope, tensor, span);
         // Permit the sized result used by device lowering as well as the host's bare
-        // `numerus`; this test does not restrict which integer width a target supports.
+        // `number`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
@@ -728,8 +728,24 @@ impl Validator<'_, '_> {
                 if index == 0 && self.receiver_is_instance_of_self(expected.ty, arg_ty) {
                     continue;
                 }
+                // An access-marked semantic parameter accepts a place carrying its payload:
+                // the access mode is an ABI property, not an extra stored value wrapper. Keep
+                // the wrapper when the operand is itself a reference value, preserving the
+                // by-reference value case; only synthesize the payload witness for place args.
+                let types = self.context.types.as_table();
+                let (expected_marker, expected_payload) =
+                    types.peel_access_marker(expected.ty.semantic_id());
+                let (actual_marker, _) = types.peel_access_marker(arg_ty.semantic_id());
+                let expected_ty = if expected_marker.is_some()
+                    && actual_marker.is_none()
+                    && matches!(arg, MirOperand::Place(_))
+                {
+                    MirType::semantic(expected_payload)
+                } else {
+                    expected.ty
+                };
                 self.bind_generic_type_witness(
-                    expected.ty,
+                    expected_ty,
                     arg_ty,
                     generic_bindings,
                     shape_bindings,
@@ -737,12 +753,12 @@ impl Validator<'_, '_> {
                     call_argument_mismatch(
                         self.context.types.as_table(),
                         index,
-                        expected.ty,
+                        expected_ty,
                         arg_ty,
                     ),
                 );
                 if let Some(expected_ty) = self.instantiate_generic_type(
-                    expected.ty,
+                    expected_ty,
                     generic_bindings,
                     shape_bindings,
                     span,
@@ -1332,7 +1348,7 @@ fn call_argument_mismatch(
 }
 
 /// Spell a semantic type for a diagnostic, in Faber-facing vocabulary
-/// (`lista<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
+/// (`list<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
 /// deeply nested types render as `_` rather than unbounded prose; type
 /// parameters render as `T`. Anything without a Faber spelling falls back to
 /// the debug form.
@@ -1361,7 +1377,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,
-        // `b8`), not the wrapped `numerus<W>` form.
+        // `b8`), not the wrapped `number<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),

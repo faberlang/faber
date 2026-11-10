@@ -342,7 +342,7 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
 /// resolution fails. `args.library` has already been applied by dispatch: this handler resolves
 /// the ambient home rather than reapplying the flag. Successful completion returns normally;
 /// failures terminate the process. Output uses ordinary print macros, not a returned I/O result.
-pub(super) fn cmd_check_library(args: CheckLibraryArgs) {
+pub(super) fn cmd_check_library(args: &CheckLibraryArgs) {
     let checkout = match resolve_dev_library(&args.name) {
         Ok(checkout) => checkout,
         Err(err) => {
@@ -354,14 +354,11 @@ pub(super) fn cmd_check_library(args: CheckLibraryArgs) {
     print!("{}", render_checkout(&checkout));
 
     let diagnostics = check_dev_library(&checkout);
-    let mut fatal = 0usize;
+    let has_errors = diagnostics.iter().any(Diagnostic::is_error);
     for diag in &diagnostics {
         eprintln!("{}", radix::module::diagnostics::render_plain(diag));
-        if diag.is_error() {
-            fatal += 1;
-        }
     }
-    if fatal == 0 {
+    if !has_errors {
         eprintln!("ok: {}", checkout.name);
     } else {
         faber_cli::exit_status::exit_data_error();

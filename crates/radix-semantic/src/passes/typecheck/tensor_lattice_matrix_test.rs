@@ -1,4 +1,4 @@
-//! Exhaustive lattice coverage for tensor element-width conversio.
+//! Exhaustive lattice coverage for tensor element-width conversion.
 //!
 //! A single parameterised test pairs every distinct tensor element type with
 //! every target width, verifying that allowed conversions typecheck and that
@@ -33,9 +33,9 @@ fn tensor_element_width_lattice_matrix_typecheck() {
     for from in tensor_element_lattice::SPECS {
         for to in tensor_element_lattice::SPECS {
             let case = format!("{}_to_{}", from.label, to.label);
-            let source = tensor_element_lattice::conversio_source(from, to);
+            let source = tensor_element_lattice::conversion_source(from, to);
             let result = compile(&source);
-            if tensor_element_lattice::conversio_allowed(&mut types, from, to) {
+            if tensor_element_lattice::conversion_allowed(&mut types, from, to) {
                 assert!(result.is_ok(), "{case}: {:?}", result.diagnostics);
             } else {
                 rejects_with_issue(&result, "tensor_element_mismatch");

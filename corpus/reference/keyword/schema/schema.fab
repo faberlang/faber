@@ -10,9 +10,6 @@ aliases = ["relational heading"]
 related = ["columna", "genus"]
 locale = "en"
 
-+++ text stdout
-schema declared
-
 +++ faber
 # =============================================================================
 # schema — Declares an application-owned relational heading (experimental)
@@ -44,3 +41,6 @@ schema Persona {
 main {
     print "schema declared"
 }
+
++++ text stdout
+schema declared

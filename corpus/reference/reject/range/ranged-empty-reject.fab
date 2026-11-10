@@ -10,6 +10,10 @@ related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:ranged_policy_range_empty"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ‥ — an empty range holds no value
