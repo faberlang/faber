@@ -670,6 +670,7 @@ esac
         .expect("mark stand-in faber executable");
 
         let mut test_case = case(Outcome::Pass, None);
+        test_case.timeout = Duration::from_secs(30);
         test_case.dir = dir.path().to_path_buf();
         test_case.input = input;
         test_case.expect = Some(Expected {
