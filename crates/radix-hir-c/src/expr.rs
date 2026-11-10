@@ -35,6 +35,7 @@
 
 use crate::Emitter;
 use crate::error::unsupported;
+use crate::genus::Shape;
 use crate::helpers::Helper;
 use crate::items::Omission;
 use crate::leaf_routes;
@@ -1873,9 +1874,10 @@ impl Emitter<'_> {
     /// Emit list membership with operands still in their original source order.
     /// `left_is_list` identifies which already-emitted operand has the supplied element
     /// family. Sequencing happens before the operands are rearranged to the runtime's
-    /// `(list, member)` call order. The member must match the element read carrier;
-    /// genus elements and unsupported element suffixes reject. `negated` complements
-    /// the single truth result, not the element equality rule.
+    /// `(list, member)` call order. The member must match the element read carrier; classes,
+    /// nested lists, and unsupported element suffixes reject. Enum elements compare with the
+    /// enum's equality rule, rather than pointer identity for payload-bearing variants.
+    /// `negated` complements the single truth result, not the element equality rule.
     fn list_membership(
         &mut self,
         negated: bool,
@@ -1886,16 +1888,44 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let effect = l.effect || r.effect;
         let mut operands = [l, r];
-        let prelude = self.sequence(&mut operands)?;
+        let mut prelude = self.sequence(&mut operands)?;
         let [l, r] = operands;
-        let (list, member) = if left_is_list { (l, r) } else { (r, l) };
+        let (mut list, mut member) = if left_is_list { (l, r) } else { (r, l) };
         if member.value != Value::from(list_elem.ty()) {
             return Err(unsupported(
                 "membership of a value of another element class",
             ));
         }
-        if matches!(list_elem, Elem::Genus(_)) {
-            return Err(unsupported("membership on a list of genus"));
+        if let Elem::Genus(def_id) = list_elem {
+            let is_enum = self
+                .genera
+                .get(&def_id)
+                .is_some_and(|genus| matches!(&genus.shape, Shape::Enum { .. }));
+            if !is_enum {
+                return Err(unsupported("membership on a list of genus"));
+            }
+            self.need_class(Ty::List(list_elem));
+            // The loop reads both operands repeatedly. Stabilize them even when their HIR
+            // expressions are marked pure: constructing a list or enum payload may allocate.
+            prelude.push_str(&self.bind(&mut list)?);
+            prelude.push_str(&self.bind(&mut member)?);
+            let index = self.temps;
+            self.temps += 1;
+            let position = format!("faber_i{index}");
+            let found = format!("faber_v{index}");
+            let item = format!("({})->items[{position}]", list.text);
+            let equal = self.enum_equal(def_id, &item, &member.text)?;
+            let condition = if equal.starts_with('(') {
+                equal
+            } else {
+                format!("({equal})")
+            };
+            let call = format!(
+                "(__extension__ ({{ bool {found} = false; int64_t {position}; for ({position} = 0; {position} < ({})->len; {position}++) {{ if {condition} {{ {found} = true; break; }} }} {found}; }}))",
+                list.text
+            );
+            let text = if negated { format!("(!{call})") } else { call };
+            return Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect));
         }
         if matches!(list_elem, Elem::Nested(_)) {
             return Err(unsupported("membership on a nested list"));
@@ -1919,6 +1949,15 @@ impl Emitter<'_> {
     fn list_element(&self, ty: Option<radix_types::TypeId>) -> Option<Elem> {
         match classify(self.types, ty?).ok()? {
             Ty::List(elem) => Some(elem),
+            _ => None,
+        }
+    }
+
+    /// Return the set element class. No diagnostic is emitted for failed classification or
+    /// for a supported non-set type.
+    fn set_element(&self, ty: Option<radix_types::TypeId>) -> Option<Elem> {
+        match classify(self.types, ty?).ok()? {
+            Ty::Set(elem) => Some(elem),
             _ => None,
         }
     }
@@ -2322,6 +2361,19 @@ impl Emitter<'_> {
         }
         if self.list_element(left.ty).is_some() || self.list_element(right.ty).is_some() {
             return self.list_binary(op, left, right, ty, l, r);
+        }
+        // Sets use a list carrier too, but their runtime membership helper preserves the set's
+        // indexed equality contract. Route them separately from list containment.
+        if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
+            match (self.set_element(left.ty), self.set_element(right.ty)) {
+                (Some(elem), None) => {
+                    return self.set_membership(op == HirBinOp::NotBetween, elem, true, l, r);
+                }
+                (None, Some(elem)) => {
+                    return self.set_membership(op == HirBinOp::NotBetween, elem, false, l, r);
+                }
+                _ => {}
+            }
         }
         // `k ∈ m` / `k ∉ m`: key membership. A map operand is not a list, so
         // this runs before the scalar paths reject the op.
