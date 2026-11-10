@@ -246,6 +246,7 @@ impl Emitter<'_> {
             let name = self.scope.claim(&prefixed_binding_name(kind, raw));
             let line = format!("{};", self.declare(class, &name, true)?);
             self.line(out, &line);
+            self.mutable_defs.insert(local.def_id);
             self.locals.insert(
                 local.def_id,
                 Local {
@@ -274,6 +275,9 @@ impl Emitter<'_> {
             value.text
         );
         self.line(out, &line);
+        if local.mutable {
+            self.mutable_defs.insert(local.def_id);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,

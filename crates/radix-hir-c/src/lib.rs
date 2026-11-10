@@ -130,6 +130,8 @@ mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
+mod tensor_test;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod textops_test;
@@ -534,6 +536,9 @@ impl CCodegen<'_> {
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
             closures: Vec::new(),
+            thunks: Vec::new(),
+            thunk_names: FxHashMap::default(),
+            mutable_defs: FxHashSet::default(),
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
             closure_seq: 0,
@@ -647,6 +652,13 @@ pub(crate) struct Emitter<'a> {
     /// Non-capturing closures discovered while writing bodies, each waiting for
     /// its synthesized top-level C function (`closure::PendingClosure`).
     closures: Vec<closure::PendingClosure>,
+    /// Prototype and definition of each thunk that lets a named function be a function value.
+    thunks: Vec<(String, String)>,
+    /// The thunk already synthesized for each named function used as a value.
+    thunk_names: FxHashMap<DefId, String>,
+    /// Locals declared `mut`: a closure copies its captures, so it refuses these. Definition ids
+    /// are unique, so the set never needs clearing.
+    mutable_defs: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,

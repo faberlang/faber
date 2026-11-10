@@ -130,6 +130,16 @@ static inline double faber_f64_of_bits(uint64_t bits) {
  * such input before constructing a text. */
 typedef const char *faber_text;
 
+/* A function value: the code and the environment it runs against (NULL for a
+ * function that captures nothing). The code is stored as a generic function
+ * pointer and cast back to its exact signature at each call, whose first
+ * parameters are always the arena (when the program has one) and the
+ * environment. */
+typedef struct faber_fn {
+    void (*code)(void);
+    void *env;
+} faber_fn;
+
 /* ------------------------------------------------------------------------ */
 /* Traps                                                                    */
 /* ------------------------------------------------------------------------ */
@@ -2815,6 +2825,78 @@ static inline void faber_list_i64_sort_items(int64_t *items, int64_t len) {
 #define FABER_LIST_I64_SORT(LIST, COMPARE)                                              \
     faber_list_i64_sort_items((LIST)->items, (LIST)->len)
 
+/* Keyed sort expressions: `faber_sort_order_<key>` returns a malloc'd stable
+ * permutation of 0..len-1 ordered by the cached keys, which the caller reads
+ * and then frees. A bottom-up merge sort keeps ties in source order in either
+ * direction: an element from the right run goes first only when its key
+ * strictly precedes the left run's, so descending order is not a reversal. */
+#define FABER_SORT_BEFORE_I64(a, b, descending) ((descending) ? (a) > (b) : (a) < (b))
+#define FABER_SORT_BEFORE_TEXT(a, b, descending)                                         \
+    ((descending) ? strcmp((a), (b)) > 0 : strcmp((a), (b)) < 0)
+
+#define FABER_SORT_ORDER_FAMILY(NAME, KEYTYPE, BEFORE)                                   \
+    static inline int64_t *faber_sort_order_##NAME(const KEYTYPE *keys, int64_t len,     \
+                                                   bool descending) {                    \
+        size_t count = len > 0 ? (size_t)len : 1;                                        \
+        if (count > SIZE_MAX / (2 * sizeof(int64_t))) {                                  \
+            faber_trap("collection allocation size overflow");                           \
+        }                                                                                \
+        int64_t *order = malloc(count * 2 * sizeof *order);                              \
+        if (order == NULL) {                                                             \
+            faber_trap("out of memory");                                                 \
+        }                                                                                \
+        int64_t *from = order;                                                           \
+        int64_t *to = order + count;                                                     \
+        for (int64_t at = 0; at < len; at++) {                                           \
+            from[at] = at;                                                               \
+        }                                                                                \
+        for (int64_t width = 1; width < len; width *= 2) {                               \
+            for (int64_t low = 0; low < len; low += 2 * width) {                         \
+                int64_t mid = len - low > width ? low + width : len;                     \
+                int64_t high = len - mid > width ? mid + width : len;                    \
+                int64_t left = low;                                                      \
+                int64_t right = mid;                                                     \
+                int64_t out = low;                                                       \
+                while (left < mid && right < high) {                                     \
+                    if (BEFORE(keys[from[right]], keys[from[left]], descending)) {       \
+                        to[out++] = from[right++];                                       \
+                    } else {                                                             \
+                        to[out++] = from[left++];                                        \
+                    }                                                                    \
+                }                                                                        \
+                while (left < mid) {                                                     \
+                    to[out++] = from[left++];                                            \
+                }                                                                        \
+                while (right < high) {                                                   \
+                    to[out++] = from[right++];                                           \
+                }                                                                        \
+            }                                                                            \
+            int64_t *swap = from;                                                        \
+            from = to;                                                                   \
+            to = swap;                                                                   \
+        }                                                                                \
+        if (from != order) {                                                             \
+            memcpy(order, from, (size_t)len * sizeof *order);                            \
+        }                                                                                \
+        return order;                                                                    \
+    }
+
+FABER_SORT_ORDER_FAMILY(i64, int64_t, FABER_SORT_BEFORE_I64)
+FABER_SORT_ORDER_FAMILY(text, faber_text, FABER_SORT_BEFORE_TEXT)
+
+/* A key buffer for `len` cached sort keys; never NULL, so a zero length is safe. */
+static inline void *faber_sort_keys(int64_t len, size_t width) {
+    size_t count = len > 0 ? (size_t)len : 1;
+    if (count > SIZE_MAX / width) {
+        faber_trap("collection allocation size overflow");
+    }
+    void *keys = malloc(count * width);
+    if (keys == NULL) {
+        faber_trap("out of memory");
+    }
+    return keys;
+}
+
 #define FABER_LIST_OPS(NAME, TYPE, EQ, LT, ZERO, SORT)                                  \
     /* `xs.get(i)` / `first` / `last`: false when there is no such element. */          \
     static inline bool faber_list_##NAME##_get(const faber_list_##NAME *list,           \
@@ -4961,6 +5043,119 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
                 free(storage);                                                       \
             }                                                                         \
         }                                                                             \
+    }
+
+/* Float tensor arithmetic, instantiated per float family after FABER_TENSOR.
+ * Every operation returns a fresh tensor; the operands are untouched unless
+ * `release` names a temporary the caller will never read again (bit 0 the
+ * left operand, bit 1 the right), which the operation then frees. Element
+ * math is plain IEEE: no per-element trap, an overflow is infinity. Shapes
+ * must match exactly (the sum, difference and Hadamard forms) or be 2-D with
+ * a shared inner extent (the matrix product); a mismatch traps. */
+#define FABER_TENSOR_RELEASE(NAME, LEFT, RIGHT, RELEASE)                              \
+    do {                                                                              \
+        if (((RELEASE) & 1u) != 0) {                                                  \
+            faber_tensor_##NAME##_release(&(LEFT));                                   \
+        }                                                                             \
+        if (((RELEASE) & 2u) != 0) {                                                  \
+            faber_tensor_##NAME##_release(&(RIGHT));                                  \
+        }                                                                             \
+    } while (0)
+
+#define FABER_TENSOR_ZIP(NAME, ELEM, OP, EXPR)                                        \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_##OP(               \
+        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) {      \
+        faber_tensor_##NAME result;                                                   \
+        size_t at;                                                                    \
+        if (left.storage->rank != right.storage->rank ||                              \
+            (left.storage->rank != 0 &&                                               \
+             memcmp(left.storage->shape, right.storage->shape,                        \
+                    left.storage->rank * sizeof(int64_t)) != 0)) {                    \
+            faber_trap("tensor operands have different shapes");                      \
+        }                                                                             \
+        result = faber_tensor_##NAME##_empty_shape(                                   \
+            (int64_t)left.storage->rank, left.storage->shape);                        \
+        for (at = 0; at < left.storage->length; at++) {                               \
+            ELEM a = left.storage->data[at];                                          \
+            ELEM b = right.storage->data[at];                                         \
+            result.storage->data[at] = (EXPR);                                        \
+        }                                                                             \
+        FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
+        return result;                                                                \
+    }
+
+#define FABER_TENSOR_LIFT(NAME, ELEM, OP, EXPR)                                       \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_lift_##OP(          \
+        faber_tensor_##NAME tensor, ELEM scalar, unsigned release) {                  \
+        faber_tensor_##NAME result = faber_tensor_##NAME##_empty_shape(               \
+            (int64_t)tensor.storage->rank, tensor.storage->shape);                    \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            ELEM a = tensor.storage->data[at];                                        \
+            ELEM b = scalar;                                                          \
+            result.storage->data[at] = (EXPR);                                        \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return result;                                                                \
+    }
+
+#define FABER_TENSOR_ARITH(NAME, ELEM)                                                \
+    FABER_TENSOR_ZIP(NAME, ELEM, add, a + b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, sub, a - b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, mul, a * b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, div, a / b)                                          \
+    FABER_TENSOR_LIFT(NAME, ELEM, add, a + b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, sub, a - b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, rsub, b - a)                                        \
+    FABER_TENSOR_LIFT(NAME, ELEM, mul, a * b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, div, a / b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, rdiv, b / a)                                        \
+    /* Row-major matrix product; each output cell accumulates its inner terms in  \
+     * ascending order, and the row-wise loop order keeps the reads sequential. */   \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul(             \
+        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) {      \
+        faber_tensor_##NAME result;                                                   \
+        int64_t shape[2];                                                             \
+        size_t rows, inner, columns, i, k, j;                                         \
+        if (left.storage->rank != 2 || right.storage->rank != 2 ||                    \
+            left.storage->shape[1] != right.storage->shape[0]) {                      \
+            faber_trap("tensor matrix product shapes do not agree");                  \
+        }                                                                             \
+        rows = (size_t)left.storage->shape[0];                                        \
+        inner = (size_t)left.storage->shape[1];                                       \
+        columns = (size_t)right.storage->shape[1];                                    \
+        shape[0] = left.storage->shape[0];                                            \
+        shape[1] = right.storage->shape[1];                                           \
+        result = faber_tensor_##NAME##_empty_shape(2, shape);                         \
+        for (i = 0; i < rows; i++) {                                                  \
+            ELEM *out = result.storage->data + i * columns;                           \
+            for (k = 0; k < inner; k++) {                                             \
+                ELEM a = left.storage->data[i * inner + k];                           \
+                const ELEM *row = right.storage->data + k * columns;                  \
+                for (j = 0; j < columns; j++) {                                       \
+                    out[j] += a * row[j];                                             \
+                }                                                                     \
+            }                                                                         \
+        }                                                                             \
+        FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
+        return result;                                                                \
+    }
+
+/* The exact sum of every element, rounded once, as the list sum does. */
+#define FABER_TENSOR_SUM(NAME)                                                        \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_sum(                             \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        faber_f64_sum sum = {0};                                                      \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            faber_f64_sum_add(&sum, (double)tensor.storage->data[at]);                \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return faber_f64_sum_total(&sum);                                             \
     }
 
 #endif /* FABER_H */
