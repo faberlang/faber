@@ -1073,11 +1073,13 @@ impl TypeChecker<'_> {
                 binding_ty,
                 iter,
                 body: block,
+                mutable,
                 ..
             } => self.check_itera_expr(
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
+                *mutable,
                 binding_ty,
                 iter,
                 block,
@@ -1087,12 +1089,13 @@ impl TypeChecker<'_> {
                 coordinates,
                 bindings,
                 body,
-                ..
+                mutable,
             } => super::lockstep::check_lockstep_expr(
                 self,
                 sources,
                 coordinates,
                 bindings,
+                *mutable,
                 body,
                 expr.span,
             ),
@@ -1100,8 +1103,10 @@ impl TypeChecker<'_> {
                 ranges,
                 bindings,
                 body,
-                ..
-            } => super::range::check_range_product_expr(self, ranges, bindings, body, expr.span),
+                mutable,
+            } => super::range::check_range_product_expr(
+                self, ranges, bindings, *mutable, body, expr.span,
+            ),
             HirExpressionKind::Reduction {
                 op,
                 source,
@@ -1606,6 +1611,7 @@ impl TypeChecker<'_> {
         mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
+        mutable: bool,
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
@@ -1725,7 +1731,7 @@ impl TypeChecker<'_> {
                 coordinate_bindings,
             );
         }
-        self.insert_binding(binding, elem_ty);
+        self.insert_binding_with_scalar(binding, elem_ty, false, mutable);
         // Interval facts for the binders, seeded before the loop-entry policy
         // runs so a body that may write a mutable source drops them.
         match mode {

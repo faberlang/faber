@@ -42,10 +42,10 @@ fn literal_zero_or_negative_step_is_a_compile_error() {
 }
 
 #[test]
-fn nested_range_clause_is_refused_before_range_step_check() {
+fn nested_range_clause_checks_its_written_step() {
     let found = issues(
         "range-step-product-literal.fab",
         "for range 10‥0 step -2, range 1‥3 let i, j {\nprint i\n}",
     );
-    assert_eq!(found, ["itera_nested_clause_unsupported"]);
+    assert_eq!(found, ["range_step_not_positive"]);
 }

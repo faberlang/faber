@@ -2477,9 +2477,6 @@ help = "Use a plain name for each range or lockstep source; destructuring works 
 message = "iteration binder groups do not match the clause count"
 help = "write one comma-separated binder group for each loop clause"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "nested loop clauses are not supported yet"
-help = "use one loop clause for now"
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "filum iteration requires a single source"
@@ -5789,11 +5786,11 @@ help = "use sources with statically equal lengths"
 message = "maps and sets are not supported as lockstep sources"
 help = "use list sources joined by `{et}`"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "a lockstep `{ex}` clause cannot mix a range with iterable sources"
 help = "use a range clause `{ab}` or use only iterable sources with `{ex}`"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "a range clause `{ab}` cannot join sources with `{et}`"
 help = "write each range as its own comma-separated clause"
 
