@@ -794,6 +794,10 @@ help = "أضف تعبير شرط"
 message = "مطلوبة كتلة '{block}' أو جسم '{ergo}'"
 help = "أضف '{block}' أو قدم عبارة واحدة باستخدام '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "مطلوبة كتلة '{block}' أو جسم '{ergo}'"
+help = "أضف '{block}' أو قدم عبارة واحدة باستخدام '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ للإغلاقات المدمجة فقط؛ استخدم {ergo} لجسم عبارة واحدة"
 help = "استخدم '{ergo}' لجسم عبارة واحدة، أو غلف الجسم بأقواس"

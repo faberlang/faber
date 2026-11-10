@@ -826,6 +826,10 @@ help = "thêm một biểu thức điều kiện"
 message = "cần khối '{block}' hoặc thân '{ergo}'"
 help = "thêm '{block}' hoặc giới thiệu một câu lệnh duy nhất bằng '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "cần khối '{block}' hoặc thân '{ergo}'"
+help = "thêm '{block}' hoặc giới thiệu một câu lệnh duy nhất bằng '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ chỉ dùng cho clausura rút gọn; dùng ergo cho thân một câu lệnh"
 help = "dùng 'ergo' cho thân một câu lệnh, hoặc đặt thân trong dấu ngoặc nhọn"

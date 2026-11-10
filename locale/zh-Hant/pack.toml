@@ -838,6 +838,10 @@ help = "加入條件運算式"
 message = "需要 '{block}' 區塊或 '{ergo}' 主體"
 help = "加入 '{block}'，或使用 '{ergo}' 引入單一陳述式"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "需要 '{block}' 區塊或 '{ergo}' 主體"
+help = "加入 '{block}'，或使用 '{ergo}' 引入單一陳述式"
+
 [diagnostics.PARSE026]
 message = "∴ 僅適用於精簡閉包；單一陳述式主體請使用 ergo"
 help = "單一陳述式主體請使用 'ergo'，或以大括號包住主體"

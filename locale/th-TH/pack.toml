@@ -794,6 +794,10 @@ help = "เพิ่มนิพจน์เงื่อนไข"
 message = "ต้องมีบล็อก '{block}' หรือบอดี '{ergo}'"
 help = "เพิ่ม '{block}' หรือเริ่มคำสั่งเดียวด้วย '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "ต้องมีบล็อก '{block}' หรือบอดี '{ergo}'"
+help = "เพิ่ม '{block}' หรือเริ่มคำสั่งเดียวด้วย '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ ใช้ได้เฉพาะ clausura แบบย่อ; ใช้ ergo สำหรับบอดีคำสั่งเดียว"
 help = "ใช้ 'ergo' สำหรับบอดีคำสั่งเดียว หรือครอบบอดีด้วยวงเล็บปีกกา"
