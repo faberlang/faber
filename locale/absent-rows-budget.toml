@@ -32,11 +32,14 @@
 # diagnostic for a binary operator after a conversion fold. The `la` and `en`
 # packs carry it; the others render the producer's English message until they
 # translate the row.
+#
+# 2026-11-10: -4 for vi, which now translates PARSE030.issue.copy_into_chain and
+# PARSE018.issue.ad_pattern_route_deferred (message + help each).
 
 [budget]
 ar = 820
 hi = 873
 "th-TH" = 873
-vi = 746
+vi = 742
 "zh-Hans" = 879
 "zh-Hant" = 881

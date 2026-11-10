@@ -750,6 +750,10 @@ help = "use `@ nucleum lane \"position\"` or braced `lane = \"position\"`"
 message = "annotation `@ {annotation}` chưa được khai báo trên bề mặt reader này"
 help = "dùng `@ {expected}` cho locale reader của tệp này"
 
+[diagnostics.PARSE018.issues.ad_pattern_route_deferred]
+message = "route dạng mẫu sau `@ {ad}` chưa được hỗ trợ"
+help = "chỉ phục vụ một route chính xác: `@ {ad} 'prefix:name'`"
+
 [diagnostics.PARSE018.issues.duplicate_nucleum]
 message = "một khai báo mang nhiều hơn một annotation `@ nucleum`"
 help = "giữ lại một annotation nucleum duy nhất"
@@ -853,6 +857,10 @@ help = "kiểm tra cú pháp biểu thức"
 [diagnostics.PARSE030.issues.sink_into_chain]
 message = "`⇜` không nối chuỗi"
 help = "viết mỗi câu lệnh một dạng 'sink ⇜ item'; '⇜' là một lần ghi và không có kết quả để nối chuỗi"
+
+[diagnostics.PARSE030.issues.copy_into_chain]
+message = "`⇇` không nối chuỗi"
+help = "viết mỗi câu lệnh một dạng 'target ⇇ value'; '⇇' không có kết quả để nối chuỗi"
 
 [diagnostics.PARSE030.issues.ceiling_floor_delimiters]
 message = "dấu phân cách trần `⌈` và `⌉` đóng một phép lấy trần; `⌈x⌋` không phải dạng làm tròn"
