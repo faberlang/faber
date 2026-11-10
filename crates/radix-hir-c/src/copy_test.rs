@@ -62,6 +62,18 @@ fn copying_a_list_of_classes_clones_each_element() {
 }
 
 #[test]
+fn copying_a_list_of_enums_preserves_enum_values() {
+    let code = emitted(
+        "enum Color {\n    red,\n    blue\n}\nmain {\n    let list<Color> colors ← [Color.red]\n    let list<Color> duplicate ← copy colors\n    print duplicate[0] ≡ colors[0]\n}",
+    );
+    assert!(
+        code.contains("faber_list_g_Color_copy(faber_a, l_colors)"),
+        "{code}"
+    );
+    assert!(!code.contains("static g_Color *g_Color_copy("), "{code}");
+}
+
+#[test]
 fn an_own_marker_is_a_transfer_not_a_copy() {
     let code = emitted(
         "fn eat(own list<int> items) → int {\n    return items.length()\n}\nmain {\n    mut list<int> a ← [1]\n    print eat(own a)\n}",

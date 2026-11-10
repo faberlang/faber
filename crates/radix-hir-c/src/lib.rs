@@ -106,6 +106,8 @@ mod list_test;
 #[cfg(test)]
 mod map_test;
 #[cfg(test)]
+mod name_hole_test;
+#[cfg(test)]
 mod names_test;
 #[cfg(test)]
 mod numeric_test;
@@ -144,7 +146,7 @@ use crate::ty::{Elem, Ty, classify};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirFunction, HirModule};
+use radix_hir::{DefId, HirFunction, HirId, HirModule};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -245,6 +247,8 @@ pub struct CCodegen<'a> {
     package_mode: bool,
     /// The analyzed CLI program's plan, when emission drives a CLI entry.
     cli: Option<crate::cli::CliPlan>,
+    /// Expression IDs whose values are discarded by authored wildcard/name-hole bindings.
+    discard_binding_exprs: FxHashSet<HirId>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -263,6 +267,7 @@ impl<'a> CCodegen<'a> {
             module_only: false,
             package_mode: false,
             cli: None,
+            discard_binding_exprs: FxHashSet::default(),
         }
     }
 
@@ -273,6 +278,15 @@ impl<'a> CCodegen<'a> {
     /// when used in generated literals, so an unsupported payload can fail emission later.
     pub fn set_display_tokens(&mut self, tokens: DisplayTokens) {
         self.names.set_display_tokens(tokens);
+    }
+
+    /// Install expression IDs for authored wildcard/name-hole bindings.
+    ///
+    /// The lowering sidecar records these expressions outside executable HIR. C effect-position
+    /// emission uses the IDs to evaluate and discard the initializer instead of rejecting it as
+    /// an unsupported bare value expression. IDs must belong to this codegen module's HIR.
+    pub fn set_discard_binding_exprs(&mut self, exprs: impl IntoIterator<Item = HirId>) {
+        self.discard_binding_exprs = exprs.into_iter().collect();
     }
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
@@ -534,6 +548,7 @@ impl CCodegen<'_> {
             used_imports: Vec::new(),
             used_import_names: FxHashSet::default(),
             cli: self.cli.clone(),
+            discard_binding_exprs: self.discard_binding_exprs.clone(),
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
         }
@@ -664,6 +679,8 @@ pub(crate) struct Emitter<'a> {
     used_import_names: FxHashSet<String>,
     /// The analyzed CLI program's plan, when emission drives a CLI entry.
     cli: Option<crate::cli::CliPlan>,
+    /// Authored discard-binding initializer IDs carried by the matching presentation sidecar.
+    discard_binding_exprs: FxHashSet<HirId>,
     /// A binding holding a CLI argument record: its surface index and the
     /// claimed C variable name, by definition id.
     cli_bindings: FxHashMap<DefId, (usize, String)>,

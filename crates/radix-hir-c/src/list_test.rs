@@ -1,6 +1,6 @@
 //! List methods beyond length, append and index.
 
-use crate::test_support::{emitted, program};
+use crate::test_support::{emitted, program, rejected};
 
 #[test]
 fn a_saturating_word_run_fixture_emits_the_width_list_family() {
@@ -24,6 +24,16 @@ fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
     assert!(code.contains("< faber_t"), "{code}");
     assert!(code.contains("> faber_t"), "{code}");
     assert!(code.contains("faber_list_g_Person_new(faber_a"), "{code}");
+}
+
+#[test]
+fn keyed_sort_rejects_a_selector_that_captures_an_enclosing_local() {
+    assert_eq!(
+        rejected(
+            "class Person {\n    let int age\n}\nmain {\n    let int offset ← 5\n    let list<Person> people ← [Person { age = 30 }]\n    let list<Person> ordered ← sort via asc from people let p {\n        return p.age + offset\n    }\n}",
+        ),
+        "capturing closure"
+    );
 }
 
 #[test]
@@ -123,6 +133,23 @@ fn binary32_lists_sum_through_the_exact_float_accumulator() {
 fn integer_lists_sum_exactly() {
     let code = emitted("main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.sum()\n}");
     assert!(code.contains("faber_list_i64_sum(l_xs)"), "{code}");
+}
+
+#[test]
+fn modular_word_lists_sum_exactly_before_the_store_policy_applies() {
+    let code = emitted(
+        "main {\n    let list<wrapping<u8>> ws ← [200, 100]\n    print ws.sum()\n    let wrapping<u8> wrapped ← ws.sum()\n    let list<saturating<u8>> ss ← [200, 100]\n    print ss.sum()\n    let saturating<u8> clamped ← ss.sum()\n}",
+    );
+    assert!(code.contains("faber_list_u8_sum(l_ws)"), "{code}");
+    assert!(code.contains("faber_list_u8_sum(l_ss)"), "{code}");
+    assert!(
+        code.contains("faber_store_wrapping_u8(faber_list_u8_sum(l_ws)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_store_saturating_u8(faber_list_u8_sum(l_ss)"),
+        "{code}"
+    );
 }
 
 #[test]

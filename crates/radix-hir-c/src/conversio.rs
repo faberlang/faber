@@ -64,6 +64,8 @@ enum Kind {
     IntInt,
     /// Round a floating-point value and check the resulting integer's range.
     FloatInt,
+    /// Parse a character as one ASCII decimal digit.
+    CharInt,
 }
 
 impl Kind {
@@ -74,6 +76,7 @@ impl Kind {
             Kind::TextFloat => "FABER_CONV_TEXT_FLOAT",
             Kind::IntInt => "FABER_CONV_INT_INT",
             Kind::FloatInt => "FABER_CONV_FLOAT_INT",
+            Kind::CharInt => "FABER_CONV_CHAR_INT",
         }
     }
 }
@@ -376,6 +379,22 @@ impl Emitter<'_> {
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if value.value == Value::Valor || class == Ty::Valor {
             return self.valor_conversion(value, source_class, class, recovery);
+        }
+        if source_class == Some(Ty::Char) && matches!(class, Ty::Int | Ty::Sized(_)) {
+            if params
+                .iter()
+                .any(|param| radix_types::is_code_point_hint(self.names.resolve_symbol(*param)))
+            {
+                if class != Ty::Sized(IntWidth::U32) {
+                    return Err(unsupported(
+                        "character code-point conversion to a non-u32 type",
+                    ));
+                }
+                let mut operand = value;
+                operand.stored = Some(class);
+                return Ok(operand);
+            }
+            return self.character_to_int(&value, class, recovery);
         }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             return Err(unsupported(construct));
@@ -932,6 +951,56 @@ impl Emitter<'_> {
             }
             _ => return self.fallible_scalar_conversion(&value, class, params, recovery),
         };
+        Ok(operand)
+    }
+
+    /// Parse a character's ASCII decimal digit into an integer carrier.
+    ///
+    /// The character is evaluated once, then checked against `'0'..='9'`. A supplied recovery
+    /// is settled to the target integer class and remains lazy; without one, the conversion uses
+    /// the shared channel/trap path with the character-specific failure text. The target may be
+    /// any plain or sized integer because every decimal digit fits all such classes.
+    fn character_to_int(
+        &mut self,
+        value: &Operand,
+        class: Ty,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let Some((_, _, wide)) = int_target(class) else {
+            return Err(unsupported("conversion to a non-integer class"));
+        };
+        self.support.need(Helper::Conv);
+        self.support.need(Helper::Types);
+        let n = self.temps;
+        self.temps += 1;
+        let (character, status) = (format!("faber_c{n}"), format!("faber_s{n}"));
+        let (carrier, form) = if wide {
+            ("faber_i128", Value::Exact)
+        } else {
+            ("int64_t", Value::Int)
+        };
+        let converted = format!("(({carrier})({character} - UINT32_C(48)))");
+        let mut effect = value.effect;
+        let tail = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            let fallback = self.settle(fallback, class)?;
+            effect |= fallback.effect;
+            let fallback_text = match (fallback.value, form) {
+                (given, wanted) if given == wanted => fallback.text,
+                (Value::Int, Value::Exact) => format!("((faber_i128){})", fallback.text),
+                _ => return Err(unsupported("recovery value of a different class")),
+            };
+            format!("{status} == FABER_CONV_OK ? {converted} : {fallback_text};")
+        } else {
+            let failure = self.conversion_failure(Kind::CharInt, &status);
+            format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {converted};")
+        };
+        let text = format!(
+            "(__extension__ ({{ uint32_t {character} = (uint32_t)({}); \\\n             int {status} = ({character} < UINT32_C(48) || {character} > UINT32_C(57)) \\\n             ? FABER_CONV_SYNTAX : FABER_CONV_OK; {tail} }}))",
+            value.text,
+        );
+        let mut operand = Operand::new(text, form).with_effect(effect);
+        operand.stored = Some(class);
         Ok(operand)
     }
 
@@ -1507,6 +1576,9 @@ impl Emitter<'_> {
                 mode.unwrap_or(0)
             ),
             Kind::TextFloat => return Err(unsupported("conversion to a non-integer class")),
+            Kind::CharInt => {
+                return Err(unsupported("character conversion is not an integer parse"));
+            }
         };
         let (cast, form) = if wide {
             ("faber_i128", Value::Exact)
