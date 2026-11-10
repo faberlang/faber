@@ -143,7 +143,17 @@ struct LibmRefs {
     cos: cranelift_codegen::ir::FuncRef,
     tan: cranelift_codegen::ir::FuncRef,
     cbrt: cranelift_codegen::ir::FuncRef,
+    asin: cranelift_codegen::ir::FuncRef,
+    acos: cranelift_codegen::ir::FuncRef,
+    atan: cranelift_codegen::ir::FuncRef,
+    sinh: cranelift_codegen::ir::FuncRef,
+    cosh: cranelift_codegen::ir::FuncRef,
+    tanh: cranelift_codegen::ir::FuncRef,
+    asinh: cranelift_codegen::ir::FuncRef,
+    acosh: cranelift_codegen::ir::FuncRef,
+    atanh: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
+    atan2: cranelift_codegen::ir::FuncRef,
 }
 
 /// The grouped-reduction bucket helpers (`grouped.rs`) as imported into a chunk function.
@@ -172,7 +182,7 @@ fn declare_grouped(
     let new = signature(&[types::I32, types::I32, types::I64], &[pointer]);
     let free = signature(&[pointer], &[]);
     let add_f64 = signature(&[pointer, types::I64, types::F64], &[types::I32]);
-    let add_i64 = signature(&[pointer, types::I64, types::I64], &[types::I32]);
+    let add_integer = signature(&[pointer, types::I64, types::I64], &[types::I32]);
     let result = signature(&[pointer, types::I64, pointer], &[types::I32]);
     let mut import = |name: &str, signature: &cranelift_codegen::ir::Signature| {
         let id = module
@@ -184,7 +194,7 @@ fn declare_grouped(
         new: import("faber_grouped_new", &new)?,
         free: import("faber_grouped_free", &free)?,
         add_f64: import("faber_grouped_add_f64", &add_f64)?,
-        add_i64: import("faber_grouped_add_i64", &add_i64)?,
+        add_i64: import("faber_grouped_add_i64", &add_integer)?,
         result_f64: import("faber_grouped_result_f64", &result)?,
         result_i64: import("faber_grouped_result_i64", &result)?,
     })
@@ -200,7 +210,17 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn cos(value: f64) -> f64;
         fn tan(value: f64) -> f64;
         fn cbrt(value: f64) -> f64;
+        fn asin(value: f64) -> f64;
+        fn acos(value: f64) -> f64;
+        fn atan(value: f64) -> f64;
+        fn sinh(value: f64) -> f64;
+        fn cosh(value: f64) -> f64;
+        fn tanh(value: f64) -> f64;
+        fn asinh(value: f64) -> f64;
+        fn acosh(value: f64) -> f64;
+        fn atanh(value: f64) -> f64;
         fn fmod(left: f64, right: f64) -> f64;
+        fn atan2(y: f64, x: f64) -> f64;
     }
     vec![
         ("exp", exp as *const u8),
@@ -210,7 +230,17 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("cos", cos as *const u8),
         ("tan", tan as *const u8),
         ("cbrt", cbrt as *const u8),
+        ("asin", asin as *const u8),
+        ("acos", acos as *const u8),
+        ("atan", atan as *const u8),
+        ("sinh", sinh as *const u8),
+        ("cosh", cosh as *const u8),
+        ("tanh", tanh as *const u8),
+        ("asinh", asinh as *const u8),
+        ("acosh", acosh as *const u8),
+        ("atanh", atanh as *const u8),
         ("fmod", fmod as *const u8),
+        ("atan2", atan2 as *const u8),
     ]
 }
 
@@ -240,7 +270,17 @@ fn declare_libm(
         cos: import("cos", &unary)?,
         tan: import("tan", &unary)?,
         cbrt: import("cbrt", &unary)?,
+        asin: import("asin", &unary)?,
+        acos: import("acos", &unary)?,
+        atan: import("atan", &unary)?,
+        sinh: import("sinh", &unary)?,
+        cosh: import("cosh", &unary)?,
+        tanh: import("tanh", &unary)?,
+        asinh: import("asinh", &unary)?,
+        acosh: import("acosh", &unary)?,
+        atanh: import("atanh", &unary)?,
         fmod: import("fmod", &binary)?,
+        atan2: import("atan2", &binary)?,
     })
 }
 
@@ -305,7 +345,13 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let captured = helper_tensor_bindings(function, request);
     let mut term_ids = FxHashMap::<
         radix_mir::MirFunctionId,
-        (cranelift_module::FuncId, bool, Vec<Option<Carrier>>, Carrier, bool),
+        (
+            cranelift_module::FuncId,
+            bool,
+            Vec<Option<Carrier>>,
+            Carrier,
+            bool,
+        ),
     >::default();
     for term_id in &collector.functions {
         let Some(term_function) = program.functions.iter().find(|f| f.id == *term_id) else {
@@ -363,14 +409,16 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
         let mut lowerer = KernelLowerer::new(
             builder,
-            request,
-            function,
-            pointer,
-            EntryKind::Chunk,
-            term_refs,
-            libm,
-            Some(grouped),
-            FxHashMap::default(),
+            KernelLoweringInputs {
+                request,
+                function,
+                pointer,
+                entry_kind: EntryKind::Chunk,
+                term_refs,
+                libm,
+                grouped: Some(grouped),
+                internal_tensors: FxHashMap::default(),
+            },
         )?;
         lowerer.emit()?;
         lowerer.builder.seal_all_blocks();
@@ -441,14 +489,16 @@ fn compile_internal(
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
         let mut lowerer = KernelLowerer::new(
             builder,
-            request,
-            function,
-            pointer,
-            EntryKind::Internal,
-            FxHashMap::default(),
-            libm,
-            None,
-            internal_tensors,
+            KernelLoweringInputs {
+                request,
+                function,
+                pointer,
+                entry_kind: EntryKind::Internal,
+                term_refs: FxHashMap::default(),
+                libm,
+                grouped: None,
+                internal_tensors,
+            },
         )?;
         lowerer.emit()?;
         faults = lowerer.faults_possible;
@@ -531,6 +581,17 @@ struct TermCall {
     carrier: Carrier,
 }
 
+struct KernelLoweringInputs<'a, 'r> {
+    request: &'a LaneKernelRequest<'r>,
+    function: &'a MirFunction,
+    pointer: types::Type,
+    entry_kind: EntryKind,
+    term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+    libm: LibmRefs,
+    grouped: Option<GroupedRefs>,
+    internal_tensors: FxHashMap<MirLocalId, usize>,
+}
+
 /// One lowering pass over one kernel body.
 struct KernelLowerer<'a, 'f> {
     builder: FunctionBuilder<'f>,
@@ -600,15 +661,18 @@ struct KernelLowerer<'a, 'f> {
 impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn new(
         mut builder: FunctionBuilder<'f>,
-        request: &'a LaneKernelRequest<'_>,
-        function: &'a MirFunction,
-        pointer: types::Type,
-        entry_kind: EntryKind,
-        term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
-        libm: LibmRefs,
-        grouped: Option<GroupedRefs>,
-        internal_tensors: FxHashMap<MirLocalId, usize>,
+        inputs: KernelLoweringInputs<'a, '_>,
     ) -> Result<Self, String> {
+        let KernelLoweringInputs {
+            request,
+            function,
+            pointer,
+            entry_kind,
+            term_refs,
+            libm,
+            grouped,
+            internal_tensors,
+        } = inputs;
         // The tensor-parameter map is the chunk function's own local space;
         // internal helpers must not inherit it (ids collide across functions).
         let mut tensors = FxHashMap::default();
@@ -1998,11 +2062,38 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                             MirMathFunction::Sin => self.libm_unary(self.libm.sin, wide),
                             MirMathFunction::Cos => self.libm_unary(self.libm.cos, wide),
                             MirMathFunction::Tan => self.libm_unary(self.libm.tan, wide),
+                            MirMathFunction::Asin => self.libm_unary(self.libm.asin, wide),
+                            MirMathFunction::Acos => self.libm_unary(self.libm.acos, wide),
+                            MirMathFunction::Atan => self.libm_unary(self.libm.atan, wide),
+                            MirMathFunction::Sinh => self.libm_unary(self.libm.sinh, wide),
+                            MirMathFunction::Cosh => self.libm_unary(self.libm.cosh, wide),
+                            MirMathFunction::Tanh => self.libm_unary(self.libm.tanh, wide),
+                            MirMathFunction::Asinh => self.libm_unary(self.libm.asinh, wide),
+                            MirMathFunction::Acosh => self.libm_unary(self.libm.acosh, wide),
+                            MirMathFunction::Atanh => self.libm_unary(self.libm.atanh, wide),
                         };
                         self.round_to_place(computed, destination)?
                     }
                 };
                 self.store_slot(destination, computed, computed_carrier)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::Atan2) => {
+                let [y, x] = call.args.as_slice() else {
+                    return Err("kernel atan2 arity".to_owned());
+                };
+                let (y, y_carrier) = self.eval_operand(y)?;
+                let (x, x_carrier) = self.eval_operand(x)?;
+                if !y_carrier.is_float() || !x_carrier.is_float() {
+                    return Err("kernel atan2 carrier".to_owned());
+                }
+                let destination = destination.ok_or("kernel atan2 without destination")?;
+                // Computed in f64 and rounded to the destination, like scalar math.
+                let y = self.widen_to_f64(y, y_carrier)?;
+                let x = self.widen_to_f64(x, x_carrier)?;
+                let call = self.builder.ins().call(self.libm.atan2, &[y, x]);
+                let computed = self.builder.inst_results(call)[0];
+                let (computed, carrier) = self.round_to_place(computed, destination)?;
+                self.store_slot(destination, computed, carrier)
             }
             MirIntrinsic::Collection(MirCollectionOp::Absolute) => {
                 let [operand] = call.args.as_slice() else {
@@ -2578,7 +2669,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         use super::grouped::{OP_COUNT, OP_MAX, OP_MIN, OP_SUM};
         use radix_mir::MirReduceOp;
         let group = op.group.as_ref().ok_or("kernel grouped reduce metadata")?;
-        let grouped = self.grouped.ok_or("kernel grouped reduce outside a chunk entry")?;
+        let grouped = self
+            .grouped
+            .ok_or("kernel grouped reduce outside a chunk entry")?;
         let op_code = match op.op {
             MirReduceOp::Sum => OP_SUM,
             MirReduceOp::Count => OP_COUNT,
@@ -2594,7 +2687,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             })
             .ok_or("kernel grouped reduce result is not stored into a tensor binding")?;
         let rank = op.coordinates.len();
-        let term_operands = op.term_captures.map_or(0, |count| usize_from_u32_saturating(count) + 1);
+        let term_operands = op
+            .term_captures
+            .map_or(0, |count| usize_from_u32_saturating(count) + 1);
         let group_operands = group
             .keys
             .iter()
@@ -2621,7 +2716,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let mut total = self.builder.ins().iconst(types::I64, 1);
         for extent in &extents {
             let zero = self.builder.ins().iconst(types::I64, 0);
-            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, *extent, zero);
+            let negative = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThan, *extent, zero);
             self.branch_if(negative, self.fatal_arithmetic);
             let (product, overflow) = self.builder.ins().umul_overflow(total, *extent);
             let zero8 = self.builder.ins().iconst(types::I8, 0);
@@ -2714,20 +2812,24 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.ins().jump(walk_head, &[]);
         self.builder.switch_to_block(walk_head);
         let index = self.builder.use_var(index_variable);
-        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, total);
-        self.builder.ins().brif(more, walk_body, &[], walk_done, &[]);
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, total);
+        self.builder
+            .ins()
+            .brif(more, walk_body, &[], walk_done, &[]);
         self.builder.switch_to_block(walk_body);
         self.builder.seal_block(walk_body);
         let index = self.builder.use_var(index_variable);
-        let value = match &term {
-            Some(term) => self.element_term_value(&source, &extents, term, index)?,
-            None => {
-                let (element, element_carrier) = self.load_tensor_cell(&source, index);
-                if element_carrier.is_float() {
-                    self.widen_to_f64(element, element_carrier)?
-                } else {
-                    element
-                }
+        let value = if let Some(term) = &term {
+            self.element_term_value(&source, &extents, term, index)?
+        } else {
+            let (element, element_carrier) = self.load_tensor_cell(&source, index);
+            if element_carrier.is_float() {
+                self.widen_to_f64(element, element_carrier)?
+            } else {
+                element
             }
         };
         let value = match (float, self.builder.func.dfg.value_type(value)) {
@@ -2758,21 +2860,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 return Err("kernel grouped reduce key carrier".to_owned());
             }
             let key = self.call_helper(callee, call_args)?;
-            let dimension = self
-                .builder
-                .ins()
-                .iconst(types::I64, i64::try_from(*dimension).map_err(|_| "kernel group extent")?);
+            let dimension = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(*dimension).map_err(|_| "kernel group extent")?,
+            );
             // A negative key fails the unsigned compare, like the interpreter's index refusal.
-            let outside = self
-                .builder
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, key, dimension);
+            let outside =
+                self.builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, key, dimension);
             self.branch_if(outside, self.fatal_bounds);
             let scaled = self.builder.ins().imul(bucket, dimension);
             bucket = self.builder.ins().iadd(scaled, key);
         }
         let state = self.builder.use_var(self.grouped_state);
-        let add = if float { grouped.add_f64 } else { grouped.add_i64 };
+        let add = if float {
+            grouped.add_f64
+        } else {
+            grouped.add_i64
+        };
         let call = self.builder.ins().call(add, &[state, bucket, value]);
         let status = self.builder.inst_results(call)[0];
         let zero32 = self.builder.ins().iconst(types::I32, 0);
@@ -2788,13 +2894,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.seal_block(walk_done);
 
         // Store every bucket; an empty extremum bucket takes the identity.
-        let cell = cell_carrier(target.codec);
-        let identity = match identity {
-            Some(identity) => {
-                let want = if float { Carrier::Float } else { Carrier::Int };
-                Some(self.eval_operand_as(&identity, want)?)
-            }
-            None => None,
+        let cell_layout = cell_carrier(target.codec);
+        let identity = if let Some(identity) = identity {
+            let want = if float { Carrier::Float } else { Carrier::Int };
+            Some(self.eval_operand_as(&identity, want)?)
+        } else {
+            None
         };
         let slot = self
             .builder
@@ -2813,14 +2918,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(store_head);
         let bucket = self.builder.use_var(bucket_variable);
         let last = self.builder.ins().iconst(types::I64, bucket_count);
-        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, bucket, last);
-        self.builder.ins().brif(more, store_body, &[], store_done, &[]);
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, bucket, last);
+        self.builder
+            .ins()
+            .brif(more, store_body, &[], store_done, &[]);
         self.builder.switch_to_block(store_body);
         self.builder.seal_block(store_body);
         let bucket = self.builder.use_var(bucket_variable);
         let state = self.builder.use_var(self.grouped_state);
         let address = self.builder.ins().stack_addr(self.pointer, slot, 0);
-        let read = if float { grouped.result_f64 } else { grouped.result_i64 };
+        let read = if float {
+            grouped.result_f64
+        } else {
+            grouped.result_i64
+        };
         let call = self.builder.ins().call(read, &[state, bucket, address]);
         let status = self.builder.inst_results(call)[0];
         let invalid = self.builder.ins().iconst(types::I32, 2);
@@ -2832,21 +2946,22 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             address,
             0,
         );
-        let value = match identity {
-            Some(identity) => {
-                let one = self.builder.ins().iconst(types::I32, 1);
-                let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
-                self.builder.ins().select(empty, identity, loaded)
-            }
-            None => {
-                // Only an extremum leaves a bucket empty, and it always carries an identity.
-                let one = self.builder.ins().iconst(types::I32, 1);
-                let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
-                self.branch_if(empty, self.fatal_arithmetic);
-                loaded
-            }
+        let value = if let Some(identity) = identity {
+            let one = self.builder.ins().iconst(types::I32, 1);
+            let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
+            self.builder.ins().select(empty, identity, loaded)
+        } else {
+            // Only an extremum leaves a bucket empty, and it always carries an identity.
+            let one = self.builder.ins().iconst(types::I32, 1);
+            let empty = self.builder.ins().icmp(IntCC::Equal, status, one);
+            self.branch_if(empty, self.fatal_arithmetic);
+            loaded
         };
-        let value = self.coerce(value, if float { Carrier::Float } else { Carrier::Int }, cell)?;
+        let value = self.coerce(
+            value,
+            if float { Carrier::Float } else { Carrier::Int },
+            cell_layout,
+        )?;
         self.store_tensor_cell(&target, bucket, value);
         let one = self.builder.ins().iconst(types::I64, 1);
         let next = self.builder.ins().iadd(bucket, one);
@@ -2883,7 +2998,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Call a compiled internal helper (a reduce term or a group key) with its carrier arguments,
     /// relaying a fault the helper reports under this chunk's lane. A float result is widened to
     /// f64.
-    fn call_helper(&mut self, callee: &TermRef, mut call_args: Vec<Value>) -> Result<Value, String> {
+    fn call_helper(
+        &mut self,
+        callee: &TermRef,
+        mut call_args: Vec<Value>,
+    ) -> Result<Value, String> {
         // The fault-status word lives in a stack slot the helper writes on a
         // guard; zero it before every call and relay a nonzero word.
         let slot = self
@@ -3672,7 +3791,9 @@ fn helper_tensor_bindings(
         };
         let args = &call.args;
         let rank = op.coordinates.len();
-        let term_operands = op.term_captures.map_or(0, |count| usize_from_u32_saturating(count) + 1);
+        let term_operands = op
+            .term_captures
+            .map_or(0, |count| usize_from_u32_saturating(count) + 1);
         let group_operands = op.group.as_ref().map_or(0, |group| {
             group
                 .keys

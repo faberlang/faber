@@ -149,7 +149,11 @@ pub(super) unsafe extern "C" fn faber_grouped_add_i64(
                 return INVALID;
             };
             if *seen {
-                *slot = if *max { (*slot).max(value) } else { (*slot).min(value) };
+                *slot = if *max {
+                    (*slot).max(value)
+                } else {
+                    (*slot).min(value)
+                };
             } else {
                 *slot = value;
                 *seen = true;
@@ -187,14 +191,16 @@ pub(super) unsafe extern "C" fn faber_grouped_result_f64(
             }
             _ => INVALID,
         },
-        GroupedState::FloatExtremum { values, seen, .. } => match (values.get(bucket), seen.get(bucket)) {
-            (Some(value), Some(true)) => {
-                *out = *value;
-                OK
+        GroupedState::FloatExtremum { values, seen, .. } => {
+            match (values.get(bucket), seen.get(bucket)) {
+                (Some(value), Some(true)) => {
+                    *out = *value;
+                    OK
+                }
+                (Some(_), Some(false)) => FAILED,
+                _ => INVALID,
             }
-            (Some(_), Some(false)) => FAILED,
-            _ => INVALID,
-        },
+        }
         _ => INVALID,
     }
 }
@@ -225,14 +231,16 @@ pub(super) unsafe extern "C" fn faber_grouped_result_i64(
             }
             None => INVALID,
         },
-        GroupedState::IntExtremum { values, seen, .. } => match (values.get(bucket), seen.get(bucket)) {
-            (Some(value), Some(true)) => {
-                *out = *value;
-                OK
+        GroupedState::IntExtremum { values, seen, .. } => {
+            match (values.get(bucket), seen.get(bucket)) {
+                (Some(value), Some(true)) => {
+                    *out = *value;
+                    OK
+                }
+                (Some(_), Some(false)) => FAILED,
+                _ => INVALID,
             }
-            (Some(_), Some(false)) => FAILED,
-            _ => INVALID,
-        },
+        }
         _ => INVALID,
     }
 }
@@ -258,8 +266,14 @@ pub(super) fn grouped_symbols() -> Vec<(&'static str, *const u8)> {
         ("faber_grouped_free", faber_grouped_free as *const u8),
         ("faber_grouped_add_f64", faber_grouped_add_f64 as *const u8),
         ("faber_grouped_add_i64", faber_grouped_add_i64 as *const u8),
-        ("faber_grouped_result_f64", faber_grouped_result_f64 as *const u8),
-        ("faber_grouped_result_i64", faber_grouped_result_i64 as *const u8),
+        (
+            "faber_grouped_result_f64",
+            faber_grouped_result_f64 as *const u8,
+        ),
+        (
+            "faber_grouped_result_i64",
+            faber_grouped_result_i64 as *const u8,
+        ),
     ]
 }
 

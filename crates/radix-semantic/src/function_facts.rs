@@ -228,7 +228,6 @@ pub fn analyze_function_facts(hir: &HirModule, types: &TypeTable) -> FunctionFac
             method_index: &method_index,
             deps: RawFnDeps::default(),
             suppressed: false,
-            bound_locals: func.params.iter().map(|p| p.def_id).collect(),
         };
         if let Some(body) = &func.body {
             visitor.visit_block(body);
@@ -270,7 +269,6 @@ pub fn analyze_function_facts(hir: &HirModule, types: &TypeTable) -> FunctionFac
             method_index: &method_index,
             deps: RawFnDeps::default(),
             suppressed: false,
-            bound_locals: FxHashSet::default(),
         };
         visitor.visit_block(entry);
         let entry_may_fail = visitor.deps.direct_throw
@@ -454,8 +452,6 @@ struct BodyVisitor<'a> {
     deps: RawFnDeps,
     /// Whether local containment suppresses this region's failure contributions.
     suppressed: bool,
-    /// Traversal bookkeeping for parameters and locals; not a call-target filter.
-    bound_locals: FxHashSet<DefId>,
 }
 
 impl BodyVisitor<'_> {
@@ -552,24 +548,8 @@ impl HirVisitor for BodyVisitor<'_> {
                     self.visit_block(else_block);
                 }
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
-                let mut nested_bound = self.bound_locals.clone();
-                for param in params {
-                    nested_bound.insert(param.def_id);
-                }
-                let previous = std::mem::replace(&mut self.bound_locals, nested_bound);
-                self.visit_expr(body);
-                self.bound_locals = previous;
-            }
             _ => walk_expr(self, expr),
         }
-    }
-
-    fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
-        if let HirStatementKind::Local(local) = &stmt.kind {
-            self.bound_locals.insert(local.def_id);
-        }
-        radix_hir::visit::walk_stmt(self, stmt);
     }
 }
 

@@ -558,13 +558,13 @@ fn mach_timebase() -> (u32, u32) {
 }
 
 /// Apply the native timebase ratio with integer truncation; a zero denominator returns zero.
-/// The multiplication is unchecked, so callers must keep the intermediate product within `u64`.
+/// The `u128` intermediate covers the full `u64 * u32` product; results above `u64::MAX` clamp.
 #[cfg(target_os = "macos")]
 fn scale_mach_ticks(ticks: u64, numer: u32, denom: u32) -> u64 {
     if denom == 0 {
         0
     } else {
-        ticks * u64::from(numer) / u64::from(denom)
+        u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).unwrap_or(u64::MAX)
     }
 }
 
@@ -648,7 +648,9 @@ fn collect_procs() -> Vec<ProcTicks> {
             pid: i64::from(pid),
             command: String::from_utf8_lossy(&command_bytes).into_owned(),
             cpu_ns: scale_mach_ticks(
-                info.ptinfo.pti_total_user + info.ptinfo.pti_total_system,
+                info.ptinfo
+                    .pti_total_user
+                    .saturating_add(info.ptinfo.pti_total_system),
                 numer,
                 denom,
             ),

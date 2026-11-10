@@ -366,6 +366,16 @@ pub enum KernelRequirementFailure {
         /// The deferred width.
         width: NumericWidth,
     },
+    /// An implicit store needs a device-side range check that this target
+    /// does not lower. Metal and the CPU device implement the checked store;
+    /// other text/device targets fail closed instead of emitting a wrapping
+    /// store.
+    CheckedStoreLoweringUnsupported {
+        /// The checked store.
+        span: Span,
+        /// The destination cell's width.
+        width: NumericWidth,
+    },
     /// A generic `limes` callback is unresolved until a concrete specialization.
     TensorEdgePolicyDeferred {
         /// The policy call.
@@ -479,7 +489,8 @@ fn language_failure(
         | KernelRequirementFailure::SaturatingLoweringDeferred { .. }
         | KernelRequirementFailure::TensorEdgePolicyDeferred { .. }
         | KernelRequirementFailure::UnsupportedIntegerWidth { .. }
-        | KernelRequirementFailure::UnsupportedFloatWidth { .. } => None,
+        | KernelRequirementFailure::UnsupportedFloatWidth { .. }
+        | KernelRequirementFailure::CheckedStoreLoweringUnsupported { .. } => None,
     }
 }
 
@@ -1259,6 +1270,14 @@ fn target_rows(
             let mut target_failures = failures.to_vec();
             if recursive {
                 target_failures.push(KernelRequirementFailure::RecursiveCall);
+            }
+            if !target.lowers_checked_implicit_store() {
+                target_failures.extend(trapping_stores.iter().map(|store| {
+                    KernelRequirementFailure::CheckedStoreLoweringUnsupported {
+                        span: store.span,
+                        width: store.width,
+                    }
+                }));
             }
             // A wide intermediate is accepted on a target with wide values
             // when its range fits the signed 64-bit carrier: either its

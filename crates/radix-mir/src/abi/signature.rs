@@ -1606,7 +1606,13 @@ fn append_fault_resources(
         next_binding += 1;
     }
     let sites = u32::try_from(
-        forms.len() + vector_forms.len() + helper_tensors.len() + group_axes + throws + checked + d64,
+        forms.len()
+            + vector_forms.len()
+            + helper_tensors.len()
+            + group_axes
+            + throws
+            + checked
+            + d64,
     )
     .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?;
     signature.extra_inputs.push(MirKernelResource {

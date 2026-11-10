@@ -12,7 +12,7 @@ use crate::arena::ArenaPointer;
 use std::cmp::Ordering;
 
 fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
-    arena.put(value).cast::<u8>()
+    arena.put_drop(value).cast::<u8>()
 }
 
 /// # Safety
@@ -123,15 +123,12 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_parse(
         2 => Radix::Bin,
         _ => Radix::Dec,
     };
-    match Magnus::parse_radix(&source, radix) {
-        Ok(value) => {
-            super::PARSE_STATUS.store(0, std::sync::atomic::Ordering::Relaxed);
-            make(arena, value)
-        }
-        Err(_) => {
-            super::PARSE_STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
-            std::ptr::null()
-        }
+    if let Ok(value) = Magnus::parse_radix(&source, radix) {
+        super::PARSE_STATUS.store(0, std::sync::atomic::Ordering::Relaxed);
+        make(arena, value)
+    } else {
+        super::PARSE_STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
+        std::ptr::null()
     }
 }
 

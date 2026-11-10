@@ -663,7 +663,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = arena.put(Slot {
+    let slot = arena.put_drop(Slot {
         conversation: Conversation::open(route),
         fault: None,
     });

@@ -1564,7 +1564,7 @@ fn read_chunked_body(
         let end = pending
             .windows(2)
             .position(|window| window == b"\r\n")
-            .filter(|end| *end <= MAX_CHUNK_LINE);
+            .filter(|end| end + 2 <= MAX_CHUNK_LINE);
         let Some(end) = end else {
             if pending.len() > MAX_CHUNK_LINE {
                 return Err(LeafError::invalid_argument(

@@ -177,7 +177,9 @@ fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_typ
     for expected in applied {
         match expected {
             radix_types::AppliedArg::Type(_) => {
-                if let Some(arg) = authored.next() {
+                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Type(_)))
+                    && let Some(arg) = authored.next()
+                {
                     rebuilt.push(arg);
                 }
             }
@@ -455,6 +457,9 @@ fn kernel_requirement_failure_wire(
         }
         Live::TensorEdgePolicyDeferred { span } => {
             KernelRequirementFailureWire::TensorEdgePolicyDeferred { span: *span }
+        }
+        Live::CheckedStoreLoweringUnsupported { span, width } => {
+            KernelRequirementFailureWire::CheckedStoreLoweringUnsupported { span: *span, width: *width }
         }
         Live::SaturatingLoweringDeferred { span, width } => {
             KernelRequirementFailureWire::SaturatingLoweringDeferred { span: *span, width: *width }

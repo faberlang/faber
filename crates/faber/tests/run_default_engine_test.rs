@@ -2146,9 +2146,15 @@ main {
 "#,
         "grouped_extremum_reductions",
     );
-    let lines: Vec<String> = String::from_utf8_lossy(&stdout).lines().map(str::to_owned).collect();
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
     assert_eq!(lines.len(), 8);
-    assert_eq!(lines[7], "7 -99.0 99.0 0 0.0", "bucket 7 is empty: {lines:?}");
+    assert_eq!(
+        lines[7], "7 -99.0 99.0 0 0.0",
+        "bucket 7 is empty: {lines:?}"
+    );
 }
 
 /// `out ⇇ reduce … per …` and `out ⇇ x.softmax()` in a kernel write straight into the `mut`
@@ -2278,7 +2284,10 @@ fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
             .arg(&entry),
     );
     assert_eq!(cpu.status, Some(0), "{name} strict CPU: {cpu:?}");
-    assert_eq!(cpu.stdout, reference.stdout, "{name}: the CPU device differs from the reference");
+    assert_eq!(
+        cpu.stdout, reference.stdout,
+        "{name}: the CPU device differs from the reference"
+    );
     reference.stdout
 }
 
@@ -2292,7 +2301,8 @@ fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
 /// tolerance of exact math).
 #[test]
 fn grouped_reductions_run_natively_on_the_strict_cpu_device() {
-    assert_strict_cpu_matches_reference(r#"@ kernel
+    assert_strict_cpu_matches_reference(
+        r#"@ kernel
 @ public
 fn fillw(mut tensor<f32, [5000]> w) → void {
     for from w at [i] thread lane let old {
@@ -2355,10 +2365,14 @@ main {
         print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
     }
 }
-"#, "grouped_stress_cpu");
+"#,
+        "grouped_stress_cpu",
+    );
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join("grouped_exact_cpu.fab");
-    fs::write(&entry, r#"@ kernel
+    fs::write(
+        &entry,
+        r#"@ kernel
 @ public
 fn fill(mut tensor<f32, [6]> w) → void {
     for from w at [i] thread lane let old {
@@ -2395,7 +2409,9 @@ main {
     print "§ §"(h[[0]], h[[1]])
     print "§ § §"(m[[0]], m[[1]], m[[2]])
 }
-"#).expect("write kernel program");
+"#,
+    )
+    .expect("write kernel program");
     let cpu = outcome(
         faber()
             .args(["run", "--strict-engine", "--device", "cpu"])
@@ -2403,8 +2419,14 @@ main {
     );
     assert_eq!(cpu.status, Some(0), "strict CPU: {cpu:?}");
     let stdout = cpu.stdout;
-    let lines: Vec<String> = String::from_utf8_lossy(&stdout).lines().map(str::to_owned).collect();
-    assert_eq!(lines[0], "1.0 6.0", "the first bucket's exact sum is 1: {lines:?}");
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines[0], "1.0 6.0",
+        "the first bucket's exact sum is 1: {lines:?}"
+    );
     assert!(lines[1].ends_with(" -7.0"), "bucket 2 is empty: {lines:?}");
 }
 
@@ -2823,7 +2845,9 @@ main {
 fn a_carried_value_that_does_not_fit_its_cell_traps_on_metal() {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join("narrow_store_trap.fab");
-    fs::write(&entry, r#"@ kernel
+    fs::write(
+        &entry,
+        r#"@ kernel
 @ public
 fn triple(tensor<i32, [4]> v, mut tensor<i32, [4]> o) → void {
     for from v at [i] thread lane let x {
@@ -2840,7 +2864,9 @@ main {
     triple(v, mut o)
     print o[[0]]
 }
-"#).expect("write kernel program");
+"#,
+    )
+    .expect("write kernel program");
     let metal = outcome(
         faber()
             .args(["run", "--strict-engine", "--device", "metal"])
@@ -2851,13 +2877,18 @@ main {
         .lines()
         .any(|line| line.starts_with("device: selected backend `metal` on "))
     {
-        eprintln!("SKIP narrow_store_trap: no Metal device ({})", metal.stderr.trim());
+        eprintln!(
+            "SKIP narrow_store_trap: no Metal device ({})",
+            metal.stderr.trim()
+        );
         return;
     }
     assert_ne!(metal.status, Some(0), "{metal:?}");
     assert!(metal.stdout.is_empty(), "{metal:?}");
     assert!(
-        metal.stderr.contains("a value does not fit in `i32` (assignment to `o`)")
+        metal
+            .stderr
+            .contains("a value does not fit in `i32` (assignment to `o`)")
             && metal.stderr.contains("lane 3"),
         "{metal:?}"
     );
@@ -2872,7 +2903,9 @@ main {
 fn a_wrapping_intermediate_is_exact_on_metal() {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join("wrapping_exact.fab");
-    fs::write(&entry, r#"@ kernel
+    fs::write(
+        &entry,
+        r#"@ kernel
 @ public
 fn half(wrapping<i32> left, wrapping<i32> right) → bool {
     return (left + right) / 2 ≺ left
@@ -2898,7 +2931,9 @@ main {
     apply(c, mut o)
     print o[[0]], o[[1]]
 }
-"#).expect("write kernel program");
+"#,
+    )
+    .expect("write kernel program");
     let metal = outcome(
         faber()
             .args(["run", "--strict-engine", "--device", "metal"])
@@ -2909,7 +2944,10 @@ main {
         .lines()
         .any(|line| line.starts_with("device: selected backend `metal` on "))
     {
-        eprintln!("SKIP wrapping_exact: no Metal device ({})", metal.stderr.trim());
+        eprintln!(
+            "SKIP wrapping_exact: no Metal device ({})",
+            metal.stderr.trim()
+        );
         return;
     }
     assert_eq!(metal.status, Some(0), "{metal:?}");
@@ -3091,10 +3129,7 @@ main {
 }
 "#;
     let stdout = assert_strict_metal_jit_matches_reference(source, "literal_row_ops");
-    assert_eq!(
-        String::from_utf8_lossy(&stdout),
-        "0 0 0 0\n".repeat(6)
-    );
+    assert_eq!(String::from_utf8_lossy(&stdout), "0 0 0 0\n".repeat(6));
 }
 
 /// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the

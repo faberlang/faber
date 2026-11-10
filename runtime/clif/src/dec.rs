@@ -18,6 +18,7 @@ use std::cmp::Ordering;
 const STORED_SCALE: u32 = 8;
 
 /// One decimal value.
+#[derive(Clone, Copy)]
 pub(crate) struct Dec {
     pub(crate) carrier: i128,
     pub(crate) scale: u32,

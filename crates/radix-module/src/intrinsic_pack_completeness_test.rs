@@ -88,6 +88,21 @@ const KEPT_IDENTITY: &[&str] = &[
     // Math built-ins keep the industry name (operator ruling 2026-10-27).
     "rank",
     "norm",
+    // The trigonometric family's canonical keys are the standard math names
+    // (operator ruling 2026-11-09); a pack may keep them or translate them.
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "asinh",
+    "acosh",
+    "atanh",
+    "atan2",
 ];
 
 /// Every installed non-la reader pack owns a row for every registry canonical,

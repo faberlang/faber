@@ -293,8 +293,11 @@ fn return_wide(value: i128) -> i64 {
 /// kind's sysexits class (`radix_runtime_contract::trap`).
 pub(crate) fn exit_trap(message: &str, kind: TrapKind) -> ! {
     flush();
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{}", trap_line(message));
+    let line = trap_line(message);
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(line.as_bytes());
+    let _ = stderr.write_all(b"\n");
+    let _ = stderr.flush();
     std::process::exit(exit_status(kind));
 }
 
@@ -2702,7 +2705,8 @@ pub unsafe extern "C" fn __faber_clif_v1_set_subset(
 }
 
 /// Scalar math the instruction set lacks: 0 exp, 1 ln, 2 log10, 3 sin,
-/// 4 cos, 5 tan, 6 cbrt (the same libm calls the runner makes).
+/// 4 cos, 5 tan, 6 cbrt, 7 asin, 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh,
+/// 13 asinh, 14 acosh, 15 atanh (the same libm calls the runner makes).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value: f64) -> f64 {
     match op {
@@ -2712,8 +2716,23 @@ pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value:
         3 => value.sin(),
         4 => value.cos(),
         6 => value.cbrt(),
+        7 => value.asin(),
+        8 => value.acos(),
+        9 => value.atan(),
+        10 => value.sinh(),
+        11 => value.cosh(),
+        12 => value.tanh(),
+        13 => value.asinh(),
+        14 => value.acosh(),
+        15 => value.atanh(),
         _ => value.tan(),
     }
+}
+
+/// `atan2(y, x)`: the quadrant-aware arctangent (the runner's libm call).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_atan2(_arena: *const Arena, y: f64, x: f64) -> f64 {
+    y.atan2(x)
 }
 
 /// `a % b` on floats: `fmod`, the sign of the dividend.
@@ -3461,10 +3480,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         return std::ptr::null_mut();
     };
     let mut bytes = Vec::new();
-    for &(tag, bits) in unsafe { list_ref(present.bits as *const List) }
-        .items
-        .iter()
-    {
+    let list = unsafe { list_ref(present.bits as *const List) };
+    for &(tag, bits) in &list.items {
         let (tag, bits) = match tag {
             TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
                 Some(inner) => (inner.tag, inner.bits),
@@ -3474,7 +3491,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         };
         let pattern = match tag {
             TAG_INT => u64::try_from(bits).ok(),
-            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits as u64),
+            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits.cast_unsigned()),
             _ => None,
         };
         match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {

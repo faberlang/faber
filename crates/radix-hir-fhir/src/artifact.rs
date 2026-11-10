@@ -895,7 +895,7 @@ pub struct FunctionProvenanceTableWire {
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
 /// contracts for imported ordinary callables, and test-hook presentation facts alongside their
 /// hook-expanded semantic test bodies.
-pub const SCHEMA_VERSION: u32 = 70;
+pub const SCHEMA_VERSION: u32 = 71;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1200,6 +1200,13 @@ pub enum KernelRequirementFailureWire {
     TensorEdgePolicyDeferred {
         /// Source byte span of the operation or requirement causing this refusal.
         span: Span,
+    },
+    /// Required checked-store lowering is unavailable on this target.
+    CheckedStoreLoweringUnsupported {
+        /// Source byte span of the checked store.
+        span: Span,
+        /// Destination cell width.
+        width: NumericWidth,
     },
     /// Required saturating store lowering is unavailable.
     SaturatingLoweringDeferred {

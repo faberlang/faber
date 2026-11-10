@@ -15,7 +15,6 @@
 //! fail, recover inline, or own another fault path. The scan reads one function and its type
 //! table; it emits no diagnostics and allocates only the returned list.
 
-use radix_hir::HirStoreSite;
 use radix_lexer::Interner;
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
@@ -66,9 +65,12 @@ impl CheckedSite {
 /// refuses that body, and a device emitter refuses the conversion by name).
 #[must_use]
 pub fn checked_sites(function: &MirFunction, types: &TypeTable) -> Vec<CheckedSite> {
-    let text_errors = function
-        .error_ty
-        .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::Textus)));
+    let text_errors = function.error_ty.is_some_and(|ty| {
+        matches!(
+            types.get(ty.semantic_id()),
+            Type::Primitive(Primitive::Textus)
+        )
+    });
     let mut sites = Vec::new();
     for (block, data) in function.blocks.iter().enumerate() {
         for (statement, data) in data.statements.iter().enumerate() {
@@ -116,16 +118,16 @@ pub fn checked_site_text(
     let MirStatementKind::RuntimeCall { call, .. } =
         &function.blocks[site.block].statements[site.statement].kind
     else {
-        panic!("checked site does not name a runtime call");
+        return "checked site does not name a runtime call".to_owned();
     };
     match (&call.intrinsic, site.kind) {
         (MirIntrinsic::Convert(conversion), CheckedSiteKind::StoreTrap) => {
-            let store: &HirStoreSite = conversion
-                .store
-                .as_ref()
-                .expect("a store-trap site carries its store");
-            let width = integer_width(conversion.target_ty, types)
-                .expect("a store-trap site stores an integer");
+            let Some(store) = conversion.store.as_ref() else {
+                return "a value does not fit in an integer slot".to_owned();
+            };
+            let Some(width) = integer_width(conversion.target_ty, types) else {
+                return "a value does not fit in an integer slot".to_owned();
+            };
             let slot = store
                 .slot
                 .and_then(|slot| interner.map(|interner| interner.resolve(slot).to_owned()));
@@ -142,10 +144,12 @@ pub fn checked_site_text(
             }
         }
         (MirIntrinsic::Panic, CheckedSiteKind::Panic) => {
-            let text = panic_text(&call.args).expect("a panic site has constant text");
+            let Some(text) = panic_text(&call.args) else {
+                return String::new();
+            };
             interner.map_or_else(String::new, |interner| interner.resolve(text).to_owned())
         }
-        _ => panic!("checked site kind does not match its statement"),
+        _ => "checked site kind does not match its statement".to_owned(),
     }
 }
 

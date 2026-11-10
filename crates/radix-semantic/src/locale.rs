@@ -3531,6 +3531,11 @@ impl radix_lexer::KeywordPack for LocalePack {
         LocalePack::type_latin_key(self, text)
     }
 
+    /// The declared method spelling; an absent row stays `None`.
+    fn intrinsic_spelling(&self, latin_key: &str) -> Option<&str> {
+        self.intrinsic_surfaces.get(latin_key).map(String::as_str)
+    }
+
     /// Enumerate cached canonical surfaces, not aliases, for lexer-side locale diagnostics.
     ///
     /// Hash-map iteration order is unspecified; consumers must treat this as a row

@@ -54,14 +54,14 @@ incipit {
     sit lista<f32> zeros ← [0.0, 0.0]
     sit tensor<f32, [2]> origin ← zeros ↦ tensor<f32, [2]>
     nota origin.exponentia().planata()
-    nota origin.sinus().planata()
+    nota origin.sin().planata()
     sit lista<f32> decades ← [100.0, 1000.0]
     sit tensor<f32, [2]> powers ← decades ↦ tensor<f32, [2]>
     nota powers.logarithmus_decimalis().planata()
     sit lista<f32> units ← [1.0, 1.0]
     sit tensor<f32, [2]> ones ← units ↦ tensor<f32, [2]>
     nota ones.logarithmus().planata()
-    nota origin.cosinus().planata()
+    nota origin.cos().planata()
     sit lista<f32> edge ← [1.0, -1.0]
     sit tensor<f32, [2]> domain ← edge ↦ tensor<f32, [2]>
     nota domain.radix().planata()

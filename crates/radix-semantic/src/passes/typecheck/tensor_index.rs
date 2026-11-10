@@ -955,9 +955,10 @@ pub(super) fn classify_static_index_range(
         let out_of_bounds = |value: i128| {
             value < 0 || u128::try_from(value).map_or(true, |value| value >= u128::from(bound))
         };
-        if out_of_bounds(start) || out_of_bounds(end_eff - 1) {
+        let last = end_eff.saturating_sub(1);
+        if out_of_bounds(start) || out_of_bounds(last) {
             return StaticIndexRange::OutOfRange {
-                indices: vec![start, end_eff - 1],
+                indices: vec![start, last],
                 bound,
                 axis: 0,
             };

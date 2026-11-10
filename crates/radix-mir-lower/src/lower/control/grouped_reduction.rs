@@ -63,8 +63,7 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::Fractus | Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => {}
             Type::Primitive(Primitive::Bivalens) if device_form => {}
-            Type::Tensor(_, _)
-                if grid && group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) => {}
+            Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) => {}
             _ => {
                 self.errors.push(MirError::unsupported(
                     expr.span,

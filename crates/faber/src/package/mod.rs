@@ -211,7 +211,6 @@ pub use manifest::{
     manifest_device_choice, resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
 };
 #[cfg(feature = "runner")]
-#[cfg(feature = "runner")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
 pub use mir::with_lowered_package_mir;
 #[cfg(feature = "hir-ts")]
@@ -807,7 +806,7 @@ pub fn library_resolver_for_package(
     config: &radix::module::driver::Config,
     package_root: &std::path::Path,
 ) -> Result<LibraryResolver, Vec<Diagnostic>> {
-    let mut resolver = library_resolver_from_config(config);
+    let resolver = library_resolver_from_config(config);
     let manifest_path = package_root.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Ok(resolver);
@@ -865,8 +864,7 @@ pub fn library_resolver_for_package(
                 interface_root: package_root.join(&manifest.paths.source),
             });
     }
-    resolver = resolver.with_package_lock(manifest.dependencies, locked);
-    Ok(resolver)
+    Ok(resolver.with_package_lock(manifest.dependencies, locked))
 }
 
 /// Supply product callbacks for package analysis in `radix-program`.

@@ -790,7 +790,7 @@ fn run_case(
                     started,
                 );
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -825,7 +825,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
         let mut package_code = String::new();
@@ -856,7 +856,7 @@ fn run_case(
                 );
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         }
@@ -896,7 +896,7 @@ fn run_case(
                 let mut row = result(case, target, status, "emit", reason, None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -947,7 +947,7 @@ fn run_case(
                     Some(&emit_args),
                     started,
                 );
-                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -966,7 +966,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1037,7 +1037,7 @@ fn run_case(
             Ok(item) => item,
             Err(reason) => {
                 row["reason"] = json!(reason);
-                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -1068,7 +1068,7 @@ fn run_case(
             row["status"] = json!(status);
             row["reason"] = json!(reason);
             row["exit"] = json!(output.status.code());
-            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
     } else if case.target.phase.as_deref() == Some("build") {
@@ -1095,7 +1095,14 @@ fn run_case(
     } else {
         recipe.run.clone()
     };
-    run_recipe.extend(case.args.iter().cloned());
+    let file_output = match super::FileOutputs::prepare(case) {
+        Ok(outputs) => outputs,
+        Err(reason) => {
+            row["reason"] = json!(reason);
+            return row;
+        }
+    };
+    run_recipe.extend(file_output.args(case));
     let run = run_command_with_error(
         &run_recipe,
         &paths,
@@ -1122,9 +1129,10 @@ fn run_case(
     } else {
         judge_phase(case, "run", &output)
     };
+    let (status, reason) = file_output.judge(case, status, reason);
     row["status"] = json!(status);
     row["reason"] = json!(reason);
-    lower_library_failure(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
+    lower_library_detour(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
 }
@@ -1177,13 +1185,24 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
     Some(adjusted)
 }
 
-/// Re-judge a failed external phase as library-shaped only after the runner independently refuses
-/// the source for lacking an entry. Target emitters/build tools do not reliably preserve that MIR
-/// diagnostic; the runner's refusal is compiler-originated and precedes program execution for
-/// entry-less inputs. For inputs with an entry it may execute the runner route, but its output is
-/// never used as the corpus verdict. The actual verdict always comes from `check --lower`.
-fn lower_library_failure(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
-    if !allowed || row["status"] != "fail" || !is_check_only_library_candidate(case) {
+/// Re-judge an external result as library-shaped when the target pin says that successful checks
+/// suffice, but only after the runner independently refuses the source for lacking an entry.
+/// Target emitters/build tools do not reliably preserve that MIR diagnostic; the runner's refusal
+/// is compiler-originated and precedes program execution for entry-less inputs. For inputs with
+/// an entry it may execute the runner route, but its output is never used as the corpus verdict.
+/// The actual verdict always comes from `check --lower`. An explicit target-level `check_only`
+/// pin also opts a successful external run into the detour; case-wide `check_only` keeps the
+/// failure-only fallback so unrelated compile-only cases are not probed after every successful
+/// execution.
+fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
+    let target_scoped_check_only = case
+        .target
+        .expect
+        .as_ref()
+        .is_some_and(|expect| expect.check_only == Some(true));
+    let should_probe =
+        row["status"] == "fail" || (target_scoped_check_only && row["status"] == "pass");
+    if !allowed || !should_probe || !is_check_only_library_candidate(case) {
         return;
     }
     let probe_args = runner_run_args(case);

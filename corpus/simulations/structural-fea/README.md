@@ -1,6 +1,6 @@
 # Structural finite element analysis
 
-A Faber physics spike for static, three-dimensional, isotropic linear
+A verified Faber solver for static, three-dimensional, isotropic linear
 elasticity. Faber builds a fully integrated eight-node hexahedral element,
 applies the global stiffness operator without assembling a global matrix,
 solves for displacement with Jacobi-preconditioned conjugate gradients, and
@@ -150,4 +150,4 @@ magnifies displacement 100 times. Its colors are distinct from center stress
 and do not show a converged surface peak.
 
 Arbitrary CAD import, mesh generation, cutouts and topology optimization remain
-future spike work. [PROVENANCE.md](PROVENANCE.md) names the mathematical sources.
+future work. [PROVENANCE.md](PROVENANCE.md) names the mathematical sources.

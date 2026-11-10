@@ -5,6 +5,24 @@ use radix_hir::{HirTypeForm, HirTypeFormArg, HirTypeFormHead};
 use radix_types::{AppliedArg, DefId, IndexExpr, Type, TypeTable};
 
 #[test]
+fn alignment_does_not_consume_a_size_child_as_a_type_argument() {
+    let mut types = TypeTable::new();
+    let base = types.intern(Type::Struct(DefId(7)));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(base), AppliedArg::Size(three)]));
+    let mut form = HirTypeForm {
+        ty: applied,
+        head: HirTypeFormHead::Named { def_id: DefId(7), path: Vec::new() },
+        args: vec![HirTypeFormArg::Size(three)],
+        label: None,
+    };
+
+    record_named_size_args_in_form(&mut form, &types);
+
+    assert_eq!(form.args, vec![HirTypeFormArg::Size(three)]);
+}
+
+#[test]
 fn a_size_generic_application_under_a_union_gets_its_size_child() {
     let mut types = TypeTable::new();
     let base = types.intern(Type::Struct(DefId(7)));
