@@ -4428,7 +4428,8 @@ enum {
     FABER_CONV_FLOAT_INT = 3,
     FABER_CONV_TEXT_BOOL = 4,
     FABER_CONV_ASCII_PACK = 5,
-    FABER_CONV_BYTES_TEXT = 6
+    FABER_CONV_BYTES_TEXT = 6,
+    FABER_CONV_CHAR_INT = 7
 };
 
 static inline const char *faber_conv_reason(int kind, int why) {
@@ -4445,6 +4446,8 @@ static inline const char *faber_conv_reason(int kind, int why) {
                                           : "ascii_pack_width_overflow";
     case FABER_CONV_BYTES_TEXT:
         return "list<b8> to textus conversion failed";
+    case FABER_CONV_CHAR_INT:
+        return "littera to numerus conversion failed";
     case FABER_CONV_INT_INT:
         return "numerus to numerus conversion out of range";
     default:
