@@ -117,23 +117,45 @@ impl FunctionLower<'_, '_> {
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
             return Err(Decline::new("interval fields"));
         };
-        let [
-            MirAggregateItem::Operand(start),
-            MirAggregateItem::Operand(end),
-        ] = items.as_slice()
-        else {
-            return Err(Decline::new("stepped interval"));
+        let (start, end, step) = match items.as_slice() {
+            [
+                MirAggregateItem::Operand(start),
+                MirAggregateItem::Operand(end),
+            ] => (start, end, None),
+            [
+                MirAggregateItem::Operand(start),
+                MirAggregateItem::Operand(end),
+                MirAggregateItem::Operand(step),
+            ] => (start, end, Some(step)),
+            _ => return Err(Decline::new("interval fields")),
         };
         let (start, start_rep) = self.scalar(start)?;
         let (end, end_rep) = self.scalar(end)?;
         if start_rep != Rep::Int || end_rep != Rep::Int {
             return Err(Decline::new("interval bound representation"));
         }
-        let reversed = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedGreaterThan, start, end);
-        self.trap_if(reversed, "interval bounds must be monotonic (start ≤ end)")?;
+        let stride = if let Some(step) = step {
+            let (step, step_rep) = self.scalar(step)?;
+            if step_rep != Rep::Int {
+                return Err(Decline::new("interval step representation"));
+            }
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let invalid = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThanOrEqual, step, zero);
+            self.trap_if(invalid, "interval step must be positive")?;
+            Some(step)
+        } else {
+            None
+        };
+        if stride.is_none() {
+            let reversed = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedGreaterThan, start, end);
+            self.trap_if(reversed, "interval bounds must be monotonic (start ≤ end)")?;
+        }
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
@@ -144,6 +166,10 @@ impl FunctionLower<'_, '_> {
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        }
+        if let Some(stride) = stride {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, stride])?;
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Tuple {

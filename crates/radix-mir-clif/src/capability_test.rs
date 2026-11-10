@@ -540,8 +540,8 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
     let object_verdict = classify_with_types(&program, &types);
     assert_eq!(
         object_verdict.gaps()[0].shape(),
-        "device value (tensor)",
-        "the primary object refusal should name the tensor family"
+        "device value (tensor): conversion requires the device bridge",
+        "the primary object refusal should name the tensor family and missing bridge"
     );
 
     let route = crate::capability::DeviceRoute::default();
@@ -581,6 +581,33 @@ fn aggregate_construction_names_gap() {
     let verdict = classify_with_types(&program, &types);
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "device construction");
+}
+
+#[test]
+fn object_tensor_refusal_names_the_missing_device_conversion_bridge() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(integer, extent)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "device value (tensor): conversion requires the device bridge"
+    );
 }
 
 #[test]
@@ -1499,8 +1526,8 @@ fn host_decimal_tensor_route_admits_element_access() {
     let object_verdict = classify_with_types(&program, &types);
     assert_eq!(
         object_verdict.gaps()[0].shape(),
-        "device value (tensor)",
-        "the primary object refusal should name the tensor family"
+        "device value (tensor): conversion requires the device bridge",
+        "the primary object refusal should name the tensor family and missing bridge"
     );
 
     let route = crate::capability::DeviceRoute::default();
