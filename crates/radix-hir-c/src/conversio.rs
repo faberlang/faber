@@ -358,22 +358,7 @@ impl Emitter<'_> {
             return self.vector_to_list(source, element, width);
         }
         if class == Ty::Regex {
-            if recovery.is_some() {
-                return Err(unsupported("regex conversion with recovery"));
-            }
-            let value = self.expr(source)?;
-            return match value.value {
-                Value::Regex => Ok(value),
-                Value::Text => {
-                    self.support.need(Helper::Regex);
-                    Ok(Operand::new(
-                        format!("faber_regex_from_text(faber_a, {})", value.text),
-                        Value::Regex,
-                    )
-                    .with_effect(true))
-                }
-                _ => Err(unsupported("conversion to regex from this value")),
-            };
+            return self.regex_conversion(source, recovery);
         }
         let value = self.expr(source)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
@@ -424,6 +409,59 @@ impl Emitter<'_> {
             _ => operand,
         };
         Ok(operand.with_effect(effect))
+    }
+
+    /// Compile text to a regex carrier and route scanner rejection through Faber's error channel.
+    ///
+    /// The C matcher is intentionally unavailable, but conversion is failable and must validate
+    /// the dialect at the conversion boundary. The runtime scanner keeps malformed patterns on
+    /// the carrier for literal/display-only uses; this explicit conversion turns its diagnostic
+    /// into the same text payload used by `⇥` and `cape`.
+    pub(crate) fn regex_conversion(
+        &mut self,
+        source: &HirExpression,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        if recovery.is_some() {
+            return Err(unsupported("regex conversion with recovery"));
+        }
+        let value = self.expr(source)?;
+        if value.value != Value::Text {
+            return Err(unsupported("conversion to regex from this value"));
+        }
+        self.support.need(Helper::Regex);
+        let n = self.temps;
+        self.temps += 1;
+        let result = format!("faber_regex_value{n}");
+        let failure = self.regex_conversion_failure(&format!("{result}->error"));
+        let text = format!(
+            "(__extension__ ({{ faber_regex *{result} = faber_regex_from_text(faber_a, {}); \
+             if ({result}->error != NULL) {{ {failure} }} {result}; }}))",
+            value.text
+        );
+        Ok(Operand::new(text, Value::Regex).with_effect(true))
+    }
+
+    /// Route a regex scanner diagnostic through the nearest handler, function channel, or trap.
+    fn regex_conversion_failure(&mut self, payload: &str) -> String {
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            return format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \
+                 goto {channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        self.support.need(Helper::Trap);
+        format!("faber_trap({payload});")
     }
 
     /// Convert a text wire to the C instant carrier at its declared precision.
