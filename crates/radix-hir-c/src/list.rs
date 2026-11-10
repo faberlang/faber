@@ -949,7 +949,7 @@ impl Emitter<'_> {
             std::slice::from_ref(&item_name),
         )?;
         let text = format!(
-            "(__extension__ ({{ faber_fn {function_name} = {}; {list_ptr} {source_name} = ({list_text}); \\
+            "(__extension__ ({{ {list_ptr} {source_name} = ({list_text}); faber_fn {function_name} = {}; \\
              {key_ptr} {keys_name} = faber_list_{}_new(faber_a, {source_name}->len); \\
              for (int64_t {index_name} = 0; {index_name} < {source_name}->len; {index_name}++) {{ \\
              {item_type} {item_name} = {source_name}->items[{index_name}]; \\
@@ -1026,7 +1026,7 @@ impl Emitter<'_> {
                 };
                 let call = self.indirect_call(id, "faber_ho_f", &["faber_ho_e".to_owned()])?;
                 let text = format!(
-                    "(__extension__ ({{ bool faber_ho_r = {init}; {list_ptr} faber_ho_src = {list_text}; \
+                    "(__extension__ ({{ bool faber_ho_r = {init}; {list_ptr} faber_ho_src = faber_ho_receiver; \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \
                      if ({negate}{call}) {{ faber_ho_r = {set}; break; }} }} faber_ho_r; }}))"
@@ -1066,7 +1066,7 @@ impl Emitter<'_> {
                 };
                 let call = self.indirect_call(id, "faber_ho_f", &["faber_ho_e".to_owned()])?;
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
                 );
                 (result_class, text)
             }
@@ -1078,7 +1078,7 @@ impl Emitter<'_> {
                 self.support.need(Helper::List(elem, ListOp::New));
                 self.support.need(Helper::List(elem, ListOp::Push));
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {list_ptr} faber_ho_out = faber_list_{suffix}_new(faber_a, 0); \
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {list_ptr} faber_ho_out = faber_list_{suffix}_new(faber_a, 0); \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \
                      if ({call}) {{ faber_list_{suffix}_push(faber_a, faber_ho_out, faber_ho_e); }} }} faber_ho_out; }}))"
@@ -1103,7 +1103,7 @@ impl Emitter<'_> {
                 self.support.need(Helper::List(mapped, ListOp::New));
                 self.support.need(Helper::List(mapped, ListOp::Push));
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {mapped_ptr} faber_ho_out = faber_list_{mapped_suffix}_new(faber_a, 0); \
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {mapped_ptr} faber_ho_out = faber_list_{mapped_suffix}_new(faber_a, 0); \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {mapped_source} faber_ho_e = {call}; \
                      faber_list_{mapped_suffix}_push(faber_a, faber_ho_out, faber_ho_e); }} faber_ho_out; }}))"
@@ -1143,14 +1143,14 @@ impl Emitter<'_> {
                     self.support.need(Helper::List(element, ListOp::New));
                     self.support.need(Helper::List(element, ListOp::Push));
                     format!(
-                        "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {a_source} faber_ho_acc = {}; {element_ptr} faber_ho_out = faber_list_{element_suffix}_new(faber_a, 0); \
+                        "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {a_source} faber_ho_acc = {}; {element_ptr} faber_ho_out = faber_list_{element_suffix}_new(faber_a, 0); \
                          for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                          faber_ho_acc = {call}; faber_list_{element_suffix}_push(faber_a, faber_ho_out, faber_ho_acc); }} faber_ho_out; }}))",
                         accum.text
                     )
                 } else {
                     format!(
-                        "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {a_source} faber_ho_acc = {}; \
+                        "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {a_source} faber_ho_acc = {}; \
                          for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                          faber_ho_acc = {call}; }} faber_ho_acc; }}))",
                         accum.text
@@ -1160,14 +1160,10 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("list method outside the subset")),
         };
-        // The callback is read once, ahead of the loop, since each element calls through it.
-        let text = text.replacen(
-            "(__extension__ ({",
-            &format!(
-                "(__extension__ ({{ faber_fn faber_ho_f = {};",
-                function.text
-            ),
-            1,
+        // Bind the receiver before its callback argument, then reuse both values in the loop.
+        let text = format!(
+            "(__extension__ ({{ {list_ptr} faber_ho_receiver = ({list_text}); faber_fn faber_ho_f = {}; {text}; }}))",
+            function.text
         );
         self.need_class(result_class);
         Ok(Operand::new(text, Value::from(result_class)).with_effect(true))
