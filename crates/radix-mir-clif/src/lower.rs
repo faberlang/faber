@@ -12,8 +12,8 @@
 //!
 //! `abi.rs` owns runtime signatures/tags. This file keeps the module and function state and the
 //! dispatchers (`run`, `statement`, `assign`, `value`, `terminator`); children in `lower/` extend
-//! `FunctionLower` by concern: `frame`, `slots`, `operand`, `optional`, `calls` (including
-//! `runtime_call`), `runtime`, `device`, `sermo`, `display`, `store`, `arith`, plus closures,
+//! `FunctionLower` by concern: `frame`, `slots`, `operand`, `option`, `call` (including
+//! `runtime_call`), `runtime`, `device`, `conversation`, `display`, `store`, `arith`, plus closures,
 //! collections, conversions, decimal methods, list lifts, places and wide arithmetic.
 //! `entry_shims.rs` wraps entries and `jit.rs` finishes objects/images. MIR arrives via
 //! `radix-mir-lower`, `radix-mir` and `capability.rs`.
@@ -45,7 +45,7 @@ use radix_types::{
 };
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};
-pub(crate) use wide::PatternFacts;
+pub(crate) use wide::{PatternFacts, bit_pattern_admitted};
 
 mod arith;
 mod closure;
@@ -58,13 +58,13 @@ mod entry_shims;
 mod frame;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
-mod calls;
+mod call;
+mod conversation;
 mod lift;
 mod operand;
-mod optional;
+mod option;
 mod place;
 mod runtime;
-mod sermo;
 mod slots;
 mod store;
 mod wide;
@@ -78,106 +78,6 @@ pub(crate) use convert::{
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
 pub use jit::{JitProgram, lower_program, lower_program_jit};
-
-/// The exact-value plan for a function's `b64 ↦ u64` conversions, with the temporaries that stay
-/// `I128` (`wide_temps`) and, when every conversion's flow stays exact, the slots of the plan.
-///
-/// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, so the conversion is admitted only
-/// where `wide::bit_pattern_flow` shows the value reaches nothing that would narrow it. The plan
-/// is void if one of its slots is a parameter, a closure cell or an environment slot, none of
-/// which can be declared `I128`. A function with no such conversion has an empty plan.
-fn bit_pattern_plan(
-    table: &TypeTable,
-    function: &MirFunction,
-    cells: &FxHashSet<Slot>,
-    environments: &FxHashSet<Slot>,
-    environment_local: Option<MirLocalId>,
-    facts: &PatternFacts,
-    may_return: bool,
-) -> (FxHashSet<MirTempId>, Option<FxHashSet<Slot>>) {
-    let destinations = wide::bit_pattern_destinations(table, function, facts);
-    let wide_temps = wide::wide_temps(table, function, &destinations.clone().unwrap_or_default());
-    let plan = destinations
-        .and_then(|destinations| {
-            wide::bit_pattern_flow(
-                table,
-                function,
-                &destinations,
-                &wide_temps,
-                facts,
-                may_return,
-            )
-        })
-        .filter(|plan| {
-            plan.iter().all(|slot| {
-                !cells.contains(slot)
-                    && !environments.contains(slot)
-                    && match slot {
-                        Slot::Local(id) => {
-                            !function.params.iter().any(|param| param.local == *id)
-                                && environment_local != Some(*id)
-                        }
-                        Slot::Temp(_) => true,
-                    }
-            })
-        });
-    (wide_temps, plan)
-}
-
-/// Whether every `b64 ↦ u64` conversion in `function` keeps an exact flow, as lowering will plan
-/// it; the capability pass uses this to name the conversion a gap only where lowering declines it.
-pub(crate) fn bit_pattern_admitted(
-    table: &TypeTable,
-    function: &MirFunction,
-    facts: &PatternFacts,
-) -> bool {
-    if wide::bit_pattern_destinations(table, function, facts).is_some_and(|found| found.is_empty())
-    {
-        return true;
-    }
-    let (cells, environments) = closure::construction_slots(function);
-    bit_pattern_plan(
-        table,
-        function,
-        &cells,
-        &environments,
-        None,
-        facts,
-        facts.returns(function.id),
-    )
-    .1
-    .is_some()
-}
-
-impl PatternFacts {
-    /// Collect the functions of `program` that pass an exact `u64` as its pattern.
-    ///
-    /// A parameter qualifies when it is read only by range-checked conversions to an integer; a
-    /// function returns a pattern when its result is an exact flow of a `b64 ↦ u64` conversion
-    /// or a byte-list read. Both are properties of the callee body alone, so the facts need no
-    /// fixed point; a caller that cannot keep the value exact declines instead.
-    pub(crate) fn of_program(table: &TypeTable, program: &MirProgram) -> Self {
-        let mut facts = Self::default();
-        for function in &program.functions {
-            let (cells, environments) = closure::construction_slots(function);
-            for index in 0..function.params.len() {
-                if wide::u64_pattern_param(table, function, index, &cells) {
-                    facts.params.insert((function.id, index));
-                }
-            }
-            if function.is_generator || !wide::is_u64_sized(table, function.return_ty) {
-                continue;
-            }
-            let none = Self::default();
-            let (_, plan) =
-                bit_pattern_plan(table, function, &cells, &environments, None, &none, true);
-            if plan.is_some_and(|plan| wide::returns_tracked(function, &plan)) {
-                facts.returns.insert(function.id);
-            }
-        }
-        facts
-    }
-}
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,49 +128,6 @@ pub struct StructMeta {
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
 }
 
-/// Mutable address passing requires a supported non-unit carrier.
-fn pointer_rep(table: &TypeTable, ty: MirType) -> bool {
-    rep_of(table, ty).is_ok_and(|rep| rep != Rep::Unit)
-}
-
-/// Non-generator mutable parameters use copy-in/copy-out addresses.
-fn pointer_param(table: &TypeTable, function: &MirFunction, index: usize) -> bool {
-    !function.is_generator
-        && function
-            .params
-            .get(index)
-            .is_some_and(|param| param.mode == MirParamMode::MutRef && pointer_rep(table, param.ty))
-}
-
-/// Whole-local writes cannot use handle-only reference passing.
-fn rebinds_local(function: &MirFunction, id: MirLocalId) -> bool {
-    let whole = |place: &MirPlace| {
-        place.projections.is_empty()
-            && matches!(place.base, MirPlaceBase::Local(found) if found == id)
-    };
-    function.blocks.iter().any(|block| {
-        block
-            .statements
-            .iter()
-            .any(|statement| match &statement.kind {
-                MirStatementKind::Assign { place, .. } => whole(place),
-                MirStatementKind::Call { destination, .. }
-                | MirStatementKind::RuntimeCall { destination, .. } => {
-                    destination.as_ref().is_some_and(whole)
-                }
-                MirStatementKind::Construct { destination, .. } => whole(destination),
-            })
-            || match &block.terminator.kind {
-                MirTerminatorKind::TryCall {
-                    destination,
-                    error_place,
-                    ..
-                } => destination.as_ref().is_some_and(whole) || whole(error_place),
-                _ => false,
-            }
-    })
-}
-
 /// Coherent low-level input, normally prepared by `emit.rs`; construction checks no invariants.
 /// Functions/metadata must use these arenas. Invalid IDs can panic during lowering.
 pub struct ProgramInput<'a> {
@@ -291,25 +148,6 @@ pub struct ProgramInput<'a> {
     /// the embedder must then have installed the [`crate::abi::device`] symbols for any
     /// tensor value the capability walk admitted, which only a route admits.
     pub device: Option<&'a DeviceRoute>,
-}
-
-/// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
-/// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
-fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    match resolve(types, ty) {
-        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
-        Type::Map(_, element)
-        | Type::Option(element)
-        | Type::Queue(element)
-        | Type::Stack(element)
-        | Type::Array(element)
-        | Type::BoundedArray { element, .. }
-        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
-        _ => false,
-    }
 }
 
 /// Physical carriers, not semantic types: integers may be wide between stores; handles are `i64`.
@@ -629,17 +467,6 @@ fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<
     Ok(Rep::Func)
 }
 
-/// Use the ISA pointer type for runtime pointer parameters.
-fn abi_ty(ty: AbiTy, pointer: ClType) -> ClType {
-    match ty {
-        AbiTy::I8 => types::I8,
-        AbiTy::I32 => types::I32,
-        AbiTy::I64 => types::I64,
-        AbiTy::F64 => types::F64,
-        AbiTy::Ptr => pointer,
-    }
-}
-
 /// A failable call's code target and optional closure environment.
 enum TryTarget {
     /// MIR target; `None` environment means an ordinary function.
@@ -672,221 +499,6 @@ struct ModuleState<'a> {
     patterns: PatternFacts,
 }
 
-impl ModuleState<'_> {
-    /// Whether `function` is a device dispatch target: never emitted, always routed
-    /// through the bridge's device-call symbol. No device route means no targets.
-    fn device_target(&self, function: MirFunctionId) -> bool {
-        self.input
-            .device
-            .is_some_and(|device| device.dispatch_targets.contains(&function))
-    }
-}
-
-/// Use `SermoOpen` result types as conversation identities.
-fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
-    let mut handles = FxHashSet::default();
-    for function in &program.functions {
-        for block in &function.blocks {
-            for statement in &block.statements {
-                if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
-                    && matches!(call.intrinsic, MirIntrinsic::SermoOpen)
-                {
-                    handles.insert(call.return_ty.semantic_id());
-                }
-            }
-        }
-    }
-    handles
-}
-
-impl ModuleState<'_> {
-    /// Resolve aliases before testing collected conversation identities.
-    fn is_sermo_handle(&self, ty: MirType) -> bool {
-        let mut id = ty.semantic_id();
-        while let Type::Alias(_, inner) = self.input.types.get(id) {
-            id = *inner;
-        }
-        self.sermo_handles.contains(&id)
-    }
-
-    /// Optional metadata overrides the declared parameter type.
-    fn param_type(&self, function: MirFunctionId, index: usize, declared: MirType) -> MirType {
-        self.input
-            .structs
-            .optional_params
-            .get(&(function, index))
-            .copied()
-            .unwrap_or(declared)
-    }
-
-    /// Arena/collector/environment precede parameters; failable returns are status/result/error
-    /// bits. Refuse unsupported modes/omissions.
-    fn signature_for(&self, function: &MirFunction) -> Lowered<Signature> {
-        let mut signature = self.module.make_signature();
-        signature.params.push(AbiParam::new(self.pointer));
-        if function.is_generator {
-            signature.params.push(AbiParam::new(types::I64));
-        }
-        if self.closure_environment(function.id).is_some() {
-            signature.params.push(AbiParam::new(types::I64));
-        }
-        for (index, param) in function.params.iter().enumerate() {
-            if crate::capability::is_mut_union(self.input.types, param) {
-                return Err(Decline::new("mutable union parameter"));
-            }
-            // An optional parameter crosses as its box (the override type); a by-address slot
-            // would need the caller's place to hold a box too, which no caller provides.
-            if self
-                .input
-                .structs
-                .optional_params
-                .contains_key(&(function.id, index))
-                && pointer_param(self.input.types, function, index)
-            {
-                return Err(Decline::new("optional parameter omission"));
-            }
-            if !matches!(
-                param.mode,
-                MirParamMode::Owned | MirParamMode::Ref | MirParamMode::MutRef | MirParamMode::Move
-            ) || (matches!(param.mode, MirParamMode::Ref | MirParamMode::MutRef)
-                && !pointer_param(self.input.types, function, index)
-                && rebinds_local(function, param.local))
-            {
-                return Err(Decline::new(format!(
-                    "reference parameter {index} mode {:?} of f{}",
-                    param.mode, function.id.0
-                )));
-            }
-            let rep = rep_of(
-                self.input.types,
-                self.param_type(function.id, index, param.ty),
-            )?;
-            let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
-            };
-            if pointer_param(self.input.types, function, index) {
-                signature.params.push(AbiParam::new(types::I64));
-            } else {
-                signature.params.push(AbiParam::new(cl));
-            }
-        }
-        let rep = rep_of(self.input.types, function.return_ty)?;
-        if function.is_generator {
-            return Ok(signature);
-        }
-        if function.error_ty.is_some() {
-            signature.returns.push(AbiParam::new(types::I8));
-        }
-        if let Some(cl) = rep.cl_type() {
-            signature.returns.push(AbiParam::new(cl));
-        }
-        if let Some(error_ty) = function.error_ty {
-            rep_of(self.input.types, error_ty)?;
-            signature.returns.push(AbiParam::new(types::I64));
-        }
-        Ok(signature)
-    }
-
-    /// Declare/queue once so recursive calls resolve before definitions.
-    fn function_id(&mut self, id: MirFunctionId) -> Lowered<FuncId> {
-        if let Some(found) = self.functions.get(&id) {
-            return Ok(*found);
-        }
-        // A dispatch target has no host body to declare; calls to it route through the
-        // bridge before ever reaching here, so arriving means a non-call reference
-        // (a function constant or the entry) tried to make the device body a host value.
-        if self.device_target(id) {
-            return Err(Decline::new("device function as host value"));
-        }
-        let function = self
-            .input
-            .program
-            .functions
-            .iter()
-            .find(|function| function.id == id)
-            .ok_or_else(|| Decline::new("unknown callee"))?;
-        let signature = self.signature_for(function)?;
-        let func_id = self
-            .module
-            .declare_function(
-                &format!("faber_clif_fn_{}", id.0),
-                Linkage::Local,
-                &signature,
-            )
-            .map_err(cranelift_error)?;
-        self.functions.insert(id, func_id);
-        self.pending.push(id);
-        Ok(func_id)
-    }
-
-    /// Cache imports; only process `MAIN` omits the arena.
-    fn runtime_id(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncId> {
-        if let Some(found) = self.runtime.get(symbol.name) {
-            return Ok(*found);
-        }
-        let mut signature = self.module.make_signature();
-        if symbol.name != abi::MAIN.name {
-            signature.params.push(AbiParam::new(self.pointer));
-        }
-        for param in symbol.params {
-            signature
-                .params
-                .push(AbiParam::new(abi_ty(*param, self.pointer)));
-        }
-        if let Some(ret) = symbol.ret {
-            signature
-                .returns
-                .push(AbiParam::new(abi_ty(ret, self.pointer)));
-        }
-        let id = self
-            .module
-            .declare_function(symbol.name, Linkage::Import, &signature)
-            .map_err(cranelift_error)?;
-        self.runtime.insert(symbol.name, id);
-        Ok(id)
-    }
-
-    /// Deduplicate text: native-endian `i64` byte length, then bytes, aligned to eight.
-    fn text_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
-        if let Some(found) = self.texts.get(bytes) {
-            return Ok(*found);
-        }
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(cranelift_error)?;
-        let mut body = Vec::with_capacity(abi::TEXT_HEADER + bytes.len());
-        body.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
-        body.extend_from_slice(bytes);
-        let mut description = DataDescription::new();
-        description.define(body.into_boxed_slice());
-        description.set_align(8);
-        self.module
-            .define_data(id, &description)
-            .map_err(cranelift_error)?;
-        self.texts.insert(bytes.to_vec(), id);
-        Ok(id)
-    }
-
-    /// Deduplicate raw pointer/length bytes, without header or terminator.
-    fn string_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
-        if let Some(found) = self.strings.get(bytes) {
-            return Ok(*found);
-        }
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(cranelift_error)?;
-        let mut description = DataDescription::new();
-        description.define(bytes.to_vec().into_boxed_slice());
-        self.module
-            .define_data(id, &description)
-            .map_err(cranelift_error)?;
-        self.strings.insert(bytes.to_vec(), id);
-        Ok(id)
-    }
-}
-
 /// Define entry-reachable bodies/value shims, then entry wrappers; return the incipit ID. Requires
 /// coherent `ProgramInput` and available module symbols. No entry means shims only.
 ///
@@ -915,7 +527,7 @@ pub(super) fn lower_module(
         texts: FxHashMap::default(),
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
-        sermo_handles: sermo_handle_types(input.program),
+        sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
     };
 
@@ -1438,17 +1050,6 @@ impl FunctionLower<'_, '_> {
             other => other,
         };
         Ok((computed, rep))
-    }
-
-    /// Preserve the original fatal behavior when a shape check is not the precondition of a
-    /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
-    fn trap_pending_shape_error(&mut self) -> Lowered<()> {
-        if let Some(error) = self.pending_shape_error.take() {
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
-            self.trap_if(failed, "tensor runtime shape check failed")?;
-        }
-        Ok(())
     }
 
     /// Emit CFG exits/status tuples/writeback; generators return void. `ReturnThread` declines;

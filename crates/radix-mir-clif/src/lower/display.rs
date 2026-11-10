@@ -2,8 +2,27 @@
 
 use super::{
     Decline, FunctionLower, InstBuilder, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
-    NumericWidth, Primitive, Rep, Type, Value, abi, holds_dynamic_data, resolve, types,
+    NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
+
+/// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
+/// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
+fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match resolve(types, ty) {
+        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Map(_, element)
+        | Type::Option(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
+        _ => false,
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Default float display width; typed sites use `render_text_at`.

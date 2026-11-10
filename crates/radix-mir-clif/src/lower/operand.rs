@@ -247,4 +247,46 @@ impl FunctionLower<'_, '_> {
     pub(super) fn u64_word_operand(&self, operand: &MirOperand) -> bool {
         self.operand_word_width(operand) == Some(NumericWidth::U64)
     }
+
+    /// Read storage/constants/prior values; unit gives `None`.
+    pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
+        match operand {
+            MirOperand::Constant(constant) => self.constant(constant),
+            MirOperand::Place(place) if !place.projections.is_empty() => {
+                let (value, rep) = self.read_projected(place)?;
+                Ok((Some(value), rep))
+            }
+            MirOperand::Place(place) => {
+                let (variable, rep) = self.place_slot(place)?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                let value = self.builder.use_var(variable);
+                // EDGE: MIR types an optional parameter's local by its plain declared type and
+                // reads it as that type once narrowed; the slot holds the box, so an ordinary
+                // read unwraps it (none traps, as using none as a value does in the runner).
+                // Option operations read the box itself.
+                if let MirPlaceBase::Local(id) = place.base
+                    && !self.raw_optional_read
+                    && let Some(declared) = self.optional_param_locals.get(&id).copied()
+                {
+                    let want = rep_of(self.state.input.types, declared)?;
+                    return Ok((Some(self.coerce(value, rep, want)?), want));
+                }
+                Ok((Some(value), rep))
+            }
+            MirOperand::Temp(id) => {
+                let (variable, rep) = self.slot(Slot::Temp(*id))?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                Ok((Some(self.builder.use_var(variable)), rep))
+            }
+            MirOperand::Value(id) => self
+                .values
+                .get(id)
+                .copied()
+                .ok_or_else(|| Decline::new("value used before definition")),
+        }
+    }
 }
