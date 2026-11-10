@@ -101,6 +101,37 @@ fn conversion_recovery_effect_is_sequenced_with_its_sibling() {
 }
 
 #[test]
+fn a_char_to_integer_parses_a_digit_instead_of_reading_its_code_point() {
+    let code = emitted(
+        "fn parse(char value) → int {\n    return value ↦ int ⊥ (-1)\n}\nmain {\n    print parse('7')\n    print parse('x')\n}",
+    );
+    assert!(code.contains(" < UINT32_C(48)"), "{code}");
+    assert!(code.contains(" > UINT32_C(57)"), "{code}");
+    assert!(code.contains("? ((int64_t)"), "{code}");
+}
+
+#[test]
+fn a_char_digit_failure_uses_the_character_conversion_reason() {
+    let code = emitted(
+        "fn parse(char value) → int ⇥ string {\n    return value ↦ int\n}\nmain {\n    do {\n        print parse('x')\n    } catch err {\n        print err\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_conv_reason(FABER_CONV_CHAR_INT,"),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_char_code_hint_keeps_the_unicode_scalar_value() {
+    let code = emitted(
+        "fn code(char glyph) → u32 {\n    return glyph ↦ u32 via Code\n}\nmain {\n    print code('A')\n}",
+    );
+    assert!(code.contains("p_glyph"), "{code}");
+    assert!(code.contains("return p_glyph;"), "{code}");
+    assert!(!code.contains("faber_try_int(p_glyph"), "{code}");
+}
+
+#[test]
 fn a_radix_hint_reads_digits_of_that_radix() {
     let code = emitted("main {\n    print \"ff\" ↦ i32 via Hex\n}");
     assert!(code.contains("faber_try_text_int(\"ff\", 16,"), "{code}");
