@@ -3,6 +3,37 @@
 use crate::test_support::emitted;
 
 #[test]
+fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
+    let code = emitted(
+        "class Person {\n    mut string name\n    mut int age\n}\nmain {\n    let list<Person> people ← [Person { name = \"Livia\", age = 30 }, Person { name = \"Marcus\", age = 30 }, Person { name = \"Aulus\", age = 25 }]\n    let list<Person> young ← sort via asc from people let p {\n        return p.age\n    }\n    let list<Person> old ← sort via desc from people let p {\n        return p.age\n    }\n    for from young let p { print p.name }\n    for from old let p { print p.name }\n}",
+    );
+    assert!(code.contains("f_sort_key_0(faber_a, faber_t"), "{code}");
+    assert!(code.contains("f_sort_key_1(faber_a, faber_t"), "{code}");
+    assert!(code.contains("while (faber_t"), "{code}");
+    assert!(code.contains("< faber_t"), "{code}");
+    assert!(code.contains("> faber_t"), "{code}");
+    assert!(code.contains("faber_list_g_Person_new(faber_a"), "{code}");
+}
+
+#[test]
+fn keyed_in_place_sort_uses_cached_integer_keys() {
+    let code = emitted(
+        "class Person {\n    mut int age\n}\nmain {\n    mut list<Person> people ← [Person { age = 30 }, Person { age = 25 }]\n    people.sort(Person p ∴ p.age)\n}",
+    );
+    assert!(code.contains("f_closure_0(faber_a, faber_t"), "{code}");
+    assert!(code.contains("while (faber_t"), "{code}");
+}
+
+#[test]
+fn keyed_text_sort_uses_utf8_ordering() {
+    let code = emitted(
+        "class Person {\n    mut string name\n}\nmain {\n    let list<Person> people ← [Person { name = \"Émilia\" }, Person { name = \"Aulus\" }]\n    let list<Person> ordered ← sort via asc from people let p {\n        return p.name\n    }\n    for from ordered let p { print p.name }\n}",
+    );
+    assert!(code.contains("strcmp(faber_t"), "{code}");
+    assert!(code.contains("faber_list_text_new(faber_a"), "{code}");
+}
+
+#[test]
 fn optional_integer_elements_keep_their_presence_in_lists() {
     let code = emitted(
         "main {\n    let list<int ∪ none> xs ← [null, 3]\n    for from xs let x {\n        print x\n    }\n    print xs[1]\n}",
