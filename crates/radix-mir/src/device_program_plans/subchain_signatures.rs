@@ -356,22 +356,29 @@ pub fn contract_shape_signature(
                 PlanMappingError::mapping("matmul subchain has no operand shapes")
             })?;
             let (left_ty, right_ty) = matmul_operand_tys(function)?;
-            let element_ty = tensor_element_ty(left_ty, validation)?;
+            let return_ty = matmul_return_ty(function)?;
+            // Mixed-precision products have distinct operand and result elements.
+            // Preserve those typed facts in the recipe ABI, not the left element
+            // for every binding: emitters declare buffers from these resources.
+            let left_element_ty = tensor_element_ty(left_ty, validation)?;
+            let right_element_ty = tensor_element_ty(right_ty, validation)?;
+            let output_element_ty = crate::abi::tensor_element_type(return_ty, validation)
+                .ok_or_else(|| PlanMappingError::mapping("matmul result requires a tensor type"))?;
             // Count full batched buffers, not just trailing matrix axes: the recipe
             // constructor recovers each operand's batch count from these extents.
             signature.input = storage_input(
                 0,
-                element_ty,
+                left_element_ty,
                 device_view_element_count(left_ty, validation)?,
             );
             signature.extra_inputs.push(storage_input(
                 1,
-                element_ty,
+                right_element_ty,
                 device_view_element_count(right_ty, validation)?,
             ));
             signature.output = storage_output(
                 2,
-                element_ty,
+                output_element_ty,
                 signature.input.element_count / shapes.k * shapes.n,
             );
             signature.output.source_local =
@@ -395,7 +402,10 @@ pub fn contract_shape_signature(
             // dynamic K need not make the output dynamic. Leave the grid for launch time.
             let (left_ty, right_ty) = matmul_operand_tys(function)?;
             let return_ty = matmul_return_ty(function)?;
-            let element_ty = tensor_element_ty(left_ty, validation)?;
+            let left_element_ty = tensor_element_ty(left_ty, validation)?;
+            let right_element_ty = tensor_element_ty(right_ty, validation)?;
+            let output_element_ty = crate::abi::tensor_element_type(return_ty, validation)
+                .ok_or_else(|| PlanMappingError::mapping("matmul result requires a tensor type"))?;
             let left_dims = crate::tensor_type::tensor_dims(left_ty, validation)
                 .map_err(PlanMappingError::mapping)?;
             let right_dims = crate::tensor_type::tensor_dims(right_ty, validation)
@@ -405,17 +415,17 @@ pub fn contract_shape_signature(
             // marker. Rank and batch-prefix agreement belong to contract resolution.
             signature.input = storage_input(
                 0,
-                element_ty,
+                left_element_ty,
                 device_view_element_count_or_runtime(left_ty, validation)?,
             );
             signature.extra_inputs.push(storage_input(
                 1,
-                element_ty,
+                right_element_ty,
                 device_view_element_count_or_runtime(right_ty, validation)?,
             ));
             signature.output = storage_output(
                 2,
-                element_ty,
+                output_element_ty,
                 device_view_element_count_or_runtime(return_ty, validation)?,
             );
             signature.output.source_local =
