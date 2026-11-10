@@ -339,9 +339,12 @@ impl FunctionLower<'_, '_> {
             let rep = rep_of(self.state.input.types, param.ty)?;
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record | Rep::Unit
             ) {
                 return Err(Decline::new("device call argument representation"));
+            }
+            if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable unit argument"));
             }
             // A by-value struct (genus) parameter crosses as one record cell; the bridge
             // rebuilds the struct value from the run route's field metadata. Its mutable
@@ -358,6 +361,10 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
+            if rep == Rep::Unit {
+                self.push_unit_cell(list)?;
+                continue;
+            }
             let (value, have) = self.scalar(arg)?;
             let value = self.coerce(value, have, rep)?;
             // A float argument carries the value its own store already rounded; the tag
@@ -413,7 +420,12 @@ impl FunctionLower<'_, '_> {
             .transpose()?
             .filter(|rep| *rep != Rep::Unit);
         if let (Some(destination), Some(rep)) = (destination, result_rep) {
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
+            // A tuple result is the bridge's runtime list of cells (a backward companion's
+            // gradients); the destination slot holds that list handle as any tuple does.
+            if !matches!(
+                rep,
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Tuple
+            ) {
                 return Err(Decline::new("device call result representation"));
             }
             let cell = self.builder.ins().iconst(
@@ -428,6 +440,16 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             self.builder.def_var(variable, value);
         }
+        Ok(())
+    }
+
+    /// Push a unit argument cell: the bridge decodes [`abi::TAG_UNIT`] as the runner's unit
+    /// value, the value the interpreter passes for a `void` parameter such as a backward
+    /// companion's residual. The operand itself is never evaluated; a unit has no payload.
+    fn push_unit_cell(&mut self, list: Value) -> Lowered<()> {
+        let tag = self.builder.ins().iconst(types::I32, abi::TAG_UNIT);
+        let bits = self.builder.ins().iconst(types::I64, 0);
+        self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         Ok(())
     }
 
@@ -473,8 +495,14 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
+            if !matches!(
+                rep,
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Unit
+            ) {
                 return Err(Decline::new("device call argument representation"));
+            }
+            if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable unit argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -485,6 +513,10 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
+            if rep == Rep::Unit {
+                self.push_unit_cell(list)?;
+                continue;
+            }
             let (value, have) = self.scalar(arg)?;
             let value = self.coerce(value, have, rep)?;
             // The argument list lives for this call only, and its tensors are named by the

@@ -141,6 +141,11 @@ pub const TAG_LIST: i64 = 8;
 /// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
 /// carries inside generated code; zero is never a live tensor.
 pub const TAG_TENSOR: i64 = 19;
+/// Tagged-cell discriminator for a unit (`void`) argument, used only in [`device`] bridge
+/// calls: the residual slot of a reverse-mode backward companion, `(params…, residual,
+/// upstream)`, is a unit parameter. The payload is zero and never read; the bridge decodes
+/// the cell as the runner's unit value so the dispatcher sees the interpreter's arguments.
+pub const TAG_UNIT: i64 = 20;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.

@@ -3199,3 +3199,49 @@ main {
     let stdout = assert_strict_metal_jit_matches_reference(source, "runtime_row_softmax");
     assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n0\n0\n0\n0\n0\n");
 }
+
+/// A reverse-mode backward companion takes a unit residual, `(params…, residual, upstream)`,
+/// and the host passes `nil()` for it; the companion returns its gradients as a tuple. The
+/// strict JIT host must carry the unit argument to the device call (the bridge's unit cell)
+/// and take the tuple back, instead of declining the whole host half, and print the
+/// interpreter host's gradients. A generic AD kernel needs a package, so this runs the corpus
+/// package `kernel-generic-backward` (exact small-integer data).
+#[test]
+fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
+    let package = root().join("corpus/product/kernel-generic-backward");
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&package),
+    );
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&reference.stdout),
+        "27.5\n0.625\n0.5\n0.0625\n"
+    );
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&package),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!(
+            "SKIP backward companion: no Metal device ({})",
+            metal.stderr.trim()
+        );
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    assert!(
+        !metal.stderr.contains("ENGINE001"),
+        "the backward companion fell back from the strict JIT host: {metal:?}"
+    );
+    assert_eq!(
+        metal.stdout, reference.stdout,
+        "Metal gradients differ from --device reference"
+    );
+}

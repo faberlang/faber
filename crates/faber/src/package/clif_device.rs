@@ -1448,6 +1448,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
+        t if t == abi::TAG_UNIT as i32 => Value::Unit,
         _ => trap(arena, "device bridge cell tag"),
     }
 }
@@ -1514,6 +1515,21 @@ fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i6
         Value::Tensor(tensor) => {
             let handle = tensor_handle(state, tensor);
             (abi::TAG_TENSOR as i32, handle)
+        }
+        // A tuple result (a backward companion's gradients) crosses as a runtime list of
+        // cells, the representation generated code gives a tuple. Its tensors are not pinned:
+        // a companion is called once per training step, and pinning would keep every step's
+        // gradients for the rest of the run. They live while a root names them; the program
+        // reads them out of the tuple into tensor slots before its next device call, and a
+        // handle freed before that read fails its generation check and traps by name.
+        Value::Tuple(parts) => {
+            let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+            for part in parts {
+                let (tag, bits) = value_cell(arena, state, part);
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, list, tag, bits) };
+            }
+            (abi::TAG_LIST as i32, list as i64)
         }
         _ => trap(arena, "device bridge result carrier"),
     }
