@@ -337,7 +337,7 @@ functio log_op(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn accepts_activatio_relu_tensor_method_in_air_lane() {
+fn accepts_activation_relu_tensor_method_in_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -405,7 +405,7 @@ functio silu_op(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn air_allowlist_admits_activatio_tanh_row() {
+fn air_allowlist_admits_activation_tanh_row() {
     // `activatio_tanh` is an AIR-lane allowlist row (`AirTensorOp::Tanh`),
     // but the source tensor catalog deliberately does not own it: a fixture
     // calling `x.activatio_tanh()` never typechecks (`unknown_method`), so
@@ -419,7 +419,7 @@ fn air_allowlist_admits_activatio_tanh_row() {
 }
 
 #[test]
-fn accepts_activatio_softmax_tensor_method_in_air_lane() {
+fn accepts_activation_softmax_tensor_method_in_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
