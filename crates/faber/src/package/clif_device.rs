@@ -2435,7 +2435,7 @@ unsafe extern "C" fn tensor_lift(
                 })
                 .collect()
         };
-        collect_if_due(state, &extra);
+        collect_if_due(arena, state, &extra);
         match tensor_value_kind(data, Some(kind), shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor lift result carrier"),
@@ -2604,7 +2604,7 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
                 .map(|exact| lift_result_value(arena, kind, None, Some(exact)))
                 .collect()
         };
-        collect_if_due(state, &[left, right]);
+        collect_if_due(arena, state, &[left, right]);
         let shape = if vector_rhs {
             vec![rows]
         } else {

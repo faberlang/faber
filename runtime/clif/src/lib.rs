@@ -29,12 +29,18 @@ mod regex_program;
 mod regex_rt;
 mod symbols;
 pub(crate) mod tensor;
-// The exact float-sum accumulator is shared with the compiler's MIR crate by
-// path inclusion, so the archive's tensor sums cannot drift from the
-// interpreter's; it names `handroll::Magnus`, which the archive takes as a
-// real dependency.
-#[path = "../../../crates/radix-mir/src/float_sum.rs"]
-pub(crate) mod float_sum;
+// The exact float-sum accumulator is shared with the compiler's MIR crate:
+// the source is included by path, as the Magnus copy below is, so the
+// archive's tensor sums cannot drift from the interpreter's. The file names
+// `handroll::Magnus`; the wrapper's own `handroll` module resolves that name
+// to the Magnus this crate already includes, keeping the crate-direction law
+// (runtime reaches crates/ only via radix-abi / faber-leaf cargo edges).
+pub(crate) mod float_sum {
+    include!("../../../crates/radix-mir/src/float_sum.rs");
+    mod handroll {
+        pub use crate::magnus::Magnus;
+    }
+}
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.

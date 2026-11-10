@@ -21,10 +21,6 @@ workspace = true
 # leaves `faber run` and generated Rust use (sync-first; the archive-size
 # measurement is a separate decision).
 faber-leaf = { path = "../../crates/faber-leaf" }
-# The std-only Magnus bignum and the exact float-sum accumulator the tensor
-# sums share with the compiler's MIR crate (`float_sum.rs` is path-included
-# and names `handroll::Magnus`, which must be a real dependency to resolve).
-handroll = { path = "../../crates/handroll" }
 radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
 regex = "1"
 regex-syntax = "0.8"

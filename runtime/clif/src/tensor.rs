@@ -20,6 +20,17 @@
 //! matrix product accumulates in the interpreter's i/k/j order, which the
 //! checksum oracle observes.
 
+// These paths cast raw cell carriers between signed and unsigned bit forms,
+// binary64 cells down to their stored binary32 width, and host sizes to
+// indexes. The carrier conversions are the ABI's own reinterpretations, and
+// checked shape/index paths reject overflow.
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "semantic numeric conversions between raw tensor cell carriers and host indexes"
+)]
+
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
     ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK,
@@ -137,14 +148,13 @@ impl Tensor {
             DenseKind::I32 if tag == TAG_INT => i32::try_from(bits)
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::I64 | DenseKind::U64 if tag == TAG_INT => Ok(bits as u64),
             DenseKind::U8 if tag == TAG_INT => u8::try_from(bits)
                 .map(u64::from)
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
             DenseKind::U32 if tag == TAG_INT => u32::try_from(bits)
                 .map(u64::from)
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::U64 if tag == TAG_INT => Ok(bits as u64),
             DenseKind::Bool if tag == TAG_BOOL => match bits {
                 0 | 1 => Ok(bits as u64),
                 _ => Err("tensor store element range".to_owned()),
@@ -160,7 +170,7 @@ impl Tensor {
         match self.kind {
             DenseKind::F32 => f64::from(f32::from_bits(bits as u32)).to_bits() as i64,
             DenseKind::F64 => bits as i64,
-            DenseKind::I32 => i32::from_ne_bytes((bits as u32).to_ne_bytes()) as i64,
+            DenseKind::I32 => i64::from(i32::from_ne_bytes((bits as u32).to_ne_bytes())),
             DenseKind::I64 | DenseKind::U64 | DenseKind::U8 | DenseKind::U32 | DenseKind::Bool => {
                 bits as i64
             }
@@ -718,7 +728,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
                     Some(value) => {
                         total = total
                             .checked_add(value)
-                            .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic))
+                            .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
                     }
                     None => exit_trap("tensor sum element type mismatch", TrapKind::ProgramLogic),
                 }
@@ -1297,7 +1307,7 @@ fn matmul_signed(
                 let next = out[(i * columns + j) as usize]
                     .checked_add(product)
                     .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                if next < i64::MIN as i128 || next > i64::MAX as i128 {
+                if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
                     exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
                 }
                 out[(i * columns + j) as usize] = next;
@@ -1334,7 +1344,7 @@ fn matmul_unsigned(
                 let next = out[(i * columns + j) as usize]
                     .checked_add(product)
                     .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                if next > u64::MAX as u128 {
+                if next > u128::from(u64::MAX) {
                     exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
                 }
                 out[(i * columns + j) as usize] = next;
@@ -1446,7 +1456,7 @@ fn shape_expr(bytes: &[u8], at: &mut usize) -> ShapeExpr {
         4 => {
             let base = shape_expr(bytes, at);
             let mut word = [0u8; 16];
-            for byte in word.iter_mut() {
+            for byte in &mut word {
                 let Some(&next) = bytes.get(*at) else {
                     exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic)
                 };
