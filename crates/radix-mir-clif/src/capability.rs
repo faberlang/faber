@@ -475,7 +475,9 @@ impl<'a> ClifCapability<'a> {
                     && crate::lower::dense_vector_lanes(self.types, *element).is_none())
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
-            Type::Tensor(..) => Some(Gap::Policy("device value (tensor)".to_owned())),
+            Type::Tensor(..) => Some(Gap::Policy(
+                "device value (tensor): conversion requires the device bridge".to_owned(),
+            )),
             Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
             }

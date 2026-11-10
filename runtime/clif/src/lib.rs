@@ -2971,14 +2971,28 @@ pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
     list_new_from(arena, &out)
 }
 
-/// The `(start, end, inclusive)` of an integer interval.
+/// The `(start, end, inclusive)` of an integer interval; an optional fourth cell is its stride.
 ///
 /// # Safety
 ///
-/// `handle` is a live interval: a list of two integers and a flag.
+/// `handle` is a live interval: a list of two integers, a flag, and optionally a positive stride.
 unsafe fn interval_parts(handle: *const List) -> (i64, i64, bool) {
     let items = &unsafe { list_ref(handle) }.items;
     (items[0].1, items[1].1, items[2].1 != 0)
+}
+
+/// The positive stride of an integer interval, defaulting to one for an ordinary range.
+///
+/// # Safety
+///
+/// `handle` is a live interval.
+unsafe fn interval_stride(handle: *const List) -> i64 {
+    let items = &unsafe { list_ref(handle) }.items;
+    match items.get(3) {
+        None => 1,
+        Some((TAG_INT, stride)) if stride > 0 => stride,
+        Some(_) => exact_trap("interval step must be positive"),
+    }
 }
 
 fn interval_list(arena: *const Arena, start: i64, end: i64, inclusive: bool) -> *mut List {
@@ -3062,12 +3076,27 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_query(
     value: i64,
 ) -> i64 {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = unsafe { interval_stride(interval) };
     match mode {
-        0 => end
-            .saturating_sub(start)
-            .saturating_add(i64::from(inclusive))
-            .max(0),
-        1 => i64::from(value >= start && if inclusive { value <= end } else { value < end }),
+        0 => {
+            let distance = (i128::from(end) - i128::from(start)).unsigned_abs();
+            let stride = u128::try_from(stride).unwrap_or(1);
+            let count = if inclusive {
+                distance / stride + 1
+            } else {
+                distance.div_ceil(stride)
+            };
+            i64::try_from(count).unwrap_or(i64::MAX)
+        }
+        1 => {
+            let in_bounds = if start <= end {
+                value >= start && if inclusive { value <= end } else { value < end }
+            } else {
+                value <= start && if inclusive { value >= end } else { value > end }
+            };
+            let offset = i128::from(value) - i128::from(start);
+            i64::from(in_bounds && offset.rem_euclid(i128::from(stride)) == 0)
+        }
         _ => {
             let upper = if inclusive {
                 end
@@ -3094,11 +3123,29 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_materialize(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
-    let items: Vec<(i32, i64)> = if inclusive {
-        (start..=end).map(|value| (TAG_INT, value)).collect()
+    let stride = unsafe { interval_stride(interval) };
+    let distance = (i128::from(end) - i128::from(start)).unsigned_abs();
+    let stride_u = u128::try_from(stride).unwrap_or(1);
+    let count = if inclusive {
+        distance / stride_u + 1
     } else {
-        (start..end).map(|value| (TAG_INT, value)).collect()
+        distance.div_ceil(stride_u)
     };
+    let mut items = Vec::new();
+    let ascending = start <= end;
+    let mut current = start;
+    for index in 0..count {
+        items.push((TAG_INT, current));
+        if index + 1 == count {
+            break;
+        }
+        current = if ascending {
+            current.checked_add(stride)
+        } else {
+            current.checked_sub(stride)
+        }
+        .unwrap_or_else(|| exact_trap("interval materialization length overflow"));
+    }
     list_new_from(arena, &items)
 }
 
@@ -3115,13 +3162,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_range(
     interval: *const List,
 ) -> *const u8 {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let text = text_str(unsafe { text_bytes(text) });
     let chars: Vec<char> = text.chars().collect();
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, chars.len()) {
         Some((start, end)) => {
-            let window: String = chars[start..end].iter().collect();
+            let window: String = chars[start..end].iter().step_by(stride).collect();
             text_new(arena, window.as_bytes())
         }
         None => exact_trap(&trap_text::text_window_outside(start, end, chars.len())),
@@ -3141,11 +3189,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let items = &unsafe { list_ref(list) }.items;
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, items.len()) {
-        Some((start, end)) => list_new_from(arena, &items[start..end]),
+        Some((start, end)) => {
+            let selected: Vec<_> = items[start..end].iter().step_by(stride).copied().collect();
+            list_new_from(arena, &selected)
+        }
         None => exact_trap(&trap_text::list_window_outside(start, end, items.len())),
     }
 }

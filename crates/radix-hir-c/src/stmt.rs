@@ -351,12 +351,14 @@ impl Emitter<'_> {
         match &expr.kind {
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
-            HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..) => {
-                let call = self.expr(expr)?;
-                let line = if call.value == Value::Void {
-                    format!("{};", call.text)
+            HirExpressionKind::Call(..)
+            | HirExpressionKind::MethodCall(..)
+            | HirExpressionKind::Conversio { .. } => {
+                let value = self.expr(expr)?;
+                let line = if value.value == Value::Void {
+                    format!("{};", value.text)
                 } else {
-                    format!("(void){};", call.text)
+                    format!("(void){};", value.text)
                 };
                 self.line(out, &line);
                 Ok(())

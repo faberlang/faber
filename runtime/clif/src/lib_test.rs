@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn stepped_interval_query_and_materialization_honor_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 10), (TAG_BOOL, 1), (TAG_INT, 2)],
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 0, interval, 0) },
+        6
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 4) },
+        1
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 3) },
+        0
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, interval) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[
+            (TAG_INT, 0),
+            (TAG_INT, 2),
+            (TAG_INT, 4),
+            (TAG_INT, 6),
+            (TAG_INT, 8),
+            (TAG_INT, 10),
+        ]
+    );
+
+    let descending = list_new_from(
+        arena,
+        &[(TAG_INT, 10), (TAG_INT, 0), (TAG_BOOL, 1), (TAG_INT, 3)],
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, descending) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 7), (TAG_INT, 4), (TAG_INT, 1)]
+    );
+}
+
+#[test]
+fn stepped_list_and_text_windows_honor_interval_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 6), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 10),
+            (TAG_INT, 20),
+            (TAG_INT, 30),
+            (TAG_INT, 40),
+            (TAG_INT, 50),
+            (TAG_INT, 60),
+        ],
+    );
+    let window = unsafe { __faber_clif_v1_list_range(arena, list, interval) };
+    assert_eq!(
+        unsafe { list_ref(window) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 30), (TAG_INT, 50)]
+    );
+
+    let text_interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 11), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let text = text_new(arena, "hello world".as_bytes());
+    let window = unsafe { __faber_clif_v1_text_range(arena, text, text_interval) };
+    assert_eq!(unsafe { text_str(text_bytes(window)) }, "hlowrd");
+}
+
+#[test]
 fn f64_cell_addresses_are_current_and_preserve_tags() {
     let arena = Arena::new();
     let arena = std::ptr::from_ref(&arena);

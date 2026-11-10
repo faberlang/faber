@@ -131,7 +131,7 @@ static inline bool faber_regex_escape(const char *pattern, size_t length,
         return false;
     case 'B': case 'p': case 'P': case 'k': case 'u': case 'U':
         *error = (c == 'p' || c == 'P') ? "Unicode properties are not supported by the C matcher dialect" :
-                 (c == 'k' ? "backreferences are not supported" : "unsupported regex escape");
+                 (c == 'k' ? "backreference: backreferences are not supported" : "unsupported regex escape");
         return false;
     case 'n': return faber_regex_append_byte(out, capacity, used, '\n');
     case 'r': return faber_regex_append_byte(out, capacity, used, '\r');
@@ -167,7 +167,7 @@ static inline bool faber_regex_escape(const char *pattern, size_t length,
     }
     default:
         if (c >= '0' && c <= '9') {
-            *error = "backreferences are not supported";
+            *error = "backreference: backreferences are not supported";
             return false;
         }
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
@@ -217,7 +217,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         case 'm': flag = FABER_REGEX_MULTILINE; break;
         case 's': flag = FABER_REGEX_DOTALL; break;
         case 'x': flag = FABER_REGEX_VERBOSE; break;
-        default: *error = "unsupported regex flag"; return NULL;
+        default: *error = "unsupported_flag: unsupported regex flag"; return NULL;
         }
         if ((bits & flag) != 0) { *error = "duplicate regex flag"; return NULL; }
         bits |= flag;
@@ -296,20 +296,71 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     continue;
                 }
                 if (i + 2 < n && (pattern[i + 2] == '=' || pattern[i + 2] == '!')) {
-                    *error = "lookahead is not supported";
+                    *error = "lookahead: lookahead is not supported";
                     return NULL;
                 }
-                if (i + 3 < n && pattern[i + 2] == '<' &&
-                    (pattern[i + 3] == '=' || pattern[i + 3] == '!')) {
-                    *error = "lookbehind is not supported";
-                    return NULL;
+                if (i + 2 < n && pattern[i + 2] == '<') {
+                    size_t j = i + 3;
+                    if (j < n && (pattern[j] == '=' || pattern[j] == '!')) {
+                        *error = "lookbehind: lookbehind is not supported";
+                        return NULL;
+                    }
+                    if (j >= n || !((pattern[j] >= 'A' && pattern[j] <= 'Z') ||
+                                    (pattern[j] >= 'a' && pattern[j] <= 'z') ||
+                                    pattern[j] == '_')) {
+                        *error = "syntax: invalid named group";
+                        return NULL;
+                    }
+                    ++j;
+                    while (j < n && ((pattern[j] >= 'A' && pattern[j] <= 'Z') ||
+                                     (pattern[j] >= 'a' && pattern[j] <= 'z') ||
+                                     (pattern[j] >= '0' && pattern[j] <= '9') ||
+                                     pattern[j] == '_')) {
+                        ++j;
+                    }
+                    if (j >= n || pattern[j] != '>') {
+                        *error = "syntax: unclosed named group";
+                        return NULL;
+                    }
+                    flag_stack[depth++] = bits;
+                    if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
+                    i = j + 1;
+                    continue;
                 }
                 if (i + 2 < n && pattern[i + 2] == 'P') {
                     if (i + 3 < n && pattern[i + 3] == '>') {
                         *error = "recursion is not supported";
                         return NULL;
                     }
-                    *error = "named groups and backreferences are not supported";
+                    if (i + 3 < n && pattern[i + 3] == '=') {
+                        *error = "backreference: named backreferences are not supported";
+                        return NULL;
+                    }
+                    if (i + 3 < n && pattern[i + 3] == '<') {
+                        size_t j = i + 4;
+                        if (j >= n || !((pattern[j] >= 'A' && pattern[j] <= 'Z') ||
+                                        (pattern[j] >= 'a' && pattern[j] <= 'z') ||
+                                        pattern[j] == '_')) {
+                            *error = "syntax: invalid named group";
+                            return NULL;
+                        }
+                        ++j;
+                        while (j < n && ((pattern[j] >= 'A' && pattern[j] <= 'Z') ||
+                                         (pattern[j] >= 'a' && pattern[j] <= 'z') ||
+                                         (pattern[j] >= '0' && pattern[j] <= '9') ||
+                                         pattern[j] == '_')) {
+                            ++j;
+                        }
+                        if (j >= n || pattern[j] != '>') {
+                            *error = "syntax: unclosed named group";
+                            return NULL;
+                        }
+                        flag_stack[depth++] = bits;
+                        if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
+                        i = j + 1;
+                        continue;
+                    }
+                    *error = "syntax: unsupported named group construct";
                     return NULL;
                 }
                 if (i + 2 < n && pattern[i + 2] == '>') {
@@ -338,12 +389,12 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                         case 's': flag = FABER_REGEX_DOTALL; break;
                         case 'x': flag = FABER_REGEX_VERBOSE; break;
                         case 'R': *error = "recursion is not supported"; return NULL;
-                        case 'u': case 'U': *error = "unsupported inline regex flag"; return NULL;
+                        case 'u': case 'U': *error = "unsupported_flag: unsupported inline regex flag"; return NULL;
                         case '0': case '1': case '2': case '3': case '4':
                         case '5': case '6': case '7': case '8': case '9': case '&': case '+':
                             *error = "recursion is not supported";
                             return NULL;
-                        default: *error = "unsupported inline regex flag"; return NULL;
+                        default: *error = "unsupported_flag: unsupported inline regex flag"; return NULL;
                         }
                         if ((seen & flag) != 0) { *error = "duplicate inline regex flag"; return NULL; }
                         seen |= flag;
