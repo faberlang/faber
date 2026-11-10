@@ -514,8 +514,8 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
     let object_verdict = classify_with_types(&program, &types);
     assert_eq!(
         object_verdict.gaps()[0].shape(),
-        "device value (tensor)",
-        "the primary object refusal should name the tensor family"
+        "device value (tensor): conversion requires the device bridge",
+        "the primary object refusal should name the tensor family and missing bridge"
     );
 
     let route = crate::capability::DeviceRoute::default();
@@ -580,7 +580,7 @@ fn object_tensor_refusal_names_the_missing_device_conversion_bridge() {
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(
         verdict.gaps()[0].shape(),
-        "device value: tensor conversion requires the device bridge"
+        "device value (tensor): conversion requires the device bridge"
     );
 }
 
@@ -1500,8 +1500,8 @@ fn host_decimal_tensor_route_admits_element_access() {
     let object_verdict = classify_with_types(&program, &types);
     assert_eq!(
         object_verdict.gaps()[0].shape(),
-        "device value (tensor)",
-        "the primary object refusal should name the tensor family"
+        "device value (tensor): conversion requires the device bridge",
+        "the primary object refusal should name the tensor family and missing bridge"
     );
 
     let route = crate::capability::DeviceRoute::default();

@@ -476,7 +476,7 @@ impl<'a> ClifCapability<'a> {
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
             Type::Tensor(..) => Some(Gap::Policy(
-                "device value: tensor conversion requires the device bridge".to_owned(),
+                "device value (tensor): conversion requires the device bridge".to_owned(),
             )),
             Type::Matrix(..) | Type::Sparsa(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
