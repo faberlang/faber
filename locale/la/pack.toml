@@ -966,6 +966,10 @@ help = "add a condition expression"
 message = "expected '{block}' block or '{ergo}' body"
 help = "add '{block}' or introduce a single statement with '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "expected '{block}' block or '{ergo}' body"
+help = "add '{block}' or introduce a single statement with '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"

@@ -794,6 +794,10 @@ help = "एक शर्त अभिव्यक्ति जोड़ें"
 message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
 help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
+help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
+
 [diagnostics.PARSE026]
 message = "∴ केवल संक्षिप्त clausurae के लिए है; एकल-कथन बॉडी के लिए ergo उपयोग करें"
 help = "एकल-कथन बॉडी के लिए 'ergo' उपयोग करें, या बॉडी को braces में लपेटें"

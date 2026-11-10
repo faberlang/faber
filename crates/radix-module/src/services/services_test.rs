@@ -539,7 +539,7 @@ fn diagnostics_check_reports_parse_record() {
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
 
-    assert!(output.contains("error[PARSE022] parse main.fab"));
+    assert!(output.contains("error[PARSE022:block_absent] parse main.fab"));
     assert!(output.contains("phase: parse"));
     assert!(output.contains("file: main.fab"));
     assert!(output.contains("span: "));

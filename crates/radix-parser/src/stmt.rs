@@ -152,10 +152,12 @@ impl Parser {
     }
 
     /// Report the two legal statement-body introducers without consuming the unexpected token.
+    /// `ergo` is carried as the active reader-pack spelling for localized rendering.
     fn missing_block_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
             .with_arg("block", "{ ... }")
-            .with_arg("ergo", "ergo")
+            .with_arg("ergo", self.keyword_surface("ergo"))
+            .with_arg("issue", "block_absent")
     }
 
     /// Distinguish a closure joint in statement position from a missing brace.

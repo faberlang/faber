@@ -1017,6 +1017,55 @@ fn pack_render_returns_none_when_code_has_no_template_row() {
 }
 
 #[test]
+fn parse022_body_keyword_uses_the_source_reader_surface_in_message_and_help() {
+    let cases = [
+        ("en", "main {\n    let int a ← 1\n    if a == 1 { print a }\n}", "then", "ergo"),
+        (
+            "la",
+            "incipit {\n    sit numerus a ← 1\n    si a == 1 { nota a }\n}",
+            "ergo",
+            "then",
+        ),
+    ];
+
+    for (locale, source, expected_word, foreign_word) in cases {
+        let pack = installed_pack(locale);
+        let parsed = parse(lex_with_locale_pack(source, &pack));
+        let error = parsed
+            .errors
+            .iter()
+            .find(|error| error.kind == ParseErrorKind::BlockAbsent)
+            .unwrap_or_else(|| panic!("{locale} source should raise PARSE022: {:?}", parsed.errors));
+        let diagnostic = crate::diagnostics::from_parse_error("parse022.fab", source, error);
+        assert_eq!(diagnostic.code, Some("PARSE022"));
+
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("PARSE022 templates should render")
+            .expect("the locale pack has a PARSE022 row");
+        for (field_name, text) in [
+            ("message", rendered.message.as_str()),
+            (
+                "help",
+                rendered
+                    .help
+                    .as_deref()
+                    .expect("PARSE022 has a help template"),
+            ),
+        ] {
+            assert!(
+                text.contains(expected_word),
+                "{locale} {field_name} should name {expected_word}: {text}"
+            );
+            assert!(
+                !text.contains(foreign_word),
+                "{locale} {field_name} should not name {foreign_word}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_assertions() {
     for locale in ["zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
         let pack = installed_pack(locale);
