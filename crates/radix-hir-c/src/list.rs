@@ -1201,14 +1201,6 @@ impl Emitter<'_> {
         }
 
         let param_type = classify(self.types, element_type)?;
-        self.need_class(param_type);
-        self.support.need(Helper::List(elem, ListOp::New));
-        self.support.need(Helper::List(key_elem, ListOp::New));
-
-        let selector_name = self
-            .items_scope
-            .claim(&format!("f_sort_key_{}", self.closure_seq));
-        self.closure_seq += 1;
         let param = HirParam {
             def_id: binding,
             name,
@@ -1225,8 +1217,19 @@ impl Emitter<'_> {
             ty: Some(key_type),
             span: body.span,
         };
+        if self.has_closure_capture(std::slice::from_ref(&param), &callback_body) {
+            return Err(unsupported("capturing closure"));
+        }
         let ret = crate::ty::returns(self.types, key_type)?
             .ok_or_else(|| unsupported("keyed sort key without a return class"))?;
+
+        self.need_class(param_type);
+        self.support.need(Helper::List(elem, ListOp::New));
+        self.support.need(Helper::List(key_elem, ListOp::New));
+        let selector_name = self
+            .items_scope
+            .claim(&format!("f_sort_key_{}", self.closure_seq));
+        self.closure_seq += 1;
         self.closures.push(crate::closure::PendingClosure {
             name: selector_name.clone(),
             params: vec![param],

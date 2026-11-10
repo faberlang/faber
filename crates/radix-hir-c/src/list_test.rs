@@ -1,6 +1,6 @@
 //! List methods beyond length, append and index.
 
-use crate::test_support::{emitted, program};
+use crate::test_support::{emitted, program, rejected};
 
 #[test]
 fn a_saturating_word_run_fixture_emits_the_width_list_family() {
@@ -24,6 +24,16 @@ fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
     assert!(code.contains("< faber_t"), "{code}");
     assert!(code.contains("> faber_t"), "{code}");
     assert!(code.contains("faber_list_g_Person_new(faber_a"), "{code}");
+}
+
+#[test]
+fn keyed_sort_rejects_a_selector_that_captures_an_enclosing_local() {
+    assert_eq!(
+        rejected(
+            "class Person {\n    let int age\n}\nmain {\n    let int offset ← 5\n    let list<Person> people ← [Person { age = 30 }]\n    let list<Person> ordered ← sort via asc from people let p {\n        return p.age + offset\n    }\n}",
+        ),
+        "capturing closure"
+    );
 }
 
 #[test]
