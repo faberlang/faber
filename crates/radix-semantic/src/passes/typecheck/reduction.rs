@@ -579,6 +579,24 @@ pub(super) fn check_reduction_expr(
     span: Span,
 ) -> TypeId {
     let source_ty = checker.check_expr(source);
+    if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+        && let Some(bound) = checker.intervallum_bound_type(source_ty)
+    {
+        return check_range_reduction_expr(
+            checker,
+            op,
+            source,
+            bound,
+            coordinates,
+            group,
+            thread,
+            binding,
+            body,
+            identity,
+            expected,
+            span,
+        );
+    }
     let dispatch = checker
         .types
         .peel_access_marker(checker.resolve_inferred_type(source_ty))
@@ -845,6 +863,152 @@ pub(super) fn check_reduction_expr(
     result
 }
 
+/// Type a reduction whose source is a written range: `reduce via sum from a ‥ b let k { … }`.
+///
+/// The binder walks the range as a `for range` binder does, with the same type and the same
+/// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds. The
+/// term body is required: a range's values are positions, not data, and every useful range
+/// reduction builds its term from them.
+///
+/// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
+/// refused by name. The positional operators (`argmax`, `argmin`, `first`) are refused too:
+/// over a range they would name a position in the walk, which is the binder's own value.
+/// Extrema are optional unless an identity is written or the range's constant bounds prove
+/// it nonempty.
+#[allow(clippy::too_many_arguments)]
+fn check_range_reduction_expr(
+    checker: &mut TypeChecker<'_>,
+    op: HirReductionOp,
+    source: &HirExpression,
+    bound: TypeId,
+    coordinates: &[(DefId, Symbol)],
+    group: Option<&mut Box<HirExpression>>,
+    thread: Option<(DefId, Symbol)>,
+    binding: Option<(DefId, Symbol)>,
+    body: Option<&mut HirBlock>,
+    identity: Option<&mut Box<HirExpression>>,
+    expected: Option<TypeId>,
+    span: Span,
+) -> TypeId {
+    let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str| {
+        checker.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+    };
+    if !coordinates.is_empty() {
+        refuse(checker, "reducta_range_source_apud");
+    }
+    if let Some(group) = group {
+        checker.check_expr(group);
+        refuse(checker, "reducta_range_source_grouped");
+    }
+    if thread.is_some() {
+        refuse(checker, "reducta_range_source_filum");
+    }
+    if matches!(
+        op,
+        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First
+    ) {
+        refuse(checker, "reducta_range_source_positional");
+    }
+    let (Some(binding), Some(body)) = (binding, body) else {
+        refuse(checker, "reducta_range_source_requires_body");
+        return checker.error_type;
+    };
+    let element = checker.constant_range_loop_type(source, bound);
+    checker.push_scope();
+    checker.insert_binding_with_scalar(binding.0, element, false, false);
+    checker.seed_range_loop_binder(binding.0, binding.1, source);
+    // A term's `redde` infers the fold value, not the enclosing function's return type.
+    let prev_return = checker.current_return.take();
+    let prev_inferred = checker.inferred_return.take();
+    let prev_allow = checker.allow_inferred_return;
+    checker.allow_inferred_return = true;
+    checker.check_block(body, None);
+    let term = checker.inferred_return.unwrap_or(checker.error_type);
+    checker.current_return = prev_return;
+    checker.inferred_return = prev_inferred;
+    checker.allow_inferred_return = prev_allow;
+    check_reducta_body_laws(checker, &[], None, binding, body);
+    let term_ty = checker.resolve_inferred_type(term);
+    checker.release_range_binders(std::iter::once(binding.0));
+    checker.pop_scope();
+    let boolean = checker.types.primitive(Primitive::Bivalens);
+    if matches!(
+        op,
+        HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count
+    ) {
+        if term_ty != boolean {
+            refuse(checker, "reducta_term_type_not_bool");
+        }
+    } else if !is_numeric_scalar(checker.types, term_ty) {
+        refuse(checker, ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR);
+    }
+    let result = match op {
+        HirReductionOp::All | HirReductionOp::Any => boolean,
+        // A count is a coordinate-width integer, as for a tensor source.
+        HirReductionOp::Count if checker.current_nucleum_entry => {
+            checker.width_type(radix_types::NumericWidth::I32)
+        }
+        HirReductionOp::Count => checker.number_type(),
+        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
+        _ => term_ty,
+    };
+    let extremum = matches!(op, HirReductionOp::Max | HirReductionOp::Min);
+    if let Some(identity) = identity {
+        if !extremum {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                "reducta_identity_not_applicable",
+                identity.span,
+            );
+        }
+        let identity_ty = checker.check_expr_with_expected(identity, Some(result));
+        checker.unify_assign_issue(
+            identity_ty,
+            result,
+            identity.span,
+            "reducta_identity_type_mismatch",
+        );
+    } else if extremum && !range_proven_nonempty(source) {
+        let nullable = checker.types.option(result);
+        if let Some(expected) = expected {
+            let expected = checker.resolve_inferred_type(expected);
+            if !matches!(
+                checker.types.get(expected),
+                Type::Option(_) | Type::Union(_)
+            ) {
+                refuse(checker, "reducta_nullable_result_requires_coalesce");
+            }
+        }
+        return nullable;
+    }
+    result
+}
+
+/// Whether a written range's constant bounds prove it yields at least one value.
+fn range_proven_nonempty(source: &HirExpression) -> bool {
+    let HirExpressionKind::Intervallum {
+        start,
+        end,
+        step: None,
+        kind,
+    } = &source.kind
+    else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (
+        super::integer_range::const_int_value(start),
+        super::integer_range::const_int_value(end),
+    ) else {
+        return false;
+    };
+    // A range walks down when its end is below its start, so only an exclusive range
+    // with equal bounds is empty.
+    match kind {
+        radix_hir::HirRangeKind::Exclusive => a != b,
+        radix_hir::HirRangeKind::Inclusive => true,
+    }
+}
+
 /// Validate the syntax and integer types of an already-checked reduction group.
 ///
 /// Accepts a nonempty array of plain expressions or one non-collection expression (`pro k`).
@@ -1074,7 +1238,23 @@ impl ReductionBodyState {
             HirExpressionKind::Field(object, _) => self.walk_expr(checker, object),
             HirExpressionKind::Index(object, index) => {
                 self.walk_expr(checker, object);
-                self.walk_expr(checker, index);
+                // `x[[t, k]]` writes its coordinates as an array literal, but a tensor read
+                // allocates nothing: walk the coordinates as the plain values they are.
+                match (&index.kind, is_shaped_read(checker, object)) {
+                    (HirExpressionKind::Array(elements), true) => {
+                        for element in elements {
+                            match element {
+                                HirArrayElement::Expr(inner) => self.walk_expr(checker, inner),
+                                HirArrayElement::Spread(inner) => {
+                                    effect(checker, inner.span, "host_allocation");
+                                    self.walk_expr(checker, inner);
+                                }
+                                HirArrayElement::Infer(_) => {}
+                            }
+                        }
+                    }
+                    _ => self.walk_expr(checker, index),
+                }
             }
             HirExpressionKind::OptionalChain(object, _) | HirExpressionKind::NonNull(object, _) => {
                 effect(checker, expr.span, "unapproved_effect");
@@ -1490,4 +1670,17 @@ fn is_inlinable_method(
         .and_then(|ty| struct_def_from_type(ty, checker.types))
         .and_then(|class| checker.method_defs.get(&(class, method)))
         .is_some_and(|def| checker.inlinable_kernels.contains(def))
+}
+
+/// Whether `object` is a tensor or matrix, so `object[[…]]` is an element read whose
+/// coordinate list is plain values rather than an allocated array.
+fn is_shaped_read(checker: &TypeChecker<'_>, object: &HirExpression) -> bool {
+    let Some(ty) = object.ty else {
+        return false;
+    };
+    let ty = checker
+        .types
+        .peel_access_marker(checker.resolve_inferred_type(ty))
+        .1;
+    matches!(checker.types.get(ty), Type::Tensor(..) | Type::Matrix(..))
 }

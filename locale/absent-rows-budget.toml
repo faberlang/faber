@@ -38,10 +38,16 @@
 
 # 2026-11-10: -24 each for ar, hi, th-TH, vi, zh-Hans and zh-Hant after
 # the merged diagnostic catalogue dropped retired rows.
+
+# 2026-11-10: +10 each (all six packs) for the five new
+# SEM010.reducta_range_source_* rows (message + help each): the named refusals
+# for the clauses a range reduction source cannot carry. The `en` pack carries
+# them; the others render the producer's English message until they translate
+# the rows.
 [budget]
-ar = 796
-hi = 849
-"th-TH" = 849
-vi = 718
-"zh-Hans" = 855
-"zh-Hant" = 857
+ar = 806
+hi = 859
+"th-TH" = 859
+vi = 728
+"zh-Hans" = 865
+"zh-Hant" = 867

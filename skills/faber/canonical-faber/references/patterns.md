@@ -55,6 +55,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `·`), not method-call spellings |
 | tensor-glyph-transpose | preferred | matrix transpose uses postfix `ᵀ` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
 | tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
+| range-reduction-over-accumulator | non-preferred | a sum, product, count or extremum over `k` in `a ‥ b` is `reduce via <op> from a ‥ b let k { return … }`, not a `mut` accumulator and a `for range` loop |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
 | infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⤒` / `⤓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
 | promoted-equality-over-width-blind-eq | non-preferred | compatible numeric widths use lossless `≅` / `≇` — a signed negative never wraps into an unsigned maximum — not a width-blind `==` mental model or strict-tier `≡` |
@@ -558,6 +559,31 @@ kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
     out ← a · b
 }
 ```
+
+## range-reduction-over-accumulator
+
+**A fold over the values of a range is `reduce via <op> from a ‥ b let k { return <term> }`, not a `mut` accumulator updated in a `for range` loop. The term body may read tensors at `k`; in a lane kernel each lane folds its own range in order.**
+
+non-preferred · Evidence: `corpus/reference/concept/reducta-range-en/`, `corpus/reference/concept/reducta-range-kernel-en/`, `corpus/reference/reject/reducta-range-en/`. Sum, product, count, all, any, max and min are admitted; `at`, `per`, `thread`, argmax, argmin and first are refused over a range (`reducta_range_source_*`), and the term body is required. Lowered on the MIR targets (runner, clif-jit, Metal, sexp, wasm) and Rust; ts, go, python, swift and c refuse a range source by name for now.
+
+```text
+# ✗ a hand-written accumulator
+mut f32 acc ← 0.0
+for range 0 ‥ K let k {
+    acc ← acc + x[[t, k]] * w[[k, c]]
+}
+y[[t, c]] ← acc
+
+# ✓ the sum, written as the math
+y[[t, c]] ← reduce via sum from 0 ‥ K let k {
+    return x[[t, k]] * w[[k, c]]
+}
+```
+
+The binder walks exactly what `for range` walks: half-open `‥`, inclusive
+`…`, downward when the end is below the start. An empty range gives the
+operator's identity; `max` and `min` are optional unless `coalesce` supplies a
+value or constant bounds prove the range nonempty.
 
 ## tensor-extremum-over-hand-loop
 
