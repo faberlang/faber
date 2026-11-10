@@ -1834,10 +1834,14 @@ pub mod device {
         params: &[],
         ret: None,
     };
+    /// Sign bit tagging an arena list pointer in a published root word. Tensor registry handles
+    /// are nonnegative, and supported hosts' userspace pointers have this bit clear. One tagged
+    /// word roots a tuple without a separate marker store before every collecting call.
+    pub const AGGREGATE_ROOT_TAG: i64 = i64::MIN;
+
     /// Open a root frame for one generated function: (word count) -> the address of that many
-    /// zeroed words. The function stores the handle of each tensor it holds there before any
-    /// call that can collect, so the registry sees every tensor the generated code still names.
-    /// The frame stack is the collector's only view of tensors held in registers and variables.
+    /// zeroed words. The function updates marked tuple-list pointers on assignment and stores
+    /// tensor handles before collecting calls. The frame stack is the collector's root view.
     pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_frame_enter",
         params: &[I64],
@@ -1849,9 +1853,8 @@ pub mod device {
         params: &[Ptr],
         ret: None,
     };
-    /// Make a tensor live for the rest of the run: (handle). A handle written into a runtime
-    /// aggregate (a list, record, map, option box or closure cell) is reachable from memory the
-    /// collector does not scan, and the arena that holds the aggregate is never freed either.
+    /// Keep a tensor for the rest of the run only when a value is stored in an aggregate the
+    /// collector cannot scan. Tuple results instead publish their list pointers in root frames.
     pub const TENSOR_PIN: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_pin",
         params: &[I64],

@@ -100,7 +100,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 rep_of(table, declared)?
             };
-            self.declare(slot, rep);
+            self.declare(slot, rep, declared);
             self.slot_tys.insert(slot, declared);
         }
         // EDGE: an omitted bare-optional argument is staged as `%t = const nil` in a temp typed
@@ -146,7 +146,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 rep_of(table, temp.ty)?
             };
-            self.declare(slot, rep);
+            self.declare(slot, rep, temp.ty);
             self.slot_tys.insert(slot, temp.ty);
         }
         Ok(())

@@ -685,7 +685,9 @@ struct FunctionLower<'f, 'a> {
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
     /// so these are the roots the function publishes (see [`TensorRoots`]).
     tensor_slots: Vec<Slot>,
-    /// The root frame of a function that holds tensor slots; `None` for every other function.
+    /// Tensor-bearing tuple slots, including nested list payloads, published as tagged roots.
+    tuple_slots: Vec<Variable>,
+    /// The root frame of a function that holds tensors or tuple aggregates; `None` otherwise.
     roots: Option<TensorRoots>,
     /// Tensor values computed so far in the current block. A value is block-local and may be the
     /// only name of a tensor between its definition and its store, so it is published as well.
@@ -694,16 +696,21 @@ struct FunctionLower<'f, 'a> {
     pending_shape_error: Option<Value>,
 }
 
-/// The shadow-stack frame through which generated code publishes the tensors it holds.
+/// The shadow-stack frame through which generated code publishes the tensors it holds and the
+/// tuple aggregates that may contain them.
 ///
-/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A function
-/// with tensor slots opens a frame of words on entry, stores each tensor handle there before any
-/// call that can collect (a tensor creation, a device call, or any call into generated code, which
-/// may reach one), and closes the frame on every return. The prologue is emitted last, because the
-/// frame size is known only once the body has been lowered.
+/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A tuple
+/// variable is a runtime list whose tensor cells are likewise invisible unless its list pointer is
+/// published with the aggregate tag. Functions with either kind of slot open a frame and
+/// update tuple roots on assignment and publish tensor roots before collecting calls. The
+/// prologue is emitted last because the frame size is known only once the body has been lowered.
 struct TensorRoots {
     /// The frame address, defined by the prologue.
     base: Variable,
+    /// Base of the assignment-updated tuple region, after the transient tensor words.
+    tuples: Variable,
+    /// Tuple arguments bound in the entry block, published once by the prologue.
+    tuple_params: Vec<(usize, Value)>,
     /// The block that opens the frame and enters the body.
     prologue: Block,
     /// The body's first block.
@@ -782,6 +789,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             arena: None,
             recovery_regions: handroll::FxHashMap::default(),
             tensor_slots: Vec::new(),
+            tuple_slots: Vec::new(),
             roots: None,
             block_tensors: Vec::new(),
             pending_shape_error: None,
@@ -791,6 +799,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let config = lower.state.module.isa().frontend_config();
         lower.builder.finalize(config);
     }
+    #[cfg(test)]
+    lower_test::capture_ir(&context.func);
     state
         .module
         .define_function(func_id, &mut context)
@@ -916,7 +926,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
-            self.builder.def_var(variable, computed);
+            self.define_slot(variable, computed);
         }
         Ok(())
     }
