@@ -277,7 +277,18 @@ impl Parser {
         };
 
         let mutability_span = self.current_span();
-        let mutability = self.parse_binder_mutability()?;
+        let has_mutability_word = matches!(
+            self.peek().kind,
+            TokenKind::Ident(_) | TokenKind::Fixum | TokenKind::De
+        ) && (self.check_keyword_ident(TokenKind::Sit)
+            || self.check_keyword_ident(TokenKind::Varia)
+            || self.check_keyword_ident(TokenKind::Fixum)
+            || self.check_keyword_ident(TokenKind::De));
+        let mutability = if has_mutability_word {
+            self.parse_binder_mutability()?
+        } else {
+            AstMutability::Immutable
+        };
         // English spells the mutable form as `let mut`; consume the second
         // particle only on this itera head so other binder constructs retain
         // their established grammar.
@@ -309,6 +320,14 @@ impl Parser {
             }
         }
         let bindings = binder_groups;
+        if mutability == AstMutability::Mutable
+            && let Some(span) = bindings.iter().flatten().find_map(|binding| match binding {
+                BindingPattern::NameHole(span) => Some(*span),
+                _ => None,
+            })
+        {
+            return Err(Self::expected_issue_error("expected_identifier", span));
+        }
 
         for clause in &clauses {
             for source in &clause.sources {

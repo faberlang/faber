@@ -57,6 +57,10 @@ mod ad_serve_tests;
 mod itera_inf_tests;
 
 #[cfg(test)]
+#[path = "entry_exit_test.rs"]
+mod entry_exit_tests;
+
+#[cfg(test)]
 #[path = "http_route_test.rs"]
 mod http_route_tests;
 

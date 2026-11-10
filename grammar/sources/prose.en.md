@@ -198,6 +198,20 @@ block; the parser rejects them there (`declaration_not_top_level`). Methods
 live in `genus` bodies. For a local function, bind a closure; for recursion,
 use a top-level function.
 
+### Type and name holes
+
+`_` fills a **type-level slot**; `?` fills a **name slot** (operator ruling
+2026-11-02). Neither is a substitute for the other. `_` remains the type hole
+in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
+`case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
+closure parameter, an array-pattern element, or a loop binder. A name hole binds nothing, cannot be read, may
+repeat in one scope, and raises no unused-binding warning. The explicit
+mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
+and `const ?` are refused by name. A `let` marker may be omitted from any
+`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
+`let _` loop binder and `_` array-pattern element are retired: omit a discarded
+loop binder, and write `[?, medius, ?]` for discarded array elements.
+
 ### Variables
 
 
@@ -1366,7 +1380,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the

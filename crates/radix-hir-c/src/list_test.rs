@@ -1,6 +1,48 @@
 //! List methods beyond length, append and index.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, program};
+
+#[test]
+fn a_saturating_word_run_fixture_emits_the_width_list_family() {
+    let code = program(
+        "saturating_word_list.fab",
+        include_str!("../tests/fixtures/run/saturating_word_list.fab"),
+    );
+    assert!(code.contains("faber_list_u8_push(faber_a"), "{code}");
+    assert!(code.contains("faber_store_saturating_u8"), "{code}");
+    assert!(code.contains("faber_list_u8_set("), "{code}");
+}
+
+#[test]
+fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
+    let code = emitted(
+        "class Person {\n    mut string name\n    mut int age\n}\nmain {\n    let list<Person> people ← [Person { name = \"Livia\", age = 30 }, Person { name = \"Marcus\", age = 30 }, Person { name = \"Aulus\", age = 25 }]\n    let list<Person> young ← sort via asc from people let p {\n        return p.age\n    }\n    let list<Person> old ← sort via desc from people let p {\n        return p.age\n    }\n    for from young let p { print p.name }\n    for from old let p { print p.name }\n}",
+    );
+    assert!(code.contains("f_sort_key_0(faber_a, faber_t"), "{code}");
+    assert!(code.contains("f_sort_key_1(faber_a, faber_t"), "{code}");
+    assert!(code.contains("while (faber_t"), "{code}");
+    assert!(code.contains("< faber_t"), "{code}");
+    assert!(code.contains("> faber_t"), "{code}");
+    assert!(code.contains("faber_list_g_Person_new(faber_a"), "{code}");
+}
+
+#[test]
+fn keyed_in_place_sort_uses_cached_integer_keys() {
+    let code = emitted(
+        "class Person {\n    mut int age\n}\nmain {\n    mut list<Person> people ← [Person { age = 30 }, Person { age = 25 }]\n    people.sort(Person p ∴ p.age)\n}",
+    );
+    assert!(code.contains("f_closure_0(faber_a, faber_t"), "{code}");
+    assert!(code.contains("while (faber_t"), "{code}");
+}
+
+#[test]
+fn keyed_text_sort_uses_utf8_ordering() {
+    let code = emitted(
+        "class Person {\n    mut string name\n}\nmain {\n    let list<Person> people ← [Person { name = \"Émilia\" }, Person { name = \"Aulus\" }]\n    let list<Person> ordered ← sort via asc from people let p {\n        return p.name\n    }\n    for from ordered let p { print p.name }\n}",
+    );
+    assert!(code.contains("strcmp(faber_t"), "{code}");
+    assert!(code.contains("faber_list_text_new(faber_a"), "{code}");
+}
 
 #[test]
 fn optional_integer_elements_keep_their_presence_in_lists() {
@@ -134,6 +176,29 @@ fn a_u64_list_element_reads_back_exact() {
 }
 
 #[test]
+fn a_saturating_word_list_clamps_each_construction_append_and_index_store() {
+    let code = emitted(
+        "main {\n    mut list<saturating<u8>> xs ← []\n    xs.append(300 ↦ saturating<u8>)\n    xs.append(10 ↦ saturating<u8>)\n    xs[0] ← xs[0] + xs[1] - 128\n    for from xs let x { print x }\n    print xs.length()\n    print xs.sum()\n}",
+    );
+    assert!(code.contains("faber_list_u8_new(faber_a, 0)"), "{code}");
+    assert!(code.contains("faber_list_u8_push(faber_a"), "{code}");
+    assert!(code.contains("faber_store_saturating_u8"), "{code}");
+    assert!(code.contains("faber_list_u8_set("), "{code}");
+    assert!(code.contains("faber_list_u8_at("), "{code}");
+    assert!(code.contains("->len"), "{code}");
+    assert!(code.contains("faber_list_u8_sum("), "{code}");
+}
+
+#[test]
+fn a_saturating_word_list_literal_uses_the_unsigned_width_family() {
+    let code = emitted(
+        "main {\n    let list<saturating<u16>> xs ← [1 ↦ saturating<u16>, 65535 ↦ saturating<u16>]\n    for from xs let x { print x }\n}",
+    );
+    assert!(code.contains("faber_list_u16_of(faber_a, 2"), "{code}");
+    assert!(code.contains("faber_list_u16 *const faber_t"), "{code}");
+}
+
+#[test]
 fn membership_is_the_list_family_contains() {
     let code = emitted(
         "main {\n    let string c ← \"agens\"\n    if c ∈ [\"pendens\", \"agens\"] {\n        print \"in\"\n    }\n    if 21 ∉ [18, 21] {\n        print \"out\"\n    }\n}",
@@ -141,6 +206,30 @@ fn membership_is_the_list_family_contains() {
     assert!(code.contains("faber_list_text_contains("), "{code}");
     assert!(code.contains("faber_list_i64_contains("), "{code}");
     assert!(code.contains("(!(faber_list_i64_contains("), "{code}");
+}
+
+#[test]
+fn enum_membership_compares_values_in_the_genus_list_family() {
+    let code = emitted(
+        "enum Color {\n    red,\n    green\n}\nmain {\n    let Color color ← Color.green\n    if color ∈ [Color.red, Color.green] {\n        print \"in\"\n    }\n    if Color.red ∉ [Color.green] {\n        print \"out\"\n    }\n}",
+    );
+    assert!(
+        code.contains("FABER_LIST_FAMILY(g_Color, faber_elem_g_Color, NULL)"),
+        "{code}"
+    );
+    assert!(code.contains("for (faber_i"), "{code}");
+    assert!(code.contains("->items[faber_i"), "{code}");
+    assert!(code.contains(" == faber_t"), "{code}");
+    assert!(code.contains("(!(__extension__ ({ bool faber_v"), "{code}");
+}
+
+#[test]
+fn payload_enum_membership_uses_structural_enum_equality() {
+    let code = emitted(
+        "union Shape {\n    Circle { int radius },\n    Nothing\n}\nmain {\n    let Shape value ← variant Circle { radius = 3 } ∷ Shape\n    let list<Shape> shapes ← [variant Circle { radius = 3 } ∷ Shape]\n    if value ∈ shapes {\n        print \"in\"\n    }\n}",
+    );
+    assert!(code.contains("g_Shape_equal("), "{code}");
+    assert!(code.contains("if (g_Shape_equal("), "{code}");
 }
 
 #[test]
@@ -168,6 +257,34 @@ fn a_higher_order_method_is_an_inlined_loop_over_a_closure() {
     assert!(code.contains("faber_list_i64_new(faber_a, 0)"), "{code}");
     assert!(
         code.contains("faber_list_i64_push(faber_a, faber_ho_out"),
+        "{code}"
+    );
+}
+
+#[test]
+fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optional() {
+    let code = emitted(
+        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    print xs.find((int ∪ none x) → bool ∴ x ≢ null)\n}",
+    );
+    assert!(code.contains("faber_opt_i64 p_x"), "{code}");
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = faber_ho_e; break;"),
+        "{code}"
+    );
+    assert!(code.contains("faber_ho_src = l_xs"), "{code}");
+}
+
+#[test]
+fn find_on_nonoptional_elements_wraps_the_match_in_noneable_result_storage() {
+    let code =
+        emitted("main {\n    let list<int> xs ← [1, 2]\n    print xs.find(int x ∴ x ≻ 1)\n}");
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
         "{code}"
     );
 }

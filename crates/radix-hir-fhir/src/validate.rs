@@ -3672,10 +3672,12 @@ pub(crate) fn validate_referential_integrity(
                     | crate::artifact::KernelRequirementFailureWire::TensorEdgePolicyDeferred {
                         ..
                     }
-                    | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
+                    | crate::artifact::KernelRequirementFailureWire::CheckedStoreLoweringUnsupported {
                         ..
                     }
-                    | crate::artifact::KernelRequirementFailureWire::OptionFRequired { .. } => {}
+                    | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
+                        ..
+                    } => {}
                 }
             }
         }

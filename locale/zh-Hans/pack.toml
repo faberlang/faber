@@ -1683,8 +1683,8 @@ message = "nucleum kernel 中不支持 f64"
 help = "浮点 kernel 值请使用 f32"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "宽度为 {width} 的 store 在 nucleum kernel 中可能 trap"
-help = "证明 store 在范围内，或改用 wrapping 或 saturating cell"
+message = "宽度为 {width} 的 store 在 nucleum kernel 中无法容纳：它产生的任何值都放不下"
+help = "这个 store 每次执行都会 trap；请修改该值，或改用更宽的、wrapping 或 saturating cell"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' 区域不能包含另一个 '{fac} {machina}'"

@@ -5,7 +5,8 @@ use super::{
 use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::selection::{Selectors, select};
 use crate::commands::corpus::{
-    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, RawExpected, TargetExpectation,
+    judge_reject_tokens, load_suite,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -634,7 +635,7 @@ fn external_recipe() -> crate::commands::corpus::SuiteTarget {
 }
 
 #[test]
-fn check_only_library_detour_handles_emit_and_build_failures_only_for_no_entry_cases() {
+fn check_only_library_detour_handles_failures_and_target_scoped_passes() {
     fn run_case_with_failure(
         emit_failure: bool,
         build_failure: bool,
@@ -681,6 +682,10 @@ esac
             check_only: true,
         });
         test_case.target.rejects = rejects;
+        test_case.target.expect = Some(RawExpected {
+            check_only: Some(true),
+            ..RawExpected::default()
+        });
 
         let mut recipe = external_recipe();
         recipe.build = if build_failure {
@@ -719,6 +724,23 @@ esac
         assert_eq!(row["lower_command"]["argv"][2], "--lower", "{row}");
         assert_eq!(row["lower_exit"], 0, "{row}");
     }
+
+    let (run_row, run_log) = run_case_with_failure(false, false, false, false);
+    assert_eq!(run_row["status"], "pass", "{run_row}");
+    assert_eq!(run_row["phase"], "lower", "{run_row}");
+    assert_eq!(run_row["lower_command"]["argv"][1], "check", "{run_row}");
+    assert_eq!(run_row["lower_command"]["argv"][2], "--lower", "{run_row}");
+    assert_eq!(run_row["lower_exit"], 0, "{run_row}");
+    assert_eq!(run_log, ["emit", "run", "check"]);
+
+    let (entry_pass_row, entry_pass_log) = run_case_with_failure(false, false, true, false);
+    assert_eq!(entry_pass_row["status"], "pass", "{entry_pass_row}");
+    assert_eq!(entry_pass_row["phase"], "run", "{entry_pass_row}");
+    assert!(
+        entry_pass_row.get("lower_command").is_none(),
+        "{entry_pass_row}"
+    );
+    assert_eq!(entry_pass_log, ["emit", "run"]);
 
     let (entry_row, entry_log) = run_case_with_failure(true, false, true, false);
     assert_eq!(entry_row["status"], "fail", "{entry_row}");

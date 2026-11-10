@@ -1663,8 +1663,8 @@ message = "f64 không được hỗ trợ trong kernel nucleum"
 help = "dùng f32 cho các giá trị kernel dấu phẩy động"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "việc ghi với độ rộng {width} có thể gây lỗi trong kernel nucleum"
-help = "chứng minh việc ghi nằm trong phạm vi hoặc dùng cell bao hoặc bão hòa"
+message = "việc ghi với độ rộng {width} không thể vừa trong kernel nucleum: không giá trị nào nó tạo ra là vừa"
+help = "mọi lần thực thi việc ghi này đều gây lỗi; hãy đổi giá trị, hoặc ghi vào cell rộng hơn, cell bao hoặc bão hòa"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "vùng '{fac} {machina}' không được chứa vùng '{fac} {machina}' khác"

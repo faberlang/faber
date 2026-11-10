@@ -111,6 +111,32 @@ pub fn result_unread_in_a_void_kernel(function: &MirFunction, destination: &MirP
     !returns_a_value && result_only_returned(function, destination)
 }
 
+/// Whether a recipe's result, followed along plain forwards, ends as the kernel's output: the
+/// kernel returns it ([`result_returned_as`]), or it ends in `output` (the kernel's output
+/// local, for example the `mut` parameter of `output ⇇ x.recipe()`) in a kernel that returns
+/// nothing ([`result_unread_in_a_void_kernel`]). Either way nothing else reads it, so a backend
+/// may let one lane or one SIMD group write a whole row of it, provided it also carries its
+/// "already written" mark along the forwards.
+///
+/// # Panics
+/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
+/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
+#[must_use]
+pub fn result_ends_as_output(
+    function: &MirFunction,
+    destination: &MirPlace,
+    output: Option<crate::MirLocalId>,
+) -> bool {
+    match follow_result(function, destination) {
+        Some((_, true)) => true,
+        Some((end, false)) => {
+            output.is_some_and(|output| end == MirPlaceBase::Local(output))
+                && result_unread_in_a_void_kernel(function, destination)
+        }
+        None => false,
+    }
+}
+
 /// Whether `place` is unprojected and has zero or one syntactic destination write.
 ///
 /// Counts writes in all blocks, including call results and both `TryCall` destinations.

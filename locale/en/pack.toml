@@ -2518,8 +2518,8 @@ message = "f64 is not supported in a nucleum kernel"
 help = "use f32 for floating-point kernel values"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "store of width {width} may trap in a nucleum kernel"
-help = "prove the store is in range or use a wrapping or saturating cell"
+message = "store of width {width} cannot fit in a nucleum kernel: no value it can produce fits"
+help = "every execution of this store would trap; change the value, or store into a wider, wrapping or saturating cell"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} exceeds the integer intermediate range"

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 mod temp;
 use temp::TempDir;
 
-const SHAPES: [(usize, usize); 5] = [(3, 7), (2, 960), (2, 2560), (1, 49152), (5, 7)];
+const SHAPES: [(usize, usize); 6] = [(3, 7), (2, 960), (2, 2560), (1, 49152), (5, 7), (3, 2049)];
 const METHODS: [&str; 3] = ["softmax", "norm_rms", "norm_layer"];
 const FORMS: [&str; 2] = ["return", "assign"];
 const SOURCE: &str = include_str!("fixtures/runtime_rowops.fab");

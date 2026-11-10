@@ -74,6 +74,8 @@ mod bits_test;
 #[cfg(test)]
 mod bounded_test;
 #[cfg(test)]
+mod char_test;
+#[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
 mod closure_test;
@@ -138,7 +140,7 @@ use crate::error::unsupported;
 use crate::helpers::Support;
 use crate::items::{Function, Returns};
 use crate::names::Namer;
-use crate::ty::{Elem, Ty};
+use crate::ty::{Elem, Ty, classify};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
@@ -874,9 +876,11 @@ impl Emitter<'_> {
         // collected after the bodies too.
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
+        let record_declarations = self.record_declarations()?;
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);
+        out.push_str(&record_declarations);
         out.push_str(&cli_structs);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
@@ -966,7 +970,12 @@ impl Emitter<'_> {
     /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
-            Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => {
+            Ty::Int
+            | Ty::Char
+            | Ty::Sized(_)
+            | Ty::Modular(_)
+            | Ty::Saturating(_)
+            | Ty::Bits(_) => {
                 self.support.need_ints();
             }
             Ty::Opt(inner) => self.need_class(inner.ty()),
@@ -974,6 +983,19 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Record(id) => {
+                let fields = match self.types.get(radix_types::TypeId(id)) {
+                    radix_types::Type::Record(fields) => {
+                        fields.values().copied().collect::<Vec<_>>()
+                    }
+                    _ => Vec::new(),
+                };
+                for field in fields {
+                    if let Ok(class) = classify(self.types, field) {
+                        self.need_class(class);
+                    }
+                }
+            }
             Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
             Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {

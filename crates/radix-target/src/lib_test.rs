@@ -171,6 +171,19 @@ fn device_targets_are_the_three_device_backends() {
     }
 }
 
+/// Checked implicit integer-store guards are lowered by Metal; other device targets refuse them.
+#[test]
+fn checked_implicit_store_lowering_is_metal_only() {
+    for target in Target::DEVICE_TARGETS {
+        let expected = matches!(target, Target::MirMetal);
+        assert_eq!(
+            target.lowers_checked_implicit_store(),
+            expected,
+            "checked implicit-store lowering for {target}"
+        );
+    }
+}
+
 /// Wide (64-bit integer, `d64`) kernel values are a Metal capability; WGSL and
 /// AMD refuse them by name until their emitters emulate 64-bit lanes.
 #[test]
