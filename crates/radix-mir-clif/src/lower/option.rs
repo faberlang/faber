@@ -1,7 +1,9 @@
+//! Optional values: wrapping, coercion, coalescing, option operations and option chains.
+
 use super::{
     BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee, MirOperand,
-    MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi,
-    rep_of, resolve, types,
+    MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of, resolve,
+    types,
 };
 
 impl FunctionLower<'_, '_> {

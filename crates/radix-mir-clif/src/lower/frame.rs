@@ -5,7 +5,7 @@ use super::{
     Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase,
     MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Primitive, Rep, Slot,
-    Type, bit_pattern_plan, closure, pointer_param, rep_of, resolve, types,
+    Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
@@ -196,7 +196,7 @@ impl FunctionLower<'_, '_> {
             let rep = rep_of(table, self.state.param_type(function.id, index, param.ty))?;
             let value = self.builder.block_params(entry)[index + offset];
             let (variable, _) = self.slot(Slot::Local(param.local))?;
-            if pointer_param(self.state.input.types, function, index) {
+            if call::pointer_param(self.state.input.types, function, index) {
                 let cl = rep
                     .cl_type()
                     .ok_or_else(|| Decline::new("unit parameter"))?;

@@ -1,7 +1,93 @@
 //! Slots, references, constants and type facts: variable declaration, runtime and
 //! function references, literal data, runtime calls, field/variant slots, element tags and bits.
 
-use super::*;
+use super::{
+    AbiParam, AbiTy, ClType, DataDescription, DataId, Decline, FuncId, FuncRef, FunctionLower,
+    InstBuilder, Linkage, Lowered, MemFlagsData, MirConstant, MirFunctionId, MirOperand, MirPlace,
+    MirPlaceBase, MirProjection, MirType, Module, ModuleState, Primitive, Rep, RuntimeSymbol, Slot,
+    Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error, resolve, rounds_f32,
+    types,
+};
+
+/// Use the ISA pointer type for runtime pointer parameters.
+fn abi_ty(ty: AbiTy, pointer: ClType) -> ClType {
+    match ty {
+        AbiTy::I8 => types::I8,
+        AbiTy::I32 => types::I32,
+        AbiTy::I64 => types::I64,
+        AbiTy::F64 => types::F64,
+        AbiTy::Ptr => pointer,
+    }
+}
+
+impl ModuleState<'_> {
+    /// Cache imports; only process `MAIN` omits the arena.
+    pub(super) fn runtime_id(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncId> {
+        if let Some(found) = self.runtime.get(symbol.name) {
+            return Ok(*found);
+        }
+        let mut signature = self.module.make_signature();
+        if symbol.name != abi::MAIN.name {
+            signature.params.push(AbiParam::new(self.pointer));
+        }
+        for param in symbol.params {
+            signature
+                .params
+                .push(AbiParam::new(abi_ty(*param, self.pointer)));
+        }
+        if let Some(ret) = symbol.ret {
+            signature
+                .returns
+                .push(AbiParam::new(abi_ty(ret, self.pointer)));
+        }
+        let id = self
+            .module
+            .declare_function(symbol.name, Linkage::Import, &signature)
+            .map_err(cranelift_error)?;
+        self.runtime.insert(symbol.name, id);
+        Ok(id)
+    }
+
+    /// Deduplicate text: native-endian `i64` byte length, then bytes, aligned to eight.
+    pub(super) fn text_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
+        if let Some(found) = self.texts.get(bytes) {
+            return Ok(*found);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(cranelift_error)?;
+        let mut body = Vec::with_capacity(abi::TEXT_HEADER + bytes.len());
+        body.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
+        body.extend_from_slice(bytes);
+        let mut description = DataDescription::new();
+        description.define(body.into_boxed_slice());
+        description.set_align(8);
+        self.module
+            .define_data(id, &description)
+            .map_err(cranelift_error)?;
+        self.texts.insert(bytes.to_vec(), id);
+        Ok(id)
+    }
+
+    /// Deduplicate raw pointer/length bytes, without header or terminator.
+    pub(super) fn string_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
+        if let Some(found) = self.strings.get(bytes) {
+            return Ok(*found);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(cranelift_error)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.to_vec().into_boxed_slice());
+        self.module
+            .define_data(id, &description)
+            .map_err(cranelift_error)?;
+        self.strings.insert(bytes.to_vec(), id);
+        Ok(id)
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Use a dummy `i8` for unit so slot lookups remain total.

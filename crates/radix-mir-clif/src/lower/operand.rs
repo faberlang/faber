@@ -2,7 +2,11 @@
 //! operands, u64 bit-pattern operands and returned values. `operand` itself lives in
 //! `optional.rs`.
 
-use super::*;
+use super::{
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCaptureMode, MirOperand, MirPlace,
+    MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind, NumericWidth, Primitive, Rep,
+    Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text, types,
+};
 
 impl FunctionLower<'_, '_> {
     /// Fit typed elements, retaining bits patterns and float rounding.

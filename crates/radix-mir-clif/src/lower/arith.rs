@@ -2,7 +2,11 @@
 //! ops, floor division, modular-word reduction, decimal and infinite-precision operands,
 //! and approximate comparison.
 
-use super::*;
+use super::{
+    BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant,
+    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, Module, NumericWidth, Primitive,
+    Reduction, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
+};
 
 fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
     let MirOperand::Constant(MirConstant::Int(divisor)) = operand else {

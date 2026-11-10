@@ -1,6 +1,22 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
-use super::*;
+use super::{
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode,
+    Value, abi, types,
+};
+
+impl FunctionLower<'_, '_> {
+    /// Preserve the original fatal behavior when a shape check is not the precondition of a
+    /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
+    pub(super) fn trap_pending_shape_error(&mut self) -> Lowered<()> {
+        if let Some(error) = self.pending_shape_error.take() {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
+            self.trap_if(failed, "tensor runtime shape check failed")?;
+        }
+        Ok(())
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Render messages only on failure; absence selects default text.
