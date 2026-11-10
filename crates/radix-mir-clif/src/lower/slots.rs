@@ -298,6 +298,7 @@ impl FunctionLower<'_, '_> {
         match resolve(self.state.input.types, list.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::Queue(element)
             | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 convert::byte_element(self.state.input.types)

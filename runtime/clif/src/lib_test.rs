@@ -237,6 +237,40 @@ fn empty_byte_lists_box_as_empty_number_lists_and_round_trip() {
 }
 
 #[test]
+fn dynamic_scalar_lists_read_each_element_by_value_and_refuse_a_mismatch() {
+    let arena = crate::test_arena_ptr();
+    let ints = list_new_from(arena, &[(TAG_INT, 3), (TAG_INT, -7)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, ints as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("document list") };
+    // A document list holds boxed elements; the typed read returns raw cells in a fresh list.
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 0) };
+    assert!(!read.is_null());
+    assert_eq!(
+        unsafe { list_ref(read) }.items.as_slice(),
+        &[(TAG_INT, 3), (TAG_INT, -7)]
+    );
+    // Integers widen under the float kind; no other kind accepts them.
+    let widened = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 1) };
+    assert!(!widened.is_null());
+    assert_eq!(
+        unsafe { list_ref(widened) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 3.0_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-7.0_f64).to_bits().cast_signed())
+        ]
+    );
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 2) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 3) }.is_null());
+    // An absent box and a non-list payload are refused; an empty list reads as an empty list.
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, std::ptr::null(), 0) }.is_null());
+    let empty = list_new_from(arena, &[]);
+    let boxed_empty = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, empty as i64) };
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed_empty, 3) };
+    assert!(!read.is_null());
+    assert!(unsafe { list_ref(read) }.items.is_empty());
+}
+
+#[test]
 fn math_f64_code_6_is_the_real_cube_root() {
     assert_eq!(
         __faber_clif_v1_math_f64(crate::test_arena_ptr(), 6, -8.0),

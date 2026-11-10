@@ -416,16 +416,17 @@ impl<'a> ClifCapability<'a> {
                     .is_none()
                     .then(|| Gap::Subset("byte buffer value".to_owned()))
             }
-            Type::Array(element) | Type::BoundedArray { element, .. } | Type::Cursor(element) => {
-                self.type_gap(MirType::semantic(*element))
-            }
+            // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::Cursor(element)
+            | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
             Type::Map(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::Queue(_)
-            | Type::BoundedQueue { .. }
+            Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
             | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
@@ -872,17 +873,17 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // A `value` document decoded as a struct: the emitter walks the target's fields with the
-        // interpreter's missing-field policy. Explicit json-to-struct conversion remains outside
-        // this backend's supported set; `valor` structs of collections use the dedicated decoder
-        // in the store lowering.
+        // A `value` or `json` document decoded as a struct: the emitter walks the target's
+        // fields with the interpreter's missing-field policy (a `json` origin fails on a missing
+        // required field); `valor` structs of collections use the dedicated decoder in the
+        // store lowering.
         let open_struct = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Valor | Primitive::Json)
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),

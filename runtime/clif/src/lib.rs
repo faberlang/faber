@@ -3554,6 +3554,49 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
     list_new_from(arena, &bytes)
 }
 
+/// An open-data list of scalars as a fresh list of one element kind, or null when the box is
+/// absent, holds another payload, or has an element of another kind. `kind` selects the element:
+/// 0 integer, 1 float (an integer element widens), 2 boolean, 3 text. This is the element check
+/// of a `json`/`value` document decoded into a struct field of type `list<int|float|bool|string>`:
+/// each element is a raw cell or a boxed `TAG_OPT` payload and is read by value, so the result is
+/// its own list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
+    arena: *const Arena,
+    handle: *const Present,
+    kind: i32,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let list = unsafe { list_ref(present.bits as *const List) };
+    let mut items = Vec::with_capacity(list.items.len());
+    for &(tag, bits) in &list.items {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let cell = match (kind, tag) {
+            (0, TAG_INT) => (TAG_INT, bits),
+            (1, TAG_INT) => (TAG_FLOAT, (bits as f64).to_bits().cast_signed()),
+            (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
+            (2, TAG_BOOL) => (TAG_BOOL, bits),
+            (3, TAG_TEXT) => (TAG_TEXT, bits),
+            _ => return std::ptr::null_mut(),
+        };
+        items.push(cell);
+    }
+    list_new_from(arena, &items)
+}
+
 /// Whether one open-data cell is a supported, finite json node. A cell is raw (a number, text,
 /// list or map payload) or a boxed `TAG_OPT` payload; an absent box is `null`, which is finite.
 fn json_cell_is_finite(tag: i32, bits: i64) -> bool {

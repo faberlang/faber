@@ -11362,6 +11362,10 @@ importa ex "./auxilium" auxilium
     assert!(use_package_compiler(Target::MirClif, &entry, false));
     assert!(use_package_compiler(Target::MirClif, &latin, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
+    // A `norma:` library import is package-shaped for `clif` (the package emitter links the
+    // library bodies); a kernel import alone still is not.
+    assert!(use_package_compiler(Target::MirClif, &norma, false));
+    assert!(!use_package_compiler(Target::MirClif, &kernel, false));
 
     // The single-file route still declines the imported call by name: the
     // routing above is what links it.

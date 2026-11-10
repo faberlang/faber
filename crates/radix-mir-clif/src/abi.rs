@@ -1259,6 +1259,16 @@ pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// An open-data list of scalars as a fresh list of one element kind, or null: (box, kind) -> list.
+/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text. Null covers an absent box,
+/// a payload that is not a list, and an element of another kind. This is the element check of a
+/// `json`/`value` document decoded into a scalar-list struct field.
+pub const DYN_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_scalar_list",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
 /// Element tag of an `inf` handle.
 pub const TAG_INF: i64 = 16;
 /// An integer as an `inf` handle.
@@ -2120,6 +2130,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_LIST,
     DYN_JSON,
     DYN_BYTES,
+    DYN_SCALAR_LIST,
     INF_INT,
     INF_WIDE,
     INF_DIGITS,

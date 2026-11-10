@@ -1709,6 +1709,23 @@ impl FunctionLower<'_, '_> {
                     let nested = self.struct_json_map(inner, bits, depth + 1)?;
                     (self.builder.ins().iconst(types::I32, abi::TAG_MAP), nested)
                 }
+                _ if self.scalar_list_kind(field_ty.semantic_id()).is_some() => {
+                    // A document list holds open-data boxes, so the typed list is boxed into a
+                    // fresh one: the document owns its list, and a later write to the field
+                    // cannot change it. A map entry carries the list payload directly.
+                    let list_tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+                    let boxed = self
+                        .call_runtime(&abi::DYN_BOX, &[list_tag, bits])?
+                        .ok_or_else(|| Decline::new("struct json list box result"))?;
+                    let none_bits = self.builder.ins().iconst(types::I64, 0);
+                    let boxed_list = self
+                        .call_runtime(&abi::OPT_BITS_OR, &[boxed, none_bits])?
+                        .ok_or_else(|| Decline::new("struct json list payload result"))?;
+                    (
+                        self.builder.ins().iconst(types::I32, abi::TAG_LIST),
+                        boxed_list,
+                    )
+                }
                 _ => match rep_of(self.state.input.types, field_ty)? {
                     rep @ (Rep::Int | Rep::Float | Rep::Bool | Rep::Text | Rep::Char) => {
                         let tag = Self::element_tag(rep)?;
@@ -2015,7 +2032,48 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_STRUCT);
                 Ok((record_bits, tag, failure))
             }
+            Type::Array(_) if self.scalar_list_kind(field_ty).is_some() => {
+                let kind = self
+                    .scalar_list_kind(field_ty)
+                    .ok_or_else(|| Decline::new("struct json list kind"))?;
+                let kind = self.builder.ins().iconst(types::I32, kind);
+                let list = self
+                    .call_runtime(&abi::DYN_SCALAR_LIST, &[entry, kind])?
+                    .ok_or_else(|| Decline::new("struct json list result"))?;
+                // A null list is an absent entry, another payload or a bad element. Absent takes
+                // the empty list under the valor policy; everything else fails, and the field
+                // still holds a valid empty list on the failing path.
+                let null = self.builder.ins().icmp(IntCC::Equal, list, zero_bits);
+                let empty = self
+                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .ok_or_else(|| Decline::new("struct json empty list result"))?;
+                let bits = self.builder.ins().select(null, empty, list);
+                let failure = if json_origin {
+                    null
+                } else {
+                    self.builder.ins().band(null, not_absent)
+                };
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+                Ok((bits, tag, failure))
+            }
             _ => Err(Decline::new("struct json field kind")),
+        }
+    }
+
+    /// The `dyn_scalar_list` element kind (0 integer, 1 float, 2 boolean, 3 text) of a field
+    /// typed as a list of that scalar, or `None` for any other field type.
+    fn scalar_list_kind(&self, field_ty: TypeId) -> Option<i64> {
+        let Type::Array(element) = resolve(self.state.input.types, field_ty) else {
+            return None;
+        };
+        match resolve(self.state.input.types, *element) {
+            Type::Primitive(Primitive::Numerus)
+            | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Some(0),
+            Type::Primitive(Primitive::Fractus)
+            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(1),
+            Type::Primitive(Primitive::Bivalens) => Some(2),
+            Type::Primitive(Primitive::Textus) => Some(3),
+            _ => None,
         }
     }
 

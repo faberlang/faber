@@ -196,7 +196,7 @@ fn letter_is_capable_and_a_map_of_letters_names_gap() {
 fn gaps_keep_storage_order() {
     let mut types = TypeTable::new();
     let numerus_id = types.primitive(Primitive::Numerus);
-    let queue = MirType::semantic(types.intern(radix_types::Type::Queue(numerus_id)));
+    let queue = MirType::semantic(types.intern(radix_types::Type::Stack(numerus_id)));
     let policy = MirType::semantic(types.intern(radix_types::Type::PolicyFloat(
         radix_types::FloatPolicy::Trapping,
         radix_types::NumericWidth::F64,
@@ -225,7 +225,7 @@ fn gaps_keep_storage_order() {
 }
 
 #[test]
-fn list_type_is_capable_and_queue_type_names_gap() {
+fn list_and_queue_types_are_capable_and_stack_type_names_gap() {
     let mut types = TypeTable::new();
     let numerus_id = types.primitive(Primitive::Numerus);
     let list = MirType::semantic(types.array(numerus_id));
@@ -246,10 +246,28 @@ fn list_type_is_capable_and_queue_type_names_gap() {
         "a list of numbers is inside the subset: {verdict:?}"
     );
 
-    let list = MirType::semantic(types.queue(numerus_id));
+    let queue = MirType::semantic(types.queue(numerus_id));
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, list)],
+        locals: vec![local(0, queue)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "an unbounded queue rides the list carrier: {verdict:?}"
+    );
+
+    let stack = MirType::semantic(types.intern(radix_types::Type::Stack(numerus_id)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, stack)],
         temps: Vec::new(),
         statements: Vec::new(),
         terminator: MirTerminatorKind::Return(None),
@@ -1120,6 +1138,39 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
     assert_eq!(gaps[0].shape(), "runtime call Sermo(Send)");
     assert_eq!(gaps[1].shape(), "runtime call Sermo(Close)");
     assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+}
+
+#[test]
+fn explicit_json_and_value_documents_decode_into_a_struct() {
+    let mut types = TypeTable::new();
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let record = MirType::semantic(types.intern(Type::Struct(radix_types::DefId(7))));
+    for (name, source) in [
+        ("json", ty(&types, Primitive::Json)),
+        ("valor", ty(&types, Primitive::Valor)),
+    ] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, source), local(1, record)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                explicit_conversion(source, record),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                record,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = classify_with_types(&program, &types);
+        assert!(
+            verdict.gaps().is_empty(),
+            "a {name} document decoded into a struct is inside the CLIF subset: {:?}",
+            verdict.gaps()
+        );
+    }
 }
 
 #[test]

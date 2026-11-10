@@ -290,7 +290,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
-        | Type::Cursor(element) => {
+        | Type::Cursor(element)
+        | Type::Queue(element) => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
