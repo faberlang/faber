@@ -15,12 +15,15 @@ impl ModuleState<'_> {
 }
 
 impl FunctionLower<'_, '_> {
-    /// Give a function that declares tensor slots a root frame (see [`TensorRoots`]).
+    /// Give a function that declares tensor slots or tensor-bearing tuple slots a root frame
+    /// (see [`TensorRoots`]).
     ///
     /// The entry block jumps to a prologue that is filled in last; the first MIR block moves to a
     /// fresh body block so the prologue runs once, before any statement.
     pub(super) fn begin_tensor_roots(&mut self, function: &MirFunction, entry: Block) {
-        if self.tensor_slots.is_empty() {
+        if self.tensor_slots.is_empty()
+            && (self.state.input.device.is_none() || self.tuple_slots.is_empty())
+        {
             return;
         }
         let base = self.builder.declare_var(types::I64);
@@ -77,6 +80,22 @@ impl FunctionLower<'_, '_> {
                     .store(MemFlagsData::new(), handle, base, word * 8);
             }
             word += 1;
+        }
+        for slot in self.tuple_slots.clone() {
+            if let Some(&(variable, Rep::Tuple)) = self.slots.get(&slot) {
+                let aggregate = self.builder.use_var(variable);
+                let marker = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, abi::device::AGGREGATE_ROOT_MARKER);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), marker, base, word * 8);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), aggregate, base, (word + 1) * 8);
+                word += 2;
+            }
         }
         for handle in self.block_tensors.clone() {
             self.builder

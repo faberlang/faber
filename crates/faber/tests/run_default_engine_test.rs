@@ -3202,10 +3202,10 @@ main {
 
 /// A reverse-mode backward companion takes a unit residual, `(params…, residual, upstream)`,
 /// and the host passes `nil()` for it; the companion returns its gradients as a tuple. The
-/// strict JIT host must carry the unit argument to the device call (the bridge's unit cell)
-/// and take the tuple back, instead of declining the whole host half, and print the
-/// interpreter host's gradients. A generic AD kernel needs a package, so this runs the corpus
-/// package `kernel-generic-backward` (exact small-integer data).
+/// corpus package keeps one tuple live while repeated calls create fresh gradient tuples, forcing
+/// the registry to collect before the original tuple is extracted. The strict JIT host must carry
+/// the unit argument to the device call and retain the tuple's tensors across collecting calls.
+/// It must still print the interpreter host's gradients.
 #[test]
 fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     let package = root().join("corpus/product/kernel-generic-backward");

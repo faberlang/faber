@@ -1834,10 +1834,14 @@ pub mod device {
         params: &[],
         ret: None,
     };
+    /// Marker in a published root frame followed by an arena list pointer. Generated code uses
+    /// this pair for tuple slots; the bridge scans the list cells for tensor handles at collection.
+    /// No tensor handle can equal this value because registry handles are nonnegative.
+    pub const AGGREGATE_ROOT_MARKER: i64 = i64::MIN;
+
     /// Open a root frame for one generated function: (word count) -> the address of that many
-    /// zeroed words. The function stores the handle of each tensor it holds there before any
-    /// call that can collect, so the registry sees every tensor the generated code still names.
-    /// The frame stack is the collector's only view of tensors held in registers and variables.
+    /// zeroed words. The function stores tensor handles and marked tuple-list pointers there before
+    /// any call that can collect. The frame stack is the collector's view of its live tensor roots.
     pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_frame_enter",
         params: &[I64],
@@ -1849,9 +1853,8 @@ pub mod device {
         params: &[Ptr],
         ret: None,
     };
-    /// Make a tensor live for the rest of the run: (handle). A handle written into a runtime
-    /// aggregate (a list, record, map, option box or closure cell) is reachable from memory the
-    /// collector does not scan, and the arena that holds the aggregate is never freed either.
+    /// Keep a tensor for the rest of the run only when a value is stored in an aggregate the
+    /// collector cannot scan. Tuple results instead publish their list pointers in root frames.
     pub const TENSOR_PIN: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_pin",
         params: &[I64],

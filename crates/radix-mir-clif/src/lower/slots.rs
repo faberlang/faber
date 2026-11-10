@@ -97,6 +97,8 @@ impl FunctionLower<'_, '_> {
             self.slots.insert(slot, (variable, rep));
             if rep == Rep::Tensor {
                 self.tensor_slots.push(slot);
+            } else if rep == Rep::Tuple {
+                self.tuple_slots.push(slot);
             }
         } else {
             let variable = self.builder.declare_var(types::I8);

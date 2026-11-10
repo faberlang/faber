@@ -1494,10 +1494,51 @@ fn tensor_handle(state: &mut BridgeState, tensor: &Tensor) -> i64 {
 /// Called before a registration that follows generated code's own publication of its roots, with
 /// the handles of the call in progress as extra roots: a tensor that is only an argument of that
 /// call is named nowhere else.
-fn collect_if_due(state: &mut BridgeState, extra_roots: &[i64]) {
+fn collect_if_due(arena: &Arena, state: &mut BridgeState, extra_roots: &[i64]) {
     if state.tensors.collection_due() {
-        let BridgeState { tensors, roots, .. } = state;
-        tensors.collect(roots.words().chain(extra_roots.iter().copied()));
+        let mut published = Vec::new();
+        let mut words = state.roots.words().peekable();
+        while let Some(word) = words.next() {
+            if word == abi::device::AGGREGATE_ROOT_MARKER {
+                let list = words.next().unwrap_or_default() as *mut List;
+                let mut seen = handroll::FxHashSet::default();
+                aggregate_tensor_roots(arena, list, &mut seen, &mut published);
+            } else {
+                published.push(word);
+            }
+        }
+        let BridgeState { tensors, .. } = state;
+        tensors.collect(published.into_iter().chain(extra_roots.iter().copied()));
+    }
+}
+
+/// Follow tensor cells in a published tuple list and any nested list aggregates.
+///
+/// Tuple lists live in the run arena, so the generated frame's marked list pointer keeps their
+/// tensor handles reachable without pinning them for the entire run. The visited set also makes
+/// this safe for cyclic list values.
+fn aggregate_tensor_roots(
+    arena: &Arena,
+    aggregate: *mut List,
+    seen: &mut handroll::FxHashSet<usize>,
+    roots: &mut Vec<i64>,
+) {
+    let tensor_tag = i32::try_from(abi::TAG_TENSOR).unwrap_or_default();
+    let list_tag = i32::try_from(abi::TAG_LIST).unwrap_or_default();
+    let mut pending = vec![aggregate];
+    while let Some(list) = pending.pop() {
+        if list.is_null() || !seen.insert(list as usize) {
+            continue;
+        }
+        // SAFETY: aggregate pointers came from live tuple cells published by generated code; any
+        // nested list cell likewise carries a live runtime list handle in the run arena.
+        for (tag, bits) in unsafe { list_cells(arena, list) } {
+            if tag == tensor_tag {
+                roots.push(bits);
+            } else if tag == list_tag && bits != 0 {
+                pending.push(bits as *mut List);
+            }
+        }
     }
 }
 
@@ -1518,10 +1559,9 @@ fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i6
         }
         // A tuple result (a backward companion's gradients) crosses as a runtime list of
         // cells, the representation generated code gives a tuple. Its tensors are not pinned:
-        // a companion is called once per training step, and pinning would keep every step's
-        // gradients for the rest of the run. They live while a root names them; the program
-        // reads them out of the tuple into tensor slots before its next device call, and a
-        // handle freed before that read fails its generation check and traps by name.
+        // tuple slots publish their list pointers as aggregate roots, and collection traces those
+        // cells until the slot is overwritten. This keeps successive training-step gradients
+        // collectible without freeing handles still reachable through a live tuple.
         Value::Tuple(parts) => {
             let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
             for part in parts {
@@ -1589,7 +1629,7 @@ unsafe extern "C" fn tensor_create(
     let kind = kind_from_code(arena, kind);
     let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
     with_bridge(arena, move |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         let fill = cell_value(arena, state, fill_tag, fill_bits);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_CREA_INVALID_SHAPE));
@@ -1632,7 +1672,7 @@ unsafe extern "C" fn tensor_from_bytes(
         })
         .collect();
     with_bridge(arena, move |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         match decode_dense_tensor(image, kind, flags & 1 != 0, shape) {
             Ok(tensor) => tensor_handle(state, &Rc::new(RefCell::new(tensor))),
             Err(DenseDecodeError::Length) => 0,
@@ -1682,7 +1722,7 @@ unsafe extern "C" fn tensor_from_flat(
     // SAFETY: caller holds the flat list live for the call.
     let cells = unsafe { list_cells(arena, flat) };
     with_bridge(arena, move |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
         let mut data: Vec<Value> = cells
@@ -1740,7 +1780,7 @@ unsafe extern "C" fn tensor_create_lanes(
         trap(arena, "tensor create lane count");
     }
     with_bridge(arena, move |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         let fill = Value::Vector(std::rc::Rc::new(std::cell::RefCell::new(
             lane_cells
                 .iter()
@@ -1783,7 +1823,7 @@ unsafe extern "C" fn tensor_from_flat_lanes(
     // SAFETY: caller holds the flat list live for the call.
     let cells = unsafe { list_cells(arena, flat) };
     with_bridge(arena, move |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
         if cells.len() != count {
@@ -1900,7 +1940,7 @@ unsafe extern "C" fn tensor_empty(arena: *const Arena) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
-        collect_if_due(state, &[]);
+        collect_if_due(arena, state, &[]);
         let tensor = Rc::new(RefCell::new(TensorValue::empty()));
         tensor_handle(state, &tensor)
     })
@@ -2381,7 +2421,7 @@ unsafe extern "C" fn device_call(
             .filter(|(tag, _)| *tag == abi::TAG_TENSOR as i32)
             .map(|(_, bits)| *bits)
             .collect::<Vec<_>>();
-        collect_if_due(state, &named);
+        collect_if_due(arena, state, &named);
         let genus_row = state.genus.get(&function.0);
         let mut values = cells
             .into_iter()
@@ -2461,7 +2501,7 @@ unsafe extern "C" fn device_try_call(
             .filter(|(tag, _)| *tag == abi::TAG_TENSOR as i32)
             .map(|(_, bits)| *bits)
             .collect::<Vec<_>>();
-        collect_if_due(state, &named);
+        collect_if_due(arena, state, &named);
         let mut values = cells
             .into_iter()
             .map(|(tag, bits)| cell_value(arena, state, tag, bits))
