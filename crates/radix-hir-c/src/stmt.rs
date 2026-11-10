@@ -246,6 +246,7 @@ impl Emitter<'_> {
             let name = self.scope.claim(&prefixed_binding_name(kind, raw));
             let line = format!("{};", self.declare(class, &name, true)?);
             self.line(out, &line);
+            self.mutable_defs.insert(local.def_id);
             self.locals.insert(
                 local.def_id,
                 Local {
@@ -274,6 +275,9 @@ impl Emitter<'_> {
             value.text
         );
         self.line(out, &line);
+        if local.mutable {
+            self.mutable_defs.insert(local.def_id);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -947,6 +951,11 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        // WHY: a mutable binder's C cell is writable, so a closure capturing it
+        // must be refused like any other mutable capture, not copied at creation.
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         let result = self.block(out, body);
         self.loops -= 1;
@@ -1023,6 +1032,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         let result = self.block(out, body);
         self.loops -= 1;
@@ -1132,6 +1144,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinates.first().copied() {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -1244,6 +1259,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
@@ -1356,6 +1374,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
@@ -1437,6 +1458,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinate {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -1581,6 +1605,9 @@ impl Emitter<'_> {
                     constant: None,
                 },
             );
+            if mutable {
+                self.mutable_defs.insert(*binding);
+            }
         }
         if let Some((position, position_name)) = coordinate {
             let Some(kind) = self.names.binding_kind(*position) else {

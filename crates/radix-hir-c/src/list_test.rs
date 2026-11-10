@@ -20,10 +20,20 @@ fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
     );
     assert!(code.contains("f_sort_key_0(faber_a, faber_t"), "{code}");
     assert!(code.contains("f_sort_key_1(faber_a, faber_t"), "{code}");
-    assert!(code.contains("while (faber_t"), "{code}");
-    assert!(code.contains("< faber_t"), "{code}");
-    assert!(code.contains("> faber_t"), "{code}");
+    // One stable merge-sort helper serves both directions; the direction is an argument.
+    assert!(code.contains("faber_sort_order_i64("), "{code}");
+    assert!(code.contains(", false)"), "{code}");
+    assert!(code.contains(", true)"), "{code}");
     assert!(code.contains("faber_list_g_Person_new(faber_a"), "{code}");
+}
+
+#[test]
+fn keyed_sort_admits_a_key_the_analysis_narrowed_to_a_sized_integer() {
+    // `n % 20011` is known to fit `u16`, so the selector returns the sized type.
+    let code = emitted(
+        "class Rec {\n    let int id\n}\nmain {\n    let list<Rec> recs ← [Rec { id = 1 }]\n    let list<Rec> ordered ← sort via desc from recs let r {\n        return r.id * 7919 % 20011\n    }\n    print ordered[0].id\n}",
+    );
+    assert!(code.contains("faber_sort_order_i64("), "{code}");
 }
 
 #[test]
@@ -41,7 +51,7 @@ fn keyed_in_place_sort_uses_cached_integer_keys() {
     let code = emitted(
         "class Person {\n    mut int age\n}\nmain {\n    mut list<Person> people ← [Person { age = 30 }, Person { age = 25 }]\n    people.sort(Person p ∴ p.age)\n}",
     );
-    assert!(code.contains("f_closure_0(faber_a, faber_t"), "{code}");
+    assert!(code.contains(".env, faber_t"), "{code}");
     assert!(code.contains("while (faber_t"), "{code}");
 }
 
@@ -50,8 +60,7 @@ fn keyed_text_sort_uses_utf8_ordering() {
     let code = emitted(
         "class Person {\n    mut string name\n}\nmain {\n    let list<Person> people ← [Person { name = \"Émilia\" }, Person { name = \"Aulus\" }]\n    let list<Person> ordered ← sort via asc from people let p {\n        return p.name\n    }\n    for from ordered let p { print p.name }\n}",
     );
-    assert!(code.contains("strcmp(faber_t"), "{code}");
-    assert!(code.contains("faber_list_text_new(faber_a"), "{code}");
+    assert!(code.contains("faber_sort_order_text("), "{code}");
 }
 
 #[test]
@@ -268,7 +277,7 @@ fn find_returns_the_first_matching_element_as_an_optional() {
         code.contains("faber_opt_i64 faber_ho_result = {0};"),
         "{code}"
     );
-    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(code.contains("faber_ho_f.env, faber_ho_e)"), "{code}");
     assert!(
         code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
         "{code}"
@@ -294,7 +303,7 @@ fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optiona
         "main {\n    let list<int ∪ none> xs ← [null, 3]\n    print xs.find((int ∪ none x) → bool ∴ x ≢ null)\n}",
     );
     assert!(code.contains("faber_opt_i64 p_x"), "{code}");
-    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(code.contains("faber_ho_f.env, faber_ho_e)"), "{code}");
     assert!(
         code.contains("faber_ho_result = faber_ho_e; break;"),
         "{code}"
@@ -369,5 +378,22 @@ fn effectful_and_modular_list_reads_stay_exact() {
     assert!(
         modular.contains("faber_store_wrapping_u8(faber_add_wide(faber_list_u8_at"),
         "{modular}"
+    );
+}
+
+#[test]
+fn an_unbounded_queue_is_carried_by_the_list_family() {
+    let code = emitted(
+        "main {\n    mut queue<int> window ← empty\n    window.append(3)\n    window.append(4)\n    print window.remove_first() coalesce 0\n    print window.length()\n}",
+    );
+    assert!(code.contains("faber_list_i64_push("), "{code}");
+    assert!(code.contains("faber_list_i64_remove_first("), "{code}");
+}
+
+#[test]
+fn a_bounded_queue_stays_refused_by_name() {
+    assert_eq!(
+        rejected("main {\n    mut queue<int, size 2> window ← empty\n    window.append(3)\n}",),
+        "queue or stack type"
     );
 }
