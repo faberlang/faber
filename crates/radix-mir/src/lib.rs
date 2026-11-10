@@ -232,9 +232,8 @@ pub use kernel_plan::{
     MatMulPlan, MatMulShapes, OobPaddingPolicy, PackedAdmissionError, PackedDequantError,
     PackedDequantKind, PackedDequantResolution, PlanValidationError, QuantizedGatherPlan,
     QuantizedMatMulPlan, ROW_REDUCTION_WORKGROUP_X, ReduceOp, ReductionPlan, RowReductionFacts,
-    SIMDGROUP_MATMUL_MAX_N, SIMDGROUP_MATMUL_PARTIAL_SLOTS, SIMDGROUP_MATMUL_STAGING_SLOTS,
-    SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
-    TransposePlan, admit_quantized_gather, admit_quantized_matmul,
+    SIMDGROUP_MATMUL_MAX_N, SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan,
+    TRANSPOSE_WORKGROUP_X, TransposePlan, admit_quantized_gather, admit_quantized_matmul,
     causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
     matmul_class_for_extents, rmsnorm_row_reduction_admission, simdgroup_matmul_admission,
 };

@@ -3688,10 +3688,6 @@ fn simdgroup_admission_covers_the_prefill_partial_band_class() {
     plan.n = 2560;
     let facts = simdgroup_matmul_admission(&plan).expect("prefill gate_up admits");
     assert_eq!(facts.k_tiles, 120);
-    assert_eq!(facts.staging_slots, SIMDGROUP_MATMUL_STAGING_SLOTS);
-    assert_eq!(facts.partial_slots, SIMDGROUP_MATMUL_PARTIAL_SLOTS);
-    assert_eq!(facts.staging_slots, 128);
-    assert_eq!(facts.partial_slots, 128);
     // Same admission for the other prefill shapes.
     plan.n = 320;
     assert!(simdgroup_matmul_admission(&plan).is_some());
