@@ -837,7 +837,6 @@ impl Emitter<'_> {
     /// true/false/none); `find` preserves optional list elements instead of wrapping them again.
     /// Filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
     /// an empty list; cumulate returns each updated accumulator, excluding the initial value.
-
     /// Reducer initialization is settled to the accumulator class before the loop. Callback results
     /// are assigned directly to C cells; this routine does not insert a per-call `element` store.
     /// Calls include the hidden arena when active, and every result is marked effectful.
@@ -909,21 +908,24 @@ impl Emitter<'_> {
                     }
                 };
                 let result_class = Ty::Opt(result_inner);
-                let absent = self.none_of(result_class)?;
+                let result_c_type = self.c_type(result_class)?;
+                self.need_class(result_class);
+                let initial = if elem == Elem::OptionalInt || result_inner.scalar_struct().is_some()
+                {
+                    format!("{result_c_type} faber_ho_result = {{0}};")
+                } else {
+                    format!("{result_c_type} faber_ho_result = NULL;")
+                };
                 let found = if elem == Elem::OptionalInt {
                     "faber_ho_e".to_owned()
+                } else if let Some(optional_type) = result_inner.scalar_struct() {
+                    format!("(({optional_type}){{true, faber_ho_e}})")
                 } else {
-                    self.some_value(
-                        &Operand::new("faber_ho_e".to_owned(), Value::from(elem.ty())),
-                        result_inner,
-                    )
-                    .text
+                    "faber_ho_e".to_owned()
                 };
-                let result_type = self.c_type(result_class)?;
                 let call = format!("{}({arena}faber_ho_e)", function.text);
                 let text = format!(
-                    "(__extension__ ({{ {result_type} faber_ho_r = {}; {list_ptr} faber_ho_src = {list_text}; \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_r = {found}; break; }} }} faber_ho_r; }}))",
-                    absent.text
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
                 );
                 (result_class, text)
             }

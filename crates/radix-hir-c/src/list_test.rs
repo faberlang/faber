@@ -179,7 +179,10 @@ fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optiona
     );
     assert!(code.contains("faber_opt_i64 p_x"), "{code}");
     assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
-    assert!(code.contains("faber_ho_r = faber_ho_e; break;"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = faber_ho_e; break;"),
+        "{code}"
+    );
     assert!(code.contains("faber_ho_src = l_xs"), "{code}");
 }
 
@@ -188,11 +191,11 @@ fn find_on_nonoptional_elements_wraps_the_match_in_noneable_result_storage() {
     let code =
         emitted("main {\n    let list<int> xs ← [1, 2]\n    print xs.find(int x ∴ x ≻ 1)\n}");
     assert!(
-        code.contains("faber_opt_i64 faber_ho_r = ((faber_opt_i64){0})"),
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
         "{code}"
     );
     assert!(
-        code.contains("faber_ho_r = ((faber_opt_i64){1, faber_ho_e}); break;"),
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
         "{code}"
     );
 }
