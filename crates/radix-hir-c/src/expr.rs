@@ -2933,11 +2933,12 @@ impl Emitter<'_> {
 
     /// Emit the supported aggregate duplication for a value-side `copy` marker.
     ///
-    /// Lists of non-genus elements get fresh arena storage; genus lists generate a per-element
-    /// deep copy through each genus's helper. Standalone genera request a generated field-copy
-    /// helper. Other carriers pass through unchanged, including optionals, sets, and maps: this is
-    /// not a recursive clone of every pointer representation. The source occurs once in generated
-    /// calls, and its effect flag is preserved; allocation alone does not add a sequencing flag.
+    /// Lists of non-genus elements and enums use the list family's shallow copy helper; class lists
+    /// generate a per-element deep copy through each class's helper. Standalone classes request a
+    /// generated field-copy helper. Other carriers pass through unchanged, including optionals,
+    /// sets, and maps: this is not a recursive clone of every pointer representation. The source
+    /// occurs once in generated calls, and its effect flag is preserved; allocation alone does not
+    /// add a sequencing flag.
     ///
     /// # Errors
     /// Rejects unregistered genera and unsupported list family suffixes.
@@ -2950,37 +2951,38 @@ impl Emitter<'_> {
                     let Some(genus) = self.genera.get(&def_id) else {
                         return Err(unsupported("copy of a genus outside the program"));
                     };
-                    let c_name = genus.c_name.clone();
-                    self.copies.push(def_id);
-                    self.support
-                        .need(Helper::List(elem, crate::helpers::ListOp::New));
-                    let list_ptr = self.elem_list_c_pointer(elem)?;
-                    let suffix = self.elem_suffix(elem)?;
-                    let source = format!("faber_t{}", self.temps);
-                    self.temps += 1;
-                    let duplicate = format!("faber_t{}", self.temps);
-                    self.temps += 1;
-                    let index = format!("faber_t{}", self.temps);
-                    self.temps += 1;
-                    let text = format!(
-                        "(__extension__ ({{ {list_ptr} {source} = ({}); \\
+                    if matches!(&genus.shape, Shape::Class) {
+                        let c_name = genus.c_name.clone();
+                        self.copies.push(def_id);
+                        self.support
+                            .need(Helper::List(elem, crate::helpers::ListOp::New));
+                        let list_ptr = self.elem_list_c_pointer(elem)?;
+                        let suffix = self.elem_suffix(elem)?;
+                        let source = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let duplicate = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let index = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let text = format!(
+                            "(__extension__ ({{ {list_ptr} {source} = ({}); \\
                          {list_ptr} {duplicate} = faber_list_{suffix}_new(faber_a, {source}->len); \\
                          for (int64_t {index} = 0; {index} < {source}->len; {index}++) {{ \\
                          {duplicate}->items[{index}] = {c_name}_copy(faber_a, {source}->items[{index}]); }} \\
                          {duplicate}->len = {source}->len; {duplicate}; }}))",
-                        value.text
-                    );
-                    Ok(Operand::new(text, Value::List(elem)).with_effect(effect))
-                } else {
-                    self.support
-                        .need(Helper::List(elem, crate::helpers::ListOp::Of));
-                    let text = format!(
-                        "faber_list_{}_copy(faber_a, {})",
-                        self.elem_suffix(elem)?,
-                        value.text
-                    );
-                    Ok(Operand::new(text, Value::List(elem)).with_effect(effect))
+                            value.text
+                        );
+                        return Ok(Operand::new(text, Value::List(elem)).with_effect(effect));
+                    }
                 }
+                self.support
+                    .need(Helper::List(elem, crate::helpers::ListOp::Of));
+                let text = format!(
+                    "faber_list_{}_copy(faber_a, {})",
+                    self.elem_suffix(elem)?,
+                    value.text
+                );
+                Ok(Operand::new(text, Value::List(elem)).with_effect(effect))
             }
             Value::Genus(def_id) => {
                 self.support.need(Helper::Arena);
