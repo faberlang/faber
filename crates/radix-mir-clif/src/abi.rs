@@ -1834,10 +1834,10 @@ pub mod device {
         params: &[],
         ret: None,
     };
-    /// Marker in a published root frame followed by an arena list pointer. Generated code uses
-    /// this pair for tuple slots; the bridge scans the list cells for tensor handles at collection.
-    /// No tensor handle can equal this value because registry handles are nonnegative.
-    pub const AGGREGATE_ROOT_MARKER: i64 = i64::MIN;
+    /// Sign bit tagging an arena list pointer in a published root word. Tensor registry handles
+    /// are nonnegative, and supported hosts' userspace pointers have this bit clear. One tagged
+    /// word roots a tuple without a separate marker store before every collecting call.
+    pub const AGGREGATE_ROOT_TAG: i64 = i64::MIN;
 
     /// Open a root frame for one generated function: (word count) -> the address of that many
     /// zeroed words. The function stores tensor handles and marked tuple-list pointers there before

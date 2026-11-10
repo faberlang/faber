@@ -1377,21 +1377,24 @@ fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
 /// Read every cell of a runtime list as `(tag, bits)`.
 // SAFETY: `list` is a live runtime list handle for the whole call.
 unsafe fn list_cells(arena: &Arena, list: *mut List) -> Vec<(i32, i64)> {
+    // SAFETY: the caller holds the list live for the whole iteration.
+    unsafe { list_cell_iter(arena, list).collect() }
+}
+
+/// Read cells without copying the list, notably while tracing aggregate tensor roots.
+// SAFETY: `list` is a live runtime list handle for the whole iteration.
+unsafe fn list_cell_iter(arena: &Arena, list: *mut List) -> impl Iterator<Item = (i32, i64)> + '_ {
     // SAFETY: the list entry points accept a live list handle; indexes are in range.
     let len = unsafe { faber_rt_clif::__faber_clif_v1_list_len(arena as *const Arena, list) };
-    (0..len)
-        .map(|index| {
-            // SAFETY: live list handle, in-range index.
-            let tag = unsafe {
-                faber_rt_clif::__faber_clif_v1_list_tag(arena as *const Arena, list, index)
-            };
-            // SAFETY: live list handle, in-range index.
-            let bits = unsafe {
-                faber_rt_clif::__faber_clif_v1_list_get(arena as *const Arena, list, index)
-            };
-            (tag, bits)
-        })
-        .collect()
+    (0..len).map(move |index| {
+        // SAFETY: live list handle, in-range index.
+        let tag =
+            unsafe { faber_rt_clif::__faber_clif_v1_list_tag(arena as *const Arena, list, index) };
+        // SAFETY: live list handle, in-range index.
+        let bits =
+            unsafe { faber_rt_clif::__faber_clif_v1_list_get(arena as *const Arena, list, index) };
+        (tag, bits)
+    })
 }
 
 /// Rebuild one runner struct value from a runtime record handle: every field cell is read by
@@ -1496,19 +1499,28 @@ fn tensor_handle(state: &mut BridgeState, tensor: &Tensor) -> i64 {
 /// call is named nowhere else.
 fn collect_if_due(arena: &Arena, state: &mut BridgeState, extra_roots: &[i64]) {
     if state.tensors.collection_due() {
-        let mut published = Vec::new();
-        let mut words = state.roots.words().peekable();
-        while let Some(word) = words.next() {
-            if word == abi::device::AGGREGATE_ROOT_MARKER {
-                let list = words.next().unwrap_or_default() as *mut List;
-                let mut seen = handroll::FxHashSet::default();
-                aggregate_tensor_roots(arena, list, &mut seen, &mut published);
-            } else {
-                published.push(word);
+        let mut aggregate_roots = Vec::new();
+        let mut seen = handroll::FxHashSet::default();
+        let mut words = state.roots.words();
+        // Scalar-only frames keep the original streaming path: neither buffer allocates until
+        // an aggregate is encountered. Share the visited set across slots and caller frames so
+        // aliases of a tuple are traced just once per collection.
+        let published = std::iter::from_fn(|| {
+            loop {
+                if let Some(root) = aggregate_roots.pop() {
+                    return Some(root);
+                }
+                let word = words.next()?;
+                if word >= 0 {
+                    return Some(word);
+                }
+                let list = (word & !abi::device::AGGREGATE_ROOT_TAG) as *mut List;
+                aggregate_tensor_roots(arena, list, &mut seen, &mut aggregate_roots);
             }
-        }
-        let BridgeState { tensors, .. } = state;
-        tensors.collect(published.into_iter().chain(extra_roots.iter().copied()));
+        });
+        state
+            .tensors
+            .collect(published.chain(extra_roots.iter().copied()));
     }
 }
 
@@ -1525,20 +1537,23 @@ fn aggregate_tensor_roots(
 ) {
     let tensor_tag = i32::try_from(abi::TAG_TENSOR).unwrap_or_default();
     let list_tag = i32::try_from(abi::TAG_LIST).unwrap_or_default();
-    let mut pending = vec![aggregate];
-    while let Some(list) = pending.pop() {
-        if list.is_null() || !seen.insert(list as usize) {
-            continue;
-        }
-        // SAFETY: aggregate pointers came from live tuple cells published by generated code; any
-        // nested list cell likewise carries a live runtime list handle in the run arena.
-        for (tag, bits) in unsafe { list_cells(arena, list) } {
-            if tag == tensor_tag {
-                roots.push(bits);
-            } else if tag == list_tag && bits != 0 {
-                pending.push(bits as *mut List);
+    let mut pending = Vec::new();
+    let mut list = aggregate;
+    loop {
+        if !list.is_null() && seen.insert(list as usize) {
+            // SAFETY: published tuple pointers and their nested list cells live in the run arena.
+            for (tag, bits) in unsafe { list_cell_iter(arena, list) } {
+                if tag == tensor_tag {
+                    roots.push(bits);
+                } else if tag == list_tag && bits != 0 {
+                    pending.push(bits as *mut List);
+                }
             }
         }
+        let Some(next) = pending.pop() else {
+            break;
+        };
+        list = next;
     }
 }
 

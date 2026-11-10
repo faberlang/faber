@@ -1,7 +1,7 @@
 use super::{
     Block, Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, TensorRoots, abi,
-    types,
+    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, TensorRoots, Type,
+    TypeId, TypeTable, abi, resolve, types,
 };
 
 impl ModuleState<'_> {
@@ -11,6 +11,24 @@ impl ModuleState<'_> {
         self.input
             .device
             .is_some_and(|device| device.dispatch_targets.contains(&function))
+    }
+}
+
+/// Identify tuple payloads whose list-tagged cells can reach tensor handles. Device results
+/// contain tensors and nested tuples; authored lists and closures can retain those tuples too.
+/// Scalar tuples and integer intervals share the representation but need no publication.
+pub(super) fn tuple_tensor_payload(table: &TypeTable, ty: TypeId) -> bool {
+    match resolve(table, ty) {
+        Type::Tuple(parts) => parts.iter().any(|part| tuple_tensor_payload(table, *part)),
+        Type::Array(inner)
+        | Type::BoundedArray { element: inner, .. }
+        | Type::Vector(inner, _)
+        | Type::Cursor(inner)
+        | Type::Ref(_, inner)
+        | Type::Promissum(inner) => tuple_tensor_payload(table, *inner),
+        // A closure's signature does not describe the cells in its captured environment.
+        Type::Tensor(..) | Type::Func(_) => true,
+        _ => false,
     }
 }
 
@@ -84,17 +102,15 @@ impl FunctionLower<'_, '_> {
         for slot in self.tuple_slots.clone() {
             if let Some(&(variable, Rep::Tuple)) = self.slots.get(&slot) {
                 let aggregate = self.builder.use_var(variable);
-                let marker = self
+                let tag = self
                     .builder
                     .ins()
-                    .iconst(types::I64, abi::device::AGGREGATE_ROOT_MARKER);
+                    .iconst(types::I64, abi::device::AGGREGATE_ROOT_TAG);
+                let tagged = self.builder.ins().bor(aggregate, tag);
                 self.builder
                     .ins()
-                    .store(MemFlagsData::new(), marker, base, word * 8);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::new(), aggregate, base, (word + 1) * 8);
-                word += 2;
+                    .store(MemFlagsData::new(), tagged, base, word * 8);
+                word += 1;
             }
         }
         for handle in self.block_tensors.clone() {

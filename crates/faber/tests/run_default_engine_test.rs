@@ -3221,7 +3221,7 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     );
     let metal = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
+            .args(["run", "--strict-engine", "--debug", "--device", "metal"])
             .arg(&package),
     );
     if !metal
@@ -3244,4 +3244,13 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
         metal.stdout, reference.stdout,
         "Metal gradients differ from --device reference"
     );
+    let freed = metal
+        .stderr
+        .lines()
+        .find(|line| line.starts_with("debug: device bridge tensors: "))
+        .and_then(|line| line.split(", ").nth(1))
+        .and_then(|field| field.strip_prefix("freed "))
+        .and_then(|count| count.parse::<usize>().ok())
+        .expect("the debug receipt reports freed tensor handles");
+    assert!(freed > 0, "gradient tuples must be collectible: {metal:?}");
 }

@@ -685,7 +685,7 @@ struct FunctionLower<'f, 'a> {
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
     /// so these are the roots the function publishes (see [`TensorRoots`]).
     tensor_slots: Vec<Slot>,
-    /// Tuple slots are aggregate roots: their list cells can name bridged tensor handles.
+    /// Tensor-bearing tuple slots, including nested list payloads, published as tagged roots.
     tuple_slots: Vec<Slot>,
     /// The root frame of a function that holds tensors or tuple aggregates; `None` otherwise.
     roots: Option<TensorRoots>,
@@ -701,7 +701,7 @@ struct FunctionLower<'f, 'a> {
 ///
 /// A bridged tensor is a registry handle in a variable, which the collector cannot see. A tuple
 /// variable is a runtime list whose tensor cells are likewise invisible unless its list pointer is
-/// published with the aggregate marker. Functions with either kind of slot open a frame and
+/// published with the aggregate tag. Functions with either kind of slot open a frame and
 /// publish them before calls that can collect; the prologue is emitted last because the frame size
 /// is known only once the body has been lowered.
 struct TensorRoots {

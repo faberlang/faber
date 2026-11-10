@@ -1586,3 +1586,72 @@ fn decimal_tensor_sum_stays_declined_by_name() {
     let error = lower_program(&input).expect_err("a decimal tensor sum declines");
     assert_eq!(error.shape, "decimal tensor sum");
 }
+
+/// The carrier alone is not a root policy: intervals and scalar tuples use lists too, but
+/// publishing them would add frame entry/exit and stores to ordinary device host loops.
+#[test]
+fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let scalar_tuple = types.intern(Type::Tuple(vec![integer, integer]));
+    let nested_scalar = types.intern(Type::Tuple(vec![scalar_tuple]));
+    let scalar_list = types.array(scalar_tuple);
+    let tuple_scalar_list = types.intern(Type::Tuple(vec![scalar_list]));
+    let interval = types.intervallum(integer);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tensor_tuple = types.intern(Type::Tuple(vec![tensor, integer]));
+    let nested_tensor = types.intern(Type::Tuple(vec![scalar_tuple, tensor_tuple]));
+    let tensor_list = types.array(nested_tensor);
+    let tuple_tensor_list = types.intern(Type::Tuple(vec![tensor_list]));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(42), nested_tensor));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for (tuple, expected_frame) in [
+        (scalar_tuple, false),
+        (nested_scalar, false),
+        (tuple_scalar_list, false),
+        (interval, false),
+        (tensor_tuple, true),
+        (nested_tensor, true),
+        (tuple_tensor_list, true),
+        (alias, true),
+    ] {
+        // No standalone tensor slot can accidentally supply the frame this test observes.
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, MirType::semantic(tuple))],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let bytes = lower_program(&input).expect("tuple-only function lowers");
+        for symbol in [
+            crate::abi::device::FRAME_ENTER.name,
+            crate::abi::device::FRAME_LEAVE.name,
+        ] {
+            assert_eq!(
+                bytes
+                    .windows(symbol.len())
+                    .any(|window| window == symbol.as_bytes()),
+                expected_frame,
+                "type {:?}, import {symbol}",
+                types.get(tuple)
+            );
+        }
+    }
+}
