@@ -1926,14 +1926,26 @@ pub fn reject_unsupported_leaves(
 /// Traverse carried analyses without reopening imports; failed carriage is handled
 /// by emission rather than converted into a leaf-policy result here. Keep this walk
 /// independent of source assembly: a policy rejection must not require rendering a
-/// provider or interpreting its symbols with the consumer's interner.
+/// provider or interpreting its symbols with the consumer's interner. Shared provider
+/// subgraphs contribute routes only once.
 fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<String>) {
-    collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
-    for key in analysis.provider_keys() {
-        if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
-            collect_analysis_ad_routes(&*unit, routes);
+    fn collect(
+        analysis: &dyn CodegenAnalysis,
+        routes: &mut Vec<String>,
+        visited: &mut std::collections::HashSet<*const HirModule>,
+    ) {
+        if !visited.insert(std::ptr::from_ref(analysis.hir())) {
+            return;
+        }
+        collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
+        for key in analysis.provider_keys() {
+            if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
+                collect(&*unit, routes, visited);
+            }
         }
     }
+
+    collect(analysis, routes, &mut std::collections::HashSet::new());
 }
 
 /// Include resolver-owned imported handlers even when no local HIR body names them.
