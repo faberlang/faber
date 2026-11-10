@@ -452,6 +452,7 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
 fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/probe");
+    let cargo_target = temp.path().join("cargo-target");
     fs::create_dir_all(&case).expect("create case directory");
     let suite_manifest = temp.path().join("corpus.toml");
     fs::write(
@@ -479,6 +480,8 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let first = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
+        .current_dir(temp.path())
         .output()
         .expect("build first binary");
     assert!(
@@ -509,6 +512,8 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let broken = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
+        .current_dir(temp.path())
         .output()
         .expect("run failing build");
     assert!(!broken.status.success());
