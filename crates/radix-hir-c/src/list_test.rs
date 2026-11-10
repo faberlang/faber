@@ -175,6 +175,30 @@ fn membership_is_the_list_family_contains() {
 }
 
 #[test]
+fn enum_membership_compares_values_in_the_genus_list_family() {
+    let code = emitted(
+        "enum Color {\n    red,\n    green\n}\nmain {\n    let Color color ← Color.green\n    if color ∈ [Color.red, Color.green] {\n        print \"in\"\n    }\n    if Color.red ∉ [Color.green] {\n        print \"out\"\n    }\n}",
+    );
+    assert!(
+        code.contains("FABER_LIST_FAMILY(g_Color, faber_elem_g_Color, NULL)"),
+        "{code}"
+    );
+    assert!(code.contains("for (faber_i"), "{code}");
+    assert!(code.contains("->items[faber_i"), "{code}");
+    assert!(code.contains(" == faber_t"), "{code}");
+    assert!(code.contains("(!(__extension__ ({ bool faber_v"), "{code}");
+}
+
+#[test]
+fn payload_enum_membership_uses_structural_enum_equality() {
+    let code = emitted(
+        "union Shape {\n    Circle { int radius },\n    Nothing\n}\nmain {\n    let Shape value ← variant Circle { radius = 3 } ∷ Shape\n    let list<Shape> shapes ← [variant Circle { radius = 3 } ∷ Shape]\n    if value ∈ shapes {\n        print \"in\"\n    }\n}",
+    );
+    assert!(code.contains("g_Shape_equal("), "{code}");
+    assert!(code.contains("if (g_Shape_equal("), "{code}");
+}
+
+#[test]
 fn find_returns_the_first_matching_element_as_an_optional() {
     let code = emitted(
         "main {\n    let list<int> xs ← [3, 12, 7, 15]\n    print xs.find(int x ∴ x ≻ 10)\n    print xs.find(int x ∴ x ≻ 100)\n}",
