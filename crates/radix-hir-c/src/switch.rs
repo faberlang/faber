@@ -115,6 +115,7 @@ impl Emitter<'_> {
                 Value::Set(elem) => Ty::Set(elem),
                 Value::Map(k, v) => Ty::Map(k, v),
                 Value::Genus(def_id) => Ty::Genus(def_id),
+                Value::Record(_) => return Err(unsupported("switch over a structural record")),
                 Value::Opt(inner) => Ty::Opt(inner),
                 Value::Tensor(_) => {
                     return Err(unsupported("switch over a tensor value"));

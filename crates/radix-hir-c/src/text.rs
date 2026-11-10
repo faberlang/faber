@@ -239,6 +239,7 @@ impl Emitter<'_> {
             Value::Tensor(_) => Err(unsupported("showing a tensor")),
             Value::Vector(element, width) => self.vector_show(operand, element, width),
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
+            Value::Record(_) => Err(unsupported("showing a structural record as text")),
             Value::Float => {
                 self.support.need(Helper::FloatText);
                 Ok(format!("faber_float_text(faber_a, {})", operand.text))
