@@ -1763,6 +1763,21 @@ impl HirVisitor for BodyProof<'_> {
             // A reduction folds inside the iteration: its accumulator is not
             // loop-carried state, and its pure term reads the source at the
             // reduction's own coordinates, so a written source still fails.
+            // A range source yields values, not storage: its term body runs as a sequential
+            // counted loop inside the lane, exactly as `for range` does.
+            HirExpressionKind::Reduction {
+                source,
+                filum: None,
+                binding: Some((binding, _)),
+                body: Some(body),
+                identity,
+                ..
+            } if matches!(source.kind, HirExpressionKind::Intervallum { .. }) => {
+                self.nested_loop(false, &[], *binding, false, source, body);
+                if let Some(identity) = identity {
+                    self.visit_expr(identity);
+                }
+            }
             HirExpressionKind::Reduction {
                 source,
                 coordinates,

@@ -5836,7 +5836,27 @@ help = "write `{reducta} {via} {prima} {ex} source` followed by a binder and a b
 
 [diagnostics.SEM010.issues.reducta_requires_shaped_iterable]
 message = "reduction source is not a shaped iterable"
-help = "Use a tensor or matrix as the reduction source; lists are not supported"
+help = "Use a tensor, a matrix or a written range (`a ‥ b`) as the reduction source; lists are not supported"
+
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "a range reduction source takes no coordinates"
+help = "drop the `{apud}` clause: the binder already holds the range's value at each step"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "a range reduction source cannot be grouped"
+help = "a range has no buckets; reduce over a tensor to group, or fold the range into one result"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "a range reduction source takes no `{filum}` clause"
+help = "drop `{filum}`: the enclosing lane loop runs in parallel, and each lane folds its range in order"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "argmax, argmin and first are not admitted over a range"
+help = "over a range the selected position is the binder's own value; fold it with max, min or count instead"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "a range reduction needs a term body"
+help = "bind the range value and return the term: `{reducta} {via} … {ex} a ‥ b {sit} k {{ {redde} … }`"
 
 [diagnostics.SEM010.issues.reducta_term_type_non_scalar]
 message = "reduction term type is not scalar"
