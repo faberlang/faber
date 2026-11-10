@@ -740,10 +740,12 @@ pub(super) fn conversion_value_shape_target(
     // Only a list-typed binding is a value shape; a scalar extent keeps the
     // scalar-extent reading of the same index form.
     let binding = checker.lookup_binding(def_id)?;
-    if !crate::numeric_width::is_integer_index_vector(
-        checker.types,
-        checker.resolve_inferred_type(binding.ty),
-    ) {
+    if binding.mutable
+        || !crate::numeric_width::is_integer_index_vector(
+            checker.types,
+            checker.resolve_inferred_type(binding.ty),
+        )
+    {
         return None;
     }
     let witness = checker.shape_witnesses.get(&def_id).copied()?;
@@ -1997,7 +1999,9 @@ fn static_number_list_index(
             }
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
-        HirExpressionKind::Path(def_id) => checker.shape_witnesses.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.shape_witnesses.get(def_id).copied()
+        }
         _ => None,
     }
 }
@@ -2342,7 +2346,9 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
             }
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
-        HirExpressionKind::Path(def_id) => checker.shape_witnesses.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.shape_witnesses.get(def_id).copied()
+        }
         _ => None,
     }
 }
