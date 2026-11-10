@@ -1036,6 +1036,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorFromFlat
                 | MirCollectionOp::TensorGet
                 | MirCollectionOp::TensorSet
+                | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
