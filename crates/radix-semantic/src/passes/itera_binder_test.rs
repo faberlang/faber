@@ -190,6 +190,71 @@ functio known_unequal() → vacuum {
 }
 
 #[test]
+fn lockstep_mutation_invalidates_copied_list_length_snapshots() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r"
+functio matching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3, 4] sit y et z { nota y, z }
+}
+functio mismatching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3] sit y et z { nota y, z }
+}
+",
+    );
+    let unproven_count = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+        })
+        .count();
+    assert_eq!(unproven_count, 2, "diagnostics: {diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_mismatch")
+        }),
+        "stale initializer length must not prove a mismatch: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_keeps_immutable_literal_lengths_across_calls() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r"
+functio pinge() → vacuum { }
+functio matching_after_call() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> ys ← xs
+    pinge()
+    itera ex ys et [3, 4] sit y et z { nota y, z }
+}
+functio mismatching_after_call() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    pinge()
+    itera ex xs et [3] sit x et z { nota x, z }
+}
+",
+    );
+    let issues: Vec<_> = diagnostics
+        .iter()
+        .filter_map(|diagnostic| diagnostic.issue())
+        .filter(|issue| issue.starts_with("itera_lockstep_length"))
+        .collect();
+    assert_eq!(
+        issues,
+        vec!["itera_lockstep_length_mismatch"],
+        "a call cannot change an immutable literal list's length: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn lockstep_maps_and_sets_have_their_own_refusal() {
     for source in [
         r#"
