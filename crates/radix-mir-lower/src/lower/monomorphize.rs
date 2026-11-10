@@ -43,7 +43,8 @@
 use super::*;
 use radix_mir::generic::{
     ExistingTypeIndex, MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index,
-    function_contains_shape_size, instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
+    function_contains_shape_size, instantiate_existing_generic_type_with_index,
+    instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
     substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::ty::index_projection_result_ty;
@@ -380,6 +381,8 @@ struct MonomorphizationState<'lowerer, 'unit> {
     generic_param_order: FxHashMap<DefId, Vec<OrderedParam>>,
     /// Field witnesses retained from the earlier context-building pass.
     struct_fields: Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>,
+    /// Reuse semantic/index lookups when substituting applied field witnesses.
+    type_index: ExistingTypeIndex,
     /// Published generic keys only; also supplies parent shape environments.
     monomorphizations: Vec<MirMonomorphization>,
     /// Reuses a function for an identical source/type/shape key within this run.
@@ -475,9 +478,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         ) {
             contract_methods.insert(contract, compare);
         }
+        let type_index = ExistingTypeIndex::build(lowerer.types);
         Self {
             lowerer,
             templates,
+            type_index,
             generic_param_order,
             struct_fields,
             monomorphizations: Vec::new(),
@@ -2048,9 +2053,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
-    /// Read retained struct-field metadata, following aliases only. Unknown
-    /// fields and non-struct bases are diagnosed; applied types and references
-    /// are not implicitly normalized by this lookup.
+    /// Read retained struct-field metadata, following aliases and substituting
+    /// applied type and size arguments. Unknown fields and non-struct bases are
+    /// diagnosed; references are not implicitly normalized by this lookup.
     ///
     /// WHY: structural records are a deliberate non-goal in this witness
     /// lookup. Validation accepts record field projection, so record reads in
@@ -2072,6 +2077,56 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         .push(MirError::validation(span, format!("unknown struct field symbol #{}", field.0)));
                     None
                 }),
+            Type::Applied(base, args) => {
+                let Type::Struct(def_id) = self.types().get(*base) else {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field base is not a struct",
+                    ));
+                    return None;
+                };
+                let Some(params) = self.lowerer.struct_type_params.get(def_id) else {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field is missing parameters",
+                    ));
+                    return None;
+                };
+                if params.len() != args.len() {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field argument count mismatch",
+                    ));
+                    return None;
+                }
+                let mut type_bindings = MirGenericBindings::default();
+                let mut shape_bindings = MirShapeBindings::default();
+                for (param, arg) in params.iter().zip(args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(ty) => {
+                            type_bindings.insert(*param, MirType::semantic(*ty));
+                        }
+                        radix_types::AppliedArg::Size(index) => {
+                            shape_bindings.insert(*param, *index);
+                        }
+                    }
+                }
+                let raw_ty = self.field_projection_ty(MirType::semantic(*base), field, span)?;
+                instantiate_existing_generic_type_with_index(
+                    self.types(),
+                    raw_ty,
+                    &type_bindings,
+                    &shape_bindings,
+                    span,
+                    &self.type_index,
+                )
+                .map_err(|error| {
+                    self.lowerer
+                        .errors
+                        .push(MirError::validation(error.span, error.message));
+                })
+                .ok()
+            }
             Type::Alias(_, target) => self.field_projection_ty(MirType::semantic(*target), field, span),
             _ => {
                 self.lowerer.errors.push(MirError::validation(

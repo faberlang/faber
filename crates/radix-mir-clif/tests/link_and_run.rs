@@ -1868,12 +1868,12 @@ fn host_tensor_object_runs_lift_and_sum() {
 fn host_tensor_object_imports_the_tensor_abi() {
     let mut types = TypeTable::new();
     let (program, types) = tensor_lift_program(&mut types);
-    let mut interner = Interner::new();
+    let interner = Interner::new();
     let route = radix_mir_clif::capability::DeviceRoute::default();
     let object = radix_mir_clif::emit_program_with_device(
         &program,
         &types,
-        &mut interner,
+        &interner,
         Some(MirFunctionId(1)),
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &radix_mir_clif::StructMeta::default(),

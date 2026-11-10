@@ -489,6 +489,7 @@ impl<'a> ClifCapability<'a> {
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
+            Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(_)) => None,
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
             _ => Some(Gap::Subset("unsupported type".to_owned())),
         }

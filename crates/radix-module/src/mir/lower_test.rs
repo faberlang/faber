@@ -3859,6 +3859,55 @@ incipit {
 }
 
 #[test]
+fn mir_generic_scratch_fields_substitute_type_and_size_arguments() {
+    let source = r"
+class Scratch<T, size D, size Q> {
+    let T label
+    mut tensor<f32, [D]> hidden
+    mut tensor<f32, [Q]> partial
+}
+
+@ public
+kernel fill<size N>(mut tensor<f32, [N]> output) → void {
+    for from output at [i] thread lane let old {
+        output[[i]] ← 1.0
+    }
+}
+
+fn fill_scratch<size D, size Q>(mut Scratch<int, D, Q> scratch) → void {
+    fill(mut scratch.hidden)
+    fill(mut scratch.partial)
+}
+
+fn identity<T>(T value) → T {
+    return value
+}
+
+main {
+    mut tensor<f32, [4]> hidden ← tf32[4] {}
+    mut tensor<f32, [2]> partial ← tf32[2] {}
+    mut Scratch<int, 4, 2> scratch ← Scratch<int, 4, 2> {
+        label = 7, hidden = hidden, partial = partial
+    }
+    fill_scratch(mut scratch)
+    print identity(scratch.label)
+}
+";
+    let session = Session::new(Config::default());
+    let unit = crate::driver::analyze_source(&session, "scratch.fab", source, AnalyzeRequest::default())
+        .expect("generic scratch checks");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("applied fields supply concrete call witnesses");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("mixed type/size field substitutions validate");
+    assert_eq!(
+        lowered.monomorphizations.len(),
+        4,
+        "one host helper, two fill extents, one identity"
+    );
+}
+
+#[test]
 fn mir_generic_call_with_indexed_list_element_lowers_and_validates() {
     let source = r#"
 functio identitas<T>(T x) → T {
