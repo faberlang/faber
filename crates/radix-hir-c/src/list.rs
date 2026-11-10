@@ -1643,9 +1643,15 @@ impl Emitter<'_> {
                 self.support.need(Helper::Add);
                 Operand::new(format!("faber_list_i64_sum({})", o(0)), Value::Exact)
             }
-            // Sized elements do not constrain the total to their own width. Each addition still
-            // enforces the runtime's exact window; a later store enforces the destination width.
-            MirCollectionOp::Sum if matches!(elem, Elem::Sized(_) | Elem::Saturating(_)) => {
+            // Sized and policy-word elements do not constrain the total to their own width.
+            // Each addition still enforces the runtime's exact window; a later store applies
+            // the destination's trapping, wrapping, or saturating policy.
+            MirCollectionOp::Sum
+                if matches!(
+                    elem,
+                    Elem::Sized(_) | Elem::Modular(_) | Elem::Saturating(_)
+                ) =>
+            {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
                 Operand::new(
