@@ -681,6 +681,28 @@ fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
     }
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
+    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .arg(&package),
+    );
+    assert_eq!(result.status, Some(64), "{result:?}");
+    assert!(
+        result.stdout.is_empty(),
+        "the kernel package never ran: {result:?}"
+    );
+    assert!(
+        result.stderr.contains(
+            "`--device reference` has no device session for kernel packages on `--target clif-jit`"
+        ),
+        "the unsupported selection is named: {result:?}"
+    );
+}
+
 /// A program that declares kernels runs its host half on the JIT by default, on the device the
 /// run selects with the worker and partition shape it asks for, and prints what the interpreted
 /// host prints. The device receipt appears once.
