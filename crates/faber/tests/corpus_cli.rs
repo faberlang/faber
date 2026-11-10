@@ -1392,23 +1392,11 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
         rows[0]["reason"]
     );
 
-    let relative_suite: PathBuf = suite
-        .path()
-        .components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect();
-    let pid = fs::read_to_string(
-        faber_cli::package::cache_dir()
-            .join("corpus")
-            .join(relative_suite)
-            .join("probe/case_0000/child.pid"),
-    )
-    .expect("the hanging case recorded its child")
-    .trim()
-    .to_owned();
+    let pid =
+        fs::read_to_string(corpus_cache_workspace(suite.path()).join("probe/case_0000/child.pid"))
+            .expect("the hanging case recorded its child")
+            .trim()
+            .to_owned();
     let alive = || {
         Command::new("sh")
             .args(["-c", "kill -0 \"$1\"", "sh", &pid])
@@ -1638,18 +1626,27 @@ fn exit_class_suite() -> tempfile::TempDir {
     temp
 }
 
-fn block_corpus_workspace(suite: &Path, target: &str) {
-    let relative: PathBuf = suite
+/// The Faber-cache workspace `faber corpus` uses for a suite outside the Git
+/// checkout: the suite's canonical path, mirrored under the cache. The CLI
+/// canonicalizes the suite first, so a temporary directory reached through a
+/// symlink (macOS `/var` → `/private/var`) lands under its real path; building
+/// the path from the uncanonical name would miss the workspace there.
+fn corpus_cache_workspace(suite: &Path) -> PathBuf {
+    let canonical = suite.canonicalize().expect("canonical suite path");
+    let relative: PathBuf = canonical
         .components()
         .filter_map(|component| match component {
             std::path::Component::Normal(name) => Some(name),
             _ => None,
         })
         .collect();
-    let lane = faber_cli::package::cache_dir()
+    faber_cli::package::cache_dir()
         .join("corpus")
         .join(relative)
-        .join(target);
+}
+
+fn block_corpus_workspace(suite: &Path, target: &str) {
+    let lane = corpus_cache_workspace(suite).join(target);
     fs::create_dir_all(lane.parent().expect("lane has workspace parent"))
         .expect("create workspace parent");
     fs::write(lane, "not a directory").expect("block cached lane workspace");
