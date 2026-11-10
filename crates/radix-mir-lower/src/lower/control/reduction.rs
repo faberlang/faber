@@ -566,10 +566,6 @@ impl FunctionBuilder<'_> {
             Op::All => MirConstant::Bool(true),
             _ => zero.clone(),
         };
-        let identity = match identity {
-            Some(identity) => Some(self.lower_expr_value(identity)?),
-            None => None,
-        };
         let accumulator = self.push_temp(accumulator_ty, expr.span);
         self.assign(
             MirPlace::temp(accumulator),
@@ -613,12 +609,13 @@ impl FunctionBuilder<'_> {
             start,
             end,
             step: step.as_deref(),
+            identity,
             kind: *kind,
             body,
             span: expr.span,
         });
         self.reduction_fold = previous;
-        lowered?;
+        let identity = lowered?.identity;
         if matches!(op, Op::Max | Op::Min) {
             if let Some(identity) = identity {
                 self.reduction_empty_identity(&bucket, identity, accumulator_ty, expr.span);
