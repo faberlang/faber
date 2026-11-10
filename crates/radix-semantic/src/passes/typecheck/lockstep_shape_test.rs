@@ -251,6 +251,7 @@ fn tensor_shape_preflight_preserves_the_closed_carrier_gate() {
                 &mut sources,
                 &[],
                 &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
+                false,
                 &mut body,
                 Span::default(),
             );

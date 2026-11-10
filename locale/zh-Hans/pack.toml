@@ -4601,9 +4601,6 @@ help = "保留一个 de 源；不要将 de 与嵌套子句组合"
 message = "迭代绑定组的数量与子句数不匹配"
 help = "每个循环子句写一个逗号分隔的绑定组"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "暂不支持嵌套循环子句"
-help = "目前请使用一个循环子句"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "无法证明锁步源的长度相等"
@@ -4613,13 +4610,61 @@ help = "使用静态可知长度相等的源"
 message = "锁步源不支持映射和集合"
 help = "使用由 {et} 连接的列表源"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "锁步 {ex} 子句不能将范围与可迭代源混合"
 help = "使用范围子句 {ab}，或在 {ex} 中仅使用可迭代源"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "范围子句 {ab} 不能用 {et} 连接源"
 help = "将每个范围写成逗号后的独立子句"
+
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "不支持此迭代绑定模式"
+help = "为每个范围或锁步源使用一个普通名称；单源循环支持解构"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "filum 迭代要求单一来源"
+help = "在单源循环中使用 {filum}"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "不支持此锁步绑定模式"
+help = "为每个锁步源绑定一个普通名称"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} 要求可索引的迭代来源"
+help = "使用支持坐标索引的来源"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "迭代来源不可迭代"
+help = "使用集合、范围或其他可迭代来源"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "锁步最多接受一个共享坐标"
+help = "锁步遍历中的 {apud} 最多使用一个共享坐标"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "锁步来源长度不同"
+help = "使用长度相同的来源"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "锁步绑定数与来源数不匹配"
+help = "为每个锁步来源绑定一个名称"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "锁步来源不是列表"
+help = "在锁步迭代中使用列表来源"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "范围界限绑定遮蔽了另一个绑定"
+help = "重命名循环绑定，使其不与范围界限中使用的名称相同"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "范围迭代混用了范围和非范围来源"
+help = "{ab} 后仅使用范围，或使用 {ex} 迭代列表来源"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "范围绑定数与来源数不匹配"
+help = "为每个范围来源绑定一个名称"
 
 [diagnostics.ENGINE001]
 message = '正在 MIR 解释器上运行（慢）：{detail}'
