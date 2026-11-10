@@ -510,6 +510,23 @@ impl<'a> DeviceSafeClassifier<'a> {
             && is_scalar(conversion.target_ty)
     }
 
+    /// Recognize a `d64`-to-integer conversion: the authored rounding hint
+    /// (`via`) rides the parameters and an inline recovery is optional. The
+    /// target emitter owns the rounding and the target width range check,
+    /// and refuses widths it cannot carry by name.
+    fn is_d64_int_conversion(&self, call: &MirRuntimeCall) -> bool {
+        let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+            return false;
+        };
+        call.args.len() == 1
+            && crate::is_d64_type(conversion.source_ty, self.types)
+            && !crate::is_d64_type(conversion.target_ty, self.types)
+            && matches!(
+                self.types.get(conversion.target_ty.semantic_id()),
+                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            )
+    }
+
     /// Classify semantic value families before checking their physical layouts. Unresolved types
     /// produce layout gaps; host-only and unhandled aggregate families produce policy gaps.
     /// Lane-local structs use field-wise value checks rather than the parameter memory-layout law.
@@ -1235,12 +1252,14 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             } => {
                 crate::visit::walk_stmt(self, stmt);
             }
-            // Scalar casts and d64 store conversions require structured lane control flow; the
-            // target still checks the conversion pair and fault behavior.
+            // Scalar casts, d64 store conversions, and d64-to-integer conversions with their
+            // authored rounding hint require structured lane control flow; the target still
+            // checks the conversion pair and fault behavior.
             MirStatementKind::RuntimeCall { call, .. }
                 if (self.in_lane_form_function || self.in_single_lane_function)
                     && (self.is_plain_scalar_conversion(call)
-                        || self.is_d64_store_conversion(call)) =>
+                        || self.is_d64_store_conversion(call)
+                        || self.is_d64_int_conversion(call)) =>
             {
                 crate::visit::walk_stmt(self, stmt);
             }

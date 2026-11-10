@@ -151,7 +151,7 @@ impl Checker<'_> {
     fn binding(&mut self, pattern: &BindingPattern, kind: DeclarationKind) {
         match pattern {
             BindingPattern::Ident(ident) => self.ident(ident, kind),
-            BindingPattern::Wildcard(_) => {}
+            BindingPattern::Wildcard(_) | BindingPattern::NameHole(_) => {}
             BindingPattern::Array {
                 elements, is_rest, ..
             } => {
@@ -224,6 +224,15 @@ impl Checker<'_> {
                     DeclarationKind::Local
                 };
                 self.binding(&decl.binding, kind);
+            }
+            StmtKind::SizeDecl(decl) => {
+                let module_constant = decl.is_static && self.top_level_stmt == Some(stmt.id);
+                let kind = if module_constant {
+                    DeclarationKind::Static
+                } else {
+                    DeclarationKind::Local
+                };
+                self.ident(&decl.name, kind);
             }
             StmtKind::Func(decl) => self.function(decl),
             StmtKind::Class(decl) => {

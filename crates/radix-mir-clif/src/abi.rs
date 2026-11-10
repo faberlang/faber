@@ -159,6 +159,14 @@ pub const TAG_REGEX: i64 = 14;
 /// The payload is an address, not the scale-8 stored integer carrier.
 pub const TAG_DEC: i64 = 15;
 
+/// The captured program arguments as a fresh list of text cells: () -> list handle.
+/// The list excludes the host executable name and each text value is owned by the run arena.
+pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_entry_args",
+    params: &[],
+    ret: Some(Ptr),
+};
+
 /// New empty map (flag 0) or set (flag 1); any nonzero flag selects set display.
 pub const MAP_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_map_new",
@@ -344,6 +352,12 @@ pub const TEXT_FROM_MAP: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Read one stdin line, returning none only when EOF precedes any bytes.
+pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_read_line",
+    params: &[],
+    ret: Some(Ptr),
+};
 /// Allocate a present optional payload: (tag, bits) -> non-null optional handle.
 /// Absence is represented separately by a null handle, not by any particular payload bits.
 pub const OPT_SOME: RuntimeSymbol = RuntimeSymbol {
@@ -476,6 +490,31 @@ pub const LIST_GET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_get",
     params: &[Ptr, I64],
     ret: Some(I64),
+};
+/// Current payload address of one `f64` cell: (list, zero-based index) -> non-null pointer.
+/// A negative or out-of-range index traps with the ordinary list-index failure; a cell with
+/// another tag traps rather than exposing its payload as float bits. The address is valid only
+/// until the next operation that can grow the list; callers reacquire it for every access.
+pub const LIST_F64_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_f64_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Current payload address of one signed `i64` cell: (list, zero-based index) -> non-null pointer.
+/// Bounds and tag failures trap as for [`LIST_F64_CELL`]. Reacquire the address for every access;
+/// list growth can replace the backing allocation.
+pub const LIST_I64_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_i64_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Current payload address of one bool cell: (list, zero-based index) -> non-null pointer.
+/// Bounds and tag failures trap as for [`LIST_F64_CELL`]. Reacquire the address for every access;
+/// list growth can replace the backing allocation.
+pub const LIST_BOOL_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_bool_cell",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
 };
 /// Overwrite an element in place: (list, zero-based index, tag, bits).
 /// A negative or out-of-range index traps; this operation never grows the list.
@@ -875,10 +914,17 @@ pub const SET_SUBSET: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I32],
     ret: Some(I8),
 };
-/// Scalar math: 0 exp, 1 ln, 2 log10, 3 sin, 4 cos, 5 tan, 6 cbrt.
+/// Scalar math: 0 exp, 1 ln, 2 log10, 3 sin, 4 cos, 5 tan, 6 cbrt, 7 asin,
+/// 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh, 13 asinh, 14 acosh, 15 atanh.
 pub const MATH_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_math_f64",
     params: &[I32, F64],
+    ret: Some(F64),
+};
+/// Quadrant-aware arctangent `atan2(y, x)` (libm).
+pub const FLOAT_ATAN2: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_float_atan2",
+    params: &[F64, F64],
     ret: Some(F64),
 };
 /// Float remainder with the sign of the dividend (`fmod`).
@@ -937,6 +983,15 @@ pub const LIST_READ_SCALAR: RuntimeSymbol = RuntimeSymbol {
 pub const SCALAR_BYTES: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_scalar_bytes",
     params: &[I64, I32, I32],
+    ret: Some(Ptr),
+};
+/// Every element of a list written as its own bytes, bulk-encoding the list:
+/// (list, byte count, flags) -> list of raw bytes, four times the elements for
+/// `list<f32>`, eight for `list<f64>`, and so on. Flags follow
+/// [`SCALAR_BYTES`] exactly (1 big-endian, 4 float); element tags are not checked.
+pub const LIST_ENCODE_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_encode_bytes",
+    params: &[Ptr, I32, I32],
     ret: Some(Ptr),
 };
 /// Intersection (mode 0) or union (mode 1) of two integer intervals:
@@ -1108,6 +1163,15 @@ pub const DEC_TRAP_STORE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_trap_store",
     params: &[Ptr, Ptr, I64],
     ret: None,
+};
+/// The raw cell carrier of a decimal tensor cell: the `d64` store policy
+/// (half-even at scale 8, trapped outside the `i64` carrier) applied once
+/// before the bits cross to the device bridge, whose decimal cells are raw
+/// [`TAG_INT`] carriers (value, suffix pointer, suffix length).
+pub const DEC_CELL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_cell",
+    params: &[Ptr, Ptr, I64],
+    ret: Some(I64),
 };
 /// Exact order of an integer and a float: -1, 0, 1, or 2 when unordered.
 pub const INT_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
@@ -1552,14 +1616,22 @@ pub mod device {
         params: &[I32, I64, Ptr, I64],
         ret: Some(I64),
     };
-    /// Read one element by coordinate list (checked): (handle, index list) -> element bits.
-    /// The element carrier is selected by the static tensor element type at the call site:
-    /// float elements return the `f64` carrier of the stored (possibly binary32-rounded)
-    /// value as raw bits; integer and boolean elements return their widened `i64` carrier.
-    /// An out-of-range or wrong-rank index terminates the run like the interpreter's
-    /// checked read; reads first make the backing host-current through the session.
+    /// Checked read (handle, index list) -> element bits. The element carrier is selected by
+    /// the static tensor element type at the call site: float elements return the `f64` carrier
+    /// of the stored (possibly binary32-rounded) value as raw bits; integer and boolean elements
+    /// return their widened `i64` carrier. An out-of-range or wrong-rank index terminates the
+    /// run like the interpreter's checked read; reads first make the backing host-current through
+    /// the session.
     pub const TENSOR_GET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_get",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
+    /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
+    /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
+    pub const TENSOR_GET_OPT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_opt",
         params: &[I64, Ptr],
         ret: Some(I64),
     };
@@ -1569,6 +1641,14 @@ pub mod device {
     pub const TENSOR_SET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
+        ret: None,
+    };
+    /// Copy one tensor into another's existing storage: (destination, source) -> void.
+    /// The bridge snapshots source values before writing, preserves destination identity, and
+    /// routes each write through tensor residency so a subsequent device call uploads them.
+    pub const TENSOR_COPY_INTO: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_copy_into",
+        params: &[I64, I64],
         ret: None,
     };
     /// Sum a dense tensor's logical elements and return scalar carrier bits. The element-kind
@@ -1594,14 +1674,15 @@ pub mod device {
         ret: Some(I64),
     };
     /// Evaluate serialized shape-check obligations against tagged call arguments:
-    /// (descriptor bytes, byte length, argument list) -> zero when every relation holds.
-    /// A nonzero return is a shape mismatch and terminates the run with the interpreter's
-    /// shape-mismatch failure; malformed descriptors are an embedder contract violation.
-    /// The descriptor encoding is [`encode_shape_check`].
+    /// (descriptor bytes, byte length, argument list) -> null when every relation holds, or a
+    /// text-handle carrying the recoverable mismatch when an obligation fails. Lowering routes
+    /// that error through a following failable call's error edge, preserving `do`/`catch`.
+    /// Malformed descriptors are an embedder contract violation. The descriptor encoding is
+    /// [`encode_shape_check`].
     pub const TENSOR_SHAPE_CHECK: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_shape_check",
         params: &[Ptr, I64, Ptr],
-        ret: Some(I32),
+        ret: Some(I64),
     };
     /// Read a tensor's extents: (handle) -> a fresh list of `TAG_INT` cells, one per axis in
     /// axis order, as the interpreter's `shape()` read produces.
@@ -1633,9 +1714,21 @@ pub mod device {
         params: &[I64, I64, Ptr],
         ret: Some(Ptr),
     };
+    /// Route one failable call to a device function through the embedder's kernel dispatcher,
+    /// completing the launch and taking a recoverable kernel fault at the call (the plain
+    /// handled-block contract; an omnia region queues instead and is not admitted here):
+    /// (function ordinal, mutable-argument mask, argument list) -> result list. The argument
+    /// list and the mutable/return result cells follow [`DEVICE_CALL`]. The list then carries
+    /// one `TAG_INT` status cell (zero ok, nonzero faulted) and one error cell: a `TAG_TEXT`
+    /// fault text when faulted, otherwise the null tag. A dispatcher failure (an unsupported
+    /// or fatal-fault launch) terminates the run with its device error, as [`DEVICE_CALL`] does.
+    pub const DEVICE_TRY_CALL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_try_call",
+        params: &[I64, I64, Ptr],
+        ret: Some(Ptr),
+    };
     /// The process argument vector as one fresh list of text cells: () -> list handle.
-    /// Serves the `processus::argv` provider route, which the interpreter resolves from
-    /// the host's captured program arguments; the bridge does the same.
+    /// The device embedder serves it from the run's captured program arguments.
     pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_entry_args",
         params: &[],
@@ -1687,16 +1780,41 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
+    /// Create a vector-element tensor by repeating one fill vector: (fill lane list, shape list of
+    /// `TAG_INT` cells, lane element kind code, lane count) -> handle. The fill list carries one
+    /// tagged scalar cell per lane; every logical cell is an independent copy of that vector, as
+    /// the interpreter's `tensor_create` over a vector element builds boxed vector values. The
+    /// lane kind must be one of the dense scalar codes; the storage keeps boxed vectors, exactly
+    /// as the interpreter's construction does, so kernel binding encodes lanes on upload.
+    pub const TENSOR_CREATE_LANES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_create_lanes",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Build a vector-element tensor from a flat list of vectors: (flat list whose cells are
+    /// `TAG_LIST` lane lists, shape list of `TAG_INT` cells, lane element kind code, lane count)
+    /// -> handle, or zero on a count mismatch, which records the counts for
+    /// [`TENSOR_FLAT_FAILURE`] exactly as [`TENSOR_FROM_FLAT`] does. Each cell's lane list must
+    /// carry exactly the lane count; the bridge traps otherwise, as a wrong-shape element is not
+    /// a recoverable conversion failure.
+    pub const TENSOR_FROM_FLAT_LANES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_from_flat_lanes",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
     /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
     /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
     /// image or a flat list built into a tensor, and a device call.
     pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
         [
             TENSOR_CREATE.name,
+            TENSOR_CREATE_LANES.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
             TENSOR_FROM_FLAT.name,
+            TENSOR_FROM_FLAT_LANES.name,
             DEVICE_CALL.name,
+            DEVICE_TRY_CALL.name,
         ]
         .contains(&symbol.name)
     }
@@ -1838,6 +1956,7 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
 /// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
+    ENTRY_ARGS,
     PRINT_I64,
     PRINT_WIDE,
     REGEX_COMPILE,
@@ -1876,6 +1995,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_EXTEND,
     LIST_LEN,
     LIST_GET,
+    LIST_F64_CELL,
+    LIST_I64_CELL,
+    LIST_BOOL_CELL,
     LIST_TAG,
     LIST_SET,
     LIST_CONTAINS,
@@ -1927,6 +2049,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_RECORD,
     TEXT_FROM_RECORD,
     PRINT_TEXT,
+    READ_LINE,
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,
@@ -1950,6 +2073,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SET_ALGEBRA,
     SET_SUBSET,
     MATH_F64,
+    FLOAT_ATAN2,
     FLOAT_REM,
     LIST_ARG_EXTREMUM,
     APPROX_INT,
@@ -1957,6 +2081,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_RETAG,
     LIST_READ_SCALAR,
     SCALAR_BYTES,
+    LIST_ENCODE_BYTES,
     INTERVAL_COMBINE,
     INTERVAL_QUERY,
     INTERVAL_MATERIALIZE,
@@ -1979,6 +2104,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,
+    DEC_CELL,
     INT_FLOAT_COMPARE,
     DEC_FROM_INT,
     DEC_FROM_FLOAT,

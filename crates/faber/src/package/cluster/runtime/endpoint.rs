@@ -146,9 +146,7 @@ impl Endpoint {
     pub(super) fn inspect(&mut self) -> Result<wire::WorkerStats, String> {
         route!(self, inspect())
     }
-}
 
-impl Endpoint {
     /// Accept a split-phase transfer; local effects finish now, remote completion may follow.
     ///
     /// # Errors
@@ -169,9 +167,7 @@ impl Endpoint {
     pub(super) fn abandon_transfers(&mut self) {
         route!(self, abandon_transfers());
     }
-}
 
-impl Endpoint {
     /// Request retirement through a frontier after all participating effects are observed.
     ///
     /// # Errors
@@ -179,9 +175,7 @@ impl Endpoint {
     pub(super) fn retire_completed(&mut self, through: wire::CompletionId) -> Result<(), String> {
         route!(self, retire_completed(through))
     }
-}
 
-impl Endpoint {
     /// Drop active socket traffic or close local worker state without remote acknowledgement.
     ///
     /// Subprocess ownership is separate; the runtime drops its process guards during abort.

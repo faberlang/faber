@@ -4,7 +4,7 @@
 //! the file body. Anywhere else at top level it is a named error; as an
 //! ordinary word it stays an identifier (contextual keyword).
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok};
+use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{StmtKind, Trivia};
@@ -57,7 +57,7 @@ fn region_name(result: &ParseResult) -> Option<String> {
 
 #[test]
 fn latin_region_names_the_file() {
-    let result = parse_ok("regio geometria\n\nimporta ex \"norma:chorda\" chorda\n");
+    let result = parse_ok_la("regio geometria\n\nimporta ex \"norma:chorda\" chorda\n");
     assert_eq!(region_name(&result).as_deref(), Some("geometria"));
     let program = result.program.expect("program");
     assert_eq!(program.statements.len(), 1);
@@ -66,7 +66,7 @@ fn latin_region_names_the_file() {
 
 #[test]
 fn file_without_region_has_no_region() {
-    let result = parse_ok("importa ex \"norma:chorda\" chorda\n");
+    let result = parse_ok_la("importa ex \"norma:chorda\" chorda\n");
     assert_eq!(region_name(&result), None);
 }
 
@@ -88,7 +88,7 @@ fn en_pack_does_not_claim_latin_region() {
 #[test]
 fn latin_region_leading_comment_block_rides_the_declaration() {
     let source = "# Geometria plana.\n# Puncta et lineae.\nregio geometria\n";
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let region = program.region.expect("region");
     let comments = region
@@ -101,7 +101,7 @@ fn latin_region_leading_comment_block_rides_the_declaration() {
 
 #[test]
 fn leading_comment_without_region_stays_on_first_statement() {
-    let result = parse_ok("# nota\nsit numerus x ← 1\n");
+    let result = parse_ok_la("# nota\nsit numerus x ← 1\n");
     let program = result.program.expect("program");
     assert!(program.region.is_none());
     assert!(
@@ -114,7 +114,7 @@ fn leading_comment_without_region_stays_on_first_statement() {
 
 #[test]
 fn latin_region_after_import_is_misplaced() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "importa ex \"norma:chorda\" chorda\nregio geometria\n",
         ParseExpectation::Args(&[("issue", "module_declaration_misplaced")]),
     );
@@ -122,7 +122,7 @@ fn latin_region_after_import_is_misplaced() {
 
 #[test]
 fn latin_region_after_declaration_is_misplaced() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit numerus x ← 1\nregio geometria\n",
         ParseExpectation::Args(&[("issue", "module_declaration_misplaced")]),
     );
@@ -130,7 +130,7 @@ fn latin_region_after_declaration_is_misplaced() {
 
 #[test]
 fn second_latin_region_is_duplicate() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "regio geometria\nregio alia\n",
         ParseExpectation::Args(&[("issue", "module_declaration_duplicate")]),
     );
@@ -138,7 +138,7 @@ fn second_latin_region_is_duplicate() {
 
 #[test]
 fn latin_region_word_stays_an_identifier_elsewhere() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "sit numerus regio ← 1\nfunctio f(numerus regio) → numerus {\n    redde regio\n}\n",
     );
     assert_eq!(region_name(&result), None);
@@ -157,7 +157,7 @@ fn en_module_word_stays_an_identifier_elsewhere() {
 fn back_to_back_default_imports_are_two_imports() {
     // A default-named import must not swallow the next line's `importa` as
     // its binding name.
-    let result = parse_ok("importa ex \"./a/geo\"\nimporta ex \"./b/linea\"\n");
+    let result = parse_ok_la("importa ex \"./a/geo\"\nimporta ex \"./b/linea\"\n");
     let program = result.program.expect("program");
     assert_eq!(program.statements.len(), 2);
     assert!(

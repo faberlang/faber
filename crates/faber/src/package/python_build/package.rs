@@ -68,6 +68,16 @@ pub(crate) fn generate_package_python_emission(
         return failure(diagnostics);
     };
 
+    if !package.nodes.contains_key(&entry_id) {
+        diagnostics.push(
+            package_diagnostic_error("package entry unit is absent from the analyzed nodes")
+                .with_file(input.display().to_string())
+                .with_arg("issue", "package_python_entry_missing")
+                .with_arg("target", "python"),
+        );
+        return failure(diagnostics);
+    }
+
     let collisions = python_module_file_collisions(package, &entry_id);
     if !collisions.is_empty() {
         diagnostics.extend(collisions);

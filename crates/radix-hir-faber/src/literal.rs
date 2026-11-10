@@ -199,6 +199,16 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Write an inferred regex literal as `_ /…/` rather than materializing its
+    /// `regex` type word. This preserves the distinction between a non-null
+    /// regex value inferred into an optional slot and the optional type-word
+    /// literal form.
+    pub(super) fn write_inferred_regex_literal(&self, pattern: Symbol, writer: &mut CodeWriter) {
+        writer.write("_ /");
+        self.write_regex_body(pattern, writer);
+        writer.write("/");
+    }
+
     /// Write the raw body of an inline regex literal (`/…/`).
     ///
     /// The HIR pattern is the raw slash-literal body, so a `/` whose preceding

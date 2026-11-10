@@ -157,8 +157,10 @@ fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32, [96]
 }
 
 fn check_dot(tensor<f32, [96]> a, tensor<f32, [96]> b) → void ⇥ string {
+    mut tensor<f32, [96]> product ← tf32[96] {}
     mut tensor<f32, [1]> actual ← tf32[1] {}
-    kernels.dot(a, b, mut actual)
+    kernels.multiply(a, b, mut product)
+    kernels.dot(product, mut actual)
     mut f64 expected ← 0.0
     for range 0 ‥ 96 let i {
         expected ← expected + (a[i] ↦ f64) * (b[i] ↦ f64)

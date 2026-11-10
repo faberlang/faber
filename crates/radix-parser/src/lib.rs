@@ -157,6 +157,11 @@ pub struct Parser {
     reader_type_surfaces: HashMap<String, String>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
+    /// Reader spelling to canonical key of each math prefix word (`sin x`).
+    ///
+    /// Registry-direct Latin by default; [`parse_with_options`] installs the
+    /// lexer's pack spellings. Consulted only in a unary operand slot.
+    reader_math_prefix_keys: HashMap<String, &'static str>,
     /// Source spellings found after type-declaration introducers in the token pre-scan.
     ///
     /// `casu` type-name lookahead is order-independent, including declarations later in the
@@ -309,6 +314,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         reader_keyword_surfaces,
         reader_type_latin_keys,
         reader_type_surfaces,
+        reader_math_prefix_keys,
         has_latin_fallback,
         keyword_surface,
         interner,
@@ -333,6 +339,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         keyword_surface,
         has_latin_fallback,
     );
+    parser.reader_math_prefix_keys = reader_math_prefix_keys;
     parser.parse_program()
 }
 
@@ -455,6 +462,10 @@ impl Parser {
             reader_type_latin_keys,
             reader_type_surfaces,
             has_latin_fallback,
+            reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
+                .iter()
+                .map(|key| ((*key).to_owned(), *key))
+                .collect(),
             declared_type_names: HashSet::new(),
             imported_type_names: HashSet::new(),
             nesting_depth: 0,
@@ -1271,6 +1282,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -1980,6 +1992,10 @@ impl Parser {
 pub mod test_support;
 
 #[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 
@@ -2110,6 +2126,9 @@ mod regex_literal_test;
 #[path = "rounding_glyph_test.rs"]
 mod rounding_glyph_test;
 
+#[cfg(test)]
+#[path = "math_word_test.rs"]
+mod math_word_test;
 #[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;
@@ -2274,3 +2293,7 @@ mod emitted_issue_rows_test;
 #[cfg(test)]
 #[path = "range_argument_test.rs"]
 mod range_argument_test;
+
+#[cfg(test)]
+#[path = "conversio_binary_operator_test.rs"]
+mod conversio_binary_operator_test;

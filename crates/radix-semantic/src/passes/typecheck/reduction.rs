@@ -9,8 +9,9 @@
 //! Inputs are resolved HIR plus the same analysis's type arena, interner, resolver, function
 //! roles, constant values, and lexical/range state. Lowering supplies a body and element binder
 //! together, or neither. Coordinate and lane bindings use `i32` in a kernel and `numerus` on
-//! the host; a grouped reduction needs an expected tensor bucket shape. Axis sum/mean probes
-//! also need the synthetic coordinate spellings interned by `numeric_twin.rs`.
+//! the host; a grouped reduction needs an expected tensor bucket shape with known rank, while
+//! extents may be runtime values. Axis sum/mean probes also need synthetic coordinate spellings
+//! interned by `numeric_twin.rs`.
 //!
 //! Checking annotates child HIR, interns result types, seeds and releases scoped coordinate
 //! ranges, and records coordinate extents in tensor edge policies. Axis expansion allocates
@@ -60,7 +61,7 @@ const ISSUE_REDUCTA_BODY_EFFECT: &str = "reducta_body_effect";
 const ISSUE_REDUCTA_BODY_CONTEXT: &str = "reducta_body_context";
 /// Group syntax must be a nonempty array of plain key expressions or one scalar key.
 const ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL: &str = "reducta_group_keys_not_literal";
-/// The group's key count must equal the result bucket's rank.
+/// The group's key count must equal the result bucket's known rank.
 const ISSUE_REDUCTA_GROUP_RANK_MISMATCH: &str = "reducta_group_rank_mismatch";
 /// `first` selects the first source element admitted by a predicate, so it requires a body.
 const ISSUE_REDUCTA_FIRST_REQUIRES_BODY: &str = "reducta_first_requires_body";
@@ -382,11 +383,13 @@ impl TypeChecker<'_> {
         expr.kind = match divisor {
             None => {
                 self.axis_reduction_results.insert(expr.id, result);
+                self.axis_reduction_ranks.insert(expr.id, kept.len());
                 reduction
             }
             Some(count) => {
                 let sum = self.synthesized(reduction, span);
                 self.axis_reduction_results.insert(sum.id, result);
+                self.axis_reduction_ranks.insert(sum.id, kept.len());
                 // The summed integer tensor becomes `fractus` through the
                 // ordinary tensor element `↦` row (the same HIR a written
                 // `grid.sum(axis 1) ↦ tf64[2]` yields) before the division.
@@ -539,8 +542,8 @@ impl TypeChecker<'_> {
 /// `group: None` selects a scalar reduction. A present group needs coordinates and nonempty
 /// plain-expression keys with integer types; these need not be compile-time constants.
 /// `expected` is a contextual store type or an axis expansion's provisional type. Only its
-/// tensor shape serves as the grouped bucket, and its extents must be known nonnegative
-/// literals. Group-key count must match bucket rank. No expected type means no inferred bucket.
+/// tensor shape serves as the grouped bucket, and its rank must be known; extents may be runtime
+/// values. Group-key count must match bucket rank. No expected type means no inferred bucket.
 /// `filum: Some` binds a lane integer and requires both kernel placement and a body.
 ///
 /// Boolean terms serve all/any/count/first; other operators need plain numeric scalars.
@@ -572,6 +575,7 @@ pub(super) fn check_reduction_expr(
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
     expected: Option<TypeId>,
+    expected_group_rank: Option<usize>,
     span: Span,
 ) -> TypeId {
     let source_ty = checker.check_expr(source);
@@ -664,7 +668,9 @@ pub(super) fn check_reduction_expr(
     let expected_group = expected.and_then(|ty| {
         // Keys select buckets but cannot determine their extents. Only a tensor expectation
         // supplies that shape; its element is not used to override the operator's result.
+        // A store into a `mut` tensor parameter expects the parameter's access-marked type.
         let ty = checker.resolve_inferred_type(ty);
+        let (_, ty) = checker.types.peel_access_marker(ty);
         match checker.types.get(ty) {
             Type::Tensor(element, shape) => Some((*element, *shape)),
             _ => None,
@@ -682,14 +688,17 @@ pub(super) fn check_reduction_expr(
         let group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(group_ty);
         let key_count = check_group_keys(checker, group, group_ty);
-        let rank_known = expected_group.is_some_and(|(_, shape)| {
-            crate::i64s_from_literal_index(shape, checker.types)
-                .is_some_and(|d| !d.is_empty() && d.iter().all(|extent| *extent >= 0))
+        let expected_rank = expected_group_rank.or_else(|| {
+            expected_group.and_then(|(_, shape)| match checker.types.get_index(shape) {
+                radix_types::IndexExpr::Tuple(dims) => Some(dims.len()),
+                radix_types::IndexExpr::Literal(_)
+                | radix_types::IndexExpr::Runtime(_)
+                | radix_types::IndexExpr::Affine { .. }
+                | radix_types::IndexExpr::Divide { .. } => Some(1),
+                _ => None,
+            })
         });
-        let expected_rank = expected_group.and_then(|(_, shape)| {
-            crate::i64s_from_literal_index(shape, checker.types).map(|d| d.len())
-        });
-        if !rank_known {
+        if expected_rank.is_none() {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 "reducta_group_extent_unknown",

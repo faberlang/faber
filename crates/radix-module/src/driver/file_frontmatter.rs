@@ -158,7 +158,11 @@ impl FileFrontmatter {
     /// selected. An empty string is still `Some`; no usable member yields `None`.
     #[must_use]
     pub fn probanda_first_tag(&self) -> Option<String> {
-        self.probanda_tags().into_iter().next()
+        self.table("probanda")?
+            .get("tags")?
+            .as_array()?
+            .iter()
+            .find_map(|value| value.as_str().map(str::to_owned))
     }
 
     /// Shared permissive lookup: a wrong type has the same result as a missing key.

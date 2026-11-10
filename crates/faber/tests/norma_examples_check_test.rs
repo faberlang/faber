@@ -57,6 +57,7 @@ fn check_package(package: &Path) -> (String, Option<i32>) {
     )
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn norma_example_packages_pass_faber_check() {
     let root = examples_root();

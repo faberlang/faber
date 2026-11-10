@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, inline, program, rejected, rejected_construct};
 
 #[test]
 fn failable_function_carries_the_channel() {
@@ -43,6 +43,27 @@ fn an_uncalled_function_is_marked_unused() {
         code.contains("static __attribute__((unused)) int64_t f_idle(void) {\n"),
         "{code}"
     );
+}
+
+#[test]
+fn unreferenced_async_and_promissum_declarations_do_not_block_an_executable() {
+    let code = emitted(
+        "fn pass_failable(promise<int ⇥ string> pending) → promise<int ⇥ string> {\n    return pending\n}\nfn compute() async → int {\n    return 7\n}\nmain {\n    print \"promissum typus notus\"\n}",
+    );
+    assert!(code.contains("promissum typus notus"), "{code}");
+    assert!(!code.contains("f_pass_failable"), "{code}");
+    assert!(!code.contains("f_compute"), "{code}");
+}
+
+#[test]
+fn a_referenced_async_function_still_has_a_named_c_refusal() {
+    let construct = rejected_construct(
+        "async_call.fab",
+        &crate::test_support::inline(
+            "fn compute() async → int {\n    return 7\n}\nmain {\n    let promise<int> result ← compute()\n}",
+        ),
+    );
+    assert_eq!(construct, "async or generator function");
 }
 
 #[test]
@@ -112,6 +133,34 @@ fn an_uncalled_generic_function_is_skipped() {
     let code = emitted("fn id<T>(T x) → T {\n    return x\n}\nmain {\n    print \"ok\"\n}");
     assert!(!code.contains("f_id"), "{code}");
     assert!(code.contains("\"ok\""), "{code}");
+}
+
+#[test]
+fn an_explicit_generic_identity_call_is_monomorphized_for_c() {
+    let code = program(
+        "case.fab",
+        &inline(
+            "fn id<T>(T value) → T {\n    return value\n}\nmain {\n    print id<string>(\"creata\")\n}",
+        ),
+    );
+    assert!(code.contains("static const char *f_id_generic_"), "{code}");
+    assert!(code.contains("return p_value;"), "{code}");
+    assert!(code.contains("f_id_generic_"), "{code}");
+}
+
+#[test]
+fn an_explicit_generic_non_identity_call_is_refused_by_name() {
+    let construct = rejected(
+        "fn first<T>(T x, T y) → T {\n    return x\n}\nmain {\n    print first<string>(\"a\", \"b\")\n}",
+    );
+    assert_eq!(construct, "generic or propagating call");
+}
+
+#[test]
+fn an_identity_generic_with_a_declared_default_keeps_the_generic_refusal() {
+    let construct =
+        rejected("fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id<int>(42)\n}");
+    assert_eq!(construct, "generic or propagating call");
 }
 
 #[test]

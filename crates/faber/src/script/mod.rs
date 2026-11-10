@@ -102,9 +102,9 @@ pub fn run_source(source: &str, host: &mut dyn Host) -> Result<ExitCode, RunSour
 ///
 /// Creates a fresh [`Session`] with the product-default English reader, the frontmatter pack
 /// loader, and a discovered development locale root when available. Its configured target is
-/// `HirTypeScript`, but execution still follows the MIR interpreter, not a TypeScript emitter.
-/// Callers supplying their own configuration or device policy use [`run_with_session`]. This
-/// convenience route passes `DeviceSelection::Auto` without constructing a device dispatcher.
+/// `MirStepper`, matching the MIR interpreter that executes the source. Callers supplying their
+/// own configuration or device policy use [`run_with_session`]. This convenience route passes
+/// `DeviceSelection::Auto` without constructing a device dispatcher.
 ///
 /// Routing examines `source`. If `name` names an existing file and the package route is selected,
 /// execution reads that file instead; callers must keep both consistent. Otherwise a
@@ -125,7 +125,7 @@ pub fn run_named(
     source: &str,
     host: &mut dyn Host,
 ) -> Result<ExitCode, RunSourceError> {
-    let config = faber_cli::package::default_config_with_locale(Target::HirTypeScript)
+    let config = faber_cli::package::default_config_with_locale(Target::MirStepper)
         .map_err(|diagnostic| RunSourceError::Frontend(vec![*diagnostic]))?
         .with_dev_locale_root();
     let session = Session::new(config);

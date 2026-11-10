@@ -12,7 +12,7 @@
 //! initializer, a `copy`/`own` marker and a pattern each have a named issue.
 //! Tests identify diagnostics by issue and args, never by message text.
 
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AstMutability as Mutability, StmtKind, TypeMode};
@@ -93,7 +93,7 @@ fn first_local(result: &ParseResult) -> &radix_syntax::VarDecl {
 
 #[test]
 fn runtime_const_is_retired_in_latin() {
-    let result = parse_program(&body("fixum numerus x ← 5"));
+    let result = parse_program_la(&body("fixum numerus x ← 5"));
     assert_issue(&result, "runtime_const_retired", "fixum", Some("x"));
 }
 
@@ -111,7 +111,7 @@ fn deferred_runtime_const_is_retired_too() {
 
 #[test]
 fn compile_time_const_still_parses() {
-    let _ = parse_ok("fixum numerus LIMES = 4 * 1024");
+    let _ = parse_ok_la("fixum numerus LIMES = 4 * 1024");
     let result = parse_en(&body("const int LIMIT = 10"));
     assert!(result.success(), "{:?}", result.errors);
 }
@@ -161,7 +161,7 @@ fn every_binding_word_infers_through_the_underscore_slot() {
         "de _ x ← head",
         "fixum _ X = 5",
     ] {
-        let result = parse_program(&format!(
+        let result = parse_program_la(&format!(
             "functio f() → numerus {{\n    {statement}\n    redde 0\n}}"
         ));
         assert!(result.success(), "{statement}: {:?}", result.errors);
@@ -188,7 +188,7 @@ fn a_declaration_without_a_type_slot_is_named() {
         ("de x ← head", "de", "x"),
         ("fixum X = 5", "fixum", "X"),
     ] {
-        let result = parse_program(&format!(
+        let result = parse_program_la(&format!(
             "functio f() → numerus {{\n    {statement}\n    redde 0\n}}"
         ));
         assert_issue(&result, "binding_type_slot_required", keyword, Some(name));
@@ -209,7 +209,7 @@ fn a_binder_takes_no_type_slot() {
         "sit lista<numerus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
         "sit _ n ← reducta via summa ex xs apud [i] sit s { redde s }",
     ] {
-        let result = parse_program(&binder_body_la(source));
+        let result = parse_program_la(&binder_body_la(source));
         assert!(result.success(), "{source}: {:?}", result.errors);
     }
     let english = parse_en(&binder_body("for range 0‥3 let i { tacet }"));
@@ -321,7 +321,7 @@ fn let_and_mut_binders_parse_in_every_binder_position() {
         "sit lista<numerus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
         "sit numerus n ← reducta via summa ex xs apud [i] sit s { redde s }",
     ] {
-        let result = parse_program(&binder_body_la(source));
+        let result = parse_program_la(&binder_body_la(source));
         assert!(result.success(), "{source}: {:?}", result.errors);
     }
 }
@@ -336,7 +336,7 @@ fn a_const_binder_is_retired_in_each_binder_position() {
         "sit lista<numerus> ys ← ordinata via ascendens ex xs fixum p { redde [p] }",
         "sit numerus n ← reducta via summa ex xs apud [i] fixum s { redde s }",
     ] {
-        let result = parse_program(&binder_body_la(source));
+        let result = parse_program_la(&binder_body_la(source));
         assert_issue(&result, "binder_fixum_retired", "fixum", None);
     }
 }
@@ -344,7 +344,7 @@ fn a_const_binder_is_retired_in_each_binder_position() {
 #[test]
 fn a_const_binder_in_a_match_arm_is_retired() {
     let source = "discerne x {\n    casu Punctum fixum a, b { tacet }\n}";
-    let result = parse_program(&binder_body_la(source));
+    let result = parse_program_la(&binder_body_la(source));
     assert_issue(&result, "binder_fixum_retired", "fixum", None);
 }
 
@@ -357,7 +357,7 @@ fn a_const_binder_is_retired_in_english() {
 #[test]
 fn a_ref_binder_is_refused() {
     for source in ["itera ex xs de x { tacet }", "ex punctum de x, y"] {
-        let result = parse_program(&binder_body_la(source));
+        let result = parse_program_la(&binder_body_la(source));
         assert_issue(&result, "ref_binder_refused", "de", None);
     }
 }
@@ -365,10 +365,10 @@ fn a_ref_binder_is_refused() {
 #[test]
 fn a_let_binder_pattern_list_keeps_the_et_separator_law() {
     let source = "discerne x {\n    casu Circulus sit r et Quadratum sit a, b { tacet }\n}";
-    let result = parse_program(&binder_body_la(source));
+    let result = parse_program_la(&binder_body_la(source));
     assert!(result.success(), "{:?}", result.errors);
     let comma = "discerne x {\n    casu Circulus sit r, Quadratum sit a { tacet }\n}";
-    let result = parse_program(&binder_body_la(comma));
+    let result = parse_program_la(&binder_body_la(comma));
     assert!(
         result
             .errors
@@ -406,7 +406,7 @@ fn let_and_mut_field_modifiers_parse_in_english_and_latin() {
     let english = parse_en("class P {\n    let int x\n    mut int y = 3\n}\n");
     assert!(english.success(), "{:?}", english.errors);
     assert_eq!(field_modifiers(&english), vec![Some(Fixum), Some(Varia)]);
-    let latin = parse_program("genus P {\n    sit numerus x\n    varia numerus y = 3\n}\n");
+    let latin = parse_program_la("genus P {\n    sit numerus x\n    varia numerus y = 3\n}\n");
     assert!(latin.success(), "{:?}", latin.errors);
     assert_eq!(field_modifiers(&latin), vec![Some(Fixum), Some(Varia)]);
 }
@@ -419,7 +419,7 @@ fn a_const_field_modifier_is_the_type_level_constant() {
         field_modifiers(&english),
         vec![Some(radix_syntax::FieldModifier::Const)]
     );
-    let latin = parse_program("genus P {\n    fixum numerus X = 1\n    varia numerus y\n}\n");
+    let latin = parse_program_la("genus P {\n    fixum numerus X = 1\n    varia numerus y\n}\n");
     assert!(latin.success(), "{:?}", latin.errors);
 }
 
@@ -427,7 +427,7 @@ fn a_const_field_modifier_is_the_type_level_constant() {
 fn a_ref_field_modifier_is_refused() {
     let english = parse_en("class P {\n    ref int x\n}\n");
     assert_issue(&english, "ref_field_refused", "ref", None);
-    let latin = parse_program("genus P {\n    de numerus x\n}\n");
+    let latin = parse_program_la("genus P {\n    de numerus x\n}\n");
     assert_issue(&latin, "ref_field_refused", "de", None);
 }
 
@@ -438,7 +438,7 @@ fn a_retired_field_word_followed_by_a_modifier_is_a_repeat() {
         "genus P {\n    sit fixum numerus x\n}\n",
         "genus P {\n    de varia numerus x\n}\n",
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             result
                 .errors

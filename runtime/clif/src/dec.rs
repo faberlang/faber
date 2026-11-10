@@ -18,6 +18,7 @@ use std::cmp::Ordering;
 const STORED_SCALE: u32 = 8;
 
 /// One decimal value.
+#[derive(Clone, Copy)]
 pub(crate) struct Dec {
     pub(crate) carrier: i128,
     pub(crate) scale: u32,
@@ -357,6 +358,35 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_trap_store(
         String::from_utf8_lossy(bytes)
     );
     exit_trap(&message, TrapKind::ProgramLogic)
+}
+
+/// The raw cell carrier of a decimal tensor cell: the value rounded half-even
+/// to scale 8 and range-checked as the stored `d64` carrier, which is the
+/// `i64` mantissa the device bridge exchanges for a decimal cell. Traps
+/// through [`__faber_clif_v1_dec_trap_store`] when the value does not fit.
+///
+/// # Safety
+///
+/// `value` came from this module; `suffix` is null or points to `length`
+/// readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_cell(
+    arena: *const super::Arena,
+    value: *const u8,
+    suffix: *const u8,
+    length: i64,
+) -> i64 {
+    let stored = unsafe { __faber_clif_v1_dec_store(arena, value) };
+    if stored.is_null() {
+        unsafe { __faber_clif_v1_dec_trap_store(arena, value, suffix, length) };
+    }
+    let (carrier, _) = unsafe { parts(stored) };
+    match i64::try_from(carrier) {
+        Ok(raw) => raw,
+        // Unreachable after the stored-range check above; kept as the module's
+        // own overflow ending rather than a silent truncation.
+        Err(_) => unsafe { __faber_clif_v1_dec_trap_store(arena, value, suffix, length) },
+    }
 }
 
 /// Exact order of an integer and a float: -1, 0, 1, or 2 when unordered.

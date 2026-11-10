@@ -80,7 +80,15 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
                 .with_arg("issue", radix_lexer::INLINE_COMMENT_ISSUE)
                 .with_arg("comment", text);
             error.error_kind = Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment));
-            parser.errors.push(error);
+            // A rejected inline comment can make the parser lose later syntax
+            // (for example, a closing brace after `#`). Report the lexical
+            // cause before recovery errors so callers see the useful phase.
+            let first_non_lex = parser
+                .errors
+                .iter()
+                .take_while(|existing| matches!(existing.error_kind, Some(PhaseErrorKind::Lex(_))))
+                .count();
+            parser.errors.insert(first_non_lex, error);
         } else {
             parser.errors.push(
                 ParseError::structured(ParseErrorKind::CommentPlacementInvalid, span)

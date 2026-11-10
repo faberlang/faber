@@ -12,7 +12,7 @@ diagnostic = "SEM010:return_thread_outside_lane"
 
 [case.expect]
 check_only = true
-stderr_contains = "{reason}"
+stderr_contains = "SEM010:return_thread_outside_lane"
 
 +++ faber
 

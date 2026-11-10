@@ -66,7 +66,10 @@ fn render_with_parameter_types(
         .into_iter()
         .enumerate()
         .map(|(index, ty)| HirParam {
-            def_id: DefId(USER_DEF_ID_BASE + index as u32),
+            def_id: DefId(
+                USER_DEF_ID_BASE
+                    + u32::try_from(index).expect("index is bounded by the u32 parameter arity"),
+            ),
             name: interner.intern(&format!("p{index}")),
             ty,
             mode: HirParamMode::Owned,

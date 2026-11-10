@@ -1,0 +1,45 @@
++++ toml
+[case]
+category = "simulation"
+
++++ faber
+# Route smoke for the schelling-nd simulation: the 8 x 8, seed 42, 30%
+# fixture workload through the package's own driver and kernels, pinned
+# cell for cell against the independent Python oracle. All three routes
+# (reference, cpu, metal) print this transcript byte-identically.
+#
+#   faber run --device reference corpus/simulations/schelling-nd/smoke
+#   faber run --device cpu --threads 4 corpus/simulations/schelling-nd/smoke
+#   faber run --device metal corpus/simulations/schelling-nd/smoke
+
+import from "§schelling/sim" sim
+
+main {
+    sim.run(2, 8, 0, 0, 3, 42, 20)
+}
+
++++ text stdout
+params,2,8,64,57,8,0,42
+memory,64,3132,3
+init,15
+flips,0,6
+round,0,15
+flips,1,0
+round,1,0
+stop,2,0
+metrics_like,298.0,408.0,0.7303921568627451,28.5
+metrics_pairs,50,206
+metrics_moves,15,15,15,1.0
+metrics_blocks,2,13
+metrics_casc,1.1538461538461537,2
+metrics_flips,0.4,2.5
+block_max,29
+boardhash,1561261844
+board,[0, 2, 1, 0, 2, 2, 0, 0]
+board,[2, 1, 1, 0, 1, 0, 1, 2]
+board,[2, 2, 1, 1, 1, 1, 1, 2]
+board,[2, 1, 1, 1, 1, 1, 1, 2]
+board,[2, 2, 1, 0, 1, 1, 2, 2]
+board,[2, 2, 1, 1, 1, 1, 2, 2]
+board,[2, 2, 1, 1, 1, 2, 2, 2]
+board,[2, 2, 2, 1, 1, 2, 2, 2]

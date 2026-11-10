@@ -425,6 +425,7 @@ impl FunctionBuilder<'_> {
             group: None,
             group_dims: Vec::new(),
             error_tensor: None,
+            dynamic_output: None,
             element: None,
         };
         self.combine_reduction_bucket(&fold, &bucket, MirOperand::Place(MirPlace::local(term_local)), span);

@@ -1,9 +1,7 @@
-+++ faber test
-
-+++
++++ toml
 locale = "en"
 
-+++
++++ faber test
 
 import from "norma:process" process
 import from "norma:time" time
@@ -25,6 +23,11 @@ describe "n2 leaves" {
     }
 
     test "process exec returns stdout" {
-        assert process.exec("printf proba-ok") ≡ "proba-ok"
+        do {
+            assert process.exec("printf proba-ok") ≡ "proba-ok"
+        }
+        catch err {
+            assert false
+        }
     }
 }

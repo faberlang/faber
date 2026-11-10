@@ -1270,7 +1270,9 @@ fn lowers_main_exit_tail_as_int_returning_entry() {
 
 #[test]
 fn lowers_non_integer_exit_tail_keeps_void_entry() {
-    let dump = dump_source(r#"incipit exitus "x" { tacet }"#);
+    // SEM010 now rejects a non-integer entry tail before MIR lowering. Keep
+    // the void-entry lowering proof on the canonical no-exit form instead.
+    let dump = dump_source("incipit { tacet }");
 
     assert!(
         dump.starts_with("function f0 -> ty#5 {"),
@@ -1322,8 +1324,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
 
     assert!(builder.lower_local(&local, span).is_none());
@@ -1343,8 +1344,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     assert!(builder.lower_local(&deferred, span).is_some());
     assert!(builder.bindings.contains_key(&DefId(10)));
@@ -5493,18 +5493,43 @@ fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
 // SFR-4: sequential `reducta via summa ex` MIR fold over the apud tensor-iteration arm
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_identity_term_lowers_to_a_fold() {
-    // Identity term: every element folds with `+` from a zero accumulator —
-    // matching `a.summa()` for this tensor.
-    let dump = dump_source(
-        r"functio total(tensor<f32, [8]> a) → f32 {
+fn sequential_reduction_sum_identity_term_uses_the_portable_fold() {
+    let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s { redde s }
-}",
+}";
+    let unit = analyze(source);
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("sequential sum fold lowers");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host sum must read elements in MIR:\n{dump}"
     );
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
-    assert!(dump.contains("0.0"), "accumulator zero-init must be present:\n{dump}");
-    assert!(dump.contains('+'), "the fold combine must be an add:\n{dump}");
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
+            )
+        })
+        .count();
+    assert!(
+        additions >= 2,
+        "the fold must advance its index and accumulate the yielded element:\n{dump}"
+    );
 }
 
 #[test]
@@ -5531,23 +5556,63 @@ fn sequential_reduction_sum_integer_term_folds_int_zero() {
     );
 }
 
+#[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
-    // Non-identity term: the body's local mutation still folds once per
-    // element — term `s + 1.0` over 8 lanes.
-    let dump = dump_source(
-        r"functio total(tensor<f32, [8]> a) → f32 {
+fn sequential_reduction_sum_transformed_term_runs_inside_the_portable_fold() {
+    let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s {
         varia f32 t ← s
         t ← t + 1.0
         redde t
     }
-}",
-    );
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
+}";
+    let unit = analyze(source);
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("transformed sequential sum fold lowers");
     assert!(
         dump.contains("runtime collection tensor_get"),
-        "element gather must ride the tensor arm:\n{dump}"
+        "host sum must read elements in MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
+            )
+        })
+        .count();
+    assert!(
+        additions >= 3,
+        "the fold must advance its index, transform the element, and accumulate it:\n{dump}"
+    );
+}
+
+#[test]
+fn ungrouped_float_host_sum_uses_the_portable_sequential_fold() {
+    let dump = dump_source(
+        r"functio total(tensor<f32, [4]> values) → f32 {
+    redde reducta via summa ex values
+}",
+    );
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "flat host sums must traverse the source tensor in portable MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "host-only sums must not require a device reduction ABI:\n{dump}"
     );
 }
 

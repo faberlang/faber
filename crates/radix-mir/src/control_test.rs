@@ -234,7 +234,9 @@ fn indexed_fn(blocks: Vec<MirBlock>) -> MirFunction {
     )
 }
 
-fn expect_none<T: std::fmt::Debug>(name: &str, found: Option<T>) {
+type Break = fn(&mut MirFunction);
+
+fn expect_none<T: std::fmt::Debug>(name: &str, found: Option<&T>) {
     assert!(found.is_none(), "{name}: expected rejection, got {found:?}");
 }
 
@@ -310,7 +312,6 @@ fn scalar_loop_tolerates_empty_unreachable_blocks_only() {
 
 #[test]
 fn scalar_loop_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("loop local is immutable", |f| f.locals[1].mutable = false),
         ("loop local is not declared", |f| f.locals.truncate(1)),
@@ -319,7 +320,7 @@ fn scalar_loop_rejects_each_broken_property() {
         }),
         ("no parameter", |f| f.params.clear()),
         ("entry does not goto", |f| {
-            f.blocks[0].terminator.kind = ret_none()
+            f.blocks[0].terminator.kind = ret_none();
         }),
         ("entry assigns the parameter", |f| {
             f.blocks[0].statements = vec![local_assign(0)];
@@ -343,7 +344,7 @@ fn scalar_loop_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(1)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("body does not update the loop local", |f| {
             f.blocks[2].statements = vec![temp_assign(2)];
@@ -355,16 +356,16 @@ fn scalar_loop_rejects_each_broken_property() {
             f.blocks[2].terminator.kind = goto(3);
         }),
         ("exit has a statement", |f| {
-            f.blocks[3].statements = vec![temp_assign(3)]
+            f.blocks[3].statements = vec![temp_assign(3)];
         }),
         ("exit returns nothing", |f| {
-            f.blocks[3].terminator.kind = ret_none()
+            f.blocks[3].terminator.kind = ret_none();
         }),
         ("exit returns a constant", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("exit returns another local", |f| {
-            f.blocks[3].terminator.kind = ret_local(0)
+            f.blocks[3].terminator.kind = ret_local(0);
         }),
         ("condition targets a missing block", |f| {
             f.blocks[1].terminator.kind = branch(2, 77);
@@ -379,7 +380,7 @@ fn scalar_loop_rejects_each_broken_property() {
     for (name, break_it) in cases {
         let mut f = scalar_loop();
         break_it(&mut f);
-        expect_none(name, structured_scalar_loop(&f));
+        expect_none(name, (structured_scalar_loop(&f)).as_ref());
     }
 }
 
@@ -440,7 +441,6 @@ fn scalar_loop_break_and_continue_differ_by_the_control_target() {
 
 #[test]
 fn scalar_loop_control_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("loop local is immutable", |f| f.locals[1].mutable = false),
         ("two parameters", |f| {
@@ -453,10 +453,10 @@ fn scalar_loop_control_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(1)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("body is not a branch", |f| {
-            f.blocks[2].terminator.kind = goto(4)
+            f.blocks[2].terminator.kind = goto(4);
         }),
         ("body branches with a non-temp statement", |f| {
             f.blocks[2].statements = vec![local_assign(1)];
@@ -471,10 +471,10 @@ fn scalar_loop_control_rejects_each_broken_property() {
             f.blocks[4].terminator.kind = goto(5);
         }),
         ("exit has a statement", |f| {
-            f.blocks[5].statements = vec![temp_assign(3)]
+            f.blocks[5].statements = vec![temp_assign(3)];
         }),
         ("exit returns a different local", |f| {
-            f.blocks[5].terminator.kind = ret_local(0)
+            f.blocks[5].terminator.kind = ret_local(0);
         }),
         ("body targets a missing control block", |f| {
             f.blocks[2].terminator.kind = branch(77, 4);
@@ -487,8 +487,8 @@ fn scalar_loop_control_rejects_each_broken_property() {
         for control_target in [5, 1] {
             let mut f = scalar_control(control_target);
             break_it(&mut f);
-            expect_none(name, structured_scalar_loop_break(&f));
-            expect_none(name, structured_scalar_loop_continue(&f));
+            expect_none(name, (structured_scalar_loop_break(&f)).as_ref());
+            expect_none(name, (structured_scalar_loop_continue(&f)).as_ref());
         }
     }
 }
@@ -531,7 +531,6 @@ fn indexed_write_loop_reports_its_blocks_and_accepts_either_statement_order() {
 
 #[test]
 fn indexed_write_loop_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters is not an indexed kernel", |f| {
             f.params.truncate(2);
@@ -565,16 +564,16 @@ fn indexed_write_loop_rejects_each_broken_property() {
             f.blocks[2].terminator.kind = goto(3);
         }),
         ("exit returns a value", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("exit has a statement", |f| {
-            f.blocks[3].statements = vec![temp_assign(3)]
+            f.blocks[3].statements = vec![temp_assign(3)];
         }),
         ("a stray returning block", |f| {
             f.blocks.push(block(4, vec![], ret_none()));
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = ret_none()
+            f.blocks[1].terminator.kind = ret_none();
         }),
         ("condition assigns a local", |f| {
             f.blocks[1].statements = vec![local_assign(3)];
@@ -583,7 +582,7 @@ fn indexed_write_loop_rejects_each_broken_property() {
     for (name, break_it) in cases {
         let mut f = indexed_loop();
         break_it(&mut f);
-        expect_none(name, structured_indexed_write_loop(&f));
+        expect_none(name, (structured_indexed_write_loop(&f)).as_ref());
     }
 }
 
@@ -624,7 +623,6 @@ fn indexed_write_loop_break_and_continue_differ_by_the_control_target() {
 
 #[test]
 fn indexed_write_loop_control_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.truncate(2)),
         ("loop local is immutable", |f| f.locals[3].mutable = false),
@@ -632,10 +630,10 @@ fn indexed_write_loop_control_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(3)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("body is not a branch", |f| {
-            f.blocks[2].terminator.kind = goto(4)
+            f.blocks[2].terminator.kind = goto(4);
         }),
         ("body branches with a local assignment", |f| {
             f.blocks[2].statements = vec![local_assign(3)];
@@ -653,10 +651,10 @@ fn indexed_write_loop_control_rejects_each_broken_property() {
             f.blocks[4].terminator.kind = goto(5);
         }),
         ("exit returns a value", |f| {
-            f.blocks[5].terminator.kind = ret_const()
+            f.blocks[5].terminator.kind = ret_const();
         }),
         ("exit has a statement", |f| {
-            f.blocks[5].statements = vec![temp_assign(3)]
+            f.blocks[5].statements = vec![temp_assign(3)];
         }),
         ("a stray returning block", |f| {
             f.blocks.push(block(6, vec![], ret_none()));
@@ -666,8 +664,8 @@ fn indexed_write_loop_control_rejects_each_broken_property() {
         for control_target in [5, 1] {
             let mut f = indexed_control(control_target);
             break_it(&mut f);
-            expect_none(name, structured_indexed_write_loop_break(&f));
-            expect_none(name, structured_indexed_write_loop_continue(&f));
+            expect_none(name, (structured_indexed_write_loop_break(&f)).as_ref());
+            expect_none(name, (structured_indexed_write_loop_continue(&f)).as_ref());
         }
     }
 }
@@ -704,20 +702,19 @@ fn nested_scalar_loop_branch_reports_then_and_continuation() {
 
 #[test]
 fn nested_scalar_loop_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("five blocks", |f| {
             f.blocks.pop();
         }),
         ("seven blocks", |f| {
-            f.blocks.push(block(6, vec![], ret_none()))
+            f.blocks.push(block(6, vec![], ret_none()));
         }),
         ("two parameters", |f| {
             f.params.push(f.params[0].clone());
         }),
         ("loop local is immutable", |f| f.locals[1].mutable = false),
         ("entry is not a goto", |f| {
-            f.blocks[0].terminator.kind = ret_none()
+            f.blocks[0].terminator.kind = ret_none();
         }),
         ("entry does not goto the condition", |f| {
             f.blocks[0].terminator.kind = goto(2);
@@ -726,7 +723,7 @@ fn nested_scalar_loop_branch_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(1)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("condition body is the wrong block", |f| {
             f.blocks[1].terminator.kind = branch(4, 3);
@@ -753,19 +750,19 @@ fn nested_scalar_loop_branch_rejects_each_broken_property() {
             f.blocks[5].terminator.kind = goto(3);
         }),
         ("exit has a statement", |f| {
-            f.blocks[3].statements = vec![temp_assign(3)]
+            f.blocks[3].statements = vec![temp_assign(3)];
         }),
         ("exit returns nothing", |f| {
-            f.blocks[3].terminator.kind = ret_none()
+            f.blocks[3].terminator.kind = ret_none();
         }),
         ("exit returns a different local", |f| {
-            f.blocks[3].terminator.kind = ret_local(0)
+            f.blocks[3].terminator.kind = ret_local(0);
         }),
     ];
     for (name, break_it) in cases {
         let mut f = nested_scalar_loop();
         break_it(&mut f);
-        expect_none(name, structured_nested_scalar_loop_branch(&f));
+        expect_none(name, (structured_nested_scalar_loop_branch(&f)).as_ref());
     }
 }
 
@@ -816,7 +813,6 @@ fn nested_indexed_write_loop_branch_requires_write_before_update() {
 
 #[test]
 fn nested_indexed_write_loop_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("five blocks", |f| {
             f.blocks.pop();
@@ -824,7 +820,7 @@ fn nested_indexed_write_loop_branch_rejects_each_broken_property() {
         ("two parameters", |f| f.params.truncate(2)),
         ("loop local is immutable", |f| f.locals[3].mutable = false),
         ("entry is not a goto", |f| {
-            f.blocks[0].terminator.kind = ret_none()
+            f.blocks[0].terminator.kind = ret_none();
         }),
         ("entry does not goto the condition", |f| {
             f.blocks[0].terminator.kind = goto(2);
@@ -833,7 +829,7 @@ fn nested_indexed_write_loop_branch_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(3)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("condition body is the wrong block", |f| {
             f.blocks[1].terminator.kind = branch(4, 3);
@@ -854,22 +850,25 @@ fn nested_indexed_write_loop_branch_rejects_each_broken_property() {
             f.blocks[5].statements = vec![local_assign(3)];
         }),
         ("continuation never updates", |f| {
-            f.blocks[5].statements = vec![write()]
+            f.blocks[5].statements = vec![write()];
         }),
         ("continuation does not return to the condition", |f| {
             f.blocks[5].terminator.kind = goto(3);
         }),
         ("exit returns a value", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("exit has a statement", |f| {
-            f.blocks[3].statements = vec![temp_assign(3)]
+            f.blocks[3].statements = vec![temp_assign(3)];
         }),
     ];
     for (name, break_it) in cases {
         let mut f = nested_indexed_loop();
         break_it(&mut f);
-        expect_none(name, structured_nested_indexed_write_loop_branch(&f));
+        expect_none(
+            name,
+            (structured_nested_indexed_write_loop_branch(&f)).as_ref(),
+        );
     }
 }
 
@@ -917,7 +916,6 @@ fn nested_indexed_write_loop_break_and_continue_differ_by_the_control_target() {
 
 #[test]
 fn nested_indexed_write_loop_control_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("seven blocks", |f| {
             f.blocks.pop();
@@ -925,7 +923,7 @@ fn nested_indexed_write_loop_control_rejects_each_broken_property() {
         ("two parameters", |f| f.params.truncate(2)),
         ("loop local is immutable", |f| f.locals[3].mutable = false),
         ("entry is not a goto", |f| {
-            f.blocks[0].terminator.kind = ret_none()
+            f.blocks[0].terminator.kind = ret_none();
         }),
         ("entry does not goto the condition", |f| {
             f.blocks[0].terminator.kind = goto(2);
@@ -934,7 +932,7 @@ fn nested_indexed_write_loop_control_rejects_each_broken_property() {
             f.blocks[1].statements = vec![local_assign(3)];
         }),
         ("condition is not a branch", |f| {
-            f.blocks[1].terminator.kind = goto(2)
+            f.blocks[1].terminator.kind = goto(2);
         }),
         ("condition body is the wrong block", |f| {
             f.blocks[1].terminator.kind = branch(4, 3);
@@ -964,18 +962,24 @@ fn nested_indexed_write_loop_control_rejects_each_broken_property() {
             f.blocks[5].terminator.kind = goto(3);
         }),
         ("exit returns a value", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("exit has a statement", |f| {
-            f.blocks[3].statements = vec![temp_assign(3)]
+            f.blocks[3].statements = vec![temp_assign(3)];
         }),
     ];
     for (name, break_it) in cases {
         for control_target in [3, 1] {
             let mut f = nested_control(control_target);
             break_it(&mut f);
-            expect_none(name, structured_nested_indexed_write_loop_break(&f));
-            expect_none(name, structured_nested_indexed_write_loop_continue(&f));
+            expect_none(
+                name,
+                (structured_nested_indexed_write_loop_break(&f)).as_ref(),
+            );
+            expect_none(
+                name,
+                (structured_nested_indexed_write_loop_continue(&f)).as_ref(),
+            );
         }
     }
 }
@@ -997,7 +1001,6 @@ fn return_branch_follows_goto_chains_to_each_returning_arm() {
 
 #[test]
 fn return_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let base = || {
         scalar_fn(vec![
             block(0, vec![], branch(1, 2)),
@@ -1007,13 +1010,13 @@ fn return_branch_rejects_each_broken_property() {
     };
     let cases: &[(&str, Break)] = &[
         ("entry is not a branch", |f| {
-            f.blocks[0].terminator.kind = goto(1)
+            f.blocks[0].terminator.kind = goto(1);
         }),
         ("arm returns nothing", |f| {
-            f.blocks[1].terminator.kind = ret_none()
+            f.blocks[1].terminator.kind = ret_none();
         }),
         ("arm has a non-temp statement", |f| {
-            f.blocks[1].statements = vec![local_assign(1)]
+            f.blocks[1].statements = vec![local_assign(1)];
         }),
         ("goto arm has a statement", |f| {
             f.blocks[1].terminator.kind = goto(2);
@@ -1021,19 +1024,19 @@ fn return_branch_rejects_each_broken_property() {
         }),
         ("arm goto loops", |f| f.blocks[1].terminator.kind = goto(1)),
         ("arm is a missing block", |f| {
-            f.blocks[0].terminator.kind = branch(1, 77)
+            f.blocks[0].terminator.kind = branch(1, 77);
         }),
         ("arm goto target is missing", |f| {
-            f.blocks[1].terminator.kind = goto(77)
+            f.blocks[1].terminator.kind = goto(77);
         }),
         ("stray block", |f| {
-            f.blocks.push(block(3, vec![], ret_const()))
+            f.blocks.push(block(3, vec![], ret_const()));
         }),
     ];
     for (name, break_it) in cases {
         let mut f = base();
         break_it(&mut f);
-        expect_none(name, structured_return_branch(&f));
+        expect_none(name, (structured_return_branch(&f)).as_ref());
     }
 }
 
@@ -1047,29 +1050,28 @@ fn scalar_return_goto_needs_a_pure_goto_chain_covering_every_block() {
     assert_eq!(structured_scalar_return_goto(&f), Some(bb(1)));
     assert!(is_structured_scalar_return_goto(&f));
 
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("entry is not a goto", |f| {
-            f.blocks[0].terminator.kind = ret_const()
+            f.blocks[0].terminator.kind = ret_const();
         }),
         ("intermediate block has a statement", |f| {
-            f.blocks[2].statements = vec![temp_assign(0)]
+            f.blocks[2].statements = vec![temp_assign(0)];
         }),
         ("target has a statement", |f| {
-            f.blocks[1].statements = vec![temp_assign(0)]
+            f.blocks[1].statements = vec![temp_assign(0)];
         }),
         ("target returns nothing", |f| {
-            f.blocks[1].terminator.kind = ret_none()
+            f.blocks[1].terminator.kind = ret_none();
         }),
         ("target is not a return", |f| {
-            f.blocks[1].terminator.kind = MirTerminatorKind::Unreachable
+            f.blocks[1].terminator.kind = MirTerminatorKind::Unreachable;
         }),
         ("chain is cyclic", |f| f.blocks[1].terminator.kind = goto(0)),
         ("chain skips a block", |f| {
-            f.blocks[0].terminator.kind = goto(1)
+            f.blocks[0].terminator.kind = goto(1);
         }),
         ("goto target is missing", |f| {
-            f.blocks[2].terminator.kind = goto(77)
+            f.blocks[2].terminator.kind = goto(77);
         }),
     ];
     for (name, break_it) in cases {
@@ -1079,7 +1081,7 @@ fn scalar_return_goto_needs_a_pure_goto_chain_covering_every_block() {
             block(2, vec![], goto(1)),
         ]);
         break_it(&mut f);
-        expect_none(name, structured_scalar_return_goto(&f));
+        expect_none(name, (structured_scalar_return_goto(&f)).as_ref());
     }
 }
 
@@ -1092,20 +1094,19 @@ fn indexed_write_goto_needs_a_write_block_returning_nothing() {
     assert_eq!(structured_indexed_write_goto(&f), Some(bb(1)));
     assert!(is_structured_indexed_write_goto(&f));
 
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.truncate(2)),
         ("target returns a value", |f| {
-            f.blocks[1].terminator.kind = ret_const()
+            f.blocks[1].terminator.kind = ret_const();
         }),
         ("target never writes", |f| {
-            f.blocks[1].statements = vec![temp_assign(0)]
+            f.blocks[1].statements = vec![temp_assign(0)];
         }),
         ("target has an extra statement", |f| {
-            f.blocks[1].statements.push(local_assign(3))
+            f.blocks[1].statements.push(local_assign(3));
         }),
         ("target writes twice", |f| {
-            f.blocks[1].statements.push(write())
+            f.blocks[1].statements.push(write());
         }),
         ("temp assignment after the write", |f| {
             f.blocks[1].statements.push(temp_assign(1));
@@ -1117,7 +1118,7 @@ fn indexed_write_goto_needs_a_write_block_returning_nothing() {
             block(1, vec![temp_assign(0), write()], ret_none()),
         ]);
         break_it(&mut f);
-        expect_none(name, structured_indexed_write_goto(&f));
+        expect_none(name, (structured_indexed_write_goto(&f)).as_ref());
     }
 }
 
@@ -1144,31 +1145,30 @@ fn indexed_write_branch_joins_two_write_arms() {
 
 #[test]
 fn indexed_write_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.truncate(2)),
         ("entry is not a branch", |f| {
-            f.blocks[0].terminator.kind = goto(1)
+            f.blocks[0].terminator.kind = goto(1);
         }),
         ("then arm never writes", |f| f.blocks[1].statements.clear()),
         ("then arm writes twice", |f| {
-            f.blocks[1].statements = vec![write(), write()]
+            f.blocks[1].statements = vec![write(), write()];
         }),
         ("arms join in different blocks", |f| {
             f.blocks[1].terminator.kind = goto(2);
             f.blocks[2].terminator.kind = ret_none();
         }),
         ("arm is not a goto", |f| {
-            f.blocks[1].terminator.kind = ret_none()
+            f.blocks[1].terminator.kind = ret_none();
         }),
         ("join returns a value", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("arm goto cycles", |f| {
             f.blocks[4].terminator.kind = goto(4);
         }),
         ("arm is a missing block", |f| {
-            f.blocks[0].terminator.kind = branch(1, 77)
+            f.blocks[0].terminator.kind = branch(1, 77);
         }),
         ("stray non-unreachable block", |f| {
             f.blocks[2].terminator.kind = ret_none();
@@ -1184,7 +1184,7 @@ fn indexed_write_branch_rejects_each_broken_property() {
     for (name, break_it) in cases {
         let mut f = indexed_branch();
         break_it(&mut f);
-        expect_none(name, structured_indexed_write_branch(&f));
+        expect_none(name, (structured_indexed_write_branch(&f)).as_ref());
     }
 }
 
@@ -1228,11 +1228,10 @@ fn indexed_write_switch_resolves_cases_through_goto_chains() {
 
 #[test]
 fn indexed_write_switch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.truncate(2)),
         ("entry is not a switch", |f| {
-            f.blocks[0].terminator.kind = branch(1, 2)
+            f.blocks[0].terminator.kind = branch(1, 2);
         }),
         ("no cases", |f| f.blocks[0].terminator.kind = switch(&[], 2)),
         ("float case", |f| {
@@ -1245,10 +1244,10 @@ fn indexed_write_switch_rejects_each_broken_property() {
             );
         }),
         ("a case arm never writes", |f| {
-            f.blocks[1].statements.clear()
+            f.blocks[1].statements.clear();
         }),
         ("the default arm never writes", |f| {
-            f.blocks[2].statements.clear()
+            f.blocks[2].statements.clear();
         }),
         ("the default arm is missing", |f| {
             f.blocks[0].terminator.kind = switch(&[(MirConstant::Int(1), 1)], 77);
@@ -1257,7 +1256,7 @@ fn indexed_write_switch_rejects_each_broken_property() {
             f.blocks[2].terminator.kind = goto(6);
         }),
         ("join returns a value", |f| {
-            f.blocks[3].terminator.kind = ret_const()
+            f.blocks[3].terminator.kind = ret_const();
         }),
         ("stray non-unreachable block", |f| {
             f.blocks[6].terminator.kind = ret_none();
@@ -1266,7 +1265,7 @@ fn indexed_write_switch_rejects_each_broken_property() {
     for (name, break_it) in cases {
         let mut f = indexed_switch();
         break_it(&mut f);
-        expect_none(name, structured_indexed_write_switch(&f));
+        expect_none(name, (structured_indexed_write_switch(&f)).as_ref());
     }
 }
 
@@ -1299,17 +1298,16 @@ fn indexed_value_join_branch_reports_the_join_local() {
 
 #[test]
 fn indexed_value_join_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.truncate(2)),
         ("entry is not a branch", |f| {
-            f.blocks[0].terminator.kind = goto(1)
+            f.blocks[0].terminator.kind = goto(1);
         }),
         ("then arm assigns nothing", |f| {
-            f.blocks[1].statements.clear()
+            f.blocks[1].statements.clear();
         }),
         ("then arm assigns another local", |f| {
-            f.blocks[1].statements = vec![local_assign(0)]
+            f.blocks[1].statements = vec![local_assign(0)];
         }),
         ("then arm assigns the join local twice", |f| {
             f.blocks[1].statements = vec![local_assign(3), local_assign(3)];
@@ -1321,13 +1319,13 @@ fn indexed_value_join_branch_rejects_each_broken_property() {
             f.blocks[1].statements.push(call_stmt());
         }),
         ("then arm does not goto the join", |f| {
-            f.blocks[1].terminator.kind = goto(3)
+            f.blocks[1].terminator.kind = goto(3);
         }),
         ("join holds a call, not an assignment", |f| {
-            f.blocks[2].statements = vec![call_stmt()]
+            f.blocks[2].statements = vec![call_stmt()];
         }),
         ("join writes a constant", |f| {
-            f.blocks[2].statements = vec![write()]
+            f.blocks[2].statements = vec![write()];
         }),
         ("join writes from a projected place", |f| {
             f.blocks[2].statements = vec![assign(
@@ -1342,23 +1340,23 @@ fn indexed_value_join_branch_rejects_each_broken_property() {
             )];
         }),
         ("join has two statements", |f| {
-            f.blocks[2].statements.push(temp_assign(0))
+            f.blocks[2].statements.push(temp_assign(0));
         }),
         ("join returns a value", |f| {
-            f.blocks[2].terminator.kind = ret_const()
+            f.blocks[2].terminator.kind = ret_const();
         }),
         ("arms join in different blocks", |f| {
-            f.blocks[4].terminator.kind = goto(1)
+            f.blocks[4].terminator.kind = goto(1);
         }),
         ("arm goto cycles", |f| f.blocks[3].terminator.kind = goto(3)),
         ("stray block", |f| {
-            f.blocks.push(block(5, vec![], ret_none()))
+            f.blocks.push(block(5, vec![], ret_none()));
         }),
     ];
     for (name, break_it) in cases {
         let mut f = indexed_value_join();
         break_it(&mut f);
-        expect_none(name, structured_indexed_value_join_branch(&f));
+        expect_none(name, (structured_indexed_value_join_branch(&f)).as_ref());
     }
 }
 
@@ -1391,18 +1389,17 @@ fn value_join_branch_reports_the_returned_join_local() {
 
 #[test]
 fn value_join_branch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.push(f.params[0].clone())),
         ("no parameter", |f| f.params.clear()),
         ("entry is not a branch", |f| {
-            f.blocks[0].terminator.kind = goto(1)
+            f.blocks[0].terminator.kind = goto(1);
         }),
         ("join returns nothing", |f| {
-            f.blocks[2].terminator.kind = ret_none()
+            f.blocks[2].terminator.kind = ret_none();
         }),
         ("join returns a constant", |f| {
-            f.blocks[2].terminator.kind = ret_const()
+            f.blocks[2].terminator.kind = ret_const();
         }),
         ("join returns a projected place", |f| {
             f.blocks[2].terminator.kind =
@@ -1415,16 +1412,16 @@ fn value_join_branch_rejects_each_broken_property() {
             f.blocks[4].statements = vec![temp_assign(0)];
         }),
         ("arms join in different blocks", |f| {
-            f.blocks[4].terminator.kind = goto(1)
+            f.blocks[4].terminator.kind = goto(1);
         }),
         ("stray block", |f| {
-            f.blocks.push(block(5, vec![], ret_none()))
+            f.blocks.push(block(5, vec![], ret_none()));
         }),
     ];
     for (name, break_it) in cases {
         let mut f = value_join();
         break_it(&mut f);
-        expect_none(name, structured_value_join_branch(&f));
+        expect_none(name, (structured_value_join_branch(&f)).as_ref());
     }
 }
 
@@ -1468,11 +1465,10 @@ fn scalar_switch_resolves_each_case_to_its_returning_block() {
 
 #[test]
 fn scalar_switch_rejects_each_broken_property() {
-    type Break = fn(&mut MirFunction);
     let cases: &[(&str, Break)] = &[
         ("two parameters", |f| f.params.push(f.params[0].clone())),
         ("entry is not a switch", |f| {
-            f.blocks[0].terminator.kind = branch(1, 3)
+            f.blocks[0].terminator.kind = branch(1, 3);
         }),
         ("no cases", |f| f.blocks[0].terminator.kind = switch(&[], 3)),
         ("float case", |f| {
@@ -1485,44 +1481,50 @@ fn scalar_switch_rejects_each_broken_property() {
             );
         }),
         ("a goto arm has a statement", |f| {
-            f.blocks[2].statements = vec![temp_assign(0)]
+            f.blocks[2].statements = vec![temp_assign(0)];
         }),
         ("a case arm returns nothing", |f| {
-            f.blocks[1].terminator.kind = ret_none()
+            f.blocks[1].terminator.kind = ret_none();
         }),
         ("the default arm returns nothing", |f| {
-            f.blocks[3].terminator.kind = ret_none()
+            f.blocks[3].terminator.kind = ret_none();
         }),
         ("an arm has a non-temp statement", |f| {
-            f.blocks[1].statements = vec![local_assign(1)]
+            f.blocks[1].statements = vec![local_assign(1)];
         }),
         ("the default arm is missing", |f| {
             f.blocks[0].terminator.kind = switch(&[(MirConstant::Int(1), 1)], 77);
         }),
         ("stray non-unreachable block", |f| {
-            f.blocks[5].terminator.kind = ret_const()
+            f.blocks[5].terminator.kind = ret_const();
         }),
     ];
     for (name, break_it) in cases {
         let mut f = scalar_switch();
         break_it(&mut f);
-        expect_none(name, structured_scalar_switch(&f));
+        expect_none(name, (structured_scalar_switch(&f)).as_ref());
     }
 }
 
 #[test]
 fn recognizers_return_none_for_a_function_without_blocks() {
     let f = function(&[0, 1, 2], &[], Vec::new());
-    expect_none("return branch", structured_return_branch(&f));
-    expect_none("scalar loop", structured_scalar_loop(&f));
-    expect_none("indexed loop", structured_indexed_write_loop(&f));
-    expect_none("scalar switch", structured_scalar_switch(&f));
-    expect_none("value join", structured_value_join_branch(&f));
-    expect_none("goto", structured_scalar_return_goto(&f));
-    expect_none("indexed switch", structured_indexed_write_switch(&f));
-    expect_none("indexed branch", structured_indexed_write_branch(&f));
+    expect_none("return branch", (structured_return_branch(&f)).as_ref());
+    expect_none("scalar loop", (structured_scalar_loop(&f)).as_ref());
+    expect_none("indexed loop", (structured_indexed_write_loop(&f)).as_ref());
+    expect_none("scalar switch", (structured_scalar_switch(&f)).as_ref());
+    expect_none("value join", (structured_value_join_branch(&f)).as_ref());
+    expect_none("goto", (structured_scalar_return_goto(&f)).as_ref());
+    expect_none(
+        "indexed switch",
+        (structured_indexed_write_switch(&f)).as_ref(),
+    );
+    expect_none(
+        "indexed branch",
+        (structured_indexed_write_branch(&f)).as_ref(),
+    );
     expect_none(
         "indexed value join",
-        structured_indexed_value_join_branch(&f),
+        (structured_indexed_value_join_branch(&f)).as_ref(),
     );
 }

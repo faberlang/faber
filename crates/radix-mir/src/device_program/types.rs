@@ -296,15 +296,21 @@ pub const GENERIC_1D_WORKGROUP_X: u32 = 128;
 /// reject the kernel or establish that the original geometry is valid.
 pub const GENERIC_1D_MAX_ELEMENTS: u64 = i32::MAX as u64 - (GENERIC_1D_WORKGROUP_X as u64 - 1);
 
-/// Whether a recipe is admitted to workgroup-size-independent one-thread-per-output execution.
+/// Whether a recipe is admitted to the widened generic one-dimensional launch.
 ///
-/// Only elementwise and unbatched row-softmax plans currently return `true`. Batched softmax and
+/// Elementwise plans, unbatched row softmax, and RMS and layer normalization return `true`.
+/// Their flat bodies guard a global index, so they are correct at any block width, and the Metal
+/// row bodies share row statistics across the widened block's SIMD groups (the emitter reads this
+/// same policy to know the block it gets). An RMS normalization under the `RowReduction` contract
+/// carries its own row workgroup, which [`generic_1d_workgroup`] never widens. Batched softmax and
 /// all other recipes keep their own geometry; having a one-dimensional output is not sufficient
 /// admission. This is a closed policy check, not inspection of the emitted body or plan validation.
 #[must_use]
 pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
     match plan {
-        CollectionKernelPlan::Elementwise => true,
+        CollectionKernelPlan::Elementwise
+        | CollectionKernelPlan::RmsNormalization(_)
+        | CollectionKernelPlan::LayerNormalization(_) => true,
         // Batched softmax has a separate body; admission of the unbatched global-index body
         // is not evidence that the batched algorithm is independent of workgroup size.
         CollectionKernelPlan::RowSoftmax(softmax) => softmax.batched.is_none(),

@@ -494,30 +494,42 @@ def encode_luma(out, source, prediction, reconstruction, bx, by, qp, counts):
                            pred + restored[y * 4 + x])
 
 
-def encode_chroma(out, source, prediction, reconstruction, plane, qp):
-    src_base = 256 if plane == 0 else 320
+def chroma_plane_scans(source, prediction, plane, qp):
+    """Per-block AC scans and the DC sums of one chroma plane."""
+    base = 256 if plane == 0 else 320
+    q = chroma_qp(qp)
     sums = []
+    scans = []
     for by in range(2):
         for bx in range(2):
+            residual = []
             total = 0
             for y in range(4):
                 for x in range(4):
-                    src = source[src_base + (by * 4 + y) * 8 + bx * 4 + x]
-                    pred = prediction[src_base + (by * 4 + y) * 8 + bx * 4 + x]
-                    total += src - pred
+                    index = base + (by * 4 + y) * 8 + bx * 4 + x
+                    value = source[index] - prediction[index]
+                    residual.append(value)
+                    total += value
             sums.append(total)
+            scan = zigzag4(quantize4(forward4(residual), q))
+            scans.append(scan[1:])
     levels = chroma_dc_quant(sums, qp)
-    cavlc_write(out, levels, -1, 4)
-    dc = chroma_dc_inverse(levels, qp)
-    dst_base = src_base
-    for by in range(2):
-        for bx in range(2):
-            block = by * 2 + bx
-            for y in range(4):
-                for x in range(4):
-                    pred = prediction[dst_base + (by * 4 + y) * 8 + bx * 4 + x]
-                    put_block_byte(reconstruction, dst_base + (by * 4 + y) * 8 + bx * 4 + x,
-                                   pred + ((dc[block] + 32) >> 6))
+    return levels, scans
+
+
+def chroma_reconstruct_block(prediction, reconstruction, base, block, q, dc, ac):
+    bx = block % 2
+    by = block // 2
+    natural = [0] * 16
+    for i in range(15):
+        natural[ZIGZAG4[i + 1]] = ac[i]
+    dequantized = dequantize4(natural, q)
+    dequantized[0] = dc
+    pixels = inverse4(dequantized)
+    for y in range(4):
+        for x in range(4):
+            index = base + (by * 4 + y) * 8 + bx * 4 + x
+            reconstruction[index] = clamp_byte(prediction[index] + pixels[y * 4 + x])
 
 
 def inter_encode_mb(frame_num, mb_index, qp, source, reference):
@@ -537,7 +549,7 @@ def inter_encode_mb(frame_num, mb_index, qp, source, reference):
     out.put_ue(0)
     out.put_se(dx * 4)
     out.put_se(dy * 4)
-    out.put_ue(19)
+    out.put_ue(12)  # CBP 47: all luma groups plus chroma DC and AC (Table 9-2)
     out.put_se(0)
     reconstruction = bytearray(384)
     for i in range(384):
@@ -548,8 +560,29 @@ def inter_encode_mb(frame_num, mb_index, qp, source, reference):
     for block in range(16):
         encode_luma(out, source, prediction, reconstruction,
                     bx_order[block], by_order[block], qp, counts)
-    encode_chroma(out, source, prediction, reconstruction, 0, qp)
-    encode_chroma(out, source, prediction, reconstruction, 1, qp)
+    # Chroma residual order: both planes' DC, then each plane's four AC
+    # blocks. One macroblock is one slice, so the 2x2 chroma AC array's own
+    # neighbours carry the nC context: block 0 none, block 1 block 0 (left),
+    # block 2 block 0 (top), block 3 the average of blocks 1 and 2.
+    q = chroma_qp(qp)
+    planes = [chroma_plane_scans(source, prediction, plane, qp) for plane in range(2)]
+    dc_by_plane = []
+    for plane in range(2):
+        levels = planes[plane][0]
+        cavlc_write(out, levels, -1, 4)
+        dc_by_plane.append(chroma_dc_inverse(levels, qp))
+    for plane in range(2):
+        base = 256 if plane == 0 else 320
+        dc = dc_by_plane[plane]
+        scans = planes[plane][1]
+        t0 = cavlc_write(out, scans[0], 0, 15)
+        chroma_reconstruct_block(prediction, reconstruction, base, 0, q, dc[0], scans[0])
+        t1 = cavlc_write(out, scans[1], t0, 15)
+        chroma_reconstruct_block(prediction, reconstruction, base, 1, q, dc[1], scans[1])
+        t2 = cavlc_write(out, scans[2], t0, 15)
+        chroma_reconstruct_block(prediction, reconstruction, base, 2, q, dc[2], scans[2])
+        cavlc_write(out, scans[3], (t1 + t2 + 1) // 2, 15)
+        chroma_reconstruct_block(prediction, reconstruction, base, 3, q, dc[3], scans[3])
     out.trailing()
     return annex_b(65, out), reconstruction, dx, dy
 
@@ -680,7 +713,7 @@ def write_i4_mb(out, src, recon, width, height, mb_x, mb_y, qp):
     for _ in range(16):
         out.put_bit(1)
     out.put_ue(0)
-    out.put_ue(1)
+    out.put_ue(0)  # CBP 47: all luma groups plus chroma DC and AC (Table 9-2)
     out.put_se(0)
     counts = [0] * 16
     bx_order = [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
@@ -689,25 +722,53 @@ def write_i4_mb(out, src, recon, width, height, mb_x, mb_y, qp):
         encode_luma_block(out, src, recon, width,
                           mb_x * 16 + bx_order[block], mb_y * 16 + by_order[block],
                           qp, counts)
+    # Chroma residual order: both planes' DC, then each plane's four AC
+    # blocks (the same 2x2-array nC context as the inter path).
+    q = chroma_qp(qp)
+    dc_by_plane = []
+    scans_by_plane = []
     for plane in range(2):
         base = u_base if plane == 0 else v_base
         sums = []
+        scans = []
         for by in range(2):
             for bx in range(2):
+                residual = []
                 total = 0
                 for dy in range(4):
                     for dx in range(4):
                         p = base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
-                        total += src[p] - 128
+                        value = src[p] - 128
+                        residual.append(value)
+                        total += value
                 sums.append(total)
+                scan = zigzag4(quantize4(forward4(residual), q))
+                scans.append(scan[1:])
         levels = chroma_dc_quant(sums, qp)
         cavlc_write(out, levels, -1, 4)
-        dc = chroma_dc_inverse(levels, qp)
-        for dy in range(8):
-            for dx in range(8):
-                p = base + (mb_y * 8 + dy) * c_width + mb_x * 8 + dx
-                block = dy // 4 * 2 + dx // 4
-                recon[p] = clamp_byte(128 + ((dc[block] + 32) >> 6))
+        dc_by_plane.append(chroma_dc_inverse(levels, qp))
+        scans_by_plane.append(scans)
+    for plane in range(2):
+        base = u_base if plane == 0 else v_base
+        dc = dc_by_plane[plane]
+        scans = scans_by_plane[plane]
+        for block in range(4):
+            bx = block % 2
+            by = block // 2
+            natural = [0] * 16
+            for i in range(15):
+                natural[ZIGZAG4[i + 1]] = scans[block][i]
+            dequantized = dequantize4(natural, q)
+            dequantized[0] = dc[block]
+            pixels = inverse4(dequantized)
+            for y in range(4):
+                for x in range(4):
+                    p = base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
+                    recon[p] = clamp_byte(128 + pixels[y * 4 + x])
+        t0 = cavlc_write(out, scans[0], 0, 15)
+        t1 = cavlc_write(out, scans[1], t0, 15)
+        t2 = cavlc_write(out, scans[2], t0, 15)
+        cavlc_write(out, scans[3], (t1 + t2 + 1) // 2, 15)
 
 
 def intra_slice(width, height, frame_num, mb_index, mb_x, mb_y, qp, src, recon):
