@@ -1274,6 +1274,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (device::TENSOR_FILL.name, tensor_fill as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
@@ -1371,6 +1372,16 @@ fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
         x if x == device::DENSE_KIND_U64 => DenseKind::U64,
         x if x == device::DENSE_KIND_BOOL => DenseKind::Bool,
         _ => trap(arena, "device bridge tensor element kind"),
+    }
+}
+
+/// BF16 uses the runner's boxed float carrier, not a fictitious two-byte dense kind.
+/// Its packed device bytes are encoded by the existing element transport at binding time.
+fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKind> {
+    if code == device::TENSOR_KIND_BF16 {
+        None
+    } else {
+        Some(kind_from_code(arena, code))
     }
 }
 
@@ -1641,14 +1652,14 @@ unsafe extern "C" fn tensor_create(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let kind = tensor_kind_from_code(arena, kind);
     let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[]);
         let fill = cell_value(arena, state, fill_tag, fill_bits);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_CREA_INVALID_SHAPE));
-        match tensor_value_kind(vec![fill; count], Some(kind), shape, Span::default()) {
+        match tensor_value_kind(vec![fill; count], kind, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor create result carrier"),
             Err(error) => trap(arena, &error.message),
@@ -1732,7 +1743,7 @@ unsafe extern "C" fn tensor_from_flat(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let kind = tensor_kind_from_code(arena, kind);
     let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the flat list live for the call.
     let cells = unsafe { list_cells(arena, flat) };
@@ -1757,7 +1768,7 @@ unsafe extern "C" fn tensor_from_flat(
             state.flat_failure = Some((count, data.len()));
             return 0;
         }
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+        match tensor_value_kind(data, kind, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor from flat result carrier"),
             Err(error) => trap(arena, &error.message),
@@ -2084,6 +2095,53 @@ unsafe extern "C" fn tensor_set(
     })
 }
 
+/// Scalar fill keeps dropped-result aliases live, while a bound result owns fresh storage.
+/// Both writes and failures go through the same residency-aware cells as coordinate stores.
+///
+/// # Safety
+///
+/// `arena` and `handle` belong to the running bridge.
+unsafe extern "C" fn tensor_fill(
+    arena: *const Arena,
+    handle: i64,
+    value_tag: i32,
+    value_bits: i64,
+    copy: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let value = cell_value(arena, state, value_tag, value_bits);
+        let snapshot = tensor.borrow().clone();
+        let count = snapshot
+            .logical_len()
+            .unwrap_or_else(|| trap(arena, "tensor fill input layout is invalid"));
+        if copy != 0 {
+            return match tensor_value_kind(
+                vec![value; count],
+                snapshot.data.kind(),
+                snapshot.shape,
+                Span::default(),
+            ) {
+                Ok(Value::Tensor(filled)) => tensor_handle(state, &filled),
+                Ok(_) => trap(arena, "tensor fill result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+        }
+        for index in 0..count {
+            if snapshot.set_value_at(index, value.clone()).is_none() {
+                match snapshot.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor fill receiver is a lazy edge view"),
+                }
+            }
+        }
+        handle
+    })
+}
+
 /// Copy tensor cells into the destination's existing backing.
 ///
 /// # Safety
@@ -2124,7 +2182,7 @@ unsafe extern "C" fn tensor_copy_into(arena: *const Arena, destination: i64, sou
     })
 }
 
-/// Sum a dense tensor's logical cells using the scalar carrier expected by its element type.
+/// Sum a tensor's logical cells using the scalar carrier expected by its element type.
 ///
 /// # Safety
 ///
@@ -2133,7 +2191,7 @@ unsafe extern "C" fn tensor_copy_into(arena: *const Arena, destination: i64, sou
 unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let kind = tensor_kind_from_code(arena, kind).unwrap_or(DenseKind::F64);
     with_bridge(arena, |state| {
         let tensor = lookup_tensor(arena, state, handle);
         let borrow = tensor.borrow();
