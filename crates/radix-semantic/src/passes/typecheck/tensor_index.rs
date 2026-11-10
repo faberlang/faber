@@ -88,16 +88,14 @@ fn is_tensor_matmul(method_name: &str) -> bool {
 
 /// Record initializer evidence under a local definition from the current analysis.
 ///
-/// Expression-only lists and witnessed paths contribute a collection length, independent
-/// of element values or types. Unsigned integer-literal lists and witnessed paths also
+/// Expression-only lists and witnessed immutable paths contribute a collection length,
+/// independent of element values or types. Unsigned integer-literal lists and witnessed paths also
 /// contribute shape tuples. The initializer must already have been checked by `stmt`;
 /// this helper does not validate its type, mutability, or a later write.
 ///
 /// These are initializer snapshots keyed by `DefId`, not live collection-length facts.
-/// Unsupported initializers add nothing. Reassignments discard their destination entry;
-/// potentially mutating calls and projected stores clear all counts because aliases may
-/// name the changed collection. Lexical scope teardown does not remove these tables. Do not
-/// reuse a definition ID for another binding.
+/// Unsupported initializers add nothing and do not clear an earlier entry; lexical scope
+/// teardown does not remove these tables. Do not reuse a definition ID for another binding.
 pub(super) fn record_shape_witness_from_init(
     checker: &mut TypeChecker<'_>,
     def_id: DefId,
@@ -852,8 +850,14 @@ fn static_tensor_element_count(checker: &mut TypeChecker<'_>, ty: TypeId) -> Opt
     })
 }
 
-/// Count expression-only list elements, or recover a binding's recorded count.
+/// Count expression-only list elements, or recover an immutable binding's recorded count.
 /// Spread/inference elements and other expression forms have no static count here.
+///
+/// A mutable binding's entry is only its initializer's count: a later store or call may
+/// have changed the live length, so it is never read, directly or by copying it into
+/// another binding. An immutable binding gets an entry only from a literal or another
+/// immutable binding, and deep `const` refuses writable sharing of that list, so its
+/// count stays exact without any invalidation.
 fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Array(elements)
@@ -863,7 +867,9 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
         {
             u64::try_from(elements.len()).ok()
         }
-        HirExpressionKind::Path(def_id) => checker.static_collection_lengths.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.static_collection_lengths.get(def_id).copied()
+        }
         _ => None,
     }
 }
