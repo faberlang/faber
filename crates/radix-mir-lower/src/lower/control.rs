@@ -634,6 +634,11 @@ impl FunctionBuilder<'_> {
         if self.is_lane_region(expr) {
             return self.lower_lane_form_itera(coordinates, binding, name, iter, body, expr);
         }
+        if self.is_device_lowering()
+            && let Some(contraction) = self.contraction(expr)
+        {
+            return self.lower_contraction(&contraction, expr);
+        }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
