@@ -38,6 +38,7 @@ const REGEX_ISSUES: &[&str] = &["unterminated_regex_literal", "empty_regex_liter
 const MIN_FILES_VISITED: usize = 500;
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps regex-literal-census"]
 fn no_existing_fab_file_lexes_an_inline_regex_literal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

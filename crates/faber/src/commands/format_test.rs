@@ -931,6 +931,7 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
 /// byte-identical through the write splice; their programs are designed to be
 /// refused by analysis, so the splice — not a full format run — is the proof.
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps reject-oracle-headers"]
 fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut files = Vec::new();
     collect_fab_files(&example_path("."), &mut files);

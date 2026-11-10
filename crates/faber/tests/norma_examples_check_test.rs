@@ -59,6 +59,7 @@ fn check_package(package: &Path) -> (String, Option<i32>) {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps norma-examples"]
 fn norma_example_packages_pass_faber_check() {
     let root = examples_root();
     let packages = exemplar_packages(&root);

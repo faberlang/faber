@@ -182,6 +182,7 @@ fn classify(
 /// The measured report: per root, how many units produced facts, how many
 /// never reached HIR, and the exact shapes that left facts unavailable.
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps borrow-region-coverage"]
 fn region_facts_cover_corpus_product_and_norma() {
     let mut report = String::new();
     let mut failures = 0usize;

@@ -116,6 +116,7 @@ fn first_error_code(stderr: &str) -> Option<&str> {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps norma-modules"]
 fn norma_modules_pass_faber_check_individually() {
     let root = norma_src_root();
     let modules = flat_modules(&root);
