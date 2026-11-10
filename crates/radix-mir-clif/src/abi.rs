@@ -1588,8 +1588,9 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// plain `i64` carrier of a tensor value inside generated code.
 ///
 /// Element kinds are small non-negative codes over the dense backing kinds a tensor cell
-/// can carry, in the order documented on [`DENSE_KIND_*`]. They select storage only; the
-/// numerics law (rounding at boundaries) belongs to the bridge implementation.
+/// can carry, in the order documented on `DENSE_KIND_*`, plus boxed BF16 cells. They select
+/// host storage, not device byte widths; lowering applies scalar store rounding and the
+/// device transport owns the packed wire layout.
 pub mod device {
     use super::{F64, I32, I64, Ptr, RuntimeSymbol};
 
@@ -1609,6 +1610,9 @@ pub mod device {
     pub const DENSE_KIND_U64: i64 = 6;
     /// Dense backing kind code: boolean byte, exactly zero or one.
     pub const DENSE_KIND_BOOL: i64 = 7;
+
+    /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
+    pub const TENSOR_KIND_BF16: i64 = 8;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1647,6 +1651,13 @@ pub mod device {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
         ret: None,
+    };
+    /// Scalar fill (handle, value tag, value bits, copy flag) -> handle. A dropped-result
+    /// statement writes existing storage through view strides; a bound result is a fresh tensor.
+    pub const TENSOR_FILL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_fill",
+        params: &[I64, I32, I64, I32],
+        ret: Some(I64),
     };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and

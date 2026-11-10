@@ -339,13 +339,13 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
-        // A dense tensor is a bridge registry handle; the element selects the dense cell
-        // kind both the creation call and the bridge agree on. A vector element whose lanes
+        // A scalar tensor is a bridge registry handle; the element selects the storage
+        // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
         // the interpreter's construction does. Matrix, sparse and atomic device values have
         // no bridge carrier and keep falling through.
         Type::Tensor(element, _)
-            if dense_kind_code(table, *element).is_some()
+            if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
@@ -373,6 +373,19 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
             }
         }
         _ => None,
+    }
+}
+
+/// Bridge storage code for a scalar tensor element. BF16 has no typed dense backing:
+/// its already-rounded float cells stay boxed and the device codec supplies two-byte cells.
+/// Keep this separate from `dense_kind_code`, particularly for byte decoding, where pretending
+/// BF16 is F32 or F64 would silently consume the wrong number of bytes.
+pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    match resolve(table, element) {
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+            Some(abi::device::TENSOR_KIND_BF16)
+        }
+        _ => dense_kind_code(table, element),
     }
 }
 
@@ -847,8 +860,18 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
             }
-            for statement in &block.statements {
-                self.statement(statement)?;
+            for (index, statement) in block.statements.iter().enumerate() {
+                // MIR inserts result temps even for fill statements. Use the same exhaustive
+                // result-use query as the interpreter before choosing mutation versus copy.
+                if radix_mir::result_use::tensor_fill_result_is_dropped(statement, block, index) {
+                    let mut dropped = statement.clone();
+                    if let MirStatementKind::RuntimeCall { destination, .. } = &mut dropped.kind {
+                        *destination = None;
+                    }
+                    self.statement(&dropped)?;
+                } else {
+                    self.statement(statement)?;
+                }
             }
             self.terminator(&block.terminator)?;
         }
