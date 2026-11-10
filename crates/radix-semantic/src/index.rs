@@ -137,9 +137,9 @@ pub(crate) fn substitute_alias_params(
             let inner = substitute_alias_params(types, inner, vars);
             types.atomic(inner)
         }
-        Type::Intervallum(inner, _) => {
+        Type::Intervallum(inner, step) => {
             let inner = substitute_alias_params(types, inner, vars);
-            types.intervallum(inner)
+            types.intervallum_with_step(inner, step)
         }
         Type::Option(inner) => {
             let inner = substitute_alias_params(types, inner, vars);

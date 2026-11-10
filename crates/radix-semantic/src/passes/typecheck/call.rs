@@ -26,8 +26,7 @@
 //! the HIR call, and scopes that conversion slot across nested expressions. Argument checking
 //! temporarily supplies `current_shape_argument`; generic instantiation supplies the original
 //! declared parameters needed for concrete `copy` checks. Method symbols may be rewritten to
-//! canonical names for later consumers. No files are read or written, no tools are launched, and
-//! no program calls execute here.
+//! canonical names for later consumers.
 //!
 //! `generic.rs` owns call-site instantiation and result inference, `lookup.rs` and `access.rs` own
 //! member lookup/projection, `store.rs` owns store coercions, and `intrinsics.rs` owns ordinary

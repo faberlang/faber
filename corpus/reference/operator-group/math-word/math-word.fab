@@ -1,0 +1,70 @@
++++ toml
+term = "math-word"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "unary_expr", "MATH_WORD", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "call_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+summary = "Prefix math words: sin x, cos x, atanh x and the rest of the trigonometric family, read like the formula."
+syntax = "sin <operand> | cos <operand> | tan <operand> | asin … | sinh … | asinh … (the twelve trigonometric functions)"
+related = ["fractus-trig", "fractus-math", "√"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# math-word — The trigonometric functions as prefix words
+# =============================================================================
+#
+# What this teaches:
+#   • `sin x` is `x.sin()`: the twelve circular and hyperbolic functions and
+#     their inverses read as prefix words, the way the formula is written
+#   • A word binds like unary `-` or `√`: `sin x * y` is `(sin x) * y`, and
+#     `sin (x * y)` takes the parenthesized operand
+#   • The word is a prefix only before a token that can only start an operand,
+#     after a space; it is never reserved, so a function or variable named
+#     `sin` keeps working: `sin(x)` is a call and `cos - x` a subtraction
+#   • The word is the locale's method name; en and la both use the math names
+#
+# Common mistakes:
+#   • `sin -x` — that is `sin - x`; write `sin (-x)`
+#   • `sin(x)` for the math form — with no space it calls a function named `sin`
+#
+# See also: fractus-trig, fractus-math, √
+# =============================================================================
+
+# WHY: a word and its method make the same host call, so each check compares
+# them exactly and the output is the same on every target.
+
+fn twice(f64 v) → f64 {
+    return v * 2.0
+}
+
+main {
+    let f64 x ← 0.5
+    let f64 y ← 2.0
+    print sin x ≡ x.sin()
+    print cos x + 1.0 ≡ x.cos() + 1.0
+    print sin x * y ≡ x.sin() * y
+    print sin (x * y) ≡ (x * y).sin()
+    print tan √ y ≡ y.sqrt().tan()
+    print asin x + acos x ≡ x.asin() + x.acos()
+    print sinh (-x) ≡ (-x).sinh()
+    print atanh tanh x ≡ x.tanh().atanh()
+    print cosh 0.0
+
+    # A word is never reserved: a binding named like one is still a name.
+    let f64 cos ← 3.0
+    print cos - x
+    print twice(cos)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+1.0
+2.5
+6.0

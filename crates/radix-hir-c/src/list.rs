@@ -25,14 +25,14 @@
 
 use crate::Emitter;
 use crate::error::unsupported;
-use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
+use crate::expr::{AT_OUT_OF_RANGE, Narrow, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
-use radix_lexer::octeti_literal::decode_octeti_hex;
+use radix_lexer::octeti_literal::decode_hex_bytes;
 use radix_types::{BitsWidth, MirCollectionOp};
 use std::fmt::Write as _;
 
@@ -125,7 +125,7 @@ impl Emitter<'_> {
     pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
         let raw = self.names.resolve_symbol(symbol);
-        let bytes = decode_octeti_hex(raw).map_err(|err| CodegenError {
+        let bytes = decode_hex_bytes(raw).map_err(|err| CodegenError {
             message: format!("byte-buffer literal failed codegen validation: {err:?}"),
             args: Vec::new(),
         })?;
@@ -348,6 +348,8 @@ impl Emitter<'_> {
     /// The caller must provide a list of `elem` and an integer index; this function does not
     /// recheck those classes. Their text is not yet evaluated: `sequence` binds it when needed
     /// to preserve order. Returns the element's read form with both input effect flags carried.
+    /// Pure ordinary-integer reads may join narrow arithmetic; effectful inputs never do because
+    /// an arithmetic overflow fallback re-evaluates the expression.
     ///
     /// # Errors
     /// Propagates temporary-binding or element-family spelling errors.
@@ -375,7 +377,14 @@ impl Emitter<'_> {
         } else {
             text
         };
-        Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+        let mut operand = Operand::new(text.clone(), Value::from(elem.ty())).with_effect(effect);
+        // Constant-index integer reads can join exact arithmetic without putting
+        // dynamic list lookup into the checked native hot path. The lookup itself
+        // remains checked regardless of this arithmetic hint.
+        if elem == Elem::Int && !effect && position.constant.is_some() {
+            operand.narrow = Some(Narrow::leaf(&text));
+        }
+        Ok(operand)
     }
 
     /// Emit the list window `xs[start ‥ end]` / `xs[start … end]` with an
@@ -828,6 +837,7 @@ impl Emitter<'_> {
     /// true/false/none); `find` preserves optional list elements instead of wrapping them again.
     /// Filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
     /// an empty list; cumulate returns each updated accumulator, excluding the initial value.
+
     /// Reducer initialization is settled to the accumulator class before the loop. Callback results
     /// are assigned directly to C cells; this routine does not insert a per-call `element` store.
     /// Calls include the hidden arena when active, and every result is marked effectful.
@@ -884,7 +894,7 @@ impl Emitter<'_> {
                 (Ty::Bool, text)
             }
             IntrinsicMirKind::HigherOrderFind => {
-                if params != 1 {
+                if params != 1 || args.len() != 1 {
                     return Err(unsupported("predicate that does not take one argument"));
                 }
                 let result_inner = match call_result {
@@ -1343,6 +1353,15 @@ impl Emitter<'_> {
                 self.list_operand(
                     format!("faber_list_{suffix}_take_last(faber_a, {}, {})", o(0), o(1)),
                     elem,
+                )
+            }
+            // The exact dyadic accumulator agrees with the runner and keeps an empty sum in the
+            // floating-point result class. Binary32 elements widen exactly before accumulation.
+            MirCollectionOp::Sum if matches!(elem, Elem::Float | Elem::Float32) => {
+                self.support.need(Helper::Float);
+                Operand::new(
+                    format!("faber_list_{}_sum({})", self.elem_suffix(elem)?, o(0)),
+                    Value::Float,
                 )
             }
             MirCollectionOp::Sum if elem == Elem::Int => {

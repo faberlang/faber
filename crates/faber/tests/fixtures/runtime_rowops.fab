@@ -136,4 +136,6 @@ main args args {
     exercise(2, args.wide)
     exercise(1, args.vocabulary)
     exercise(5, args.odd)
+    # A wide row no SIMD group divides: one SIMD group per row.
+    exercise(3, args.wide - 511)
 }

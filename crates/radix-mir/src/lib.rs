@@ -45,6 +45,8 @@ pub mod display_tokens;
 pub mod distributed;
 pub mod dump;
 pub mod elementwise_plan;
+/// The exact float summation law shared by the interpreter and native backends.
+mod float_sum;
 pub mod generic;
 pub mod gradient;
 pub mod host_partition;
@@ -66,6 +68,7 @@ pub mod result_use;
 pub mod shader_contract;
 pub mod static_shape_fold;
 pub mod store_trap;
+pub use float_sum::ExactF64Sum;
 pub mod struct_layout;
 pub mod structurize;
 pub mod tensor_expansion;
@@ -128,10 +131,11 @@ pub mod vector_width;
 
 // Kernel ABI: signatures, resource and launch reflection, fault kinds, index proofs.
 pub use abi::{
-    INDEX_FAULT_TEXT, IndexGuard, LaneIndexProof, MirAbiError, MirBoundResourceReflection,
-    MirBroadcastDeclaration, MirColorTargetFormat, MirDepthCompareFunction, MirDepthStencilState,
-    MirFaultKind, MirFaultSite, MirFragmentOutputReflection, MirFunctionAbi, MirFunctionAbiParam,
-    MirGpuReflection, MirGraphicsPipelineReflection, MirInputStepMode, MirKernelBufferBindingKind,
+    CheckedSite, CheckedSiteKind, INDEX_FAULT_TEXT, IndexGuard, LaneIndexProof, MirAbiError,
+    MirBoundResourceReflection, MirBroadcastDeclaration, MirColorTargetFormat,
+    MirDepthCompareFunction, MirDepthStencilState, MirFaultKind, MirFaultSite,
+    MirFragmentOutputReflection, MirFunctionAbi, MirFunctionAbiParam, MirGpuReflection,
+    MirGraphicsPipelineReflection, MirInputStepMode, MirKernelBufferBindingKind,
     MirKernelBuiltinInput, MirKernelBuiltinInputReflection, MirKernelBuiltinUsage,
     MirKernelDispatchSize, MirKernelLaunchBindGroup, MirKernelLaunchBindGroupLayoutEntry,
     MirKernelLaunchBinding, MirKernelLaunchPipelineBindGroupLayout, MirKernelLaunchPipelineLayout,
@@ -146,9 +150,10 @@ pub use abi::{
     MirWebGpuDispatchWorkgroups, MirWebGpuLaunchAdapter, MirWebGpuPipelineLayoutDescriptor,
     MirWebGpuVertexAttributeDescriptor, MirWebGpuVertexBufferLayoutDescriptor,
     MirWebGpuVertexStepMode, MirWorkgroupSize, ParameterAliases, ThrowSite, UnprovenIndex,
-    UnprovenVectorIndex, collection_op_workgroup_count, d64_fault_site, grid_reduce_helper_tensors,
-    is_d64_type, rank_extension_broadcast_fact, reject_kernel_matrix_abi, throw_sites,
-    unproven_indexes, unproven_vector_indexes, validate_varying_consistency,
+    UnprovenVectorIndex, checked_site_text, checked_sites, collection_op_workgroup_count,
+    d64_fault_site, grid_reduce_helper_tensors, is_d64_type, rank_extension_broadcast_fact,
+    reject_kernel_matrix_abi, throw_sites, unproven_indexes, unproven_vector_indexes,
+    validate_varying_consistency,
 };
 // Status rows for the AI-workbench reporting facet.
 pub use ai_workbench_stage5::{

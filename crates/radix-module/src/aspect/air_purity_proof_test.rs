@@ -47,8 +47,7 @@ fn local(id: u32, init: HirExpression) -> HirStatement {
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: radix_hir::HirLocalSize::None,
         }),
         span: Span::new(0, 1),
     }

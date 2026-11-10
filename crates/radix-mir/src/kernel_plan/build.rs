@@ -552,6 +552,7 @@ impl CollectionKernelPlan {
                     });
                 }
                 let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
+                let axis_index = usize::try_from(axis).ok()?;
                 let count = dims_product(&dims)?;
                 if !signature_matches_transformer_counts(signature, count, count) {
                     return None;
@@ -567,8 +568,8 @@ impl CollectionKernelPlan {
                 let plan = if op == MirCollectionOp::TensorSoftmax {
                     CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         batched: None,
@@ -579,8 +580,8 @@ impl CollectionKernelPlan {
                         layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         epsilon_bits,
@@ -1380,12 +1381,15 @@ fn runtime_rowop_dims(
     // Assigning a whole row to one lane changes when other lanes can observe its stores.
     // Without synchronization, only a result with no same-kernel computation reading it
     // can use that mapping; all other admitted results retain the per-element body.
-    let row_mapped = signature.output.source_local.is_some_and(|output_local| {
-        destination.as_ref().is_some_and(|destination| {
-            destination.projections.is_empty()
-                && destination.base == MirPlaceBase::Local(output_local)
-                && crate::result_use::result_only_returned(function, destination)
-        })
+    // The result may reach the output through plain forwards: `out ⇇ x.softmax()` lowers to
+    // `t = softmax(x); out = t`, and `return x.softmax()` returns the temp.
+    let row_mapped = destination.as_ref().is_some_and(|destination| {
+        destination.projections.is_empty()
+            && crate::result_use::result_ends_as_output(
+                function,
+                destination,
+                signature.output.source_local,
+            )
     });
     Some(RowOpDims::Runtime {
         class: if row_mapped {

@@ -1042,6 +1042,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
 
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
+
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
 help = "use '{si}'/'{sin}', '{discerne}', or a function that '{redde}'s each case"
@@ -1882,8 +1886,8 @@ message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "conditio latitudinis {width} in nucleo deficere potest"
-help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+message = "conditio latitudinis {width} in nucleo capi non potest: nullus valor quem gignit capitur"
+help = "omnis conditio huius deficeret; muta valorem, aut cella latiore, volvente (`modulus`) vel saturata (`saturatus`) utere"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"

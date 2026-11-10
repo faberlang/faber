@@ -95,6 +95,16 @@ pub(super) struct TypeFormFrame {
     imported_alias: Option<Vec<Symbol>>,
 }
 
+/// Nominal fields used while synthesizing a destructured remainder.
+///
+/// Names and types belong to this lowering run. The parameter row preserves
+/// declaration order so an applied generic class can substitute its type args.
+#[derive(Clone)]
+struct DestructureStructShape {
+    fields: Vec<(Symbol, TypeId)>,
+    type_params: Vec<(Symbol, GenericParamKind)>,
+}
+
 use crate::cli::{CliOperand, CliOption, CliProgram, CliType};
 use crate::locale::LocalePack;
 use crate::{
@@ -215,6 +225,13 @@ pub struct Lowerer<'a> {
     /// Explicit local value types needed by lowering shape-dependent
     /// destructuring, keyed by the unique local definition identity.
     local_types: FxHashMap<radix_hir::DefId, TypeId>,
+
+    /// Local nominal field schemas retained for destructuring-rest records.
+    /// Imported schemas remain available through the resolver's file metadata.
+    destructure_struct_shapes: FxHashMap<radix_hir::DefId, DestructureStructShape>,
+
+    /// Declared free-function return types for extracting known call subjects.
+    destructure_callable_returns: FxHashMap<radix_hir::DefId, TypeId>,
 
     /// Current function's scalar/value parameter ordinals, used to keep
     /// runtime Figura references portable across file interfaces.
@@ -379,6 +396,8 @@ impl<'a> Lowerer<'a> {
             current_span: Span::default(),
             local_scopes: Vec::new(),
             local_types: FxHashMap::default(),
+            destructure_struct_shapes: FxHashMap::default(),
+            destructure_callable_returns: FxHashMap::default(),
             parameter_ordinals: FxHashMap::default(),
             figura_extent_admissible_locals: FxHashSet::default(),
             module_static_sizes: FxHashMap::default(),
@@ -666,8 +685,7 @@ impl<'a> Lowerer<'a> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },

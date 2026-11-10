@@ -112,8 +112,8 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
     struct FormaUsageVisitor {
         forma_name: Symbol,
         found: bool,
-        /// Addresses of member-name identifiers, which never name the genus.
-        member_names: HashSet<usize>,
+        /// Pointers to member-name identifiers, which never name the genus.
+        member_names: HashSet<*const radix_syntax::Ident>,
         /// Depth the walker refused to enter, if it stopped short.
         depth_exceeded: Option<DepthExceeded>,
     }
@@ -131,7 +131,7 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
 
         /// Record `ident` as a member name so `visit_ident` ignores it.
         fn note_member_name(&mut self, ident: &radix_syntax::Ident) {
-            self.member_names.insert(std::ptr::from_ref(ident) as usize);
+            self.member_names.insert(std::ptr::from_ref(ident));
         }
     }
 
@@ -181,9 +181,7 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
 
         fn visit_ident(&mut self, ident: &radix_syntax::Ident) {
             if ident.name == self.forma_name
-                && !self
-                    .member_names
-                    .contains(&(std::ptr::from_ref(ident) as usize))
+                && !self.member_names.contains(&std::ptr::from_ref(ident))
             {
                 self.found = true;
             }

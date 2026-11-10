@@ -1,0 +1,59 @@
+# Global flood: terrain planes.
+#
+# TERRAIN ON FACES. The coarse grid cannot represent straits and ridges
+# narrower than a cell, so the terrain that decides where water crosses lives
+# on cell faces, computed from the 15 arc-second ETOPO 2022 data by `prep`:
+#
+#   bed      per cell, m: the cell's mean bed (storage, potential, init)
+#   sill_x   per x-face (west face, see sphere.fab), m: the lowest elevation
+#            water must reach to cross that face, the minimax path through
+#            the fine data inside the two cells' window. It replaces the
+#            hydrostatic reconstruction's face bed max(z_L, z_R).
+#   open_x   per x-face, [0, 1]: the open fraction of the face length at the
+#            sill level; the rest of the face is a wall.
+#   sill_y, open_y   the same for y-faces (south faces).
+#
+# A seam face carries one physical sill and opening; prep writes the same
+# value to both faces' copies (the mirror tables in sphere.fab name the pair).
+#
+# PREPARED FILE FORMAT (prep's output, the solver's input; one directory per
+# grid):
+#
+#   grid.json      {"n": N, "ghost": G, "radius": m, "source": "...",
+#                   "planes": ["bed", "sill_x", "open_x", "sill_y", "open_y"]}
+#   <plane>.f64    little-endian binary64, interior values only, in face
+#                  order 0..5, then row (beta) then column (alpha):
+#                  bed is 6 x N x N; sill_x and open_x are 6 x N x (N + 1)
+#                  (west faces 0..N of each row); sill_y and open_y are
+#                  6 x (N + 1) x N (south faces 0..N of each column).
+#
+# The loader decodes each file in one `↦ tensor<f64, [...]> via Le`
+# conversion and scatters it into the panel layout with a kernel (never an
+# element-by-element host loop), then fills the ghost cells of `bed` with
+# `fill_ghosts`.
+
+# Synthetic aquaplanet: a uniform ocean of depth `depth` (m) everywhere, every
+# face fully open at the bed. The corpus-size run and the early validation
+# rungs use it; real terrain comes from the prepared files.
+@ public
+kernel aquaplanet<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [8]> recipe, mut tensor<f64, [R, C]> bed, mut tensor<f64, [R, C]> sill_x, mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> sill_y, mut tensor<f64, [R, C]> open_y) → void {
+    for from bed at [i, j] thread lane let old {
+        let f64 z ← -recipe[0]
+        bed[[i, j]] ← z
+        sill_x[[i, j]] ← z
+        open_x[[i, j]] ← 1.0
+        sill_y[[i, j]] ← z
+        open_y[[i, j]] ← 1.0
+    }
+}
+
+# A static per-cell plane with its edge ghosts filled from the cells they
+# copy. Gathering out of `src` into a second tensor: a kernel may not read
+# other coordinates of a tensor it writes (SEM010 filum_independence_unproven:
+# written_storage_neighbor_read), so the fill is never in place.
+@ public
+kernel fill_ghosts<size R, size C>(tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<f64, [R, C]> src, mut tensor<f64, [R, C]> dst) → void {
+    for from dst at [i, j] thread lane let old {
+        dst[[i, j]] ← src[[src_row[[i, j]], src_col[[i, j]]]]
+    }
+}

@@ -92,7 +92,7 @@ fn fixed_multi_kernel_fixture_verifies_counts_on_the_fake_runtime() {
         serde_json::from_str(&json).expect("device stats schema");
     let device = artifact.device.expect("device receipt in stats artifact");
 
-    assert_eq!(device.runtime.launch_count, 3);
+    assert_eq!(device.runtime.gpu_launch_count, 3);
     assert_eq!(device.uploads, 1);
     assert_eq!(device.uploaded_bytes, 8);
     assert!(device.downloads >= 1, "{:?}", device.downloads);
@@ -156,7 +156,7 @@ fn fixed_multi_kernel_fixture_reports_the_product_receipt_on_metal() {
         serde_json::from_str(&json).expect("device stats schema");
     let device = artifact.device.expect("device receipt in stats artifact");
 
-    assert_eq!(device.runtime.launch_count, 3);
+    assert_eq!(device.runtime.gpu_launch_count, 3);
     assert_eq!(device.uploads, 1);
     assert_eq!(device.uploaded_bytes, 8);
     assert!(device.downloads >= 1, "{:?}", device.downloads);

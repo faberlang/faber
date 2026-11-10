@@ -1,11 +1,10 @@
 //! The typed zero of a type is written `Type {}`; the bare form is retired.
 
-use super::{ParseResult, parse};
-use radix_lexer::lex;
+use super::ParseResult;
 use radix_syntax::{ExprKind, StmtKind};
 
 fn parse_source(source: &str) -> ParseResult {
-    parse(lex(source))
+    crate::test_support::parse_program_la(source)
 }
 
 fn issues(result: &ParseResult) -> Vec<String> {

@@ -224,12 +224,15 @@ fn has_extra_statement(connection: &Connection, sql: &str) -> rusqlite::Result<b
         )
     };
     if result != rusqlite::ffi::SQLITE_OK {
+        // Preserve the prepare diagnostic before finalization can replace SQLite's connection
+        // error message. The error code is the raw prepare status, not finalize's status.
+        let error = sqlite_error(connection, result);
         // SAFETY: SQLite either left `first` null or returned a handle that is
         // finalized here before propagating the prepare error.
         unsafe {
             rusqlite::ffi::sqlite3_finalize(first);
         }
-        return Err(sqlite_error(connection, result));
+        return Err(error);
     }
     // SAFETY: `tail` points into `sql`, a still-live NUL-terminated buffer, or
     // is null; the scan reads no further than that buffer's NUL.
@@ -316,7 +319,7 @@ fn tail_starts_statement(tail: &[u8]) -> bool {
 }
 
 /// Copy the live connection's current message and combine it with the raw prepare status.
-/// Call immediately after the failed probe/finalization, before another connection operation.
+/// Call immediately after the failed probe, before finalization or another connection operation.
 fn sqlite_error(connection: &Connection, code: std::os::raw::c_int) -> rusqlite::Error {
     // SAFETY: the live connection returns a valid SQLite error message string.
     let message = unsafe {

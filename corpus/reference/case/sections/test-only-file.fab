@@ -3,7 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
-grammar = ["fab_file"]
+grammar = ["fab_file", "faber_test_section"]
 no_expected = "declaration-only"
 
 +++ faber test

@@ -170,6 +170,7 @@ impl Inner {
             Ty::Sized(_)
             | Ty::Saturating(_)
             | Ty::Opt(_)
+            | Ty::Record(_)
             | Ty::None
             | Ty::Decimal
             | Ty::Valor
@@ -267,6 +268,8 @@ pub(crate) enum Ty {
     /// Genus or enumeration pointer, keyed by its module-local declaration `DefId`.
     /// Ordinary bindings alias the arena object rather than copy its fields.
     Genus(DefId),
+    /// A by-value structural record identified by its table-local type ID.
+    Record(u32),
     /// A bare `none` value (the type is `none`): the only value is `null`, and
     /// it prints as the locale's none word. C carries a dummy `int` 0.
     None,
@@ -517,10 +520,14 @@ impl Ty {
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
-            Ty::Tensor(_) | Ty::Vector(..) => None,
-            Ty::Opt(Inner::Genus(_)) | Ty::Genus(_) | Ty::Func(_) | Ty::List(_) | Ty::Set(_) => {
-                None
-            }
+            Ty::Tensor(_)
+            | Ty::Vector(..)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Genus(_)
+            | Ty::Record(_)
+            | Ty::Func(_)
+            | Ty::List(_)
+            | Ty::Set(_) => None,
             Ty::Opt(inner) => inner
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
@@ -659,8 +666,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Ok(Ty::Int),
+        Type::Primitive(Primitive::Numerus | Primitive::Instans)
+        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+        | Type::SizedInstans(_) => Ok(Ty::Int),
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::D64 => Ok(Ty::Decimal),
             NumericWidth::I8 => Ok(Ty::Sized(IntWidth::I8)),
@@ -697,6 +705,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
+        Type::Array(inner) | Type::BoundedArray { element: inner, .. }
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("list of instants"))
+        }
         // A bounded list is a list whose value carries its capacity at run
         // time (`fixed`), so it is the same class. A list with dynamic-value elements
         // uses the tagged-tree carrier rather than a typed list family.
@@ -716,6 +729,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 // fixed, so its push traps at capacity).
                 Ty::List(elem) => Ok(Ty::List(Elem::nested(elem)?)),
                 Ty::Genus(def_id) => Ok(Ty::List(Elem::Genus(def_id))),
+                Ty::Record(_) => Err(unsupported("list of structural records")),
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
                 Ty::Sized(width) => Ok(Ty::List(Elem::Sized(width))),
@@ -745,6 +759,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::List(_) => Err(unsupported("set of lists")),
             Ty::Set(_) => Err(unsupported("set of sets")),
             Ty::Genus(_) => Err(unsupported("set of genus")),
+            Ty::Record(_) => Err(unsupported("set of structural records")),
             Ty::Sized(_) => Err(unsupported("set of sized integers")),
             Ty::Saturating(_) => Err(unsupported("set of saturating words")),
             Ty::Opt(_) => Err(unsupported("set of optionals")),
@@ -793,6 +808,30 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
+        Type::Record(fields) => {
+            for field in fields.values() {
+                classify(types, *field)?;
+            }
+            Ok(Ty::Record(ty.0))
+        }
+        Type::Union(members) if members.len() == 2 => {
+            let none = members
+                .iter()
+                .copied()
+                .find(|member| matches!(types.get(*member), Type::Primitive(Primitive::Nihil)));
+            if let Some(none) = none
+                && let Some(value) = members.iter().copied().find(|member| *member != none)
+                && let Some(inner) = Inner::from_ty(classify(types, value)?)
+            {
+                return Ok(Ty::Opt(inner));
+            }
+            Err(unsupported("union type"))
+        }
+        Type::Option(inner)
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("optional instant type"))
+        }
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
             Some(inner) => Ok(Ty::Opt(inner)),
             None => Err(unsupported("optional of a sized integer or an optional")),
@@ -918,6 +957,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Float32
         | Ty::Tensor(_)
         | Ty::Vector(..)
+        | Ty::Record(_)
         | Ty::None
         | Ty::Func(_) => false,
     }
@@ -1018,6 +1058,21 @@ impl TensorElem {
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
         }
+    }
+}
+
+/// Return the storage precision rank for an instant type: seconds through nanoseconds.
+///
+/// The stored instant carrier is an epoch nanosecond count; the rank controls parsing and
+/// coarser-precision comparisons. Type aliases are transparent by the shared type query.
+pub(crate) fn instans_precision(types: &TypeTable, ty: TypeId) -> Option<u8> {
+    use radix_types::InstansPrecisionRank;
+
+    match radix_types::effective_instans_precision(types, ty)? {
+        InstansPrecisionRank::Seconds => Some(0),
+        InstansPrecisionRank::Millis => Some(1),
+        InstansPrecisionRank::Micros => Some(2),
+        InstansPrecisionRank::Nanos => Some(3),
     }
 }
 

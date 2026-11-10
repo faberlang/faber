@@ -125,6 +125,6 @@ pub fn cmd_fac_batch_codemod(command: &FacBatchCodemodCommand) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "fac_batch_codemod_test.rs"]
 mod tests;

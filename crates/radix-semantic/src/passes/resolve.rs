@@ -268,7 +268,9 @@ fn resolve_stmt(
                         .with_arg("issue", "size_lift_negative"),
                 );
             }
-            if !matches!(resolver.current().kind, ScopeKind::Global) {
+            if interner.resolve(decl.name.name) != "?"
+                && !matches!(resolver.current().kind, ScopeKind::Global)
+            {
                 define_symbol(
                     resolver,
                     decl.name.name,
@@ -330,15 +332,17 @@ fn resolve_stmt(
             for param in &decl.params {
                 resolve_type_expr(resolver, interner, &param.ty, errors);
                 let binding_name = param.alias.as_ref().unwrap_or(&param.name);
-                define_symbol(
-                    resolver,
-                    binding_name.name,
-                    binding_name.span,
-                    SymbolKind::Param,
-                    param.mode == radix_syntax::AstParamMode::In
-                        || param.ty.mode == Some(radix_syntax::TypeMode::In),
-                    errors,
-                );
+                if interner.resolve(param.name.name) != "?" {
+                    define_symbol(
+                        resolver,
+                        binding_name.name,
+                        binding_name.span,
+                        SymbolKind::Param,
+                        param.mode == radix_syntax::AstParamMode::In
+                            || param.ty.mode == Some(radix_syntax::TypeMode::In),
+                        errors,
+                    );
+                }
                 if let Some(def_id) = resolver.lookup(binding_name.name) {
                     crate::tuple_labels::record_from_type_expr(
                         resolver, interner, def_id, &param.ty,
@@ -399,21 +403,23 @@ fn resolve_stmt(
                         for param in &method.params {
                             resolve_type_expr(resolver, interner, &param.ty, errors);
                             let binding_name = param.alias.as_ref().unwrap_or(&param.name);
-                            define_symbol(
-                                resolver,
-                                binding_name.name,
-                                binding_name.span,
-                                SymbolKind::Param,
-                                param.mode == radix_syntax::AstParamMode::In
-                                    || param.ty.mode == Some(radix_syntax::TypeMode::In),
-                                errors,
-                            );
-                            record_iuncta_labels_for_name(
-                                resolver,
-                                interner,
-                                binding_name.name,
-                                &param.ty,
-                            );
+                            if interner.resolve(param.name.name) != "?" {
+                                define_symbol(
+                                    resolver,
+                                    binding_name.name,
+                                    binding_name.span,
+                                    SymbolKind::Param,
+                                    param.mode == radix_syntax::AstParamMode::In
+                                        || param.ty.mode == Some(radix_syntax::TypeMode::In),
+                                    errors,
+                                );
+                                record_iuncta_labels_for_name(
+                                    resolver,
+                                    interner,
+                                    binding_name.name,
+                                    &param.ty,
+                                );
+                            }
                             if let Some(default) = &param.default {
                                 resolve_expr(resolver, interner, default, errors);
                             }
@@ -449,16 +455,23 @@ fn resolve_stmt(
                 resolver.enter_scope(ScopeKind::Function);
                 for param in &method.params {
                     resolve_type_expr(resolver, interner, &param.ty, errors);
-                    define_symbol(
-                        resolver,
-                        param.name.name,
-                        param.name.span,
-                        SymbolKind::Param,
-                        param.mode == radix_syntax::AstParamMode::In
-                            || param.ty.mode == Some(radix_syntax::TypeMode::In),
-                        errors,
-                    );
-                    record_iuncta_labels_for_name(resolver, interner, param.name.name, &param.ty);
+                    if interner.resolve(param.name.name) != "?" {
+                        define_symbol(
+                            resolver,
+                            param.name.name,
+                            param.name.span,
+                            SymbolKind::Param,
+                            param.mode == radix_syntax::AstParamMode::In
+                                || param.ty.mode == Some(radix_syntax::TypeMode::In),
+                            errors,
+                        );
+                        record_iuncta_labels_for_name(
+                            resolver,
+                            interner,
+                            param.name.name,
+                            &param.ty,
+                        );
+                    }
                 }
                 if let Some(ret) = &method.ret {
                     resolve_type_expr(resolver, interner, ret, errors);
@@ -1651,15 +1664,17 @@ fn resolve_expr(
             resolver.enter_scope(ScopeKind::Function);
             for param in &expr.params {
                 resolve_type_expr(resolver, interner, &param.ty, errors);
-                define_symbol(
-                    resolver,
-                    param.name.name,
-                    param.name.span,
-                    SymbolKind::Param,
-                    false,
-                    errors,
-                );
-                record_iuncta_labels_for_name(resolver, interner, param.name.name, &param.ty);
+                if interner.resolve(param.name.name) != "?" {
+                    define_symbol(
+                        resolver,
+                        param.name.name,
+                        param.name.span,
+                        SymbolKind::Param,
+                        false,
+                        errors,
+                    );
+                    record_iuncta_labels_for_name(resolver, interner, param.name.name, &param.ty);
+                }
             }
             if let Some(ret) = &expr.ret {
                 resolve_type_expr(resolver, interner, ret, errors);
@@ -3347,7 +3362,7 @@ fn define_binding_pattern(
                 errors,
             );
         }
-        BindingPattern::Wildcard(_) => {}
+        BindingPattern::Wildcard(_) | BindingPattern::NameHole(_) => {}
         BindingPattern::Array {
             elements,
             is_rest: rest,

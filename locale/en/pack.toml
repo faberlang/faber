@@ -426,9 +426,19 @@ radix_cubica = "cbrt"
 exponentia = "exp"
 logarithmus = "ln"
 logarithmus_decimalis = "log10"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "relu"
 crux_entropia = "cross_entropy"
 activatio_softmax = "softmax"
@@ -1275,6 +1285,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
+
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
 
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
@@ -2504,8 +2518,8 @@ message = "f64 is not supported in a nucleum kernel"
 help = "use f32 for floating-point kernel values"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "store of width {width} may trap in a nucleum kernel"
-help = "prove the store is in range or use a wrapping or saturating cell"
+message = "store of width {width} cannot fit in a nucleum kernel: no value it can produce fits"
+help = "every execution of this store would trap; change the value, or store into a wider, wrapping or saturating cell"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} exceeds the integer intermediate range"

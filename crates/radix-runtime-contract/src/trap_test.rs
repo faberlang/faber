@@ -143,6 +143,8 @@ fn an_abort_takes_the_class_of_a_leading_fault_code() {
     assert_eq!(abort_exit_class("ERR001 NotFound"), 66);
     assert_eq!(abort_exit_class("ERR002 Permission"), 77);
     assert_eq!(abort_exit_status("ERR007 TimedOut"), 75);
+    assert_eq!(abort_exit_class("ERR001\tNotFound"), 66);
+    assert_eq!(abort_exit_class("ERR002\nPermission"), 77);
     assert_eq!(abort_exit_class("ERR005 InvalidArgument"), 70);
 }
 

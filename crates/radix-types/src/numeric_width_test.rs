@@ -1153,27 +1153,26 @@ fn width_widening_narrowing_and_checked_conversion_tables_are_complete() {
                 "explicit narrowing {from:?} -> {to:?}"
             );
 
-            match (from.integer_range(), to.integer_range()) {
-                (Some((from_min, from_max)), Some((to_min, to_max))) => {
-                    let fits = to_min <= from_min && from_max <= to_max;
-                    assert_eq!(
-                        NumericWidth::is_checked_integer_conversio(from, to),
-                        !fits,
-                        "checked integer conversion {from:?} -> {to:?}"
-                    );
-                    assert_eq!(
-                        NumericWidth::checked_integer_guards(from, to),
-                        (
-                            (to_min > from_min).then_some(to_min),
-                            (to_max < from_max).then_some(to_max)
-                        ),
-                        "integer conversion guards {from:?} -> {to:?}"
-                    );
-                }
-                _ => {
-                    assert!(!NumericWidth::is_checked_integer_conversio(from, to));
-                    assert_eq!(NumericWidth::checked_integer_guards(from, to), (None, None));
-                }
+            if let (Some((from_min, from_max)), Some((to_min, to_max))) =
+                (from.integer_range(), to.integer_range())
+            {
+                let fits = to_min <= from_min && from_max <= to_max;
+                assert_eq!(
+                    NumericWidth::is_checked_integer_conversio(from, to),
+                    !fits,
+                    "checked integer conversion {from:?} -> {to:?}"
+                );
+                assert_eq!(
+                    NumericWidth::checked_integer_guards(from, to),
+                    (
+                        (to_min > from_min).then_some(to_min),
+                        (to_max < from_max).then_some(to_max)
+                    ),
+                    "integer conversion guards {from:?} -> {to:?}"
+                );
+            } else {
+                assert!(!NumericWidth::is_checked_integer_conversio(from, to));
+                assert_eq!(NumericWidth::checked_integer_guards(from, to), (None, None));
             }
         }
     }

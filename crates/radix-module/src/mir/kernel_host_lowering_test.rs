@@ -245,8 +245,8 @@ main {
     );
     let host = dump(source, KernelLowering::Host);
     assert!(
-        !host.contains("filum_reduce"),
-        "host lowering folds the thread sum like any reduction:\n{host}"
+        host.contains("filum_reduce op=sum form=nested"),
+        "host lowering keeps exact float sums on the nested runtime reduction recipe:\n{host}"
     );
 }
 

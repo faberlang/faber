@@ -1,0 +1,18 @@
++++ toml
+term = "union type inference hole"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "union_hole_type", "ternary", "aut_expr", "expression", "literal", "nota_stmt"]
+category = "type"
+canonical = false
+summary = "A bare cup in a local annotation infers the type shared by a conditional expression's branches."
+syntax = "let ∪ value ← condition ✓ expression ✗ expression"
+locale = "en"
+
++++ faber
+main {
+    let ∪ answer ← true ✓ "text" ✗ 7
+    print answer
+}
+
++++ text stdout
+text

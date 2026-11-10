@@ -25,6 +25,26 @@ functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 // expand to the grouped reduction and drop the named axis from the shape.
 
 #[test]
+fn runtime_extent_axis_sum_is_admitted_but_mean_keeps_its_extent_refusal() {
+    use crate::test_support::{assert_accepts, assert_rejects_with_issue};
+
+    assert_accepts(
+        r"
+functio sum0(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 0) }
+functio sum1(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 1) }
+",
+    );
+    // Mean still needs a literal removed-axis extent. Max/min are deliberately not changed here:
+    // empty dynamic-axis behavior needs a separate ruling before those operators can be relaxed.
+    assert_rejects_with_issue(
+        r"
+functio mean1(tensor<f32, [_, _]> t) → vacuum { nota t.media(axis 1) }
+",
+        "axis_reduction_extent_unknown",
+    );
+}
+
+#[test]
 fn product_reduction_terms_are_wide() {
     use crate::test_support::analyze_ok;
     use radix_hir::visit::{HirVisitor, walk_expr};

@@ -5276,8 +5276,8 @@ fn summa(tf32[2] x) → f32 {
 }
 
 /// `faber build` of a `[device]` package always emits the Metal artifact, so a
-/// kernel Metal's requirement row refuses (a 48-bit intermediate in a `u32`
-/// expression) stops the build by name before any emission.
+/// kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
+/// past the signed 64-bit carrier) stops the build by name before any emission.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
@@ -5310,7 +5310,7 @@ device = "auto"
 @ public
 fn k_wide(tensor<u32, [8]> a, tensor<u32, [8]> b, mut tensor<u32, [8]> out) → void {
     for from a at [i] thread lane let x {
-        out[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+        out[[i]] ← (x * b[[i]]) / 4294967296
     }
 }
 main {}
@@ -7339,7 +7339,7 @@ fn run() args args {
     assert!(output.code.contains("pub verbose: bool"));
     assert!(
         output.code.contains(
-            "println!(\"{}\", faber::display::bivalens_with(p_args.verbose, &faber::display::DisplayTokens { true_: \"true\", false_: \"false\", none: \"none\", tuple: \"tuple\" }));"
+            "faber::stdout::println(format_args!(\"{}\", faber::display::bivalens_with(p_args.verbose, &faber::display::DisplayTokens { true_: \"true\", false_: \"false\", none: \"none\", tuple: \"tuple\" })));"
         ),
         "{}",
         output.code
@@ -8412,7 +8412,10 @@ fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
     assert!(rust.contains(function), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(binding), "{locale} Rust output:\n{rust}");
     assert!(rust.contains(greeting), "{locale} Rust output:\n{rust}");
-    assert!(rust.contains("println!"), "{locale} Rust output:\n{rust}");
+    assert!(
+        rust.contains("faber::stdout::println(format_args!"),
+        "{locale} Rust output:\n{rust}"
+    );
 }
 
 #[test]
@@ -11208,9 +11211,11 @@ kind = "bin"
 }
 
 /// `faber emit -t metal-text` on a package takes the package lane, which never
-/// ran the per-target kernel requirement rows. A `u32` expression with a
-/// 48-bit intermediate reached the Metal emitter and was multiplied in a
-/// 32-bit `uint` (a silent wrap); the row's refusal now stops it by name.
+/// ran the per-target kernel requirement rows. A `u32` expression with a wide
+/// intermediate reached the Metal emitter and was multiplied in a 32-bit
+/// `uint` (a silent wrap); the row's refusal now stops it by name. (A narrow
+/// intermediate that fits the signed 64-bit carrier is carried and emitted;
+/// this `u32` product of up to 64 bits does not fit it.)
 #[cfg(feature = "mir-metal")]
 #[test]
 fn emit_metal_text_package_refuses_a_narrow_expression_with_a_wide_intermediate() {
@@ -11220,7 +11225,7 @@ fn emit_metal_text_package_refuses_a_narrow_expression_with_a_wide_intermediate(
 @ public
 fn k_wide(tensor<u32, [8]> a, tensor<u32, [8]> b, mut tensor<u32, [8]> out) → void {
     for from a at [i] thread lane let x {
-        out[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+        out[[i]] ← (x * b[[i]]) / 4294967296
     }
 }
 main {}
