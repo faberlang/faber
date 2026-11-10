@@ -28,7 +28,7 @@ fn plain_block(statements: Vec<HirStatement>) -> HirBlock {
     }
 }
 
-fn rumpe_stmt() -> HirStatement {
+fn break_statement() -> HirStatement {
     HirStatement {
         id: HirId(1),
         kind: HirStatementKind::Rumpe,
@@ -36,7 +36,7 @@ fn rumpe_stmt() -> HirStatement {
     }
 }
 
-fn perge_stmt() -> HirStatement {
+fn continue_statement() -> HirStatement {
     HirStatement {
         id: HirId(2),
         kind: HirStatementKind::Perge,
@@ -47,8 +47,8 @@ fn perge_stmt() -> HirStatement {
 /// A breakable block whose only statement is `rumpe` (break)
 /// should not need a fallthrough break — the rumpe exits the block.
 #[test]
-fn break_from_loop_needs_no_fallthrough() {
-    let block = breakable_block(vec![rumpe_stmt()]);
+fn breakable_block_needs_no_fallthrough_after_break() {
+    let block = breakable_block(vec![break_statement()]);
     assert!(is_breakable(&block));
     assert!(block_is_immediate_rumpe(&block));
     assert!(block_contains_rumpe(&block));
@@ -59,7 +59,7 @@ fn break_from_loop_needs_no_fallthrough() {
 /// fallthrough break because the loop body can complete normally.
 #[test]
 fn continue_in_loop_needs_fallthrough() {
-    let block = breakable_block(vec![perge_stmt()]);
+    let block = breakable_block(vec![continue_statement()]);
     assert!(is_breakable(&block));
     assert!(!block_is_immediate_rumpe(&block)); // Perge, not Rumpe
     assert!(!block_contains_rumpe(&block)); // No Rumpe anywhere
@@ -125,7 +125,7 @@ fn breakable_scope_emits_target_loop() {
             "repeat {\n    body\n} while true\n",
         ),
     ] {
-        let block = breakable_block(vec![rumpe_stmt()]);
+        let block = breakable_block(vec![break_statement()]);
         let mut writer = CodeWriter::new();
         let wrapped = write_breakable_scope(&block, &mut writer, style, |w| {
             w.writeln("body");
@@ -138,7 +138,7 @@ fn breakable_scope_emits_target_loop() {
 /// A body that can complete normally gets the target's fallthrough break.
 #[test]
 fn breakable_scope_emits_fallthrough_break() {
-    let block = breakable_block(vec![perge_stmt()]);
+    let block = breakable_block(vec![continue_statement()]);
     let mut writer = CodeWriter::new();
     let wrapped = write_breakable_scope(&block, &mut writer, BreakableLoopStyle::Go, |w| {
         w.writeln("body");
@@ -177,12 +177,12 @@ fn typescript_and_go_drop_the_loop_when_the_block_cannot_exit_early() {
 
 /// A `rumpe` or a routed `perge` keeps the TypeScript and Go loop.
 #[test]
-fn typescript_and_go_keep_the_loop_for_rumpe_and_perge() {
+fn typescript_and_go_keep_the_loop_for_break_and_continue() {
     for (style, header) in [
         (BreakableLoopStyle::TypeScript, "while (true) {"),
         (BreakableLoopStyle::Go, "for {"),
     ] {
-        for statement in [rumpe_stmt(), perge_stmt()] {
+        for statement in [break_statement(), continue_statement()] {
             let block = breakable_block(vec![statement]);
             let mut writer = CodeWriter::new();
             let wrapped = write_breakable_scope(&block, &mut writer, style, |w| {
@@ -228,18 +228,18 @@ fn expr_stmt(id: u32, kind: HirExpressionKind) -> HirStatement {
 
 /// Ruling R3: a `perge` directly in a `fac` body passes through it.
 #[test]
-fn perge_in_fac_body_is_a_passthrough_site() {
-    let body = breakable_block(vec![perge_stmt()]);
+fn latin_continue_in_function_body_is_a_passthrough_site() {
+    let body = breakable_block(vec![continue_statement()]);
     assert_eq!(passthrough_perge_sites(&body), vec![HirId(2)]);
     assert!(block_may_exit_early(&body));
 }
 
 /// A `perge` inside a loop nested in the `fac` targets that loop.
 #[test]
-fn perge_in_nested_loop_is_not_a_passthrough_site() {
+fn latin_continue_in_nested_loop_is_not_a_passthrough_site() {
     let body = breakable_block(vec![expr_stmt(
         10,
-        HirExpressionKind::Loop(plain_block(vec![perge_stmt()])),
+        HirExpressionKind::Loop(plain_block(vec![continue_statement()])),
     )]);
     assert!(passthrough_perge_sites(&body).is_empty());
     assert!(!block_may_exit_early(&body));
@@ -248,18 +248,18 @@ fn perge_in_nested_loop_is_not_a_passthrough_site() {
 /// A nested `fac` with a pass-through `perge` is a re-issue site of the
 /// outer body; its own `perge` belongs to the nested route.
 #[test]
-fn nested_fac_with_passthrough_perge_is_a_reissue_site() {
-    let inner = breakable_block(vec![perge_stmt()]);
+fn nested_function_with_latin_continue_is_a_reissue_site() {
+    let inner = breakable_block(vec![continue_statement()]);
     let outer = breakable_block(vec![expr_stmt(20, HirExpressionKind::Block(inner))]);
     assert_eq!(passthrough_perge_sites(&outer), vec![HirId(20)]);
 }
 
 /// Opening a route registers its sites and wrapper; closing releases them.
 #[test]
-fn perge_routes_open_route_and_close() {
+fn latin_continue_routes_open_route_and_close() {
     let stmt = expr_stmt(
         30,
-        HirExpressionKind::Block(breakable_block(vec![perge_stmt()])),
+        HirExpressionKind::Block(breakable_block(vec![continue_statement()])),
     );
     let routes = PergeRoutes::default();
     let route = routes
@@ -275,7 +275,7 @@ fn perge_routes_open_route_and_close() {
 
     let plain = expr_stmt(
         40,
-        HirExpressionKind::Block(breakable_block(vec![rumpe_stmt()])),
+        HirExpressionKind::Block(breakable_block(vec![break_statement()])),
     );
     assert_eq!(routes.open(&plain), None, "no pass-through perge, no route");
 }
@@ -291,7 +291,7 @@ fn labeled_breakable_scope_prefixes_the_wrapper() {
             "k0: while (true) {\n    body\n}",
         ),
     ] {
-        let block = breakable_block(vec![rumpe_stmt()]);
+        let block = breakable_block(vec![break_statement()]);
         let mut writer = CodeWriter::new();
         write_labeled_breakable_scope(&block, &mut writer, style, Some("k0"), |w| {
             w.writeln("body");

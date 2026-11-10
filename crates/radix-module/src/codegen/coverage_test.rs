@@ -166,6 +166,20 @@ fn rust_accepts_matrix() {
 }
 
 #[test]
+fn rust_accepts_atomic_types() {
+    let hir = empty_program();
+    let mut types = TypeTable::default();
+    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    types.atomic(elem);
+    let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
+    assert!(
+        result.is_capable(),
+        "Rust target must accept supported atomic types, got {:?}",
+        result.gaps()
+    );
+}
+
+#[test]
 fn rust_rejects_f16_with_stable_slug() {
     let hir = empty_program();
     let mut types = TypeTable::default();
@@ -184,7 +198,7 @@ fn rust_rejects_f16_with_stable_slug() {
 }
 
 #[test]
-fn go_rejects_ad_with_stable_slug() {
+fn go_rejects_call_with_stable_slug() {
     let mut interner = Interner::new();
     let name = interner.intern("main");
     let route = interner.intern("runtime:test");

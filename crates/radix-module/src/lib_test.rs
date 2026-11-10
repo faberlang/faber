@@ -75,7 +75,7 @@ incipit argumenta args {}
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn shape_generic_tensor_reple_value_emits_filled_copy() {
+fn shape_generic_tensor_fill_value_emits_filled_copy() {
     // E0308 regression: `param.reple(lr)` has a
     // SameAsReceiver semantic result, but the runtime mutator returns `()`.
     // A bound value must be a fresh filled copy, never `let x: Tensor = recv.reple(v);`.
@@ -107,7 +107,7 @@ fn shape_generic_tensor_reple_value_emits_filled_copy() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn tensor_reple_statement_stays_in_place() {
+fn tensor_fill_statement_stays_in_place() {
     // The dropped-value form of `reple`/`fill` is the documented in-place
     // mutator: `recv.reple(v);` mutates the receiver instead of filling a
     // discarded copy.

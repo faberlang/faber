@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+term = "itera-filum-foreign-call-effect-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A foreign host call has no body the proof can inspect; perform it outside the lane loop."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "foreign_call_effect"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A foreign host call has no body the proof can inspect; perform it outside the lane loop.
+@ nucleum
+functio kernel(de tensor<numerus, [4]> src, ignotum host) → vacuum {
+    itera ex src apud [i] filum lane sit value { host.execute(value) }
+}
+incipit {}

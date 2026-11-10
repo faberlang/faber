@@ -35,8 +35,10 @@ mod token;
 /// Single-quoted ASCII payload decoding and validation; delimiter scanning stays in the lexer.
 pub mod ascii_literal;
 /// Pipe-delimited hexadecimal payload decoding; returns bytes rather than assigning a type.
+#[path = "byte_literal.rs"]
 pub mod octeti_literal;
 /// Text payload escape decoding and delimiter-specific escape validation.
+#[path = "string_literal.rs"]
 pub mod textus_literal;
 
 #[cfg(test)]
@@ -44,8 +46,8 @@ pub mod textus_literal;
 mod ascii_literal_tests;
 
 #[cfg(test)]
-#[path = "octeti_literal_test.rs"]
-mod octeti_literal_tests;
+#[path = "byte_literal_test.rs"]
+mod bytes_literal_tests;
 
 #[cfg(test)]
 #[path = "regex_literal_census_test.rs"]
@@ -66,7 +68,7 @@ pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};
 /// Stateful scanner and symbol table, defined in `scan.rs`.
 pub use scan::{Interner, Lexer};
 /// Token vocabulary and source-coordinate data, defined or re-exported in `token.rs`.
-pub use token::{Span, Symbol, Token, TokenKind};
+pub use token::{MathAtom, Span, Symbol, Token, TokenKind};
 
 /// Parser keyword-claim policy selected for one lexer run.
 ///
@@ -133,6 +135,16 @@ pub fn lex_with_locale_pack(source: &str, pack: &dyn KeywordPack) -> LexResult {
     Lexer::new(source).with_locale_pack(pack).lex()
 }
 
+/// Canonical Latin method keys of the math functions that also read as prefix
+/// words (`sin x`): the circular and hyperbolic functions and their inverses.
+///
+/// The reader spelling of each is the pack's method spelling for that key
+/// ([`KeywordPack::intrinsic_spelling`]), so the prefix word and the method
+/// always agree. The set is closed: a new prefix word needs a ruling.
+pub const MATH_PREFIX_KEYS: [&str; 12] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+];
+
 /// Reader-pack lookup interface, independent of pack loading and semantic types.
 ///
 /// `LocalePack` in `radix-semantic` implements this boundary. The scanner sends
@@ -173,6 +185,16 @@ pub trait KeywordPack {
     /// diagnostics can then fall back to Latin. Omission does not itself enable
     /// acceptance of that Latin spelling.
     fn keyword_spelling(&self, _latin_key: &str) -> Option<&str> {
+        None
+    }
+
+    /// Borrow the pack's method spelling for a canonical intrinsic key.
+    ///
+    /// The lexer queries it for each of [`MATH_PREFIX_KEYS`] at activation so
+    /// the parser can read the same spelling as a prefix word. `None` (the
+    /// default) means no row: the canonical key reads as itself, as a method
+    /// name without a row does.
+    fn intrinsic_spelling(&self, _latin_key: &str) -> Option<&str> {
         None
     }
 
@@ -248,6 +270,13 @@ pub struct LexResult {
     /// forward lookup may also record tokenless rows. Absence is not necessarily
     /// an unknown keyword: registry-direct mode permits a parser fallback.
     pub reader_keyword_latin_keys: HashMap<String, String>,
+
+    /// Reader spelling → canonical key of a math prefix word ([`MATH_PREFIX_KEYS`]).
+    ///
+    /// Without a pack the Latin keys read as themselves; with a pack only its
+    /// method spellings do. The parser treats these as words only in a unary
+    /// operand slot; everywhere else they stay ordinary identifiers.
+    pub reader_math_prefix_keys: HashMap<String, &'static str>,
 
     /// Latin keyword key → declared reader spelling for diagnostic rendering.
     ///

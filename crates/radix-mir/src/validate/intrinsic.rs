@@ -36,7 +36,7 @@
 use super::{
     DEFERRED_VECTOR_OP_SURVIVED, FunctionScope, GenericTypeBindings, MirValidationError, Validator,
 };
-use crate::lista_tensor_conversio::validate_lista_to_tensor_source;
+use crate::list_tensor_conversion::validate_list_to_tensor_source;
 use crate::{
     MirAtomicOp, MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirDeviceBlockOp,
     MirFilumForm, MirGradientOp, MirIntrinsic, MirLayoutKind, MirLiftOp, MirOperand, MirPlace,
@@ -48,7 +48,7 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, Type, i64s_from_literal_in
 /// Storage family that elementwise operations must preserve, independently of length bounds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ElementwiseCollectionKind {
-    /// Unbounded, capacity-bounded, or ranged lista storage.
+    /// Unbounded, capacity-bounded, or ranged list storage.
     Array,
     /// Unbounded or capacity-bounded FIFO storage.
     Queue,
@@ -315,7 +315,7 @@ impl Validator<'_, '_> {
                 // Recovery/default operands live in conversion metadata, outside call.args,
                 // so the enclosing call's operand loop cannot validate them. Their landing
                 // types come from the conversion target and context field schemas.
-                // MIR integer constants carry plain `numerus` / `numerus<u64>` types rather
+                // MIR integer constants carry plain `number` / `number<u64>` types rather
                 // than the destination's width. Recheck literal fit before treating this
                 // loss of target typing as a recovery-value mismatch.
                 if let Some(recovery) = &conversion.recovery
@@ -597,11 +597,11 @@ impl Validator<'_, '_> {
                     }
                 }
             }
-            // Reduction metadata determines the flat operand segments: source, extents,
-            // optional identity, then term and group helpers. Only the declared form requires
-            // a float result; grid/nested forms also admit integer and boolean scalars, and
-            // grouped grid sum/count admit tensors. These checks do not re-analyze term bodies
-            // or prove the runtime extents and keys stay within their declared domains.
+            // Numeric scalar reductions are valid in every filum form, including the
+            // declared host reduction used to preserve exact integer intermediates.
+            // Boolean results require a grid/nested lane form, and grouped grid
+            // sum/count are the only tensor-valued results. These checks do not
+            // re-analyze term bodies or prove runtime extents/keys stay in range.
             // Grid/nested term helpers are checked only for a function-constant operand here.
             // Group helpers also have their parameter count and result type checked, but their
             // capture argument types are not compared with parameters as they are for scans.
@@ -773,10 +773,9 @@ impl Validator<'_, '_> {
                     self.validate_operand(scope, arg, span);
                 }
                 let scalar_result = match self.type_kind(call.return_ty) {
-                    Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _) => true,
-                    Type::Primitive(Primitive::Numerus | Primitive::Bivalens)
-                    | Type::SizedNumeric(Primitive::Numerus, _) => {
+                    Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
+                    Type::Primitive(Primitive::Bivalens) => {
                         matches!(op.form, MirFilumForm::Grid | MirFilumForm::Nested)
                     }
                     Type::Tensor(_, _) if op.group.is_some() => {
@@ -915,7 +914,7 @@ impl Validator<'_, '_> {
     ///
     /// Read/zero reject selected primitive handle types. Using zero-based argument indices,
     /// create checks rank/kind at 1/2 and accumulate checks rank/scale at 3/4 as assignable to
-    /// `numerus`. These are partial signature checks: result types and the other operand roles
+    /// `number`. These are partial signature checks: result types and the other operand roles
     /// are not checked here. General operand validation belongs to `validate_runtime_call`.
     pub(crate) fn validate_gradient_call(
         &mut self,
@@ -1016,7 +1015,7 @@ impl Validator<'_, '_> {
 
     /// Check an explicit shape operand on a byte-sequence-to-tensor conversion.
     ///
-    /// A second operand is allowed only for `octeti`, bounded `octeti`, or an array of `b8`
+    /// A second operand is allowed only for `bytes`, bounded `bytes`, or an array of `b8`
     /// converted to a tensor. The operand must be an integer index vector; its extent count
     /// and values are not evaluated here. Runtime extents cannot be recovered from type IDs
     /// alone, which is why this conversion can carry an extra value operand.
@@ -1135,7 +1134,7 @@ impl Validator<'_, '_> {
     /// Check sermo arities, nominal receivers, and represented storage/result constraints.
     ///
     /// Handle-taking operations must receive the corresponding conversation/view struct; finish
-    /// accepts either view. Resource-id lookup also requires a textus kind operand. Storage release
+    /// accepts either view. Resource-id lookup also requires a text kind operand. Storage release
     /// requires a temporary or an unprojected place and a `vacuum` result. Drain additionally
     /// requires a cursor/async-cursor receiver and an array result whose element can receive cursor
     /// elements. Receive accepts either `Option` or `Union` without proving its frame members.
@@ -1647,6 +1646,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::Split
             | MirCollectionOp::Minimum
             | MirCollectionOp::Maximum
+            | MirCollectionOp::Atan2
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorExpand
@@ -2184,7 +2184,7 @@ impl Validator<'_, '_> {
                             );
                         }
                         // A standalone non-empty list literal types as the
-                        // exact-length witness `lista<T, magnitudo N>`. Slicing it yields
+                        // exact-length witness `list<T, magnitudo N>`. Slicing it yields
                         // the unbounded list of the same element type.
                         Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
                             match self.type_kind(call.return_ty) {
@@ -2359,6 +2359,34 @@ impl Validator<'_, '_> {
                     "scalar math result type mismatch",
                 );
             }
+            MirCollectionOp::Atan2 => {
+                let Some(receiver_ty) = first_arg_ty else {
+                    return;
+                };
+                if !matches!(
+                    self.type_kind(receiver_ty),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) {
+                    self.error(span, "atan2 receiver is not fractus");
+                    return;
+                }
+                if let Some(arg) = call.args.get(1)
+                    && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+                {
+                    self.require_assignable(
+                        actual_ty,
+                        receiver_ty,
+                        span,
+                        "atan2 operand type mismatch",
+                    );
+                }
+                self.require_exact(
+                    call.return_ty,
+                    receiver_ty,
+                    span,
+                    "atan2 result type mismatch",
+                );
+            }
             MirCollectionOp::Absolute | MirCollectionOp::Signum => {
                 let Some(receiver_ty) = first_arg_ty else {
                     return;
@@ -2427,7 +2455,7 @@ impl Validator<'_, '_> {
                 let arg_ty = match self.type_kind(receiver_ty) {
                     Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                     | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => receiver_ty,
-                    // Tensors returned above; a lista receiver clamps by its
+                    // Tensors returned above; a list receiver clamps by its
                     // element type.
                     Type::Array(element)
                     | Type::BoundedArray { element, .. }
@@ -2586,8 +2614,8 @@ impl Validator<'_, '_> {
                         "tensor shape receiver is not tensor, matrix or sparsa",
                     );
                 }
-                // Do not require an unbounded lista: a result can carry static rank in its
-                // bounds. This check establishes only the lista category, not the element
+                // Do not require an unbounded list: a result can carry static rank in its
+                // bounds. This check establishes only the list category, not the element
                 // type or agreement between its length and the receiver's rank.
                 if !matches!(
                     self.type_kind(call.return_ty),
@@ -2964,7 +2992,7 @@ impl Validator<'_, '_> {
                     .get(1)
                     .and_then(|arg| self.validate_operand(scope, arg, span))
                 {
-                    // IDs must be tensor storage with u32 elements, not an integer lista.
+                    // IDs must be tensor storage with u32 elements, not an integer list.
                     // A dynamic extent can still have a known rank; compare rank whenever
                     // the shape representation supplies it.
                     let is_u32_ids = matches!(
@@ -3647,7 +3675,7 @@ impl Validator<'_, '_> {
     /// `op` must be one of the regex-find/split or match-accessor variants dispatched here.
     /// `first_arg_ty == None` means receiver type resolution failed or the receiver was absent;
     /// result and available argument checks still run. Find requires an optional match, bulk
-    /// operations arrays of match/text, offsets `numerus`, and capture lookups optional text.
+    /// operations arrays of match/text, offsets `number`, and capture lookups optional text.
     /// This checks the optional representation, not whether a match or capture exists.
     /// `MatchGroup` accepts `is_numeric_type`, not only integral types; other second arguments
     /// must be text. No regex is compiled and no index or capture name is resolved.
@@ -3744,7 +3772,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Check text replacement or regex escaping with a `textus` result.
+    /// Check text replacement or regex escaping with a `text` result.
     ///
     /// The dispatcher supplies `RegexReplace` or `TextEscape` and checks arity. Replacement
     /// requires a regex receiver; escaping requires text. Every remaining operand must be text.
@@ -3788,7 +3816,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Check replace-each's lowered `[regex, text, lista<textus>]` call returning text.
+    /// Check replace-each's lowered `[regex, text, list<text>]` call returning text.
     ///
     /// Replacement strings are already operands, not a closure to invoke here. The dispatcher
     /// checks arity; an absent/unresolved `first_arg_ty` skips only the regex receiver check.
@@ -3827,10 +3855,10 @@ impl Validator<'_, '_> {
         if let Some(replacements) = call.args.get(2)
             && let Some(replacements_ty) = self.validate_operand(scope, replacements, span)
         {
-            let textus = self.primitive(Primitive::Textus);
+            let text = self.primitive(Primitive::Textus);
             let ok = matches!(
                 self.type_kind(replacements_ty),
-                Type::Array(inner) if self.context.types.equals(*inner, textus.semantic_id())
+                Type::Array(inner) if self.context.types.equals(*inner, text.semantic_id())
             );
             if !ok {
                 self.error(
@@ -4189,9 +4217,9 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Reject an eligible, recovery-free lista-to-tensor conversion on the generic runtime route.
+    /// Reject an eligible, recovery-free list-to-tensor conversion on the generic runtime route.
     ///
-    /// Eligibility comes from `validate_lista_to_tensor_source`, using the actual source operand
+    /// Eligibility comes from `validate_list_to_tensor_source`, using the actual source operand
     /// type and declared target type in the context's arena. Eligible calls must use the
     /// `TensorFromFlat` collection route rather than generic `Convert`. `recovered` means a
     /// recovery operand is present, not that recovery has executed. Such calls are exempt here:
@@ -4207,8 +4235,7 @@ impl Validator<'_, '_> {
         let source = source_ty.semantic_id();
         let target = target_ty.semantic_id();
         if !recovered
-            && validate_lista_to_tensor_source(source, target, self.context.types.as_table())
-                .is_ok()
+            && validate_list_to_tensor_source(source, target, self.context.types.as_table()).is_ok()
         {
             self.error(
                 span,
@@ -4233,7 +4260,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Classify top-level lista, queue, or stack types, ignoring capacity/range refinements.
+    /// Classify top-level list, queue, or stack types, ignoring capacity/range refinements.
     ///
     /// `None` excludes sets, tensors, and all other types. Unlike `collection_element_ty`, this
     /// narrower classification identifies only storage families supported by elementwise calls.
@@ -4251,9 +4278,9 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Return a semantic-only element type for lista, queue, stack, or set storage.
+    /// Return a semantic-only element type for list, queue, stack, or set storage.
     ///
-    /// Bounded/ranged lista and bounded queue/stack forms share their unbounded family's element
+    /// Bounded/ranged list and bounded queue/stack forms share their unbounded family's element
     /// rule. `None` means another outer type, including tensors and maps, not failed inference.
     /// Layout IDs and length refinements are not propagated; aliases are not unwrapped.
     pub(crate) fn collection_element_ty(&self, collection_ty: MirType) -> Option<MirType> {
@@ -4296,7 +4323,7 @@ impl Validator<'_, '_> {
     /// Whether a plain integer result contains the entire carrier range of a word-like element.
     ///
     /// Accepts modular words, saturating words, and ranged integers, using their underlying width
-    /// rather than a ranged integer's narrower declared bounds. Plain `numerus` has i64 range.
+    /// rather than a ranged integer's narrower declared bounds. Plain `number` has i64 range.
     /// `false` means another type or a non-containing/non-integer width; it requests the normal
     /// assignability check in collection summation, not immediate rejection.
     fn word_sum_widens(&self, element: MirType, result: MirType) -> bool {
@@ -4354,7 +4381,7 @@ impl Validator<'_, '_> {
         self.is_numeric_integral_type(ty) || matches!(self.type_kind(ty), Type::Bits(_))
     }
 
-    /// Recognize plain/sized `fractus` and policy-float scalars, irrespective of layout.
+    /// Recognize plain/sized `float` and policy-float scalars, irrespective of layout.
     ///
     /// Tensor operands are handled separately by `is_float_operand_type`; integers are not coerced.
     pub(crate) fn is_float_type(&self, ty: MirType) -> bool {
@@ -4388,7 +4415,7 @@ impl Validator<'_, '_> {
         self.is_numeric_type(ty) || (matches!(op, MirBinOp::Add) && self.is_text_type(ty))
     }
 
-    /// Recognize only the plain `textus` primitive, not bounded text, ASCII, or aliases.
+    /// Recognize only the plain `text` primitive, not bounded text, ASCII, or aliases.
     pub(crate) fn is_text_type(&self, ty: MirType) -> bool {
         matches!(self.type_kind(ty), Type::Primitive(Primitive::Textus))
     }

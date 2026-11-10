@@ -1,0 +1,20 @@
+[package]
+name = "global-flood-restprobe"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+# The flux probe reaches the simulation package's own modules through the
+# manifest-declared template base, so it exercises the checked solver
+# sources, not a copy of them.
+[paths.templates]
+gf = "../src"
+
+[locale]
+locale = "en"
+
+[device]
+device = "cpu"

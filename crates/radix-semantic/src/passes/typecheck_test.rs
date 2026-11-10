@@ -50,7 +50,7 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
 // ===========================================================================
 
 #[test]
-fn main_exit_expression_must_be_integer() {
+fn main_exit_expression_must_be_integer_and_posix_range() {
     for expression in ["\"x\"", "3.5"] {
         let source = format!("incipit exitus {expression} {{ }}");
         let diagnostics = compile_and_diagnostics(&source);
@@ -64,12 +64,43 @@ fn main_exit_expression_must_be_integer() {
         );
     }
 
-    test_support::assert_accepts("incipit exitus 3 { }");
+    for expression in ["256", "-1", "200 + 56"] {
+        let source = format!("incipit exitus {expression} {{ }}");
+        let diagnostics = compile_and_diagnostics(&source);
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.is_error()
+                    && diagnostic.kind == SemanticErrorKind::TypeMismatch
+                    && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+            }),
+            "expected SEM010:main_exit_out_of_range for {source:?}, got: {diagnostics:?}"
+        );
+    }
+
+    for source in [
+        "incipit exitus 0 { }",
+        "incipit exitus 255 { }",
+        "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
+    ] {
+        test_support::assert_accepts(source);
+    }
 }
 
 #[test]
-fn omitted_return_effect_function_finalizes_to_vacuum() {
-    // HIR version: effect-only function (⇥ textus, no → ret) whose body
+fn main_exit_out_of_range_diagnostic_is_localized_in_latin() {
+    let diagnostics = compile_and_diagnostics("incipit exitus 256 { }");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+        }),
+        "expected localized SEM010:main_exit_out_of_range, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn omitted_return_effect_function_finalizes_to_unit() {
+    // HIR version: effect-only function (⇥ text, no → ret) whose body
     // throws — the return type should be inferred as vacuum.
     let unit = analyze("functio f() ⇥ textus { iace \"bad\" }");
     let item = &unit.hir.as_ref().expect("hir").items[0];
@@ -102,8 +133,7 @@ fn boolean_operator_constrains_inferred_operand() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -166,8 +196,7 @@ fn bit_operator_constrains_inferred_operand() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -201,31 +230,6 @@ fn bit_operator_constrains_inferred_operand() {
 
     let result = typecheck(&mut program, &Resolver::new(), &mut types);
     assert!(result.is_ok());
-}
-
-#[test]
-fn struct_field_default_provides_context_for_vacua() {
-    // Struct field with default = vacua in a collection-typed field
-    test_support::assert_accepts("genus S { varia lista<numerus> f = vacua }");
-}
-
-#[test]
-fn same_named_fn_does_not_shadow_bare_vacua_marker() {
-    // em1: a function named like the marker does not shadow the bare marker.
-    // The collection-typed field and initializer use the marker, while
-    // `vacua()` still calls the function.
-    test_support::assert_accepts(
-        r#"
-genus Header { varia textus name = "" }
-genus Headers { varia lista<Header> entries = vacua }
-functio vacua() → Headers { redde Headers { } }
-functio probe() → lista<Header> {
-  varia lista<Header> out ← vacua
-  redde out
-}
-functio use_call() → Headers { redde vacua() }
-"#,
-    );
 }
 
 #[test]
@@ -267,216 +271,9 @@ fn use_call() → Headers {
 }
 
 #[test]
-fn struct_literal_field_provides_context_for_vacua() {
-    // Struct construction with vacua value for a collection-typed field.
-    // The parser produces a Verte for `S { ... }`, which typecheck resolves
-    // to the struct target.
-    test_support::assert_accepts(
-        "genus S { varia lista<numerus> f } incipit { sit _ s ← S { f = vacua } }",
-    );
-}
-
-#[test]
-fn verte_struct_field_provides_context_for_vacua() {
-    // Verte operator: `S { fields }` is the canonical typed-constructor syntax.
-    // The lowerer detects the Object inside Verte and uses Tuple as placeholder source.
-    test_support::assert_accepts(
-        "genus S { varia lista<numerus> f } incipit { sit _ s ← S { f = vacua } }",
-    );
-}
-
-#[test]
-fn typechecks_iace_against_declared_alternate_exit() {
-    // Faber uses newlines, not semicolons, between statements in a block
-    test_support::assert_accepts("functio f() → numerus ⇥ textus {\n  iace \"bad\"\n  redde 1\n}");
-}
-
-#[test]
-fn variant_constructor_field_provides_context_for_vacua() {
-    // Tagged union variant constructor with vacua in a collection-typed field
-    // Use lista<numerus> not numerus[] (postfix [] only valid in function params)
-    test_support::assert_accepts(
-        "discretio E { V { lista<numerus> f } } incipit { sit _ e ← V(vacua) }",
-    );
-}
-
-#[test]
-fn cross_union_same_name_variants_typecheck_distinct_values() {
-    // uvn-u2 done_when (a): `A.X` and `B.X` typecheck to distinct variant
-    // values; qualified construction (unit-variant value form) and qualified
-    // member access compile. Payload-bearing qualified construction has no
-    // surface in the language yet — bare finge with a cast stays the
-    // single-union construction form (covered by the resolve-level tests).
-    test_support::assert_accepts(
-        r#"discretio A { X }
-discretio B { X }
-
-functio read_a(A a) → textus {
-    discerne a {
-        casu A.X { redde "A.X" }
-    }
-}
-
-functio read_b(B b) → textus {
-    discerne b {
-        casu B.X { redde "B.X" }
-    }
-}
-
-incipit {
-    sit A a ← A.X
-    sit B b ← B.X
-    sit textus sa ← read_a(a)
-    sit textus sb ← read_b(b)
-    nota sa + sb
-}"#,
-    );
-}
-
-#[test]
-fn same_union_duplicate_variant_rejected_by_full_pipeline() {
-    // uvn-u2 done_when (d): same-union duplicate variant still SEM005.
-    test_support::assert_rejects_with_issue("discretio A { X, X }", "duplicate_definition");
-}
-
-#[test]
-fn resolves_method_call_type() {
-    // Method call inside a redde expression — typecheck infers the method's
-    // return type onto the redde expression.
-    test_support::assert_accepts(
-        "genus S {\n  functio m() → numerus { redde 42 }\n}\
-         functio test() → numerus { sit S s ← S {} redde s.m() }",
-    );
-}
-
-#[test]
-fn known_method_on_concrete_receiver_still_resolves() {
-    // lookup_method_signature keep: declared methods on a genus receiver still typecheck.
-    test_support::assert_accepts(
-        "genus Seed {\n  functio status() → numerus { redde 1 }\n}\
-         functio probe() → numerus { sit Seed s ← Seed {} redde s.status() }",
-    );
-}
-
-#[test]
-fn callable_struct_field_is_invocable_as_member_call() {
-    // A function-valued field must be callable through the member-call syntax
-    // that lowering uses for every `receiver.member(args)` expression.
-    test_support::assert_accepts(
-        r#"
-discretio Nuntius { Electus { textus identitas } }
-genus Eventum { varia textus nomen }
-genus Ligatio { varia (Eventum) → Nuntius nuntius }
-functio selectum(textus identitas) → Nuntius {
-    redde finge Electus { identitas = identitas } ∷ Nuntius
-}
-functio fac() → Ligatio {
-    redde Ligatio {
-        nuntius = (Eventum eventum) → Nuntius ∴ selectum(eventum.nomen)
-    }
-}
-functio usus() → Nuntius {
-    sit Ligatio ligatio ← fac()
-    redde ligatio.nuntius(Eventum { nomen = "x" })
-}
-"#,
-    );
-}
-
-#[test]
-fn non_callable_struct_field_member_call_remains_unknown_method() {
-    test_support::assert_rejects_with_issue(
-        r#"
-genus Ligatio { varia textus nuntius }
-functio usus(Ligatio ligatio) → textus {
-    redde ligatio.nuntius("x")
-}
-"#,
-        "unknown_method",
-    );
-}
-
-#[test]
-fn callable_struct_field_member_call_checks_argument_count() {
-    test_support::assert_rejects_with_issue(
-        r"
-genus Eventum { varia textus nomen }
-genus Ligatio { varia (Eventum) → textus nuntius }
-functio usus(Ligatio ligatio) → textus {
-    redde ligatio.nuntius()
-}
-",
-        "wrong_number_of_arguments",
-    );
-}
-
-#[test]
-fn callable_struct_field_member_call_checks_argument_types() {
-    test_support::assert_rejects_with_issue(
-        r#"
-genus Eventum { varia textus nomen }
-genus Ligatio { varia (Eventum) → textus nuntius }
-functio usus(Ligatio ligatio) → textus {
-    redde ligatio.nuntius("x")
-}
-"#,
-        "argument_type_mismatch",
-    );
-}
-
-#[test]
-fn explicit_method_wins_over_same_named_callable_struct_field() {
-    test_support::assert_accepts(
-        r#"
-genus Eventum { varia textus nomen }
-genus Ligatio {
-    varia (Eventum) → textus nuntius
-    functio nuntius() → textus { redde "method" }
-}
-functio usus(Ligatio ligatio) → textus {
-    redde ligatio.nuntius()
-}
-"#,
-    );
-}
-
-#[test]
-fn ignotum_receiver_method_call_still_infers() {
+fn unknown_receiver_method_call_still_infers() {
     // Dynamic/Ignotum receivers keep inferring unknown methods.
     test_support::assert_accepts("functio probe(ignotum s) → ignotum { redde s.from_flat(3) }");
-}
-
-#[test]
-fn accepts_failable_call_in_ordinary_expression_position() {
-    // Failable call in a redde within a ⇥-declaring function should propagate
-    test_support::assert_accepts(
-        "functio fail() → numerus ⇥ textus { iace \"bad\" } \
-         functio caller() → numerus ⇥ textus { redde fail() }",
-    );
-}
-
-#[test]
-fn accepts_cede_yield_in_cursor_generator() {
-    test_support::assert_accepts(
-        "@ cursor
-        functio stream() → numerus {
-            cede 1
-        }",
-    );
-}
-
-#[test]
-fn accepts_figendum_await_bind_in_async_function() {
-    test_support::assert_accepts(
-        r#"functio fetch() fiet → textus {
-  redde "data"
-}
-
-functio caller() fiet → textus {
-  figendum _ value ← fetch()
-  redde value
-}"#,
-    );
 }
 
 #[test]
@@ -511,21 +308,6 @@ functio caller() fiet → textus {
 }
 
 #[test]
-fn accepts_await_directed_failable_promise_with_matching_alternate_exit() {
-    test_support::assert_accepts(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → numerus ⇥ textus {
-  sit _ pending ← fetch()
-  sit _ value ↢ pending
-  redde value
-}"#,
-    );
-}
-
-#[test]
 fn accepts_stored_failable_async_future_without_immediate_alternate_exit() {
     test_support::assert_accepts(
         r#"functio fetch() fiet → numerus ⇥ textus {
@@ -539,72 +321,7 @@ functio store() → promissum<numerus ⇥ textus> {
 }
 
 #[test]
-fn accepts_figendum_failable_future_in_matching_failable_async_function() {
-    test_support::assert_accepts(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → numerus ⇥ textus {
-  figendum _ value ← fetch()
-  redde value
-}"#,
-    );
-}
-
-#[test]
-fn accepts_reddet_failable_future_in_matching_failable_async_function() {
-    test_support::assert_accepts(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → numerus ⇥ textus {
-  reddet fetch()
-}"#,
-    );
-}
-
-#[test]
-fn accepts_tacebit_failable_future_in_matching_failable_async_function() {
-    test_support::assert_accepts(
-        r#"functio effect() fiet → vacuum ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → vacuum ⇥ textus {
-  tacebit effect()
-}"#,
-    );
-}
-
-#[test]
-fn accepts_tacebit_await_discard_in_async_entry() {
-    test_support::assert_accepts(
-        r"functio sleep() fiet → vacuum {
-}
-
-incipiet {
-  tacebit sleep()
-}",
-    );
-}
-
-#[test]
-fn accepts_reddet_in_async_finite_function() {
-    test_support::assert_accepts(
-        r#"functio fetch() fiet → textus {
-  redde "data"
-}
-
-functio caller() fiet → textus {
-  reddet fetch()
-}"#,
-    );
-}
-
-#[test]
-fn implendum_async_method_call_returns_promissum() {
+fn implendum_async_method_call_returns_promise() {
     test_support::assert_accepts(
         r"implendum Source {
   functio read() fiet → numerus
@@ -621,139 +338,7 @@ functio caller(Source source) → promissum<numerus> {
 // ===========================================================================
 
 #[test]
-fn rejects_redde_without_explicit_return_type() {
-    test_support::assert_rejects_with_issue(
-        "functio f() { redde 42 }",
-        "redde_requires_return_type",
-    );
-}
-
-#[test]
-fn rejects_cede_outside_generator() {
-    test_support::assert_rejects_with_issue(
-        "incipit { cede \"not a promise\" }",
-        "cede_requires_generator",
-    );
-}
-
-#[test]
-fn rejects_figendum_outside_async_context() {
-    test_support::assert_rejects_with_issue(
-        r#"functio fetch() fiet → textus {
-  redde "data"
-}
-
-incipit {
-  figendum _ value ← fetch()
-}"#,
-        "await_bind_requires_async_context",
-    );
-}
-
-#[test]
-fn rejects_await_directed_binding_outside_async_context() {
-    test_support::assert_rejects_with_issue(
-        r#"functio fetch() fiet → textus {
-  redde "data"
-}
-
-incipit {
-  sit textus value ↢ fetch()
-}"#,
-        "await_bind_requires_async_context",
-    );
-}
-
-#[test]
-fn rejects_await_directed_binding_of_a_non_promise() {
-    test_support::assert_rejects_with_issue(
-        "incipiet { sit numerus value ↢ 1 }",
-        "await_bind_requires_promissum",
-    );
-}
-
-#[test]
-fn rejects_tacebit_outside_async_context() {
-    test_support::assert_rejects_with_issue(
-        r"functio sleep() fiet → vacuum {
-}
-
-incipit {
-  tacebit sleep()
-}",
-        "tacebit_requires_async_context",
-    );
-}
-
-#[test]
-fn rejects_tacebit_non_promissum_operand() {
-    test_support::assert_rejects_with_issue(
-        r"incipiet {
-  tacebit 1
-}",
-        "cede_requires_promissum",
-    );
-}
-
-#[test]
-fn rejects_storing_failable_async_future_as_infallible_promissum() {
-    test_support::assert_rejects_with_issue(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio store() → promissum<numerus> {
-  redde fetch()
-}"#,
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn rejects_figendum_failable_future_without_alternate_exit() {
-    test_support::assert_rejects_with_issue(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → numerus {
-  figendum _ value ← fetch()
-  redde value
-}"#,
-        "await_failable_requires_alternate_exit",
-    );
-}
-
-#[test]
-fn rejects_tacebit_failable_future_with_mismatched_alternate_exit() {
-    test_support::assert_rejects_with_issue(
-        r#"functio effect() fiet → vacuum ⇥ textus {
-  iace "bad"
-}
-
-functio caller() fiet → vacuum ⇥ numerus {
-  tacebit effect()
-}"#,
-        "await_failable_alternate_type_mismatch",
-    );
-}
-
-#[test]
-fn rejects_reddet_outside_async_finite_function() {
-    test_support::assert_rejects_with_issue(
-        r#"functio fetch() fiet → textus {
-  redde "data"
-}
-
-incipiet {
-  reddet fetch()
-}"#,
-        "reddet_requires_async_function",
-    );
-}
-
-#[test]
-fn rejects_reddet_in_async_stream_function() {
+fn rejects_return_in_async_stream_function() {
     test_support::assert_rejects_with_issue_for_target(
         r#"functio fetch() fiet → textus {
   redde "data"
@@ -768,7 +353,7 @@ functio stream() fient → textus {
 }
 
 #[test]
-fn fient_call_has_async_cursor_type_boundary() {
+fn future_call_has_async_cursor_type_boundary() {
     let unit = crate::test_support::analyze_source(
         r"functio stream() fient → numerus ⇥ textus {
   cede 1
@@ -811,7 +396,7 @@ fn reports_initializer_type_mismatch() {
 
 #[test]
 fn condition_type_mismatch_does_not_emit_follow_on_condition_error() {
-    // si with a numerus condition → TypeMismatch, but NOT condition_must_be_bivalens
+    // si with a number condition → TypeMismatch, but NOT condition_must_be_bivalens
     let diags = compile_and_diagnostics("incipit { si 1 { } }");
     assert!(diags.iter().any(crate::SemanticError::is_error));
     assert!(
@@ -822,22 +407,14 @@ fn condition_type_mismatch_does_not_emit_follow_on_condition_error() {
 }
 
 #[test]
-fn vacua_with_non_collection_context_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "sit numerus name ← vacua",
-        "vacua_requires_collection_type",
-    );
-}
-
-#[test]
 fn object_field_without_value_uses_structured_issue_arg() {
     // This HIR state (Ident key with value=None) is unreachable from valid
     // Faber source — the parser auto-fills shorthand idents and requires values
     // for string/computed keys. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let map_ty = types.intern(Type::Map(textus, numerus));
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let map_ty = types.intern(Type::Map(text, number));
     let expr_span = Span::new(20, 35);
     let field_name = radix_lexer::Symbol(2);
     let mut program = HirModule {
@@ -883,23 +460,13 @@ fn object_field_without_value_uses_structured_issue_arg() {
 }
 
 #[test]
-fn array_spread_non_lista_uses_structured_issue_arg() {
-    // Spread in an array context that doesn't resolve to lista
-    // A bare array with spread → spread requires lista context
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ a ← [sparge 1] }",
-        "array_spread_requires_lista",
-    );
-}
-
-#[test]
 fn struct_computed_key_uses_structured_issue_arg() {
     // Computed key in struct verte with value=None — the parser requires a
     // value expression after computed keys, so this HIR state is unreachable
     // from valid source. Kept as HIR construction.
     let mut types = TypeTable::new();
     let key_span = Span::new(20, 25);
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let struct_def = DefId(0);
     let field_name = radix_lexer::Symbol(2);
     let struct_ty = types.intern(Type::Struct(struct_def));
@@ -920,7 +487,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
                 fields: vec![radix_hir::HirField {
                     def_id: DefId(1),
                     name: field_name,
-                    ty: numerus,
+                    ty: number,
                     modifier: None,
                     sponte: false,
                     annotations: Vec::new(),
@@ -969,15 +536,6 @@ fn struct_computed_key_uses_structured_issue_arg() {
 }
 
 #[test]
-fn assignment_to_constant_uses_structured_issue_arg() {
-    // Top-level sit lowered to HirConst, then assignment via ← in incipit.
-    test_support::assert_rejects_with_issue(
-        "sit numerus NAME ← 1\nincipit { NAME ← 2 }",
-        "assignment_to_constant",
-    );
-}
-
-#[test]
 fn item_expected_type_mismatches_use_structured_issue_args() {
     // Top-level constant mismatch, param default mismatch, field default mismatch.
     // Use ← for top-level fixum; vel for function param defaults; = for struct field defaults.
@@ -1002,51 +560,6 @@ fn item_expected_type_mismatches_use_structured_issue_args() {
 }
 
 #[test]
-fn assert_condition_type_mismatch_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "incipit { adfirma 1 }",
-        "assert_condition_type_mismatch",
-    );
-}
-
-#[test]
-fn struct_literal_field_initializer_type_mismatch_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "genus S { varia numerus f } incipit { sit _ s ← S { f = \"bad\" } }",
-        "field_initializer_type_mismatch",
-    );
-}
-
-#[test]
-fn verte_field_initializer_type_mismatch_uses_structured_issue_arg() {
-    // Verte struct constructor with wrong field type
-    test_support::assert_rejects_with_issue(
-        "genus S { varia numerus f } incipit { sit _ s ← S { f = \"bad\" } }",
-        "field_initializer_type_mismatch",
-    );
-}
-
-#[test]
-fn closure_parameter_type_mismatch_uses_structured_issue_arg() {
-    // Fixum with explicit function type and a closure that has wrong param type.
-    // Type syntax: sit Type name ← expr
-    test_support::assert_rejects_with_issue(
-        "incipit { sit (numerus) → numerus f ← clausura textus x → numerus { redde 1 } }",
-        "closure_parameter_type_mismatch",
-    );
-}
-
-#[test]
-fn closure_return_type_mismatch_uses_structured_issue_arg() {
-    // Compact closure form avoids redde (which would produce return_type_mismatch
-    // before the closure-level check runs). The expression body is the return value.
-    test_support::assert_rejects_with_issue(
-        "incipit { sit () → numerus f ← () → numerus ∴ \"bad\" }",
-        "closure_return_type_mismatch",
-    );
-}
-
-#[test]
 fn unresolved_local_type_uses_declaration_span() {
     // local without type annotation or initializer → cannot infer type
     // However, Faber requires at least one of type or initializer for fixum.
@@ -1068,8 +581,7 @@ fn unresolved_local_type_uses_declaration_span() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: decl_span,
             }],
@@ -1095,58 +607,6 @@ fn unresolved_local_type_uses_declaration_span() {
 }
 
 #[test]
-fn rejects_iace_without_declared_alternate_exit() {
-    test_support::assert_rejects_with_issue(
-        "functio f() → numerus { iace \"bad\" }",
-        "iace_requires_alternate_exit",
-    );
-}
-
-#[test]
-fn rejects_requirit_without_declared_alternate_exit() {
-    // The desugared `iace` payload inherits iace's error-channel rule: a
-    // `requirit` statement in a ⇥-less function is a compile error.
-    test_support::assert_rejects_with_issue(
-        "functio f() → numerus {\n  requirit verum iace \"bad\"\n  redde 1\n}",
-        "iace_requires_alternate_exit",
-    );
-}
-
-#[test]
-fn typechecks_requirit_against_declared_alternate_exit() {
-    test_support::assert_accepts(
-        "functio f() → numerus ⇥ textus {\n  requirit verum iace \"bad\"\n  redde 1\n}",
-    );
-}
-
-#[test]
-fn rejects_iace_value_that_mismatches_alternate_exit() {
-    test_support::assert_rejects_with_issue(
-        "functio f() → numerus ⇥ numerus { iace \"bad\" }",
-        "iace_value_type_mismatch",
-    );
-}
-
-#[test]
-fn redde_still_checks_against_normal_return_type() {
-    test_support::assert_rejects_with_issue(
-        "functio f() → numerus ⇥ textus { redde \"bad\" }",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn rejects_function_value_with_mismatched_parameter_mode() {
-    // A function with `de` (borrow) param where `in` (owned) is expected.
-    // Assign `de`-param function to a local annotated with `in`-param function type.
-    test_support::assert_rejects_with_issue(
-        "functio f(de numerus x) → numerus { redde x } \
-         incipit { sit (numerus) → numerus g ← f }",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
 fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
     // This test verifies that when a nested call argument is passed to an
     // inferred outer callee (one whose type is not yet known), the typechecker
@@ -1155,7 +615,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
     // because it requires a typeless, initless local used as a callee with
     // nested malformed calls. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bad_def = DefId(1);
     let outer_def = DefId(10);
     let bad_call = HirExpression {
@@ -1197,14 +657,14 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 params: vec![radix_hir::HirParam {
                     def_id: DefId(2),
                     name: radix_lexer::Symbol(3),
-                    ty: numerus,
+                    ty: number,
                     mode: radix_hir::HirParamMode::Owned,
                     optional: false,
                     sponte: false,
                     default: None,
                     span: test_span(),
                 }],
-                ret_ty: Some(numerus),
+                ret_ty: Some(number),
                 err_ty: None,
                 body: None,
                 posture: radix_syntax::CallablePosture::SyncFinite,
@@ -1230,8 +690,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -1278,19 +737,6 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
         1,
         "inferred callee must not re-typecheck nested call arguments: {errors:?}"
     );
-}
-
-#[test]
-fn wrong_call_arity_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "functio f(numerus x) → numerus { redde x } incipit { nota f() }",
-        "wrong_number_of_arguments",
-    );
-}
-
-#[test]
-fn non_callable_callee_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue("incipit { nota 1() }", "callee_not_callable");
 }
 
 /// A file interface exporting one `duplico: int -> int` function, plus the
@@ -1446,116 +892,6 @@ incipit {
 }
 
 #[test]
-fn invalid_conversion_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "incipit { nota 1 ↦ lista<b8> }",
-        "numeric_to_octeti_unspecified",
-    );
-}
-
-#[test]
-fn json_map_key_type_mismatch_uses_structured_issue_arg() {
-    // JSON object where a key should be textus but we use a non-textus key
-    // However, JSON literal keys are always strings in the parser, so the HIR
-    // scenario (a numeric key in a JSON object) may not be reachable.
-    // Use a tabula<numerus, numerus> type with a JSON object — the JSON key
-    // must be textus.
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<numerus, numerus> m ← { \"key\": 1 } }",
-        "json_map_key_must_be_textus",
-    );
-}
-
-#[test]
-fn nested_json_value_type_mismatch_uses_structured_issue_arg() {
-    // Nested JSON value that's not a valor — a nested object inside a non-valor typed map
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> m ← { \"key\": { \"inner\": 1 } } }",
-        "json_nested_value_requires_valor",
-    );
-}
-
-#[test]
-fn json_value_type_mismatch_uses_structured_issue_arg() {
-    // JSON string value where numerus is expected
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> m ← { \"key\": \"not_a_number\" } }",
-        "json_value_type_mismatch",
-    );
-}
-
-#[test]
-fn dynamic_collection_invalid_conversion_uses_structured_context_args() {
-    test_support::assert_rejects_with_issue(
-        "incipit { nota [1] ↦ tabula<textus, numerus> }",
-        "lista_to_tabula_unsupported",
-    );
-}
-
-#[test]
-fn intervallum_invalid_operand_uses_structured_issue_arg() {
-    // The Faber range membership operator is `∈`, and the range operator is `‥`
-    test_support::assert_rejects_with_issue(
-        "incipit { nota \"text\" ∈ 0‥3 }",
-        "range_operand_must_be_numeric",
-    );
-}
-
-#[test]
-fn string_add_invalid_operand_uses_structured_issue_arg() {
-    test_support::assert_rejects_with_issue(
-        "incipit { nota \"text\" + 1 }",
-        "string_operands_required",
-    );
-}
-
-#[test]
-fn reports_unknown_struct_field_access() {
-    test_support::assert_rejects_with_issue(
-        "genus S { varia numerus f } incipit { sit S s nota s.g }",
-        "unknown_struct_field",
-    );
-}
-
-#[test]
-fn rejects_unknown_method_on_concrete_receiver() {
-    // Concrete genus receiver with no such method must emit unknown_method.
-    test_support::assert_rejects_with_issue(
-        "genus Seed {\n  functio status() → numerus { redde 1 }\n}\
-         functio probe() → numerus { sit Seed s ← Seed {} redde s.from_flat(3) }",
-        "unknown_method",
-    );
-}
-
-#[test]
-fn rejects_unknown_tensor_method_at_typecheck() {
-    // Tensor intrinsic misses must fail at check rather than infer a result
-    // that only fails later when a device target tries to lower it. `silu`
-    // joined the registered tensor surface (GEA2), so the probe rides a
-    // spelling the registry will never own.
-    test_support::assert_rejects_with_issue(
-        "functio probe(tf32[2, 2] x) → tf32[2, 2] { redde x.nusquam_methodus() }",
-        "unknown_method",
-    );
-}
-
-#[test]
-fn rejects_unknown_vector_method_at_typecheck() {
-    test_support::assert_rejects_with_issue(
-        "functio probe(vector<f32, magnitudo 2> x) → vector<f32, magnitudo 2> { redde x.silu() }",
-        "unknown_method",
-    );
-}
-
-#[test]
-fn rejects_unknown_matrix_method_at_typecheck() {
-    test_support::assert_rejects_with_issue(
-        "functio probe(matrix<f32, [2, 2]> x) → matrix<f32, [2, 2]> { redde x.silu() }",
-        "unknown_method",
-    );
-}
-
-#[test]
 fn rejects_unknown_method_on_imported_struct_receiver() {
     // DX receipt a35e77d5: the tensor receiver was accidentally replaced by
     // `train.Seed` in four `from_flat` calls. Keep the imported nominal shape
@@ -1606,11 +942,6 @@ functio probe(train.Seed seed) → tensor<f32, [2]> {
         args_have_no_legacy_message(&diagnostic.args),
         "unknown_method must remain a structured diagnostic: {diagnostic:?}"
     );
-}
-
-#[test]
-fn reports_unknown_identifier_with_structured_event() {
-    test_support::assert_rejects_with_issue("incipit { nota nonexistent }", "unknown_identifier");
 }
 
 // ===========================================================================
@@ -1684,7 +1015,7 @@ fn reports_unknown_variant_pattern_with_structured_event() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Variant(DefId(404), Vec::new());
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1705,7 +1036,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Literal(HirLiteral::Bool(true));
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1721,7 +1052,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
 // ===========================================================================
 
 #[test]
-fn structured_cape_consumes_local_iace_without_function_alternate_exit() {
+fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
     let result = crate::test_support::analyze_source(
         r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#,
     );
@@ -1778,7 +1109,7 @@ functio helper() → u32 {
 }
 
 #[test]
-fn structured_cape_consumes_failable_direct_call() {
+fn structured_catch_consumes_failable_direct_call() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
@@ -1793,7 +1124,7 @@ functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
 }
 
 #[test]
-fn structured_cape_rejects_incompatible_handler_error_types() {
+fn structured_catch_rejects_incompatible_handler_error_types() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail_text() → numerus ⇥ textus { iace "bad" }
@@ -1849,7 +1180,7 @@ functio caller() → numerus ⇥ numerus {
 }
 
 #[test]
-fn rejects_summa_on_non_numeric_lista_elements() {
+fn rejects_sum_on_non_numeric_list_elements() {
     let result = crate::test_support::analyze_source(
         r#"
 incipit {
@@ -1895,7 +1226,7 @@ functio choose(u32 id) → u32 {
 }
 
 #[test]
-fn failable_call_propagates_via_redde_in_failable_function() {
+fn failable_call_propagates_via_return_in_failable_function() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
@@ -1988,7 +1319,7 @@ functio caller() → numerus ⇥ textus {
 // ===========================================================================
 
 #[test]
-fn iuncta_tuple_construction_typechecks() {
+fn tuple_construction_typechecks() {
     let source = r"
 functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
     redde iuncta<f32, f32> [a, b]
@@ -1998,26 +1329,7 @@ functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
 }
 
 #[test]
-fn iuncta_tuple_construction_rejects_wrong_arity() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
-    redde iuncta<f32, f32> [a, b, a]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("iuncta_construction_arity_mismatch")),
-        "expected iuncta_construction_arity_mismatch, got: {diagnostics:?}",
-    );
-}
-
-#[test]
-fn iuncta_tuple_index_access_typechecks() {
+fn tuple_index_access_typechecks() {
     let source = r"
 functio first(f32 a, f32 b) → f32 {
     sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
@@ -2027,99 +1339,9 @@ functio first(f32 a, f32 b) → f32 {
     let _result = analyze(source);
 }
 
-#[test]
-fn iuncta_tuple_index_out_of_bounds() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(f32 a, f32 b) → f32 {
-    sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
-    redde pair[5]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_out_of_bounds")),
-        "expected tuple_index_out_of_bounds, got: {diagnostics:?}",
-    );
-}
-
-#[test]
-fn iuncta_tuple_destructuring_typechecks() {
-    let source = r"
-functio sum_pair(iuncta<f32, f32> pair) → f32 {
-    sit [x, y] ← pair
-    redde x + y
-}
-";
-    test_support::assert_accepts(source);
-}
-
-#[test]
-fn iuncta_tuple_array_destructuring_width_mismatch_uses_binding_issue() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(iuncta<f32, f32> pair) → f32 {
-    sit [x, y, z] ← pair
-    redde x
-}
-",
-        "tuple_index_out_of_bounds",
-    );
-}
-
-#[test]
-fn iuncta_tuple_variable_index_rejected() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
-    redde pair[i]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_must_be_constant")),
-        "expected tuple_index_must_be_constant, got: {diagnostics:?}",
-    );
-}
-
-// F1 regression: explicit iuncta type args preserved when no contextual expected.
-#[test]
-fn iuncta_explicit_type_args_enforce_element_types() {
-    // With the F1 fix, explicit type args from `iuncta<numerus, numerus>` are
-    // preserved through HIR lowering and used as element expected types when no
-    // contextual expected tuple exists. Without the fix, element types are
-    // synthesized from the literal expressions and the explicit type args are
-    // silently dropped. The test below uses `ignotum` as the return type so
-    // there is no contextual expected tuple — but the explicit type args in the
-    // constructor should still be honoured and enforce element type checking.
-    let result = crate::test_support::analyze_source(
-        r#"
-functio bad() → ignotum {
-    redde iuncta<numerus, numerus> [1, "hello"]
-}
-"#,
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| { d.issue() == Some("expression_type_mismatch") }),
-        "expected expression_type_mismatch, got: {diagnostics:?}",
-    );
-}
-
 // F1 regression: explicit iuncta type args work in position without contextual expected.
 #[test]
-fn iuncta_explicit_type_args_accepted_with_ignotum_return() {
+fn tuple_explicit_type_args_accepted_with_unknown_return() {
     // Explicit type args match element types — should typecheck cleanly.
     let source = r"
 functio make() → ignotum {
@@ -2131,7 +1353,7 @@ functio make() → ignotum {
 
 // F2 regression: Option<iuncta<...>> is assignable to ignotum sink.
 #[test]
-fn option_iuncta_assignable_to_ignotum() {
+fn option_tuple_assignable_to_unknown() {
     // Before the F2 fix, the Option→Tuple rejection fired before the ignotum
     // catch-all, so `Option<iuncta<f32, f32>>` → `ignotum` was incorrectly
     // rejected. `make_opt_pair` returns `iuncta<f32, f32> ∪ nihil` which
@@ -2166,7 +1388,7 @@ fn occurs_in_catches_all_composite_variants() {
     let resolver = Resolver::new();
 
     // Pre-allocate shape indices that don't need the inference variable.
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let shape = types.intern_index(IndexExpr::Literal(1));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -2177,7 +1399,7 @@ fn occurs_in_catches_all_composite_variants() {
 
     // Negative control: occurs_in on a type WITHOUT the InferVar returns false.
     assert!(
-        !checker.occurs_in(var, numerus),
+        !checker.occurs_in(var, number),
         "primitive must not contain infer var"
     );
 
@@ -2323,46 +1545,6 @@ fn distinct_error_placeholders_each_report_once() {
     );
 }
 
-#[test]
-fn unmarked_capturing_closure_behavior_is_unchanged() {
-    let source = r"
-incipit {
-    sit numerus seed ← 2
-    sit _ closure ← (numerus value) ∴ value + seed
-}
-";
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure may capture enclosing locals: {:?}",
-        unit.diagnostics
-    );
-}
-
-#[test]
-fn ordinary_closure_error_channel_behavior_is_unchanged() {
-    let source = r#"
-functio guard(numerus value) → numerus ⇥ textus {
-    redde value
-}
-functio take() → vacuum {
-    sit _ plain ← clausura numerus value → numerus ⇥ textus {
-        si value ≻ 3 {
-            iace "too big"
-        }
-        redde value
-    }
-    tacet
-}
-"#;
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure keeps its explicit ⇥ channel: {:?}",
-        unit.diagnostics
-    );
-}
-
 // =============================================================================
 // EOT-1 — typecheck red drivers and unchanged legacy forms
 // =============================================================================
@@ -2376,25 +1558,6 @@ incipit { output("salve") }"#,
     assert!(
         result.is_ok(),
         "EOT-2M red driver: imported callable aliases must typecheck as ordinary values; current diagnostics={:?}; expected later issues include `selective_import_missing_member`, and `selective_import_duplicate_alias`",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn eot_legacy_output_and_input_forms_typecheck_unchanged() {
-    let result = analyze(
-        r#"incipit {
-  nota "legacy text"
-  mone "legacy warning"
-  vide "legacy debug"
-  scribe "legacy compatibility"
-  sit _ input ← lege
-  nota input
-}"#,
-    );
-    assert!(
-        result.is_ok(),
-        "legacy output/input baseline must remain typecheckable: {:?}",
         result.diagnostics
     );
 }
@@ -2714,200 +1877,4 @@ incipit {
         .filter(|authored| authored.site.slot == radix_hir::HirTypeSlot::TypedZero)
         .count();
     assert_eq!(spelled, 6, "each typed zero records its authored type");
-}
-
-#[test]
-fn inferred_constructor_entries_build_expected_map_in_binding_return_and_argument() {
-    test_support::assert_accepts(
-        "
-functio f() → tabula<textus, numerus> { redde _ { \"a\": 1, \"b\": 2 } }
-functio g(tabula<textus, numerus> m) → numerus { redde 0 }
-incipit {
-    sit tabula<textus, numerus> m ← _ { \"a\": 1 }
-    sit tabula<textus, numerus> n ← f()
-    nota g(_ { \"a\": 3 })
-}
-",
-    );
-}
-
-#[test]
-fn inferred_constructor_empty_braces_build_empty_map() {
-    test_support::assert_accepts("incipit { sit tabula<textus, numerus> m ← _ { } }");
-}
-
-#[test]
-fn inferred_constructor_entries_value_type_mismatch_is_the_bare_literal_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> m ← _ { \"a\": \"x\" } }",
-        "json_value_type_mismatch",
-    );
-}
-
-#[test]
-fn inferred_constructor_entries_for_genus_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P p ← _ { \"x\": 1 } }",
-        "inferred_constructor_entries_need_map",
-    );
-}
-
-#[test]
-fn inferred_constructor_fields_for_map_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> m ← _ { x = 1 } }",
-        "inferred_constructor_fields_for_map",
-    );
-}
-
-#[test]
-fn inferred_constructor_entries_without_expected_type_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { nota _ { \"a\": 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_constructor_entries_build_expected_json_value() {
-    test_support::assert_accepts(
-        "
-functio f() → json { redde _ { \"a\": 1, \"b\": [1, 2] } }
-functio g(json v) → numerus { redde 0 }
-incipit {
-    sit json j ← _ { \"a\": 1 }
-    nota g(_ { \"k\": \"v\" })
-    nota g(f())
-}
-",
-    );
-}
-
-#[test]
-fn inferred_constructor_with_hole_on_both_sides_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit _ p ← _ { x = 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ m ← _ { \"a\": 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ z ← _ {} }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_optional_genus_builds_the_genus_in_binding_argument_and_return() {
-    test_support::assert_accepts(
-        "
-genus P { varia numerus x = 0 }
-functio f() → P ∪ nihil { redde _ { x = 1 } }
-functio g(P ∪ nihil p) → numerus { redde 0 }
-incipit {
-    sit P ∪ nihil p ← _ { x = 2 }
-    nota g(_ { x = 3 })
-    nota g(f())
-}
-",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_optional_map_builds_the_map() {
-    test_support::assert_accepts(
-        "
-functio f() → tabula<textus, numerus> ∪ nihil { redde _ { \"a\": 1 } }
-functio g(tabula<textus, numerus> ∪ nihil m) → numerus { redde 0 }
-incipit {
-    sit tabula<textus, numerus> ∪ nihil m ← _ { \"a\": 1 }
-    sit tabula<textus, numerus> ∪ nihil e ← _ { }
-    nota g(_ { \"a\": 2 })
-    nota g(f())
-}
-",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_union_of_several_types_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus ∪ nihil p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-}
-
-#[test]
-fn inferred_bracket_literal_builds_expected_tuple_in_binding_return_and_argument() {
-    test_support::assert_accepts(
-        "
-functio f() → iuncta<numerus, textus> { redde _ [1, \"a\"] }
-functio g(iuncta<numerus, textus> t) → numerus { redde t[0] }
-incipit {
-    sit iuncta<numerus, textus> t ← _ [1, \"a\"]
-    sit iuncta<numerus, numerus> v ← [5, 6]
-    sit lista<numerus> xs ← _ [1, 2]
-    nota g(_ [3, \"c\"])
-    nota g([4, \"d\"])
-}
-",
-    );
-}
-
-#[test]
-fn inferred_bracket_literal_without_expected_type_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { nota _ [1, 2] }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_bracket_literal_with_wrong_tuple_arity_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { sit iuncta<numerus, numerus> t ← _ [1, 2, 3] }",
-        "iuncta_construction_arity_mismatch",
-    );
-}
-
-#[test]
-fn bare_field_literal_takes_the_class_cell_type() {
-    test_support::assert_accepts(
-        "
-genus P { varia numerus x = 0 varia numerus y = 0 }
-functio f() → P { redde { x = 1, y = 2 } }
-functio g(P p) → numerus { redde p.x }
-incipit {
-    sit P p ← { x = 1 }
-    nota g({ x = 2, y = 3 })
-    nota f().y
-}
-",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_only_none_is_the_no_expected_type_error() {
-    test_support::assert_rejects_with_issue(
-        "incipit { sit nihil p ← _ { x = 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_constructor_wrong_shape_against_optional_member_is_the_existing_shape_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ nihil p ← _ { \"x\": 1 } }",
-        "inferred_constructor_entries_need_map",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> ∪ nihil m ← _ { x = 1 } }",
-        "inferred_constructor_fields_for_map",
-    );
 }

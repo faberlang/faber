@@ -157,6 +157,11 @@ pub struct Parser {
     reader_type_surfaces: HashMap<String, String>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
+    /// Reader spelling to canonical key of each math prefix word (`sin x`).
+    ///
+    /// Registry-direct Latin by default; [`parse_with_options`] installs the
+    /// lexer's pack spellings. Consulted only in a unary operand slot.
+    reader_math_prefix_keys: HashMap<String, &'static str>,
     /// Source spellings found after type-declaration introducers in the token pre-scan.
     ///
     /// `casu` type-name lookahead is order-independent, including declarations later in the
@@ -185,7 +190,7 @@ pub struct Parser {
     /// Whether postfix `↦` participates in the current expression precedence tier.
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
-    conversio_postfix_enabled: bool,
+    conversion_postfix_enabled: bool,
     /// Expression-context depth at which loop-head `and` is a source separator.
     /// Parenthesized expressions enter a deeper context and keep logical `and`.
     itera_source_and_barred_at: Option<u32>,
@@ -309,6 +314,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         reader_keyword_surfaces,
         reader_type_latin_keys,
         reader_type_surfaces,
+        reader_math_prefix_keys,
         has_latin_fallback,
         keyword_surface,
         interner,
@@ -333,6 +339,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         keyword_surface,
         has_latin_fallback,
     );
+    parser.reader_math_prefix_keys = reader_math_prefix_keys;
     parser.parse_program()
 }
 
@@ -455,12 +462,16 @@ impl Parser {
             reader_type_latin_keys,
             reader_type_surfaces,
             has_latin_fallback,
+            reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
+                .iter()
+                .map(|key| ((*key).to_owned(), *key))
+                .collect(),
             declared_type_names: HashSet::new(),
             imported_type_names: HashSet::new(),
             nesting_depth: 0,
             folded_operators: 0,
             expression_contexts: 0,
-            conversio_postfix_enabled: true,
+            conversion_postfix_enabled: true,
             itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
@@ -1271,6 +1282,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -1980,6 +1992,10 @@ impl Parser {
 pub mod test_support;
 
 #[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 
@@ -2111,6 +2127,9 @@ mod regex_literal_test;
 mod rounding_glyph_test;
 
 #[cfg(test)]
+#[path = "math_word_test.rs"]
+mod math_word_test;
+#[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;
 
@@ -2155,8 +2174,8 @@ mod comma_law_test;
 mod comma_law_matrix_test;
 
 #[cfg(test)]
-#[path = "summa_disambiguation_test.rs"]
-mod summa_disambiguation_test;
+#[path = "sum_disambiguation_test.rs"]
+mod sum_disambiguation_test;
 
 #[cfg(test)]
 #[path = "reducta_test.rs"]
@@ -2201,8 +2220,8 @@ mod membership_retired_test;
 mod union_commune_test;
 
 #[cfg(test)]
-#[path = "union_conversio_test.rs"]
-mod union_conversio_test;
+#[path = "union_conversion_test.rs"]
+mod union_conversion_test;
 
 #[cfg(test)]
 #[path = "ad_annotation_test.rs"]
@@ -2274,3 +2293,7 @@ mod emitted_issue_rows_test;
 #[cfg(test)]
 #[path = "range_argument_test.rs"]
 mod range_argument_test;
+
+#[cfg(test)]
+#[path = "conversio_binary_operator_test.rs"]
+mod conversio_binary_operator_test;

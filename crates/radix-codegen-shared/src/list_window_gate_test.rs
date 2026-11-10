@@ -129,7 +129,7 @@ fn list_window_is_admitted_by_the_faber_emitter_the_runner_and_clif() {
 }
 
 #[test]
-fn scalar_list_index_and_octeti_window_are_untouched() {
+fn scalar_list_index_and_byte_window_are_untouched() {
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Numerus);
     let list = types.array(int);

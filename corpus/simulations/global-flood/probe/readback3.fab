@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
++++ faber
+# GF11 probe, part 3: no trig at all. Writes a value into a mut tensor slot
+# and reads it back in the same no-lane kernel body, the exact pattern
+# `kinematics` uses for CLK_THETA. `out` slots:
+#   0  the prm value (control)
+#   1  read-back of clock[3] written from prm[0] this kernel
+#   2  read-back of clock[5] written from a computed expression this kernel
+#   3  read-back of clock[3] written BEFORE the read of clock[5]
+#   4  read-back of a slot written by an EARLIER kernel (advance-like)
+@ public
+kernel seed(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
+    clock[9] ← prm[0] * 7.0
+}
+
+@ public
+kernel readback3(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock, mut tensor<f64, [5]> out) → void {
+    out[0] ← prm[0]
+    clock[3] ← prm[0]
+    let f64 a ← clock[3]
+    out[1] ← a
+    clock[5] ← prm[0] * 3.0 + 1.0
+    let f64 b ← clock[5]
+    out[2] ← b
+    let f64 c ← clock[3]
+    out[3] ← c
+    let f64 d ← clock[9]
+    out[4] ← d
+}
+
+main {
+    mut list<f64> pl ← []
+    for range 0 ‥ 32 let k {
+        pl.append(0.0)
+    }
+    pl[0] ← 1.6894047089530974e-4
+    let tensor<f64, [32]> prm ← pl ↦ tensor<f64, [32]>
+    mut list<f64> cl ← []
+    for range 0 ‥ 32 let k {
+        cl.append(0.0)
+    }
+    mut tensor<f64, [32]> clock ← cl ↦ tensor<f64, [32]>
+    mut tensor<f64, [5]> out ← tensor<f64, [5]> {}
+    do device {
+        seed(prm, mut clock)
+        readback3(prm, mut clock, mut out)
+    }
+    catch err {
+        print "readback,fail"
+    }
+    let list<f64> ov ← out.flatten()
+    for range 0 ‥ 5 let k {
+        print "readback,§,§"(k, ov[k])
+    }
+}

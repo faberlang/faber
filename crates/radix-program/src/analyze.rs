@@ -1398,7 +1398,8 @@ fn build_module_graph(
             let binding = import_binding(&file.interner, decl);
             let import_path = file.interner.resolve(decl.path);
             match resolve_import(spec, library_resolver, &file.path, import_path) {
-                ImportResolution::Local(target) => {
+                ImportResolution::Local(target)
+                | ImportResolution::Template { path: target, .. } => {
                     if let Some(to) = path_to_id.get(&target).cloned() {
                         graph.insert_local(from.clone(), binding, to);
                     }
@@ -1445,7 +1446,7 @@ fn package_import_identities_for_file(
         }
         let binding = import_binding(&file.interner, decl);
         let import_path = file.interner.resolve(decl.path);
-        let ImportResolution::Local(target) =
+        let (ImportResolution::Local(target) | ImportResolution::Template { path: target, .. }) =
             resolve_import(spec, library_resolver, &file.path, import_path)
         else {
             continue;
@@ -1730,6 +1731,7 @@ fn load_package_with_session(
                         &spec.source_root,
                         &canonical,
                         loaded.frontmatter.as_ref(),
+                        &spec.templates,
                     );
                     synthetic_test_units.insert(unit_path.clone(), (unit, segments));
                     queue.push_back(unit_path);
@@ -1761,7 +1763,8 @@ fn load_package_with_session(
             }
             let import_path = loaded.interner.resolve(decl.path);
             match resolve_import(spec, library_resolver, &canonical, import_path) {
-                ImportResolution::Local(target) => {
+                ImportResolution::Local(target)
+                | ImportResolution::Template { path: target, .. } => {
                     let target = normalize_path(&target);
                     imported_targets
                         .entry(target.clone())
@@ -1796,7 +1799,12 @@ fn load_package_with_session(
 
         files.push(PackageFile {
             module_segments: synthetic_segments.unwrap_or_else(|| {
-                module_segments_for_file(&spec.source_root, &canonical, loaded.frontmatter.as_ref())
+                module_segments_for_file(
+                    &spec.source_root,
+                    &canonical,
+                    loaded.frontmatter.as_ref(),
+                    &spec.templates,
+                )
             }),
             path: canonical,
             raw_source: loaded.raw_source,
@@ -1900,8 +1908,9 @@ fn test_section_module_segments(
     source_root: &std::path::Path,
     file: &std::path::Path,
     frontmatter: Option<&radix_module::driver::FileFrontmatter>,
+    templates: &std::collections::BTreeMap<String, PathBuf>,
 ) -> Vec<String> {
-    let mut segments = module_segments_for_file(source_root, file, frontmatter);
+    let mut segments = module_segments_for_file(source_root, file, frontmatter, templates);
     let stem = file
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -2110,7 +2119,7 @@ fn visit_package_analysis_file<'a>(
             continue;
         }
         let import_path = file.interner.resolve(decl.path);
-        let ImportResolution::Local(target) =
+        let (ImportResolution::Local(target) | ImportResolution::Template { path: target, .. }) =
             resolve_import(spec, library_resolver, &file.path, import_path)
         else {
             continue;
@@ -2162,7 +2171,8 @@ fn provider_carriage_for_file(
         let import_path = file.interner.resolve(decl.path);
         let (target_path, target_source, source_is_peeled) =
             match resolve_import(spec, library_resolver, &file.path, import_path) {
-                ImportResolution::Local(target) => {
+                ImportResolution::Local(target)
+                | ImportResolution::Template { path: target, .. } => {
                     let Some(target_file) = files_by_path.get(&target) else {
                         continue;
                     };
@@ -2242,7 +2252,7 @@ fn file_interfaces_for_file(
         let binding = import_binding(&file.interner, decl);
         let import_path = file.interner.resolve(decl.path);
         match resolve_import(spec, library_resolver, &file.path, import_path) {
-            ImportResolution::Local(target) => {
+            ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
                 if state.failed_interface_paths.contains(&target) {
                     return Ok(None);
                 }
@@ -2339,7 +2349,9 @@ fn install_transitive_local_interfaces(
         let binding = import_binding(&target_file.interner, decl);
         let import_path = target_file.interner.resolve(decl.path);
         let inner = match resolve_import(spec, library_resolver, &target_file.path, import_path) {
-            ImportResolution::Local(inner) => inner,
+            ImportResolution::Local(inner) | ImportResolution::Template { path: inner, .. } => {
+                inner
+            }
             ImportResolution::Library(module) => {
                 if let Some(import) = library_import_binding(&target_file.interner, decl, module)
                     && !state.interfaces.contains_key(&binding)
@@ -2416,7 +2428,7 @@ fn namespace_exports_for_file(
         let binding = import_binding(&file.interner, decl);
         let import_path = file.interner.resolve(decl.path);
         match resolve_import(spec, library_resolver, &file.path, import_path) {
-            ImportResolution::Local(target) => {
+            ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
                 let Some(surface) = export_surfaces_by_path.get(&target).cloned() else {
                     continue;
                 };
@@ -2465,7 +2477,7 @@ fn namespace_seams_for_file(
         let binding = import_binding(&file.interner, decl);
         let import_path = file.interner.resolve(decl.path);
         match resolve_import(spec, library_resolver, &file.path, import_path) {
-            ImportResolution::Local(_) => {
+            ImportResolution::Local(_) | ImportResolution::Template { .. } => {
                 seams.insert(binding, true);
             }
             ImportResolution::Library(_) => {
@@ -2505,7 +2517,7 @@ fn namespace_declarations_for_file(
         let binding = import_binding(&file.interner, decl);
         let import_path = file.interner.resolve(decl.path);
         match resolve_import(spec, library_resolver, &file.path, import_path) {
-            ImportResolution::Local(target) => {
+            ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
                 let Some(surface) = declaration_surfaces_by_path.get(&target).cloned() else {
                     continue;
                 };

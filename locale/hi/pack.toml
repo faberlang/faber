@@ -101,6 +101,8 @@ axis = "अक्ष"
 lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "बैच"
 machina = "उपकरण"
 idonea = "योग्य"
 scriptum = "लिखित"
@@ -354,8 +356,8 @@ message = "समाप्त न हुई C-style block comment; Faber line co
 help = "comments के आगे // या /* */ के बजाय # लगाएं"
 
 [diagnostics.LEX007]
-message = "inline comments स्वीकार नहीं हैं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment केवल उसी पंक्ति के अंत में हो सकता है जो पूरी statement समाप्त करे या block खोले"
+help = "# को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर कभी न रखें।"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"
@@ -363,10 +365,6 @@ help = "comment को पूरी statement या opening brace के बा
 [diagnostics.CODEGEN001]
 message = "source को फिर से emit नहीं किया जा सका"
 help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format और convert अभी स्वीकार किए गए end-of-line comments सुरक्षित नहीं रख सकते"
-help = "जब तक comments सुरक्षित रखने वाला re-emission उपलब्ध न हो, source को अपरिवर्तित रखें"
 
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
@@ -773,8 +771,8 @@ message = "'{fac}' लूप में '{cape}' को '{dum}' से पहल�
 help = "हैंडलर को शर्त से पहले लिखें: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' ब्लॉक एक ही संशोधक शब्द लेता है, '{omnia}' और '{machina}' साथ नहीं"
-help = "'{machina}' ब्लॉक के अंत में सभी दोष एक बार पहले ही सौंप देता है; '{omnia}' हटाएँ"
+message = "'{fac}' ब्लॉक में केवल एक संशोधक हो सकता है; '{gregatim}' और पुराना '{omnia}' उसी एक स्थान का उपयोग करते हैं"
+help = "केवल एक संशोधक रखें: '{gregatim}' बैच का मानक संशोधक है, और पुराना '{omnia}' उसी स्थान में अब भी स्वीकार है"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "अब अल्पविराम '{discerne}' के विषयों को अलग नहीं करता"
@@ -1946,6 +1944,10 @@ help = "अभिव्यक्ति के प्रकार को अप�
 [diagnostics.SEM010.issues.main_exit_requires_integer]
 message = "main निकास अभिव्यक्ति का प्रकार पूर्णांक होना चाहिए"
 help = "main निकास कोड के लिए पूर्णांक अभिव्यक्ति लिखें"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main निकास मान POSIX सीमा 0..255 में होना चाहिए'
+help = '0 से 255 तक का main निकास मान उपयोग करें'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "अज्ञात प्रकार का विदेशी मान ({found}) {expected} प्रकार के सेल में संग्रहीत नहीं किया जा सकता"
@@ -3893,9 +3895,19 @@ radix_cubica = "घनमूल"
 exponentia = "चरघातांकी"
 logarithmus = "प्राकृतिक_लघुगणक"
 logarithmus_decimalis = "दशमलव_लघुगणक"
-sinus = "ज्या"
-cosinus = "कोज्या"
-tangens = "स्पर्शज्या"
+sin = "ज्या"
+cos = "कोज्या"
+tan = "स्पर्शज्या"
+asin = "प्रतिलोम_ज्या"
+acos = "प्रतिलोम_कोज्या"
+atan = "प्रतिलोम_स्पर्शज्या"
+sinh = "अतिपरवलयिक_ज्या"
+cosh = "अतिपरवलयिक_कोज्या"
+tanh = "अतिपरवलयिक_स्पर्शज्या"
+asinh = "प्रतिलोम_अतिपरवलयिक_ज्या"
+acosh = "प्रतिलोम_अतिपरवलयिक_कोज्या"
+atanh = "प्रतिलोम_अतिपरवलयिक_स्पर्शज्या"
+atan2 = "चतुर्थांश_प्रतिलोम_स्पर्शज्या"
 activatio_relu = "रेलू_सक्रियण"
 crux_entropia = "क्रॉस_एंट्रॉपी"
 activatio_softmax = "सॉफ्टमैक्स"
@@ -4671,3 +4683,65 @@ help = '`locale` को उद्धरणों में string के रू�
 message = 'इस source के लिए reader locale resolve नहीं हुआ'
 
 help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "फ़ाइल नहीं मिली"
+help = "जाँचें कि पथ मौजूद है और उस तक पहुँच संभव है।"
+
+[diagnostics.ERR002]
+message = "अनुमति अस्वीकृत"
+help = "आवश्यक अनुमतियाँ और पहुँच नीति जाँचें।"
+
+[diagnostics.ERR003]
+message = "पथ कोई निर्देशिका नहीं है"
+help = "इस क्रिया के लिए निर्देशिका पथ दें।"
+
+[diagnostics.ERR004]
+message = "पथ फ़ाइल नहीं, निर्देशिका है"
+help = "निर्देशिका के बजाय फ़ाइल पथ दें।"
+
+[diagnostics.ERR005]
+message = "अमान्य तर्क"
+help = "इस क्रिया द्वारा स्वीकार किया गया तर्क दें।"
+
+[diagnostics.ERR006]
+message = "आइटम पहले से मौजूद है"
+help = "नया नाम चुनें या प्रतिस्थापन की अनुमति दें।"
+
+[diagnostics.ERR007]
+message = "कार्य का समय समाप्त हुआ"
+help = "फिर प्रयास करें या समय-सीमा बढ़ाएँ।"
+
+[diagnostics.ERR008]
+message = "कनेक्शन अस्वीकृत"
+help = "जाँचें कि सेवा चल रही है और कनेक्शन स्वीकार कर रही है।"
+
+[diagnostics.ERR009]
+message = "कनेक्शन रीसेट हुआ"
+help = "फिर कनेक्ट करें; दूसरे छोर या नेटवर्क ने इसे बंद किया हो सकता है।"
+
+[diagnostics.ERR010]
+message = "पता पहले से उपयोग में है"
+help = "दूसरा पता चुनें या इस पते को मुक्त करें।"
+
+[diagnostics.ERR011]
+message = "इनपुट/आउटपुट क्रिया विफल हुई"
+help = "डिवाइस, स्ट्रीम या फ़ाइल सिस्टम जाँचें।"
+
+[diagnostics.ERR012]
+message = "संसाधन बंद है"
+help = "उपयोग से पहले संसाधन खोलें या बनाएँ।"
+
+[diagnostics.ERR013]
+message = "मान सेट नहीं है"
+help = "पढ़ने से पहले आवश्यक मान सेट करें।"
+
+[diagnostics.ERR014]
+message = "संसाधन उपलब्ध नहीं है"
+help = "जाँचें कि यह संसाधन इस सिस्टम पर उपलब्ध है।"
+
+[diagnostics.ERR015]
+message = "कार्य रद्द किया गया"
+help = "फिर प्रयास तभी करें जब दोहराना सुरक्षित हो।"

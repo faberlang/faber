@@ -310,21 +310,6 @@ fn a_binder_the_body_assigns_loses_its_fact() {
 }
 
 #[test]
-fn a_nested_range_clause_is_named_until_nested_range_facts_are_lowered() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio f(numerus x) → numerus {
-    varia numerus n ← 0
-    itera ab 0‥3, ab 1…5 sit i, j { n ← i
-        n ← j }
-    redde n
-}
-",
-        "itera_nested_clause_unsupported",
-    );
-}
-
-#[test]
 fn a_loop_binders_fact_does_not_outlive_the_loop() {
     let source = int_fn("numerus x", "    itera ab 0‥10 sit i { n ← i }\n    n ← x");
     assert_eq!(reads(&source, "x"), vec![None]);

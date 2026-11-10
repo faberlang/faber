@@ -33,7 +33,9 @@ use faber_rt_clif::{Arena, List};
 use radix::module::Diagnostic;
 use radix::module::lexer::Span;
 use radix::program::mir::DeviceSelection;
-use radix_mir::{MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation};
+use radix_mir::{
+    MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirType,
+};
 use radix_mir_clif::abi::{self, device};
 use radix_mir_runner::dense::DenseKind;
 use radix_mir_runner::kernel_dispatch::KernelDispatcher;
@@ -44,7 +46,8 @@ use radix_mir_runner::{
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_PONDE_INVALID_INDEX, tensor_flat_offset, tensor_shape_element_count,
+    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
+    tensor_shape_element_count,
 };
 
 use super::clif_jit::{FailureRendering, run_image};
@@ -60,11 +63,11 @@ use super::mir::{
 /// requested device mode already applied) and the diagnostics pack it selected;
 /// a configuration failure is `None` and falls through, because the generic JIT
 /// compile reports it. Preparation runs exactly like the interpreter's device
-/// route, and only a unit that declares a compute-stage function claims the
-/// route: a claimed failure prints and exits, a claimed run never returns, and
-/// a kernel-free unit returns here so the caller continues with the generic
-/// kernel-free JIT compile unchanged. The explicit target always runs on the CPU
-/// device with its default shape.
+/// route. Kernel packages claim the device-session route; kernel-free tensor
+/// programs use the same bridge without opening a session, and other kernel-free
+/// units fall through to generic JIT compilation. The resolved device selection
+/// and shape are used for admission; reference is refused for kernels because
+/// it has no device session.
 ///
 /// A unit that needs package preparation (`package_prep`) and fails to prepare would otherwise
 /// reach the generic compile, which binds no `@ cli` operands, so nothing has run and this returns
@@ -77,6 +80,8 @@ pub(super) fn run_if_kernel_package(
     )>,
     input: &Path,
     program_args: &[String],
+    selection: DeviceSelection,
+    shape: CpuDeviceShape,
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
 ) -> bool {
@@ -91,8 +96,8 @@ pub(super) fn run_if_kernel_package(
         &config,
         input,
         program_args,
-        DeviceSelection::Cpu,
-        CpuDeviceShape::default(),
+        selection,
+        shape,
         Route::Explicit {
             rendering: &rendering,
         },
@@ -109,9 +114,19 @@ pub(super) fn run_if_kernel_package(
             eprintln!("compilation failed");
             crate::exit_status::exit_for_compile_failure(&diagnostics);
         }
-        DeviceJitOutcome::Interpreted(_) => {
-            unreachable!("the explicit route reports a refusal; only the default route resumes")
-        }
+        DeviceJitOutcome::Interpreted(result) => match result {
+            Ok(()) => {
+                eprintln!(
+                    "error: explicit Cranelift route unexpectedly returned an interpreted run"
+                );
+                crate::exit_status::exit_software();
+            }
+            Err(diagnostics) => {
+                crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, pack.as_ref());
+                eprintln!("compilation failed");
+                crate::exit_status::exit_for_compile_failure(&diagnostics);
+            }
+        },
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
@@ -144,9 +159,9 @@ pub(super) enum DefaultKernelRoute {
 /// runs, whichever engine runs it. A successful attempt never returns; the accepted image owns the
 /// process.
 ///
-/// The package is prepared once. When the JIT refuses the host half, the refusal is announced
-/// (`ENGINE001`), `before_interpreter` runs, and the interpreter then runs the entry over that same
-/// preparation and the dispatcher already built, rather than preparing the package again.
+/// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
+/// before the interpreter or program effects begin. The preserved preparation is not used to retry
+/// the host program on the interpreter.
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -190,7 +205,7 @@ pub(super) fn run_default_kernel_package(
     }
 }
 
-type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>)>;
+type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
@@ -269,6 +284,12 @@ struct Resume {
     dispatcher: SessionDispatcher,
     /// The device discovery line, printed before the interpreter runs.
     receipt: String,
+    /// Kernel backend selected at admission.
+    kernel_engine: String,
+    /// CPU execution workers, or zero for a GPU backend.
+    workers: u32,
+    /// Admitted logical partitions.
+    partitions: u32,
     /// Time spent admitting the session, in nanoseconds.
     admit_ns: u64,
     /// Whether the session was admitted to trace kernel calls.
@@ -360,16 +381,35 @@ fn run_clif_jit_on_device_with(
                 ) {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                if !package_prep {
+                let host_tensors = has_host_tensors(validated);
+                if !package_prep && !host_tensors {
                     return Ok(DeviceJitOutcome::KernelFree);
+                }
+                if host_tensors {
+                    return Ok(run_bound_host_tensors(
+                        &input_path,
+                        validated,
+                        exit_code,
+                        &args,
+                        &route,
+                    ));
                 }
                 return Ok(run_bound_cli_host(
                     &input_path,
                     validated,
                     exit_code,
                     &args,
-                    route,
+                    &route,
                 ));
+            }
+            if crate::package::mir::lowered_declares_kernels(lowered)
+                && selection == DeviceSelection::Reference
+            {
+                return Ok(DeviceJitOutcome::Failed(vec![
+                    crate::exit_status::usage_diagnostic_error(
+                        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
+                    ),
+                ]));
             }
             let admitted = match &route {
                 Route::Explicit { .. } => crate::package::mir::admit_device_session(
@@ -384,7 +424,13 @@ fn run_clif_jit_on_device_with(
             };
             let admitted = match admitted {
                 Ok(admitted) => admitted,
-                Err(diagnostics) => return Ok(DeviceJitOutcome::Failed(diagnostics)),
+                Err(diagnostics) => {
+                    return Ok(DeviceJitOutcome::Failed(clif_jit_refusal_diagnostics(
+                        input,
+                        validated,
+                        diagnostics,
+                    )));
+                }
             };
             match run_bound_clif_jit_on_device(
                 &input_path,
@@ -393,7 +439,8 @@ fn run_clif_jit_on_device_with(
                 validated,
                 exit_code,
                 &args,
-                route.clone(),
+                shape,
+                &route,
                 emit,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
@@ -427,11 +474,10 @@ fn run_clif_jit_on_device_with(
 
 /// Continue a refused default-route attempt on the interpreter, over the preparation in hand.
 ///
-/// Announces the refusal (`ENGINE001`; under strict engine mode this ends the run), runs the
-/// route's pre-interpreter setup, prints the device receipt the interpreted route prints at
-/// admission, and then runs the entry over the dispatcher the attempt already built. No analysis,
-/// lowering, admission or image construction repeats. Statistics are never requested on this
-/// route, which the interpreter alone serves, so the run's measurements are discarded.
+/// Reports the host decline (`ENGINE001`) and, under the default policy, exits before interpreter
+/// setup or program effects. The remaining continuation is retained for error-handling paths that
+/// do not carry a `KernelHostDeclined` reason. No analysis, lowering, admission or image construction
+/// repeats. Statistics are never requested on this route.
 #[allow(clippy::too_many_arguments)]
 fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
@@ -447,11 +493,27 @@ fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
         || "the JIT refused the host program".to_owned(),
         |diagnostic| diagnostic.message.clone(),
     );
-    crate::engine_route::note_host_interpreter(
-        &crate::engine_route::HostFallback::KernelHostDeclined(reason),
+    eprintln!(
+        "engine: runner (clif-jit declined: {})",
+        crate::engine_route::one_line(&reason)
     );
+    let fallback = crate::engine_route::HostFallback::KernelHostDeclined(reason);
+    let diagnostic = crate::engine_route::host_interpreter_diagnostic(
+        &fallback,
+        crate::engine_route::is_strict(),
+    );
+    if diagnostic.issue().is_some() {
+        // Engine refusals must be returned to the command route instead of exiting here. Besides
+        // preserving the caller's normal diagnostic handling, this keeps the refusal testable.
+        return Err(vec![diagnostic]);
+    }
+    crate::engine_route::note_host_interpreter(&fallback);
     before_interpreter();
     eprintln!("{}", resume.receipt);
+    eprintln!(
+        "kernels: {}, {} workers, {} partitions",
+        resume.kernel_engine, resume.workers, resume.partitions
+    );
     crate::package::mir::run_dispatched_device_session(
         input,
         resume.dispatcher,
@@ -536,7 +598,8 @@ fn run_bound_clif_jit_on_device(
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
-    route: Route<'_>,
+    shape: CpuDeviceShape,
+    route: &Route<'_>,
     emit: EmitHost,
 ) -> Result<Infallible, BoundFailure> {
     let interner = validated
@@ -561,16 +624,51 @@ fn run_bound_clif_jit_on_device(
         )]));
     }
     let receipt = admitted.receipt.clone();
+    let kernel_engine = match admitted.backend {
+        crate::package::device::DeviceImageBackend::Cpu => "cpu",
+        crate::package::device::DeviceImageBackend::Metal
+        | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
+        crate::package::device::DeviceImageBackend::Cuda
+        | crate::package::device::DeviceImageBackend::CudaSpanned
+        | crate::package::device::DeviceImageBackend::CudaNvvm
+        | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
+    };
+    let workers = if kernel_engine == "cpu" {
+        shape
+            .workers
+            .or_else(crate::package::mir::default_cpu_workers)
+            .map_or(1, std::num::NonZeroU32::get)
+    } else {
+        0
+    };
+    let partitions = shape.partitions.get();
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
+    // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
+    // the JIT host reports the same entries and timed/untimed counters.
+    let mut admitted = admitted;
+    if matches!(
+        &route,
+        Route::Default {
+            stats_reporter: Some(_),
+            ..
+        }
+    ) {
+        admitted.arm_gpu_timing(true);
+    }
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
-        .map_err(BoundFailure::Failed)?;
+        .map_err(|diagnostics| {
+        BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
+    })?;
     let refuse =
         |diagnostics: Vec<Diagnostic>, dispatcher: SessionDispatcher| BoundFailure::Refused {
             diagnostics,
             resume: Box::new(Resume {
                 dispatcher,
                 receipt: receipt.clone(),
+                kernel_engine: kernel_engine.to_owned(),
+                workers,
+                partitions,
                 admit_ns,
                 trace_kernels,
             }),
@@ -586,8 +684,15 @@ fn run_bound_clif_jit_on_device(
         .collect::<handroll::FxHashSet<_>>();
     let mut symbols = faber_rt_clif::runtime_symbols();
     symbols.extend(bridge_symbols());
+    let declined = dispatcher
+        .dispatcher
+        .borrow()
+        .declined()
+        .into_iter()
+        .collect::<handroll::FxHashMap<_, _>>();
     let device_route = radix_mir_clif::capability::DeviceRoute {
-        dispatch_targets: targets,
+        dispatch_targets: targets.clone(),
+        declined,
     };
     let program = match emit(validated, interner, &symbols, &device_route) {
         Ok(program) => program,
@@ -600,6 +705,7 @@ fn run_bound_clif_jit_on_device(
     };
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
+        eprintln!("engine: clif-jit");
         // The interpreted route prints this at admission; the default route held it back so a
         // refusal above leaves the interpreter to print it once.
         eprintln!("{receipt}");
@@ -607,6 +713,7 @@ fn run_bound_clif_jit_on_device(
             eprintln!("debug: engine: clif-jit (default, device bridge)");
         }
     }
+    eprintln!("kernels: {kernel_engine}, {workers} workers, {partitions} partitions");
     let report = matches!(
         &route,
         Route::Default {
@@ -618,6 +725,7 @@ fn run_bound_clif_jit_on_device(
         Route::Explicit { .. } => None,
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
+    let genus = genus_cell_specs(validated, &targets);
     install(
         Rc::clone(&dispatcher.dispatcher),
         args.to_vec(),
@@ -625,10 +733,130 @@ fn run_bound_clif_jit_on_device(
         input.to_path_buf(),
         route.rendering().clone(),
         stats_reporter,
+        genus,
     );
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
     Ok(run_image(&image, args))
+}
+
+fn clif_jit_refusal_diagnostics(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    clif_jit_tensor_method_refusal(input, validated, &diagnostics)
+        .map_or(diagnostics, |diagnostic| vec![diagnostic])
+}
+
+/// Give unsupported whole-tensor methods a target-specific refusal instead of exposing the CPU
+/// device route's generic admission error. The CLIF JIT bridge currently has no whole-tensor
+/// matmul or mean kernel facility; these methods must not be mistaken for runnable lane kernels.
+fn clif_jit_tensor_method_refusal(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    diagnostics: &[Diagnostic],
+) -> Option<Diagnostic> {
+    if !diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.issue() == Some("E_DEVICE_NONE_ADMITTED"))
+    {
+        return None;
+    }
+    clif_jit_tensor_method_diagnostic(input, validated, None)
+}
+
+/// Name a whole-tensor method when the host-only emitter reports its unsupported runtime call.
+/// The capability pre-pass records the intrinsic in the refusal shape, so unrelated CLIF subset
+/// failures retain their original diagnostic.
+fn clif_jit_host_tensor_emission_refusal(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    error: &radix_mir_clif::ClifError,
+) -> Diagnostic {
+    let method_shape = match error.shape.as_str() {
+        shape if shape.contains("TensorMatMul") => Some("TensorMatMul"),
+        shape if shape.contains("TensorMean") => Some("TensorMean"),
+        _ => None,
+    };
+    if error.category == "clif-subset"
+        && let Some(method_shape) = method_shape
+        && let Some(diagnostic) =
+            clif_jit_tensor_method_diagnostic(input, validated, Some(method_shape))
+    {
+        return diagnostic;
+    }
+    clif_refusal_diagnostic(input, error)
+}
+
+/// Build a target-specific diagnostic for an unsupported whole-tensor operation. When
+/// `expected_shape` is set, only the operation named by the emitter's refusal is considered.
+fn clif_jit_tensor_method_diagnostic(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    expected_shape: Option<&str>,
+) -> Option<Diagnostic> {
+    let types = validated.validation().types.as_table();
+    let operation = validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            let radix_mir::MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return None;
+            };
+            match call.intrinsic {
+                radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMatMul)
+                    if expected_shape.is_none_or(|shape| shape == "TensorMatMul")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::Tensor(element, _)
+                                if matches!(
+                                    types.get(*element),
+                                    radix_types::Type::SizedNumeric(
+                                        radix_types::Primitive::Fractus,
+                                        radix_types::NumericWidth::F32,
+                                    )
+                                )
+                        ) =>
+                {
+                    Some((
+                        "matmul",
+                        "TensorMatMul",
+                        "clif_jit_tensor_matmul_unsupported",
+                    ))
+                }
+                radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::TensorMean)
+                    if expected_shape.is_none_or(|shape| shape == "TensorMean")
+                        && matches!(
+                            types.get(call.return_ty.semantic_id()),
+                            radix_types::Type::SizedNumeric(
+                                radix_types::Primitive::Fractus,
+                                radix_types::NumericWidth::F32,
+                            )
+                        ) =>
+                {
+                    Some(("mean", "TensorMean", "clif_jit_tensor_mean_unsupported"))
+                }
+                _ => None,
+            }
+        })?;
+    let (method, shape, issue) = operation;
+    Some(
+        Diagnostic::codegen_error(&format!(
+            "clif-jit does not support tensor {method} on its current execution route"
+        ))
+        .with_arg("issue", issue.to_owned())
+        .with_arg("category", format!("tensor {method}"))
+        .with_arg("shape", shape.to_owned())
+        .with_arg(
+            "detail",
+            format!("the selected clif-jit image has no tensor {method} facility"),
+        )
+        .with_file(input.display().to_string()),
+    )
 }
 
 /// A constant CLI status is only expressible when the entry itself returns the status; otherwise
@@ -662,6 +890,56 @@ fn constant_status_refusal(
     })
 }
 
+/// Whether kernel-free MIR constructs a tensor that needs the host bridge.
+fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    let types = validated.validation().types.as_table();
+    validated.program().functions.iter().any(|function| {
+        let tensor_parameter = function.params.iter().any(|parameter| {
+            matches!(
+                types.get(parameter.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_local = function.locals.iter().any(|local| {
+            matches!(
+                types.get(local.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_temp = function.temps.iter().any(|temp| {
+            matches!(
+                types.get(temp.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        tensor_parameter
+            || tensor_local
+            || tensor_temp
+            || function.blocks.iter().any(|block| {
+                block
+                    .statements
+                    .iter()
+                    .any(|statement| match &statement.kind {
+                        radix_mir::MirStatementKind::Construct { aggregate, .. } => {
+                            aggregate.kind == radix_mir::MirAggregateKind::Tensor
+                        }
+                        radix_mir::MirStatementKind::RuntimeCall { call, .. } => matches!(
+                            call.intrinsic,
+                            radix_mir::MirIntrinsic::Collection(
+                                radix_mir::MirCollectionOp::TensorCreate
+                                    | radix_mir::MirCollectionOp::TensorFlatten
+                                    | radix_mir::MirCollectionOp::TensorFromFlat
+                                    | radix_mir::MirCollectionOp::TensorGet
+                                    | radix_mir::MirCollectionOp::TensorSet
+                                    | radix_mir::MirCollectionOp::TensorShape
+                            )
+                        ),
+                        _ => false,
+                    })
+            })
+    })
+}
+
 /// Whether the unit has no explicit entry function.
 fn has_no_entry(
     validated: &radix_mir::ValidatedMir<'_>,
@@ -676,20 +954,76 @@ fn has_no_entry(
     .is_none()
 }
 
+/// Compile and run a kernel-free tensor program against the host tensor bridge.
+///
+/// Tensor representation and collection intrinsics use the bridge ABI, but no device session is
+/// needed unless the MIR declares and launches kernels. The empty route admits those host tensor
+/// operations while refusing any kernel dispatch not backed by a session.
+fn run_bound_host_tensors(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    exit_code: Option<i32>,
+    args: &[String],
+    route: &Route<'_>,
+) -> DeviceJitOutcome {
+    let Some(interner) = validated.validation().interner.as_interner() else {
+        return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
+            input,
+            "host tensor run requires interner context",
+        )]);
+    };
+    if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
+        return DeviceJitOutcome::HostDeclined(vec![refusal]);
+    }
+    if matches!(route, Route::Default { .. }) && has_no_entry(validated, interner) {
+        return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
+            input,
+            radix_mir::names::NO_ENTRY_FUNCTION,
+        )]);
+    }
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge_symbols());
+    let device_route = radix_mir_clif::capability::DeviceRoute::default();
+    let program =
+        match radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route) {
+            Ok(program) => program,
+            Err(error) => {
+                return DeviceJitOutcome::HostDeclined(vec![
+                    clif_jit_host_tensor_emission_refusal(input, validated, &error),
+                ]);
+            }
+        };
+    if matches!(route, Route::Default { .. }) {
+        eprintln!("engine: clif-jit");
+    }
+    if let Route::Default {
+        debug_note: true, ..
+    } = route
+    {
+        eprintln!("debug: engine: clif-jit (default, host tensor bridge)");
+    }
+    install_host_tensors(
+        args.to_vec(),
+        input.to_path_buf(),
+        route.rendering().clone(),
+    );
+    run_image(&radix::module::ClifJitOutput { program }, args)
+}
+
 /// The host-only half of a kernel-free program that needs package preparation, JIT-compiled over
 /// the unit the interpreter's route would run: its `@ cli` operands and options are bound into the
 /// MIR by the same preparation, with the same errors for bad input, so the image sees the values
 /// the interpreter would. No device session exists, so the plain host JIT emits the unit.
 ///
 /// An accepted image owns the process and never returns. A refusal before execution is returned
-/// as [`DeviceJitOutcome::HostDeclined`]; the default engine then interprets the unit and the
-/// explicit target reports it.
+/// as [`DeviceJitOutcome::HostDeclined`]; the default engine refuses a JIT host decline, while
+/// the explicit target reports its compile-time result.
 fn run_bound_cli_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
-    route: Route<'_>,
+    route: &Route<'_>,
 ) -> DeviceJitOutcome {
     let Some(interner) = validated.validation().interner.as_interner() else {
         return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
@@ -716,6 +1050,9 @@ fn run_bound_cli_host(
             }
         };
     let image = radix::module::ClifJitOutput { program };
+    if matches!(&route, Route::Default { .. }) {
+        eprintln!("engine: clif-jit");
+    }
     if let Route::Default {
         debug_note: true, ..
     } = &route
@@ -738,8 +1075,8 @@ fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> D
 
 /// Bridge state for one JIT run: the session dispatcher and the tensor registry.
 struct BridgeState {
-    /// The dispatcher the interpreted device route would drive.
-    dispatcher: Rc<RefCell<SessionKernelDispatcher>>,
+    /// The dispatcher the interpreted device route would drive, absent for host-only tensors.
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     /// The tensors generated code holds by handle. A handle is freed once no root frame names it
     /// and it is not pinned, so the registry follows the tensors the program still uses.
     tensors: TensorRegistry,
@@ -756,8 +1093,93 @@ struct BridgeState {
     /// The `(expected, actual)` element counts of the latest flat list that did not fill its
     /// tensor shape, read back by generated code to word the conversion failure.
     flat_failure: Option<(usize, usize)>,
+    /// By-value struct (genus) parameters of dispatch targets, keyed by function id and non-lane
+    /// parameter position; a `None` slot is a non-struct parameter. A `TAG_STRUCT` cell with no
+    /// spec (or a spec the run route could not build) traps naming the bridge.
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
     /// Optional receipt reporter for the completed JIT-host device session.
     stats_reporter: Option<JitStatsReporter>,
+}
+
+/// One dispatch target's by-value struct parameter: its definition and declaration-ordered
+/// fields with the ABI cell tag each field carries, so the bridge can rebuild the runner struct
+/// value from a runtime record handle.
+struct GenusCellSpec {
+    /// The struct definition the rebuilt value names.
+    def: radix::module::hir::DefId,
+    /// Declaration-ordered `(field, cell tag)` pairs; only scalar field kinds are carried.
+    fields: Vec<(radix::module::lexer::Symbol, i32)>,
+}
+
+/// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
+/// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
+fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
+    use radix_types::{NumericWidth, Primitive, Type};
+    let tag = match table.get(ty.semantic_id()) {
+        Type::Alias(_, _) => return None,
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => abi::TAG_FLOAT,
+        Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
+        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            abi::TAG_INT
+        }
+        Type::Primitive(Primitive::Bivalens) => abi::TAG_BOOL,
+        Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
+        _ => return None,
+    };
+    Some(tag as i32)
+}
+
+/// Collect the by-value struct parameters of every dispatch target. A struct whose fields are
+/// not all scalar cells is omitted (no spec), which the bridge reports by name if a call
+/// actually marshals it.
+fn genus_cell_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
+    use radix_mir::MirParamMode;
+    use radix_types::Type;
+    let context = validated.validation();
+    let table = context.types.as_table();
+    let mut specs = std::collections::BTreeMap::new();
+    for function in validated.program().functions.iter() {
+        if !targets.contains(&function.id) {
+            continue;
+        }
+        let params = function
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::Lane)
+            .collect::<Vec<_>>();
+        let mut row = Vec::with_capacity(params.len());
+        let mut any = false;
+        for param in &params {
+            let spec = match table.get(param.ty.semantic_id()) {
+                Type::Struct(def) => {
+                    let order = context.struct_field_order.get(def);
+                    let fields = context.struct_fields.get(def);
+                    order.zip(fields).and_then(|(order, fields)| {
+                        let fields = order
+                            .iter()
+                            .map(|&name| {
+                                let ty = fields.get(&name).copied()?;
+                                let tag = genus_field_tag(ty, table)?;
+                                Some((name, tag))
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        Some(GenusCellSpec { def: *def, fields })
+                    })
+                }
+                _ => None,
+            };
+            any |= spec.is_some();
+            row.push(spec);
+        }
+        if any {
+            specs.insert(function.id.0, row);
+        }
+    }
+    specs
 }
 
 thread_local! {
@@ -773,6 +1195,40 @@ pub(crate) fn install(
     input: PathBuf,
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+) {
+    install_bridge(
+        Some(dispatcher),
+        args,
+        report,
+        input,
+        rendering,
+        stats_reporter,
+        genus,
+    );
+}
+
+/// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
+fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
+    install_bridge(
+        None,
+        args,
+        false,
+        input,
+        rendering,
+        None,
+        Default::default(),
+    );
+}
+
+fn install_bridge(
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
+    args: Vec<String>,
+    report: bool,
+    input: PathBuf,
+    rendering: FailureRendering,
+    stats_reporter: Option<JitStatsReporter>,
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
 ) {
     BRIDGE.with(|bridge| {
         *bridge.borrow_mut() = Some(BridgeState {
@@ -784,6 +1240,7 @@ pub(crate) fn install(
             input,
             rendering,
             flat_failure: None,
+            genus,
             stats_reporter,
         });
     });
@@ -794,6 +1251,10 @@ pub(crate) fn install(
 pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         (device::TENSOR_CREATE.name, tensor_create as *const u8),
+        (
+            device::TENSOR_CREATE_LANES.name,
+            tensor_create_lanes as *const u8,
+        ),
         (device::TENSOR_EMPTY.name, tensor_empty as *const u8),
         (
             device::TENSOR_FROM_BYTES.name,
@@ -801,13 +1262,20 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         ),
         (device::TENSOR_FROM_FLAT.name, tensor_from_flat as *const u8),
         (
+            device::TENSOR_FROM_FLAT_LANES.name,
+            tensor_from_flat_lanes as *const u8,
+        ),
+        (
             device::TENSOR_FLAT_FAILURE.name,
             tensor_flat_failure as *const u8,
         ),
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
+        (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
+        (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (
@@ -823,6 +1291,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::FRAME_LEAVE.name, frame_leave as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
+        (device::DEVICE_TRY_CALL.name, device_try_call as *const u8),
         (device::DEVICE_FINISH.name, device_finish as *const u8),
         (device::ENTRY_ARGS.name, entry_args as *const u8),
     ]
@@ -849,6 +1318,15 @@ fn trap(arena: &Arena, message: &str) -> ! {
 fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::RunnerError) -> ! {
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
+    }
+    // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
+    // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    if let (Some(reporter), Some(dispatcher)) =
+        (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+        && let Ok(dispatcher) = dispatcher.try_borrow()
+    {
+        let receipt = dispatcher.receipt();
+        emit_jit_device_stats(reporter, &receipt, error.exit_status());
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
@@ -916,12 +1394,57 @@ unsafe fn list_cells(arena: &Arena, list: *mut List) -> Vec<(i32, i64)> {
         .collect()
 }
 
+/// Rebuild one runner struct value from a runtime record handle: every field cell is read by
+/// its declaration position and re-typed with the spec's tag, mirroring how the generator
+/// stored the record. The struct definition names the value; field names come from the run
+/// route's interner, matching the dispatcher's layout lookup.
+fn genus_struct_value(arena: &Arena, spec: &GenusCellSpec, record_bits: i64) -> Value {
+    let record = record_bits as *mut faber_rt_clif::Record;
+    let mut fields = handroll::FxHashMap::default();
+    for (position, (name, tag)) in spec.fields.iter().enumerate() {
+        // SAFETY: the generator emitted a live record handle in this cell.
+        let bits = unsafe {
+            faber_rt_clif::__faber_clif_v1_record_get(
+                arena as *const Arena,
+                record,
+                position as i64,
+            )
+        };
+        let value = match *tag {
+            t if t == abi::TAG_INT as i32 => Value::Int(bits),
+            t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
+                Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
+            }
+            t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
+            t if t == abi::TAG_TEXT as i32 => {
+                Value::Str(radix_mir_runner::value::Text::new(read_text_cell(bits)))
+            }
+            _ => trap(arena, "device bridge genus field tag"),
+        };
+        fields.insert(*name, value);
+    }
+    Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
+}
+
+/// Read one `[length][bytes]`-headed text cell as an owned string.
+///
+/// # Safety-free variant of the runtime's own reader: the handle layout is the ABI contract
+/// documented on `TEXT_FROM_BITS` and every emitter text literal.
+fn read_text_cell(bits: i64) -> String {
+    let bytes = bits as *const u8;
+    // SAFETY: the emitter stored a length word then the payload, both readable for the run.
+    let len = unsafe { std::ptr::read_unaligned::<u64>(bytes as *const u64) } as usize;
+    // SAFETY: `len` payload bytes follow the header.
+    let slice = unsafe { std::slice::from_raw_parts(bytes.add(8), len) };
+    String::from_utf8_lossy(slice).into_owned()
+}
+
 /// Decode one tagged cell into a runner value; a tensor cell needs the registry.
 fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
     match tag {
         t if t == abi::TAG_INT as i32 => Value::Int(bits),
         t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
-            Value::Float(f64::from_bits(bits as u64))
+            Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
@@ -982,8 +1505,11 @@ fn collect_if_due(state: &mut BridgeState, extra_roots: &[i64]) {
 fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
     match value {
         Value::Int(bits) => (abi::TAG_INT as i32, *bits),
-        Value::UInt(bits) => (abi::TAG_INT as i32, *bits as i64),
-        Value::Float(bits) => (abi::TAG_FLOAT as i32, bits.to_bits() as i64),
+        Value::UInt(bits) => (abi::TAG_INT as i32, i64::from_ne_bytes(bits.to_ne_bytes())),
+        Value::Float(bits) => (
+            abi::TAG_FLOAT as i32,
+            i64::from_ne_bytes(bits.to_bits().to_ne_bytes()),
+        ),
         Value::Bool(set) => (abi::TAG_BOOL as i32, i64::from(*set)),
         Value::Tensor(tensor) => {
             let handle = tensor_handle(state, tensor);
@@ -1151,7 +1677,7 @@ unsafe extern "C" fn tensor_from_flat(
             if data.len() > count {
                 trap(
                     arena,
-                    radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+                    radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
                 );
             }
             let fill = cell_value(arena, state, fill_tag, fill_bits);
@@ -1161,6 +1687,114 @@ unsafe extern "C" fn tensor_from_flat(
             return 0;
         }
         match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor from flat result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Create a vector-element tensor by repeating one fill vector, the bridge's vector-lane
+/// `TensorCreate`.
+///
+/// The fill list carries one tagged scalar cell per lane; every logical cell becomes an
+/// independent `Value::Vector` of those lanes, so the storage is the interpreter's boxed
+/// construction and kernel binding encodes lanes on upload. The lane count must match the fill
+/// list length.
+///
+/// # Safety
+///
+/// `fill` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_create_lanes(
+    arena: *const Arena,
+    fill: *mut List,
+    shape: *mut List,
+    lane_kind: i64,
+    lanes: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let _lane_kind = kind_from_code(arena, lane_kind);
+    let lanes = usize::try_from(lanes).unwrap_or_else(|_| trap(arena, "tensor lanes underflow"));
+    let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
+    // SAFETY: caller holds the fill list live for the call.
+    let lane_cells = unsafe { list_cells(arena, fill) };
+    if lane_cells.len() != lanes {
+        trap(arena, "tensor create lane count");
+    }
+    with_bridge(arena, move |state| {
+        collect_if_due(state, &[]);
+        let fill = Value::Vector(std::rc::Rc::new(std::cell::RefCell::new(
+            lane_cells
+                .iter()
+                .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+                .collect::<Vec<Value>>(),
+        )));
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
+        match tensor_value_kind(vec![fill; count], None, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor create result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Build a vector-element tensor from a flat list of lane lists, the bridge's vector-lane
+/// `TensorFromFlat`.
+///
+/// Each cell of `flat` is a `TAG_LIST` handle of exactly `lanes` scalar cells and becomes one
+/// `Value::Vector` element. A count mismatch against the shape records the counts and returns
+/// the zero handle for `tensor_flat_failure`, exactly as the scalar symbol does.
+///
+/// # Safety
+///
+/// `flat` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_from_flat_lanes(
+    arena: *const Arena,
+    flat: *mut List,
+    shape: *mut List,
+    lane_kind: i64,
+    lanes: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let _lane_kind = kind_from_code(arena, lane_kind);
+    let lanes = usize::try_from(lanes).unwrap_or_else(|_| trap(arena, "tensor lanes underflow"));
+    let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
+    // SAFETY: caller holds the flat list live for the call.
+    let cells = unsafe { list_cells(arena, flat) };
+    with_bridge(arena, move |state| {
+        collect_if_due(state, &[]);
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
+        if cells.len() != count {
+            state.flat_failure = Some((count, cells.len()));
+            return 0;
+        }
+        let mut data = Vec::with_capacity(cells.len());
+        for (index, &(tag, bits)) in cells.iter().enumerate() {
+            if tag != abi::TAG_LIST as i32 {
+                trap(arena, "tensor from flat lane cell");
+            }
+            // SAFETY: the generator emitted a live lane-list handle in this cell.
+            let lane_cells = unsafe { list_cells(arena, bits as *mut List) };
+            if lane_cells.len() != lanes {
+                trap(
+                    arena,
+                    &format!("tensor from flat lane count at element {index}"),
+                );
+            }
+            data.push(Value::Vector(std::rc::Rc::new(std::cell::RefCell::new(
+                lane_cells
+                    .iter()
+                    .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+                    .collect::<Vec<Value>>(),
+            ))));
+        }
+        match tensor_value_kind(data, None, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor from flat result carrier"),
             Err(error) => trap(arena, &error.message),
@@ -1200,7 +1834,9 @@ unsafe extern "C" fn tensor_flat_failure(arena: *const Arena) -> i64 {
     })
 }
 
-/// Copy a tensor's logical cells into a fresh list tagged for its element type.
+/// Copy a tensor's logical cells into a fresh list tagged for its element type. A `TAG_LIST`
+/// tag selects vector elements: each boxed vector becomes one lane-list cell, with every lane
+/// tagged by its own runtime carrier.
 ///
 /// # Safety
 ///
@@ -1220,6 +1856,20 @@ unsafe extern "C" fn tensor_flatten(arena: *const Arena, handle: i64, tag: i32) 
         drop(borrow);
         let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for value in &values {
+            if let Value::Vector(lanes) = value {
+                if tag != abi::TAG_LIST as i32 {
+                    trap(arena, "tensor flatten vector cell tag");
+                }
+                let lane_list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+                for lane in lanes.borrow().iter() {
+                    let (lane_tag, bits) = value_cell(arena, state, lane);
+                    // SAFETY: fresh live lane-list handle.
+                    unsafe { push_cell(arena, lane_list, lane_tag, bits) };
+                }
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, list, tag, lane_list as i64) };
+                continue;
+            }
             let (_, bits) = value_cell(arena, state, value);
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, list, tag, bits) };
@@ -1300,6 +1950,37 @@ unsafe extern "C" fn tensor_get(arena: *const Arena, handle: i64, index: *mut Li
     })
 }
 
+/// Read one element by coordinate list as an optional; malformed coordinate cells still fail,
+/// while a wrong-rank or out-of-range coordinate returns `nil`.
+///
+/// # Safety
+///
+/// `index` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_get_opt(arena: *const Arena, handle: i64, index: *mut List) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = shape_from_list(arena, index, ERR_ACCIPE_INVALID_INDEX);
+    with_bridge(arena, move |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let value = {
+            let borrow = tensor.borrow();
+            let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
+                return 0;
+            };
+            borrow.value_at(offset)
+        };
+        let Some(value) = value else {
+            if let Some(error) = tensor.borrow().take_residency_error() {
+                fail_run(arena, state, &error);
+            }
+            return 0;
+        };
+        let (tag, bits) = value_cell(arena, state, &value);
+        faber_rt_clif::__faber_clif_v1_opt_some(arena as *const Arena, tag, bits) as i64
+    })
+}
+
 /// Write one element by coordinate list.
 ///
 /// # Safety
@@ -1328,6 +2009,105 @@ unsafe extern "C" fn tensor_set(
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_PONDE_INVALID_INDEX),
             }
+        }
+    })
+}
+
+/// Copy tensor cells into the destination's existing backing.
+///
+/// # Safety
+///
+/// `destination` and `source` are live tensor handles in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_copy_into(arena: *const Arena, destination: i64, source: i64) {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let destination = lookup_tensor(arena, state, destination);
+        let source = lookup_tensor(arena, state, source);
+        if Rc::ptr_eq(&destination, &source) {
+            return;
+        }
+        let (source_shape, values) = {
+            let source = source.borrow();
+            let Some(values) = source.logical_values() else {
+                match source.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor copy into source layout"),
+                }
+            };
+            (source.shape.clone(), values)
+        };
+        let destination = destination.borrow().clone();
+        if destination.shape != source_shape {
+            trap(arena, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH);
+        }
+        for (index, value) in values.into_iter().enumerate() {
+            if destination.set_value_at(index, value).is_none() {
+                match destination.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor copy into destination layout"),
+                }
+            }
+        }
+    })
+}
+
+/// Sum a dense tensor's logical cells using the scalar carrier expected by its element type.
+///
+/// # Safety
+///
+/// `handle` names a live tensor in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        match kind {
+            DenseKind::F32 | DenseKind::F64 => {
+                let total = radix_mir_runner::exact_float_sum(values)
+                    .unwrap_or_else(|error| trap(arena, &error.message));
+                i64::from_ne_bytes(total.to_bits().to_ne_bytes())
+            }
+            DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                let mut total = 0_i128;
+                for value in values {
+                    let Value::Int(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(i128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                i64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                })
+            }
+            DenseKind::U64 => {
+                let mut total = 0_u128;
+                for value in values {
+                    let Value::UInt(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(u128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                let total = u64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                });
+                i64::from_ne_bytes(total.to_ne_bytes())
+            }
+            DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
         }
     })
 }
@@ -1379,7 +2159,7 @@ unsafe extern "C" fn tensor_shape_check(
     descriptor: *const u8,
     length: i64,
     arguments: *mut List,
-) -> i32 {
+) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let length = usize::try_from(length).unwrap_or(0);
@@ -1401,7 +2181,7 @@ unsafe extern "C" fn tensor_shape_check(
             if let Err(error) =
                 recoverable_shape_expression_value(&binding.witness, &arguments, Span::default())
             {
-                trap(arena, &error.message);
+                return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
             }
         }
         for relation in &check.relations {
@@ -1411,7 +2191,9 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             let right = match recoverable_shape_expression_value(
                 &relation.right,
@@ -1419,17 +2201,17 @@ unsafe extern "C" fn tensor_shape_check(
                 Span::default(),
             ) {
                 Ok(value) => value,
-                Err(error) => trap(arena, &error.message),
+                Err(error) => {
+                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                }
             };
             if left != right {
-                trap(
-                    arena,
-                    &format!("tensor runtime shape mismatch: {left} != {right}"),
-                );
+                let message = format!("tensor runtime shape mismatch: {left} != {right}");
+                return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
             }
         }
-    });
-    0
+        0
+    })
 }
 
 /// Evaluate one shape extent against the tagged call arguments and return it as `f64`.
@@ -1483,7 +2265,7 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 4;
-        u32::from_le_bytes(word.try_into().expect("four bytes"))
+        u32::from_le_bytes([word[0], word[1], word[2], word[3]])
     }
     /// Read eight little-endian bytes or trap on a short descriptor.
     fn u64_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> u64 {
@@ -1491,7 +2273,9 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 8;
-        u64::from_le_bytes(word.try_into().expect("eight bytes"))
+        u64::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
+        ])
     }
     /// Read sixteen little-endian bytes or trap on a short descriptor.
     fn i128_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> i128 {
@@ -1499,7 +2283,10 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 16;
-        i128::from_le_bytes(word.try_into().expect("sixteen bytes"))
+        i128::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7], word[8],
+            word[9], word[10], word[11], word[12], word[13], word[14], word[15],
+        ])
     }
     /// Read one recursive extent expression.
     fn expr(arena: &Arena, bytes: &[u8], at: &mut usize) -> MirShapeExpr {
@@ -1579,12 +2366,25 @@ unsafe extern "C" fn device_call(
             .map(|(_, bits)| *bits)
             .collect::<Vec<_>>();
         collect_if_due(state, &named);
+        let genus_row = state.genus.get(&function.0);
         let mut values = cells
             .into_iter()
-            .map(|(tag, bits)| cell_value(arena, state, tag, bits))
-            .collect::<Vec<_>>();
-        let dispatched = state
-            .dispatcher
+            .enumerate()
+            .map(|(index, (tag, bits))| {
+                if tag == abi::TAG_STRUCT as i32 {
+                    let spec = genus_row
+                        .and_then(|row| row.get(index))
+                        .and_then(|slot| slot.as_ref())
+                        .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
+                    return genus_struct_value(arena, spec, bits);
+                }
+                cell_value(arena, state, tag, bits)
+            })
+            .collect::<Vec<Value>>();
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            trap(arena, "kernel dispatch without a device session");
+        };
+        let dispatched = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1615,6 +2415,114 @@ unsafe extern "C" fn device_call(
     })
 }
 
+/// Route one failable call through the kernel dispatcher, completing the launch and taking a
+/// recoverable kernel fault at the call (the plain handled-block contract: a `⇥` kernel call
+/// waits at the call).
+///
+/// The result list carries the [`device_call`] cells, then a status cell (`TAG_INT`, zero ok
+/// or one faulted) and an error cell: the fault text as a `TAG_TEXT` payload when faulted,
+/// otherwise a zero `TAG_INT` placeholder the ok path never reads. A dispatcher failure
+/// (an unsupported or fatal-fault launch) terminates the run, as [`device_call`] does.
+///
+/// # Safety
+///
+/// `arguments` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn device_try_call(
+    arena: *const Arena,
+    function: i64,
+    mutable_mask: i64,
+    arguments: *mut List,
+) -> *mut List {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let function = MirFunctionId(u32::try_from(function).unwrap_or(u32::MAX));
+    with_bridge(arena, |state| {
+        // SAFETY: caller holds the list live for the call.
+        let cells = unsafe { list_cells(arena, arguments) };
+        let named = cells
+            .iter()
+            .filter(|(tag, _)| *tag == abi::TAG_TENSOR as i32)
+            .map(|(_, bits)| *bits)
+            .collect::<Vec<_>>();
+        collect_if_due(state, &named);
+        let mut values = cells
+            .into_iter()
+            .map(|(tag, bits)| cell_value(arena, state, tag, bits))
+            .collect::<Vec<_>>();
+        let Some(dispatcher) = state.dispatcher.clone() else {
+            trap(arena, "kernel dispatch without a device session");
+        };
+        let dispatched = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| dispatcher.dispatch(function, &mut values, Span::default()));
+        let result = match dispatched {
+            Ok(result) => result,
+            Err(error) => fail_run(arena, state, &error),
+        };
+        // A fresh runtime list from the live run arena.
+        let results = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+        for (index, value) in values.iter().enumerate() {
+            if mutable_mask >> index & 1 == 1 {
+                let (tag, bits) = value_cell(arena, state, value);
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, results, tag, bits) };
+            }
+        }
+        if let Some(result) = result {
+            let (tag, bits) = value_cell(arena, state, &result);
+            // SAFETY: fresh live list handle.
+            unsafe { push_cell(arena, results, tag, bits) };
+        }
+        // Complete queued work (deferred producers, fused reductions), then take the
+        // first recoverable fault at the call; a fault surfaced by the flush that is
+        // fatal came back as the flush error above.
+        let flushed = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| KernelDispatcher::flush(&mut *dispatcher));
+        if let Err(error) = flushed {
+            fail_run(arena, state, &error);
+        }
+        let fault = dispatcher
+            .try_borrow_mut()
+            .map_err(|_| {
+                radix_mir_runner::RunnerError::internal(
+                    Span::default(),
+                    "kernel dispatcher is busy",
+                )
+            })
+            .and_then(|mut dispatcher| KernelDispatcher::deliver_faults(&mut *dispatcher))
+            .ok()
+            .flatten();
+        let (status_tag, status_bits, error_tag, error_bits) = match fault {
+            Some(fault) => (
+                abi::TAG_INT as i32,
+                1,
+                abi::TAG_TEXT as i32,
+                text_cell(fault.text.as_bytes()),
+            ),
+            None => (abi::TAG_INT as i32, 0, abi::TAG_INT as i32, 0),
+        };
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, results, status_tag, status_bits) };
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, results, error_tag, error_bits) };
+        results
+    })
+}
+
 /// Make queued device work observable before host output, as the interpreter's output delivery
 /// point does: a fatal fault an earlier launch recorded ends the run here.
 #[unsafe(no_mangle)]
@@ -1622,8 +2530,10 @@ unsafe extern "C" fn device_flush(arena: *const Arena) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
-        let flushed = state
-            .dispatcher
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            return;
+        };
+        let flushed = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1651,8 +2561,10 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 stats.created, stats.freed, stats.peak, stats.live, stats.collections
             );
         }
-        let finished = state
-            .dispatcher
+        let Some(dispatcher) = state.dispatcher.as_ref() else {
+            return;
+        };
+        let finished = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
                 radix_mir_runner::RunnerError::internal(
@@ -1664,32 +2576,32 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
         if let Err(error) = finished {
             fail_run(arena, state, &error);
         }
-        let leftover = state
-            .dispatcher
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut dispatcher| {
-                KernelDispatcher::deliver_faults(&mut *dispatcher)
-                    .ok()
-                    .flatten()
-            });
-        if let Some(fault) = leftover {
-            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
-        }
+        let leftover = dispatcher.try_borrow_mut().ok().and_then(|mut dispatcher| {
+            KernelDispatcher::deliver_faults(&mut *dispatcher)
+                .ok()
+                .flatten()
+        });
         if let Some(reporter) = state.stats_reporter.clone() {
-            let receipt = state
-                .dispatcher
+            let receipt = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(reporter, receipt);
+            let exit = if leftover.is_some() { 70 } else { 0 };
+            emit_jit_device_stats(&reporter, &receipt, exit);
+        }
+        if let Some(fault) = leftover {
+            trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(
+    reporter: &JitStatsReporter,
+    receipt: &super::device::DispatcherReceipt,
+    exit: i32,
+) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
@@ -1716,7 +2628,7 @@ fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: super::device::Dis
         gpu_timing,
         span_avoidable: Vec::new(),
     };
-    reporter(device_receipt, None);
+    reporter(device_receipt, None, exit);
 }
 
 /// The process argument vector as one fresh list of text cells.

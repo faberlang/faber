@@ -94,6 +94,7 @@ fn wasm_file_compile_refuses_class_collection_keys_by_name() {
     );
 }
 
+#[cfg(feature = "mir-wasm")]
 #[test]
 fn wasm_unpromoted_unnecessary_cast_warning_does_not_block_output() {
     let source = r#"

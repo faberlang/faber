@@ -1,21 +1,20 @@
-//! The default engine of a plain `faber run` (no `--target`): the clif-jit
-//! lane first, falling back to the runner on any compile-time decline
-//! (operator ruling 2026-10-29).
+//! The default engine of a plain `faber run` (no `--target`): clif-jit runs accepted host
+//! programs. A compile-time decline of the host half is refused by default; only explicit
+//! `--device reference` runs that program on the interpreter.
 //!
 //! The boundary pinned here:
 //!
 //! * a program the Cranelift lowering accepts runs on clif-jit — proven with
 //!   an AIR exemplar only that lane can execute (`genus/air-struct-literal`:
 //!   the runner refuses it with `TARGETLANE001`);
-//! * a program the lowering declines at compile time (the named capability
-//!   refusals) falls back to the runner, byte-identical to
-//!   `--device reference` on stdout, stderr and exit status, while the explicit
-//!   `--target clif-jit` still refuses it;
+//! * a program the lowering declines at compile time is refused before any program code runs,
+//!   with an `ENGINE001` error naming the decline; explicit `--device reference` runs it on the
+//!   interpreter, while explicit `--target clif-jit` still reports its code-generation refusal;
 //! * the fallback is decided only from the compile-time result: a program
 //!   that traps on clif-jit owns its process there and is never re-run;
-//! * explicit `--device reference` selects the MIR runner and says nothing; every other landing
-//!   on the interpreter is announced by exactly one `ENGINE001` line before the program runs, and
-//!   `--strict-engine` (or `[run] strict-engine`) refuses it with exit status 69;
+//! * explicit `--device reference` selects the MIR runner and says nothing; other eligible
+//!   interpreter landings are announced by exactly one `ENGINE001` line before the program runs,
+//!   and `--strict-engine` (or `[run] strict-engine`) refuses those landings with exit status 69;
 //! * a program that declares kernels runs its host half on the JIT against the device session
 //!   `--device`, `--threads` and `--partitions` select, byte-identical to the interpreter host;
 
@@ -62,6 +61,28 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+const DECLINED_PROGRAM: &str = r#"
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {
+        print item.data
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
+}
+"#;
+
 /// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
 /// when stderr carries no coded error diagnostic.
 fn first_error_code(stderr: &str) -> Option<&str> {
@@ -92,11 +113,15 @@ fn lane_notes(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A stderr without its engine notes, to compare a fallback run against the oracle run.
+/// Stderr without route-summary and engine-note lines, for comparison against the explicit oracle.
 fn without_engine_notes(stderr: &str) -> String {
     stderr
         .lines()
-        .filter(|line| !line.starts_with("info[ENGINE00"))
+        .filter(|line| {
+            !line.starts_with("info[ENGINE00")
+                && !line.starts_with("engine: ")
+                && !line.starts_with("kernels: ")
+        })
         .map(|line| format!("{line}\n"))
         .collect()
 }
@@ -116,84 +141,45 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
-    // The plain route is the JIT lane, byte for byte.
+    // Both default and explicit clif-jit use the JIT route. The runner now accepts this AIR-only
+    // program too; route receipts distinguish its execution path from the JIT.
     assert_eq!(plain.status, jit.status);
+    assert!(plain.stderr.starts_with("engine: clif-jit\n"), "{plain:?}");
+    assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
     assert_eq!(plain.stdout, jit.stdout, "stdout");
     assert_eq!(plain.stderr, jit.stderr, "stderr");
-    // ... and not the runner, which refuses this program by name.
-    assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-    assert!(runner.stderr.contains("TARGETLANE001"));
+    assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
+    assert_eq!(runner.stdout, plain.stdout);
+    assert!(
+        runner
+            .stderr
+            .starts_with("engine: runner (explicit reference)\n")
+    );
     assert_eq!(plain.stdout, b"42\n");
 }
 
-/// A program the Cranelift lowering declines at compile time: the plain run
-/// executes on the runner and is byte-identical to `--device reference`, while
-/// the explicit `--target clif-jit` keeps refusing it by name. Fixtures are
-/// the regression set of `clif_jit_parity_regression_test.rs`: one corpus
-/// exemplar and two small sources.
+/// An interpreter-only run option skips the default JIT; the route line preserves the reason.
 #[test]
-fn plain_run_of_a_refused_program_falls_back_to_the_runner() {
+fn plain_run_with_shuffle_seed_reports_the_interpreter_reason() {
     let dir = tempfile::tempdir().expect("scratch");
-    let mut sources = vec![(
-        "corpus/call-defaults".to_owned(),
-        root().join("corpus/reference/keyword/sponte/call-defaults.fab"),
-    )];
-    for (name, text) in [
-        (
-            "omitted",
-            "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
-        ),
-        (
-            "mut_union",
-            "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
-        ),
-    ] {
-        let path = dir.path().join(format!("{name}.fab"));
-        fs::write(&path, text).expect("fixture");
-        sources.push((name.to_owned(), path));
-    }
-    for (name, source) in sources {
-        let plain = outcome(faber().arg("run").arg(&source));
-        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
-        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-        // The fallback is the runner route, byte for byte, plus its one announcement.
-        assert_eq!(plain.status, runner.status, "{name}: exit status");
-        assert_eq!(plain.stdout, runner.stdout, "{name}: stdout");
-        assert_eq!(
-            host_notes(&plain.stderr).len(),
-            1,
-            "{name}: one engine note: {}",
-            plain.stderr
-        );
-        assert!(
-            host_notes(&plain.stderr)[0].contains("clif-jit declined"),
-            "{name}: the note names the decline: {}",
-            plain.stderr
-        );
-        assert_eq!(
-            without_engine_notes(&plain.stderr),
-            runner.stderr,
-            "{name}: stderr"
-        );
-        assert!(
-            host_notes(&runner.stderr).is_empty(),
-            "{name}: the oracle route is silent"
-        );
-        assert_eq!(
-            plain.status,
-            Some(0),
-            "{name}: the runner runs it: {plain:?}"
-        );
-        // The explicit target never falls back.
-        assert_eq!(jit.status, Some(65), "{name}: refusal status");
-        assert!(jit.stdout.is_empty(), "{name}: refusal precedes execution");
-        assert_eq!(
-            first_error_code(&jit.stderr),
-            Some("CODEGEN001"),
-            "{name}: the compile-lane decline: {}",
-            jit.stderr
-        );
-    }
+    let source = dir.path().join("hello.fab");
+    fs::write(&source, r#"main { print "hello" }"#).expect("fixture");
+    let plain = outcome(faber().args(["run", "--shuffle-seed", "0"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(plain.status, Some(0), "{plain:?}");
+    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(
+        without_engine_notes(&plain.stderr),
+        without_engine_notes(&runner.stderr)
+    );
+    assert!(
+        plain
+            .stderr
+            .lines()
+            .any(|line| line == "engine: runner (--shuffle-seed needs the interpreter)"),
+        "{}",
+        plain.stderr
+    );
 }
 
 /// A trap on clif-jit owns its process: the program's output appears once and
@@ -300,7 +286,11 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&source),
+    );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
     assert_ne!(plain.status, Some(0), "{plain:?}");
@@ -315,6 +305,7 @@ fn kernel_declaring_inputs_keep_the_device_route() {
 /// (`run_cli_root_*_option_executes_without_cargo_or_rust_emit`,
 /// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side statement of the
 /// same contracts.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn cli_options_and_file_imports_bind_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -351,8 +342,9 @@ fn cli_options_and_file_imports_bind_on_the_jit() {
     assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
 }
 
-/// The `--debug` engine line names an accepted JIT run, and every note is stderr-only: stdout
-/// stays the program's own on both sides of the decision.
+/// The `--debug` engine line names an accepted JIT run. A declined host program instead fails
+/// before its output, and the same source runs quietly when the interpreter is explicitly asked
+/// for with `--device reference`.
 #[test]
 fn the_engine_note_lives_behind_debug_on_stderr() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -367,22 +359,45 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
         noted.stderr
     );
 
-    let refused = dir.path().join("omitted.fab");
-    fs::write(
-        &refused,
-        "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print pag()\n}\n",
-    )
-    .expect("fixture");
-    // A decline no longer needs `--debug`: the interpreter fallback is announced on every run.
+    let declined = dir.path().join("declined.fab");
+    fs::write(&declined, DECLINED_PROGRAM).expect("fixture");
     for flags in [&["run"][..], &["run", "--debug"][..]] {
-        let noted = outcome(faber().args(flags).arg(&refused));
-        assert_eq!(noted.status, Some(0));
-        assert_eq!(noted.stdout, b"1\n");
-        assert_eq!(host_notes(&noted.stderr).len(), 1, "{}", noted.stderr);
+        let refusal = outcome(faber().args(flags).arg(&declined));
+        assert_eq!(refusal.status, Some(69), "{refusal:?}");
+        assert!(
+            refusal.stdout.is_empty(),
+            "the program never ran: {refusal:?}"
+        );
+        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
+        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(
+            !refusal.stderr.contains("strict engine mode"),
+            "{refusal:?}"
+        );
+        assert!(
+            host_notes(&refusal.stderr).is_empty(),
+            "an error, not a note"
+        );
     }
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "reference"])
+            .arg(&declined),
+    );
+    assert_eq!(reference.status, Some(0), "{reference:?}");
+    assert_eq!(reference.stdout, b"salve\n1\nvale\n");
+    assert!(
+        reference
+            .stderr
+            .lines()
+            .all(|line| !line.contains("ENGINE00"))
+    );
 }
 
-/// A package directory holding one entry that the JIT declines (`optional` parameter omission).
+/// A package whose host JIT decline is pinned by the Sermo runtime calls.
 fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     let package = dir.join("declined");
     let source_dir = package.join("src");
@@ -394,41 +409,25 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
         ),
     )
     .expect("package manifest");
-    fs::write(
-        source_dir.join("main.fab"),
-        "fn pag(int p optional coalesce 1) \u{2192} int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
-    )
-    .expect("package entry");
+    fs::write(source_dir.join("main.fab"), DECLINED_PROGRAM).expect("package entry");
     package
 }
 
-/// Every reason a run lands on the interpreter is announced by exactly one `ENGINE001` line
-/// naming it, ahead of the program's own output, and the program still runs.
+/// Interpreter reasons unrelated to a host JIT compile decline are announced by exactly one
+/// `ENGINE001` line naming them, ahead of the program's own output, and the program still runs.
 #[test]
 fn every_interpreter_landing_is_announced_once_with_its_reason() {
     let dir = tempfile::tempdir().expect("scratch");
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
-    let declined = dir.path().join("omitted.fab");
-    fs::write(
-        &declined,
-        "fn pag(int p optional coalesce 1) \u{2192} int { return p }\nmain {\n    print pag()\n}\n",
-    )
-    .expect("fixture");
     let package = declined_package(dir.path(), "");
 
     let cases: Vec<(&str, Outcome, &str, &[u8])> = vec![
         (
-            "jit decline",
-            outcome(faber().arg("run").arg(&declined)),
-            "clif-jit",
-            b"1\n",
-        ),
-        (
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
             "--stats",
-            b"before\n1\n",
+            b"salve\n1\nvale\n",
         ),
         (
             "shuffle seed",
@@ -452,6 +451,14 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             notes[0]
         );
         assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
+        assert!(
+            result
+                .stderr
+                .lines()
+                .any(|line| line.starts_with(&format!("engine: runner ({argument}"))),
+            "{name}: route summary includes the fallback cause: {}",
+            result.stderr
+        );
         // `--stats` appends its artifact to the program's own output.
         assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
         assert!(
@@ -507,16 +514,21 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
     let declined = declined_package(dir.path(), "");
-    let manifest_strict = dir.path().join("manifest");
-    fs::create_dir_all(&manifest_strict).expect("manifest dir");
-    let manifest_strict = declined_package(&manifest_strict, "\n[run]\nstrict-engine = true\n");
+    #[cfg(feature = "device-runtime")]
+    let manifest_strict = {
+        let manifest = dir.path().join("manifest");
+        fs::create_dir_all(&manifest).expect("manifest dir");
+        declined_package(&manifest, "\n[run]\nstrict-engine = true\n")
+    };
 
-    let cases: Vec<(&str, Outcome, &str)> = vec![
-        (
-            "jit decline",
-            outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
-            "clif-jit",
-        ),
+    let mut cases: Vec<(&str, Outcome, &str)> = Vec::new();
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "jit decline",
+        outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
+        "clif-jit",
+    ));
+    cases.extend([
         (
             "stats",
             outcome(
@@ -535,12 +547,13 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             ),
             "--shuffle-seed",
         ),
-        (
-            "manifest key",
-            outcome(faber().arg("run").arg(&manifest_strict)),
-            "clif-jit",
-        ),
-    ];
+    ]);
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "manifest key",
+        outcome(faber().arg("run").arg(&manifest_strict)),
+        "clif-jit",
+    ));
     for (name, result, argument) in cases {
         assert_eq!(result.status, Some(69), "{name}: {result:?}");
         assert!(result.stdout.is_empty(), "{name}: the program never ran");
@@ -551,12 +564,23 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             .find(|line| line.starts_with("error[ENGINE001:refused]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
+        if name == "jit decline" {
+            assert!(refusal.contains("--device reference"), "{refusal}");
+            assert!(!refusal.contains("strict engine mode"), "{refusal}");
+        }
     }
 
     let accepted = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
     assert_eq!(accepted.status, Some(0), "{accepted:?}");
     assert_eq!(accepted.stdout, b"hello\n");
-    assert!(accepted.stderr.is_empty(), "{}", accepted.stderr);
+    assert!(
+        accepted
+            .stderr
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "accepted strict JIT route is named: {}",
+        accepted.stderr
+    );
 }
 
 /// A `wrapping<u64>` program (a SplitMix counter hash: constants above `i64::MAX`, wrapping
@@ -605,7 +629,11 @@ main {
     let strict = outcome(faber().args(["run", "--strict-engine"]).arg(&source));
     assert_eq!(strict.status, Some(0), "{strict:?}");
     assert_eq!(strict.stdout, oracle.stdout, "stdout");
-    assert!(strict.stderr.is_empty(), "{}", strict.stderr);
+    assert!(
+        strict.stderr.lines().any(|line| line == "engine: clif-jit"),
+        "accepted strict JIT route is named: {}",
+        strict.stderr
+    );
     assert_eq!(oracle.stdout.iter().filter(|b| **b == b'\n').count(), 9);
 }
 
@@ -617,6 +645,40 @@ fn the_strict_engine_manifest_key_must_be_a_boolean() {
     let result = outcome(faber().arg("run").arg(&package));
     assert_ne!(result.status, Some(0), "{result:?}");
     assert!(result.stdout.is_empty(), "{result:?}");
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
+    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
+    assert_eq!(oracle.status, Some(0), "{oracle:?}");
+    assert_eq!(oracle.stdout, b"1001000.0\n");
+
+    for (shape, expected) in [
+        (
+            &["--device", "cpu", "--threads", "3", "--partitions", "2"][..],
+            "kernels: cpu, 3 workers, 2 partitions",
+        ),
+        (
+            &["--device", "cpu", "--threads", "1", "--partitions", "2"][..],
+            "kernels: cpu, 1 workers, 2 partitions",
+        ),
+    ] {
+        let result = outcome(
+            faber()
+                .args(["run", "--target", "clif-jit"])
+                .args(shape)
+                .arg(&package),
+        );
+        assert_eq!(result.status, Some(0), "{shape:?}: {result:?}");
+        assert_eq!(result.stdout, oracle.stdout, "{shape:?}: stdout");
+        assert!(
+            result.stderr.lines().any(|line| line.starts_with(expected)),
+            "{shape:?}: expected worker receipt `{expected}`, got: {}",
+            result.stderr
+        );
+    }
 }
 
 /// A program that declares kernels runs its host half on the JIT by default, on the device the
@@ -873,8 +935,8 @@ main {{
 
 /// A kernel fault is reported before any later host effect, on every route. The faulting launch
 /// is queued, not yet read back, when the program reaches a console write (a conversation the
-/// JIT host lowers natively) or a file write (a conversation it declines, so the interpreter runs
-/// it); neither may happen. The clean input proves each program does write.
+/// JIT host lowers natively) or a file write (a conversation it handles through its bridge); neither
+/// may happen after a fault. The clean input proves each program does write.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn a_kernel_fault_is_reported_before_a_later_host_effect() {
@@ -957,7 +1019,7 @@ main args args {{
         faulted.stderr
     );
 
-    // File write: the default engine runs it, the interpreter or the JIT.
+    // File write: the JIT handles the operation through its host bridge.
     let clean = outcome(
         faber()
             .args(["run", "--device", "cpu"])
@@ -1332,13 +1394,12 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
 }
 
-/// A kernel program whose host half the JIT declines (a file write is an interpreter-only
-/// conversation) runs on the interpreter against the same device, announced once, with the kernel
-/// still compiled natively. Stdout and the file written match the interpreted route's, and strict
-/// mode refuses the host half by name before anything runs.
+/// A kernel program whose host half the JIT declines (this fixture's Sermo runtime call is not
+/// supported by the JIT) is refused before the host program runs. An explicit reference route
+/// still executes it quietly.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn a_declined_host_half_runs_on_the_interpreter_against_the_same_device() {
+fn a_declined_host_half_is_refused_unless_reference_was_requested() {
     let dir = tempfile::tempdir().expect("scratch");
     let written = dir.path().join("effect.out");
     let source = dir.path().join("declined.fab");
@@ -1346,6 +1407,15 @@ fn a_declined_host_half_runs_on_the_interpreter_against_the_same_device() {
         &source,
         format!(
             r#"import from "norma:fs" fsys
+
+fn count_items(channel s) → int {{
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {{
+        print item.data
+        n ← n + 1
+    }}
+    return n
+}}
 
 @ kernel
 @ public
@@ -1363,6 +1433,14 @@ main {{
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
     poke(src, 0 ↦ i32, mut dst)
     print dst[[1]]
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
     do {{
         fsys.write_file("{}", "written")
     }}
@@ -1377,26 +1455,31 @@ main {{
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert_eq!(oracle.stdout, b"3.0\n", "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\nsalve\n1\nvale\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
     fs::remove_file(&written).expect("reset");
 
     let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
-    assert_eq!(result.status, Some(0), "{result:?}");
-    assert_eq!(result.stdout, oracle.stdout, "stdout");
-    assert_eq!(fs::read(&written).expect("the run writes"), b"written");
-    fs::remove_file(&written).expect("reset");
-    let host = host_notes(&result.stderr);
-    assert_eq!(host.len(), 1, "one host note: {}", result.stderr);
+    assert_eq!(result.status, Some(69), "{result:?}");
     assert!(
-        host[0].contains("clif-jit declined the host half of this kernel program"),
-        "{}",
-        host[0]
+        result.stdout.is_empty(),
+        "the host program never ran: {result:?}"
+    );
+    assert!(!written.exists(), "the file write never ran");
+    assert!(
+        has_diagnostic_identity(&result.stderr, "error[ENGINE001:refused]"),
+        "{result:?}"
     );
     assert!(
-        lane_notes(&result.stderr).is_empty(),
-        "the kernel compiles natively: {}",
-        result.stderr
+        result
+            .stderr
+            .contains("clif-jit declined the host half of this kernel program"),
+        "{result:?}"
+    );
+    assert!(result.stderr.contains("--device reference"), "{result:?}");
+    assert!(
+        host_notes(&result.stderr).is_empty(),
+        "an error, not a note"
     );
 
     let strict = outcome(
@@ -1412,8 +1495,7 @@ main {{
             .stderr
             .lines()
             .any(|line| line.starts_with("error[ENGINE001:refused]")),
-        "{}",
-        strict.stderr
+        "{strict:?}"
     );
 }
 
@@ -1437,6 +1519,7 @@ fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_runs_a_size_generic_allocating_helper() {
     let result = strict_cpu_kernel_run(
@@ -1465,6 +1548,7 @@ main {
     assert_strict_cpu_jit_success(result, "size-generic allocation");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_passes_a_class_argument_to_a_size_generic_helper() {
     let result = strict_cpu_kernel_run(
@@ -1498,6 +1582,7 @@ main {
     assert_strict_cpu_jit_success(result, "class argument to a generic helper");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_writes_back_a_mutable_class_field_argument() {
     let result = strict_cpu_kernel_run(
@@ -1528,4 +1613,606 @@ main {
         "mutable-class-field",
     );
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
+}
+
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    assert!(
+        !reference.stdout.is_empty(),
+        "{name} should expose its result on stdout"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    const METAL_RECEIPT: &str = "device: selected backend `metal` on ";
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_RECEIPT))
+    {
+        eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+        return reference.stdout;
+    }
+    assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
+    assert!(
+        !metal.stderr.contains("ENGINE001"),
+        "{name} fell back from the strict JIT host: {metal:?}"
+    );
+    assert_eq!(
+        metal.stdout, reference.stdout,
+        "{name}: Metal output differs from --device reference"
+    );
+    reference.stdout
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_size_generic_allocating_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← scratch(dom)
+    fill(dom, mut out)
+    assert out[[0]] ≅ 1.0
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_allocating_generic",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_class_argument_to_generic_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    assert read(s, dom) ≅ 3.5
+    assert out[[0]] ≅ 1.0
+    print read(s, dom)
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_class_generic_argument",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_mutable_class_field_argument() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    assert read(s, dom) ≅ 1.0
+    print read(s, dom)
+}
+"#,
+        "strict_jit_metal_matches_reference_mutable_class_field",
+    );
+}
+
+/// A lane kernel whose tensors are all `mut` outputs takes its lane domain from the first one,
+/// as a one-`mut` in-place kernel does, so it dispatches on the device instead of failing ABI
+/// synthesis for want of a read-only input.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_lane_kernel_with_only_mut_tensors_runs_on_the_device() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("fill.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel fill<size C>(mut tensor<f32, [C, 4]> kc, mut tensor<f32, [C, 4]> vc) → void {\n    for from kc at [c, j] thread lane let old {\n        kc[[c, j]] ← ((c * 7 + j * 3) % 11 ↦ f32) * 0.0625\n        vc[[c, j]] ← ((c * 3 + j * 5) % 17 ↦ f32) * 0.0625\n    }\n}\n\nmain {\n    mut tensor<f32, [8, 4]> kc ← tensor<f32, [8, 4]> {}\n    mut tensor<f32, [8, 4]> vc ← tensor<f32, [8, 4]> {}\n    fill(mut kc, mut vc)\n    print kc[[1, 1]]\n    print vc[[7, 3]]\n}\n",
+    )
+    .expect("fixture");
+    let run = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(run.status, Some(0), "{run:?}");
+    // kc[1, 1] = (7 + 3) % 11 / 16; vc[7, 3] = (21 + 15) % 17 / 16.
+    assert_eq!(run.stdout, b"0.625\n0.125\n", "{run:?}");
+}
+
+/// When the device session declines a kernel the host calls, the strict refusal names the
+/// kernel and carries the session's reason, not an anonymous `shader function` gap.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_declined_kernel_is_named_in_the_strict_refusal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("declined.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
+    )
+    .expect("fixture");
+    let refusal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(refusal.status, Some(69), "{refusal:?}");
+    assert!(
+        refusal.stdout.is_empty(),
+        "the program never ran: {refusal:?}"
+    );
+    assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+    assert!(
+        refusal
+            .stderr
+            .contains("shader function `bad` was not admitted to the device"),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.stderr.contains("more than one output parameter"),
+        "{refusal:?}"
+    );
+}
+
+/// A generic kernel whose body writes with `⇇` and lives in another module of the package is
+/// instantiated from its template at package level. The template takes the device form in its own
+/// unit, so the `⇇` is the output-buffer store the matmul recipe writes rather than a host copy
+/// that no device recipe accepts, and the imported GEMV runs on Metal like a local one.
+#[test]
+fn an_imported_generic_glyph_kernel_runs_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let package = dir.path();
+    fs::create_dir_all(package.join("src")).expect("source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src/ops.fab"),
+        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw · gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
+    )
+    .expect("module");
+    fs::write(
+        package.join("src/main.fab"),
+        "import from \"./ops\" ops\n\nmain {\n    mut tensor<f32, [6, 5]> w ← tf32[6, 5] {}\n    mut tensor<f32, [5]> x ← tf32[5] {}\n    mut tensor<f32, [6]> y ← tf32[6] {}\n    ops.fill2(mut w)\n    ops.fill1(mut x)\n    ops.gemv(w, x, mut y)\n    for range 0 ‥ 6 let i {\n        print y[[i]] * 32.0\n    }\n}\n",
+    )
+    .expect("entry");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
+    assert_eq!(
+        reference.stdout, b"10.0\n-19.0\n40.0\n-44.0\n-18.0\n41.0\n",
+        "{reference:?}"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(package),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
+}
+
+/// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
+/// the reference interpreter agree to the bit under any summation order.
+const PROJECTION_FILLS: &str = r#"@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+"#;
+
+/// The host half shared by the fused-projection programs; `CALL` is the projection call.
+const PROJECTION_MAIN: &str = r#"main {
+    mut tensor<f32, [96, 64]> wq ← tf32[96, 64] {}
+    mut tensor<f32, [32, 64]> wk ← tf32[32, 64] {}
+    mut tensor<f32, [32, 64]> wv ← tf32[32, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [96]> q ← tf32[96] {}
+    mut tensor<f32, [32]> k ← tf32[32] {}
+    mut tensor<f32, [32]> v ← tf32[32] {}
+    fill2(mut wq)
+    fill2(mut wk)
+    fill2(mut wv)
+    fill1(mut x)
+    CALL
+    print q[[5]] * 32.0
+    print k[[7]] * 32.0
+    print v[[31]] * 32.0
+}
+"#;
+
+/// One kernel writing three outputs with three `⇇ ·` statements decomposes into one subchain
+/// per product, each storing its own output parameter, and runs on Metal like three kernels.
+#[test]
+fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq · x\n    k ⇇ wk · x\n    v ⇇ wv · x\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "several_glyph_outputs");
+}
+
+/// A kernel calling a glyph-GEMV kernel three times composes the calls into its own body;
+/// read-only arguments alias the caller's tensors, so every product reads the caller's buffers.
+#[test]
+fn a_kernel_calling_glyph_kernels_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw · gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");
+}
+
+/// A kernel loop with a positive literal step needs no run-time step check, so it lowers with
+/// no panic path and runs on the device; the checker models its binder with the unit-step
+/// bounds, since a stepped range visits a subset of them.
+#[test]
+fn a_kernel_range_with_a_literal_step_runs_on_metal() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn from_lane(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range p ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn from_zero(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [96]> x ← tf32[96] {}
+    mut tensor<f32, [8]> a ← tf32[8] {}
+    mut tensor<f32, [8]> b ← tf32[8] {}
+    fill(mut x, 0.5)
+    from_lane(x, mut a)
+    from_zero(x, mut b)
+    print a[[0]]
+    print a[[7]]
+    print b[[3]]
+}
+"#,
+        "kernel_range_literal_step",
+    );
+}
+
+/// A kernel range whose bounds prove it ascends (a `size` generic end, or an end an enclosing
+/// guard holds at or above the start) walks one direction with no per-step sign test, and runs
+/// on the device with the same results as the reference. An immutable copy of a guarded binding
+/// keeps its floor. A guard too weak to prove the direction (`count ≥ -4` for a start of 0), or a
+/// mutable copy changed after the guard, keeps the walk that can count down, which they must here.
+#[test]
+fn kernel_ranges_with_proven_direction_run_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]] * (q ↦ f32)
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_up(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ 0 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_weak(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ -4 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_copy(mut tensor<f32, [4]> o, i32 count, i32 floor) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ 0 {
+            let i32 m ← count
+            for range 0 ‥ m let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        if count ≥ -4 {
+            let i32 w ← count
+            for range 0 ‥ w let k {
+                acc ← acc + 100.0 * (k ↦ f32)
+            }
+        }
+        if count ≥ 0 {
+            mut i32 v ← count
+            v ← floor
+            for range 0 ‥ v let k {
+                acc ← acc + 10000.0 * (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e ← tf32[12] {}
+    mut tensor<f32, [4]> f ← tf32[4] {}
+    mut tensor<f32, [4]> g ← tf32[4] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    mut tensor<f32, [4]> d ← tf32[4] {}
+    fill(mut e, 0.5)
+    sized(e, mut a)
+    guarded_up(mut b, 5)
+    guarded_up(mut c, 0)
+    guarded_weak(mut d, -3)
+    guarded_copy(mut f, 4, -6)
+    guarded_copy(mut g, -3, 0)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+    print d[[0]]
+    print f[[1]]
+    print g[[2]]
+}
+"#,
+        "kernel_range_proven_direction",
+    );
+    // 0.5 · (0 + … + 11) + 1, (0 + … + 4) + 2, 0 + 3, (0 - 1 - 2) + 0; then for count 4 (the
+    // mutable copy is set to -6): 6 + 100 · 6 + 10000 · (0 - 1 - … - 5) + 1, and for count -3
+    // only the weak guard runs: 100 · (0 - 1 - 2) + 2.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [34.0, 12.0, 3.0, -3.0, -149_393.0, -298.0]);
+}
+
+/// A kernel generic over `size Q` and instantiated at a literal shape reads `Q` as that literal
+/// on the device, not from a run-time extent buffer. Each instance keeps its own size: the same
+/// kernel at two literal sizes and at a size known only at run time (`let size`) gives each its
+/// own sum.
+#[test]
+fn a_size_generic_kernel_sees_each_instance_s_own_size_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]]
+        }
+        o[[p]] ← acc + 1000.0 * (Q ↦ f32) + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e12 ← tf32[12] {}
+    mut tensor<f32, [5]> e5 ← tf32[5] {}
+    let int width ← 7
+    let size W ← width
+    mut tensor<f32, [size W]> ew ← tf32[size W] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    fill(mut e12, 0.5)
+    fill(mut e5, 0.5)
+    fill(mut ew, 0.5)
+    sized(e12, mut a)
+    sized(e5, mut b)
+    sized(ew, mut c)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+}
+"#,
+        "size_generic_instances",
+    );
+    // 0.5 · Q + 1000 · Q + p for Q = 12, 5 and 7.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
+}
+
+/// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the
+/// device: its fresh result takes the source's run-time shape. The host checks every probability
+/// against an f64 softmax within the kernel tolerance, at widths that are and are not multiples
+/// of the 32-lane SIMD group (the device reduces a row per SIMD group only for the former).
+#[test]
+fn a_run_time_shaped_row_softmax_runs_on_metal() {
+    let source = r#"@ kernel
+@ public
+fn fill<size C>(mut tensor<f32, [3, C]> f) → void {
+    for from f at [h, c] thread lane let old {
+        f[[h, c]] ← (((h * 7 + c * 3) % 11) ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn rows<size C>(tensor<f32, [3, C]> s) → tensor<f32, [3, C]> {
+    return s.softmax()
+}
+
+fn score(int h, int c) → f64 {
+    return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
+}
+
+fn check(int width) → int {
+    let size C ← width
+    mut tensor<f32, [3, size C]> s ← tf32[3, size C] {}
+    fill(mut s)
+    let tensor<f32, [3, size C]> p ← rows(s)
+    mut int bad ← 0
+    for range 0 ‥ 3 let h {
+        mut f64 m ← score(h, 0)
+        for range 0 ‥ width let c {
+            if score(h, c) ≻ m {
+                m ← score(h, c)
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ width let c {
+            total ← total + (score(h, c) - m).exp()
+        }
+        for range 0 ‥ width let c {
+            let f64 want ← (score(h, c) - m).exp() / total
+            let f64 got ← p[[h, c]] ↦ f64
+            if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+    return bad
+}
+
+main {
+    print check(40)
+    print check(64)
+    print check(1000)
+    print check(2048)
+}
+"#;
+    let stdout = assert_strict_metal_jit_matches_reference(source, "runtime_row_softmax");
+    assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n0\n0\n");
 }

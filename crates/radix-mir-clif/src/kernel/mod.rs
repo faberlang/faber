@@ -175,6 +175,11 @@ impl LaneKernelJit {
 /// caller keeps the interpreted engine for that kernel (a decline is a routing
 /// fact, not a diagnostic).
 ///
+/// # Errors
+///
+/// Returns an error when the function body uses an operation the native lane lowering does not
+/// support or Cranelift rejects the generated module.
+///
 /// # Panics
 ///
 /// Dependency panics (JIT finalization) are not caught; incoherent type or

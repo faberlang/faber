@@ -936,7 +936,7 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         inferred_from: None,
         inferred_text: None,
     };
-    let conversio = |target: HirConversioTarget, recovery: Option<Box<HirExpression>>| {
+    let conversion = |target: HirConversioTarget, recovery: Option<Box<HirExpression>>| {
         hir_expr(
             2,
             HirExpressionKind::Conversio {
@@ -950,11 +950,11 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         )
     };
 
-    let typed = conversio(
+    let typed = conversion(
         HirConversioTarget::Type(target),
         Some(Box::new(one.clone())),
     );
-    let out = transplant(&typed, &source, &mut entry, &HashMap::new()).expect("typed conversio");
+    let out = transplant(&typed, &source, &mut entry, &HashMap::new()).expect("typed conversion");
     let HirExpressionKind::Conversio {
         route,
         params,
@@ -963,7 +963,7 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         ..
     } = &out.kind
     else {
-        panic!("conversio")
+        panic!("conversion")
     };
     assert!(route.is_none());
     assert_eq!(entry.resolve(params[0]), "Hex");
@@ -973,8 +973,8 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         "slot"
     );
 
-    let clamped = conversio(HirConversioTarget::Intervallum(Box::new(one.clone())), None);
-    let out = transplant(&clamped, &source, &mut entry, &HashMap::new()).expect("clamp conversio");
+    let clamped = conversion(HirConversioTarget::Intervallum(Box::new(one.clone())), None);
+    let out = transplant(&clamped, &source, &mut entry, &HashMap::new()).expect("clamp conversion");
     assert!(matches!(
         out.kind,
         HirExpressionKind::Conversio {

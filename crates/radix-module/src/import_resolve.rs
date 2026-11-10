@@ -537,11 +537,6 @@ fn library_homes() -> Vec<PathBuf> {
     if let Some(configured) = configured_library_home() {
         homes.push(configured);
     }
-    // This narrow test hook models a relocated binary; normal invocations always retain the
-    // build-time checkout fallback. The child-process regression is its sole caller.
-    if std::env::var_os("VIVI_TEST_DISABLE_IN_TREE_LIBRARY_HOME").is_some() {
-        return homes;
-    }
     if let Some(in_tree) = in_tree_library_home()
         && !homes.contains(&in_tree)
     {

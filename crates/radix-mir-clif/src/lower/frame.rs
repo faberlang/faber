@@ -1,7 +1,12 @@
-//! Function frame setup: slot declaration, parameter binding, CFG and recovery
-//! reachability, and container/capture payload reads.
+//! Function frame setup: slot declaration, parameter binding, and CFG and recovery
+//! reachability.
 
-use super::*;
+use super::{
+    Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
+    MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase,
+    MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Primitive, Rep, Slot,
+    Type, bit_pattern_plan, closure, pointer_param, rep_of, resolve, types,
+};
 
 impl FunctionLower<'_, '_> {
     /// Cells/environments override carriers; exact integer temps use `i128`.
@@ -31,7 +36,25 @@ impl FunctionLower<'_, '_> {
         );
         self.bit_pattern_ok = bit_plan.is_some();
         let bit_plan = bit_plan.unwrap_or_default();
-        self.pattern_slots = bit_plan.clone();
+        self.pattern_slots.clone_from(&bit_plan);
+        let mut unsigned_literal_slots = FxHashSet::default();
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::Assign { place, value } = &statement.kind else {
+                    continue;
+                };
+                if place.projections.is_empty()
+                    && Self::is_u64_slot(table, function, Self::base_slot(place))
+                    && matches!(
+                        &value.kind,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(value)))
+                            if *value > i64::MAX as u64
+                    )
+                {
+                    unsigned_literal_slots.insert(Self::base_slot(place));
+                }
+            }
+        }
         for (index, param) in function.params.iter().enumerate() {
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
@@ -59,7 +82,11 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
-            if bit_plan.contains(&slot) {
+            if bit_plan.contains(&slot)
+                || (unsigned_literal_slots.contains(&slot)
+                    && !self.cells.contains(&slot)
+                    && !env_slot)
+            {
                 let variable = self.builder.declare_var(types::I128);
                 self.slots.insert(slot, (variable, Rep::Int));
                 self.slot_tys.insert(slot, declared);
@@ -100,7 +127,7 @@ impl FunctionLower<'_, '_> {
             .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
-            if wide_temps.contains(&temp.id)
+            if (wide_temps.contains(&temp.id) || unsigned_literal_slots.contains(&slot))
                 && !self.cells.contains(&slot)
                 && !environments.contains(&slot)
             {
@@ -123,6 +150,28 @@ impl FunctionLower<'_, '_> {
             self.slot_tys.insert(slot, temp.ty);
         }
         Ok(())
+    }
+
+    /// Whether a local or temporary is declared as a sized `u64`.
+    fn is_u64_slot(table: &radix_types::TypeTable, function: &MirFunction, slot: Slot) -> bool {
+        let ty = match slot {
+            Slot::Local(id) => function
+                .locals
+                .iter()
+                .find(|local| local.id == id)
+                .map(|local| local.ty),
+            Slot::Temp(id) => function
+                .temps
+                .iter()
+                .find(|temp| temp.id == id)
+                .map(|temp| temp.ty),
+        };
+        ty.is_some_and(|ty| {
+            matches!(
+                resolve(table, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            )
+        })
     }
 
     /// Bind hidden/explicit parameters; save mutable addresses, zero other slots.
@@ -268,111 +317,5 @@ impl FunctionLower<'_, '_> {
             }
         }
         reachable
-    }
-
-    /// Read container/capture payload bits; unsupported projections decline.
-    pub(super) fn read_projection_bits(
-        &mut self,
-        projection: &MirProjection,
-        current: Value,
-        current_rep: Rep,
-        ty: MirType,
-    ) -> Lowered<Value> {
-        let bits = match projection {
-            MirProjection::ClosureCapture {
-                environment,
-                source,
-            } => {
-                if current_rep != Rep::Record {
-                    return Err(Decline::new("capture of a non-environment"));
-                }
-                let (position, _, _) = self.capture_slot(*environment, *source)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("capture index"))?,
-                );
-                self.call_runtime(&abi::RECORD_GET, &[current, position])?
-            }
-            MirProjection::SharedCell => {
-                if current_rep != Rep::List {
-                    return Err(Decline::new("cell projection of a non-cell"));
-                }
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                self.call_runtime(&abi::LIST_GET, &[current, zero])?
-            }
-            MirProjection::VectorLane(lane) => {
-                if current_rep != Rep::List {
-                    return Err(Decline::new("lane of a non-vector"));
-                }
-                let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
-                self.call_runtime(&abi::LIST_GET, &[current, lane])?
-            }
-            MirProjection::Index(index) | MirProjection::ProvenIndex(index)
-                if current_rep == Rep::Map =>
-            {
-                let (key_ty, value_ty) = self.map_types(ty)?;
-                let (key, key_rep) = self.element_operand(index, key_ty)?;
-                let tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
-                // EDGE: an open-data map built by the host (a leaf reply record) keeps its values
-                // raw-tagged, while native code stores each `valor` as a box. The open read boxes
-                // a raw entry and passes a boxed one through, so both read as the same `valor`.
-                if matches!(
-                    resolve(self.state.input.types, value_ty.semantic_id()),
-                    Type::Primitive(Primitive::Valor | Primitive::Json)
-                ) {
-                    // A present key may hold none (a null box), so membership, not the read,
-                    // decides the missing-key trap.
-                    let present = self
-                        .call_runtime(&abi::MAP_HAS, &[current, tag, key])?
-                        .ok_or_else(|| Decline::new("open map membership result"))?;
-                    let zero = self.builder.ins().iconst(types::I8, 0);
-                    let missing = self.builder.ins().icmp(IntCC::Equal, present, zero);
-                    self.trap_if(missing, trap_text::MAP_MISSING_KEY)?;
-                    self.call_runtime(&abi::MAP_GET_OPEN, &[current, tag, key])?
-                } else {
-                    self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
-                }
-            }
-            MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
-                if current_rep != Rep::List && current_rep != Rep::Tuple {
-                    return Err(Decline::new("index of a non-list"));
-                }
-                let (index, index_rep) = self.scalar(index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
-                self.call_runtime(&abi::LIST_GET, &[current, index])?
-            }
-            MirProjection::Field(name) => {
-                if current_rep != Rep::Record {
-                    return Err(Decline::new("field of a non-genus"));
-                }
-                let (position, _) = self.field_slot(ty, *name)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                self.call_runtime(&abi::RECORD_GET, &[current, position])?
-            }
-            MirProjection::VariantField { variant, field } => {
-                if current_rep != Rep::Record {
-                    return Err(Decline::new("variant field of a non-enum"));
-                }
-                let (position, _) = self.variant_slot(*variant, *field)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                self.call_runtime(&abi::RECORD_GET, &[current, position])?
-            }
-            MirProjection::MatrixCell { .. } => {
-                return Err(Decline::new(format!(
-                    "place projection {projection:?} read"
-                )));
-            }
-        }
-        .ok_or_else(|| Decline::new("projection result"))?;
-        Ok(bits)
     }
 }

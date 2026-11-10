@@ -1,7 +1,14 @@
-use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use super::super::selected_cases_inherit_group_noop;
+use super::{
+    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
+};
 use crate::commands::corpus::fixture::Fixture;
-use crate::commands::corpus::{CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation};
+use crate::commands::corpus::selection::{Selectors, select};
+use crate::commands::corpus::{
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+};
 use std::collections::BTreeMap;
+use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Output};
@@ -12,9 +19,11 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         id: "case".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -33,6 +42,8 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -50,6 +61,198 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
+    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_group_noop_does_not_authorize_selected_individual_not_applicable_pins() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    let inherited = cases.join("inherited");
+    let overridden = cases.join("overridden");
+    fs::create_dir_all(&inherited).expect("inherited case directory");
+    fs::create_dir_all(&overridden).expect("overridden case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\ngroup = \"product\"\n\
+         [targets.roundtrip]\nmode = \"roundtrip\"\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\nreason = \"product input\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(inherited.join("main.fab"), "main {}\n").expect("inherited source");
+    fs::write(
+        overridden.join("case.toml"),
+        "version = 1\ngroup = \"other\"\ninput = \"main.fab\"\
+         \n[targets.roundtrip]\noutcome = \"not-applicable\"\nreason = \"case pin\"\n",
+    )
+    .expect("overridden case manifest");
+    fs::write(overridden.join("main.fab"), "main {}\n").expect("overridden source");
+
+    let loaded = load_suite(suite.path(), "roundtrip")
+        .unwrap_or_else(|error| panic!("suite loads: {}", error.message));
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "inherited/main.fab")
+            .is_some_and(|case| case.inherits_suite_group_not_applicable)
+    );
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "overridden")
+            .is_some_and(|case| !case.inherits_suite_group_not_applicable)
+    );
+    let selected = select(
+        loaded.cases,
+        loaded.domains.as_ref(),
+        &Selectors {
+            cases: vec!["overridden".to_owned()],
+            ..Selectors::default()
+        },
+    )
+    .unwrap_or_else(|error| match error {
+        super::super::selection::SelectionError::Usage(message)
+        | super::super::selection::SelectionError::Empty(message) => {
+            panic!("overridden case selection: {message}")
+        }
+    });
+    assert_eq!(selected.len(), 1);
+    assert!(matches!(selected[0].target.outcome, Outcome::NotApplicable));
+    let authorized =
+        selected_cases_inherit_group_noop(loaded.group_target_not_applicable, &selected);
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, authorized),
+        "no-applicable-cases",
+        "the suite default group must not authorize a case that overrides it and supplies its own N/A pin"
+    );
+}
+
+#[test]
+fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, false),
+        "no-applicable-cases"
+    );
+    assert_eq!(
+        roundtrip_summary_status(0, 0, 0, 0, 0, true),
+        "no-applicable-cases"
+    );
+    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
+    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
+}
+
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
+#[test]
+fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    fs::create_dir_all(&cases).expect("case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(
+        cases.join("refused.fab"),
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"SEM001:unknown_identifier\"]\n+++ faber\n\
+         main {\n    print missing\n}\n",
+    )
+    .expect("single-file source");
+
+    let external = load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("external target case: {error}"));
+    let rust = load_suite(suite.path(), "rust")
+        .unwrap_or_else(|error| panic!("rust target case: {error}"));
+    for case in [&external.cases[0], &rust.cases[0]] {
+        assert!(case.target.rejects, "header oracle supplies the reject pin");
+        assert_eq!(case.target.reject_tokens, ["SEM001:unknown_identifier"]);
+    }
+
+    let refusal = exited(65, "error[SEM001:unknown_identifier] unknown identifier\n");
+    assert_eq!(
+        super::judge_api_emit_failure(&external.cases[0], "error[SEM001:unknown_identifier]"),
+        ("rejected", None),
+        "the external API judge honors the resolved header oracle"
+    );
+    assert_eq!(
+        judge_reject_tokens(&rust.cases[0], &refusal),
+        Some(("rejected", None)),
+        "the rust emit judge honors the same header oracle"
+    );
+}
+
+#[test]
+fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
+    use super::{Paths, RecipeCommandError, record_run_error, result, run_command_with_error};
+    use std::time::Instant;
+
+    let temp = tempfile::tempdir().expect("temporary command directory");
+    let root = temp.path();
+    let source = root.join("source");
+    let artifact = root.join("artifact");
+    let paths = Paths {
+        suite: root,
+        workspace: root,
+        runtime: None,
+        case_dir: root,
+        source: &source,
+        artifact: &artifact,
+    };
+    let mut pinned = case(Outcome::KnownFail, Some("run"));
+    pinned.target.failure_kind = Some("timeout".to_owned());
+    pinned.target.diagnostic_contains = None;
+    pinned.target.timeout_secs = Some(1);
+    pinned.target.known_fail_why = Some("map updates are slow in the runtime".to_owned());
+    pinned.timeout = Duration::from_secs(1);
+
+    let run = run_command_with_error(
+        &[
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "while :; do :; done".to_owned(),
+        ],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    );
+    let error = run.expect_err("the loop exceeds the pinned run bound");
+    assert!(error.timed_out);
+    let mut row = result(&pinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&pinned, error, &mut row);
+    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["reason"], "map updates are slow in the runtime");
+
+    let (_, output) = run_command_with_error(
+        &["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    )
+    .expect("the program completes within the pin's run bound");
+    let (status, reason) = super::judge_phase(&pinned, "run", &output);
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("unexpected pass; update target expectation")
+    );
+
+    let no_timeout = RecipeCommandError {
+        reason: "timeout: test did not finish within 1s".to_owned(),
+        timed_out: true,
+    };
+    let mut unpinned = case(Outcome::Pass, Some("run"));
+    unpinned.target.diagnostic_contains = None;
+    let mut failure = result(&unpinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&unpinned, no_timeout, &mut failure);
+    assert_eq!(failure["status"], "fail");
 }
 
 #[test]
@@ -531,6 +734,53 @@ esac
 }
 
 #[test]
+fn c_check_only_library_cases_get_an_empty_corpus_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary C corpus case");
+    let input = dir.path().join("input.fab");
+    fs::write(&input, r#"test "future" todo "later" {}"#).expect("write input");
+    let fake_faber = dir.path().join("fake-faber");
+    fs::write(
+        &fake_faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}' >&2\nexit 1\n",
+            radix_mir::names::NO_ENTRY_FUNCTION
+        ),
+    )
+    .expect("write stand-in faber");
+    fs::set_permissions(&fake_faber, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let c = r#"int main(void) {
+    faber_trap_class("no entry function in MIR program", 70);
+}
+"#;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        "int main(void) {\n    return 0;\n}\n"
+    );
+
+    test_case.expect.as_mut().expect("expectation").check_only = false;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        c
+    );
+}
+
+#[test]
 fn command_expansion_sorts_globs_and_feeds_a_stdin_section() {
     let dir = tempfile::tempdir().expect("temporary command directory");
     std::fs::write(dir.path().join("z.wat"), "").expect("write glob match");
@@ -870,4 +1120,59 @@ fn external_case_runs_emitted_source_and_applies_stdout_normalization() {
         std::fs::read(workspace.join("case_0000/main.src")).expect("read staged source"),
         b"emit"
     );
+}
+
+/// A `release = true` recipe builds the optimized profile: its product build
+/// passes `--release` to `faber build`, and a recipe without it does not.
+#[test]
+fn release_recipe_passes_release_to_the_product_build() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for release in [false, true] {
+        let dir = tempfile::tempdir().expect("temporary external target");
+        let faber = dir.path().join("fake-faber");
+        let recorded = dir.path().join("build-args.txt");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '#!/bin/sh\\nprintf right\\\\n\\n' > program\nchmod +x program\nprintf '%s/program\\n' \"$PWD\"\n",
+            recorded.display()
+        );
+        std::fs::write(&faber, script).expect("write stand-in faber");
+        std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+            .expect("mark stand-in faber executable");
+        let mut built = case(Outcome::Pass, None);
+        built.target.diagnostic_contains = None;
+        built.dir = dir.path().to_path_buf();
+        built.input = dir.path().join("input.fab");
+        built.expect = Some(Expected {
+            exit: 0,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: Some("right".to_owned()),
+            stderr_contains: None,
+            check_only: false,
+        });
+        let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(&format!(
+            "emit = \"sample\"\nextension = \"src\"\nproduct = true\nrelease = {release}\nrun = [\"{{artifact}}\"]\n"
+        ))
+        .expect("release recipe parses");
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &built,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &faber,
+            dir.path(),
+            &dir.path().join("workspace"),
+            std::time::Instant::now(),
+            &mut build_ms,
+        );
+        assert_eq!(row["status"], "pass", "{row}");
+        let args = std::fs::read_to_string(&recorded).expect("read recorded build args");
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(args[..3], ["build", "-t", "sample"], "{args:?}");
+        assert_eq!(args.contains(&"--release"), release, "{args:?}");
+    }
 }

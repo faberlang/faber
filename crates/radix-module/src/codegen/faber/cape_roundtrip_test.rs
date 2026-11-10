@@ -56,7 +56,7 @@ fn assert_round_trips(body: &str) -> String {
 const RISKY: &str = "fn risky(int i) → int ⇥ string {\n    if i ≡ 1 { throw \"bad\" }\n    return i\n}\n";
 
 #[test]
-fn do_catch_while_round_trips_with_cape_before_dum() {
+fn do_catch_while_round_trips_with_catch_before_while() {
     let la = assert_round_trips(&format!(
         "{RISKY}main {{\n    mut int n ← 0\n    do {{\n        n ↑\n        if n ≡ 2 {{ continue }}\n        print risky(n)\n    }} catch err {{\n        print \"caught\"\n    }} while n ≺ 4\n}}\n"
     ));

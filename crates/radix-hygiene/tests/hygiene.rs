@@ -416,7 +416,7 @@ fn collect_render_text_assertions(
         if !contains_rendered_diagnostic_text(line) {
             continue;
         }
-        let allowed = index.checked_sub(2).map_or(0, |start| start)..=index;
+        let allowed = index.saturating_sub(2)..=index;
         if allowed
             .filter_map(|line_index| lines.get(line_index))
             .any(|line| line.contains("ALLOW_DIAGNOSTIC_RENDER_TEXT"))
@@ -559,7 +559,7 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // and la packs and pin the localized prose, the same pack-template
         // contract as `crates/radix-module/src/locale_test.rs`.
         || rel == "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs"
-        || rel == "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs"
+        || rel == "crates/radix-semantic/src/passes/typecheck/list_operator_test.rs"
         // Renderer contract (PKG001 empty-message regression): pins that the
         // interface_export_unrepresentable template resolves to non-empty prose
         // in default `faber check` output; the machine identity is asserted via
@@ -579,9 +579,6 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // Renderer contract (CLI output mode): pins both default expanded
         // diagnostics and the `--no-diagnostics` compact rendering.
         || rel == "crates/faber/src/commands/check_test.rs"
-        // Renderer contract: subprocess `faber format` exposes diagnostics only as
-        // rendered stderr; the regression pins PKG001:unknown_library_module.
-        || rel == "crates/faber/src/commands/format_test.rs"
         // Renderer contract: `faber explain` / reference-pack resolution pins
         // the template and help text it returns.
         || rel == "crates/faber/src/diagnostic_explain_test.rs"

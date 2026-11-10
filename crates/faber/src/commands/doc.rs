@@ -600,7 +600,9 @@ impl<'a> Source<'a> {
     fn brace_after(self, from: u32, fallback: u32) -> u32 {
         self.slice(from, fallback)
             .find('{')
-            .map_or(fallback, |offset| from + offset as u32)
+            .map_or(fallback, |offset| {
+                u32::try_from(offset).map_or(fallback, |offset| from.saturating_add(offset))
+            })
     }
 }
 

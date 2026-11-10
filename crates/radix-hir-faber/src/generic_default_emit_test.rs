@@ -111,7 +111,7 @@ fn emit_items(items: Vec<HirItem>, codegen: &mut FaberCodegen<'_>) -> String {
 fn declared_defaults_reemit_on_generic_params() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
     let pick = function(
         "pick",
@@ -120,7 +120,7 @@ fn declared_defaults_reemit_on_generic_params() {
                 3,
                 "T",
                 GenericParamKind::Typus,
-                Some(SemanticGenericParamDefault::Typus(textus)),
+                Some(SemanticGenericParamDefault::Typus(text)),
                 &mut interner,
             ),
             type_param(

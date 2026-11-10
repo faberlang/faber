@@ -444,19 +444,8 @@ functio k(f32 x) → f32 {
     );
 }
 
-#[test]
-fn eval_once_through_wrapper_binds_argument_once() {
-    let source = r"
-@ nucleum fragment
-functio twice(f32 x) → f32 {
-    redde x + x
-}
-
-@ nucleum
-functio k(f32 x) → f32 {
-    redde twice(x)
-}
-";
+/// Compose `k(x)` → `twice(arg)` and return the entry plus the operands of its one add.
+fn composed_twice_add(source: &str) -> (MirFunction, MirOperand, MirOperand) {
     let (analysis, lowered) =
         lower(source).unwrap_or_else(|errors| panic!("eval-once fixture must compose: {errors:?}"));
     let roles = device_roles_from_hir(&analysis.hir);
@@ -469,26 +458,7 @@ functio k(f32 x) → f32 {
         )
         .is_empty()
     );
-    let entry = kernel_function(&lowered.functions, &analysis);
-    let bind_locals: Vec<_> = entry
-        .blocks
-        .iter()
-        .flat_map(|block| block.statements.iter())
-        .filter_map(|stmt| match &stmt.kind {
-            MirStatementKind::Assign {
-                place,
-                value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(src)), .. },
-            } => match (&place.base, &src.base) {
-                (MirPlaceBase::Local(dest), MirPlaceBase::Local(src_id)) if dest != src_id => Some(*dest),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    assert!(
-        !bind_locals.is_empty(),
-        "composed wrapper must bind the argument once: {entry:#?}"
-    );
+    let entry = kernel_function(&lowered.functions, &analysis).clone();
     let add_uses = entry
         .blocks
         .iter()
@@ -502,9 +472,53 @@ functio k(f32 x) → f32 {
         })
         .collect::<Vec<_>>();
     assert_eq!(add_uses.len(), 1, "composed twice() must keep one add: {entry:#?}");
-    assert_eq!(
-        add_uses[0].0, add_uses[0].1,
-        "both add operands must be the eval-once bind: {entry:#?}"
+    let (lhs, rhs) = add_uses[0].clone();
+    (entry, lhs, rhs)
+}
+
+#[test]
+fn eval_once_through_wrapper_reads_a_local_argument_once() {
+    // A bare local argument aliases the parameter: both uses read the caller's `x` itself.
+    let (entry, lhs, rhs) = composed_twice_add(
+        r"
+@ nucleum fragment
+functio twice(f32 x) → f32 {
+    redde x + x
+}
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde twice(x)
+}
+",
+    );
+    assert_eq!(lhs, rhs, "both add operands must read one place: {entry:#?}");
+    assert!(
+        matches!(&lhs, MirOperand::Place(place) if place.base == MirPlaceBase::Local(entry.params[0].local)),
+        "the operand is the caller's own parameter: {entry:#?}"
+    );
+}
+
+#[test]
+fn eval_once_through_wrapper_binds_an_expression_argument_once() {
+    // An expression argument is evaluated once into a bind local that both uses read.
+    let (entry, lhs, rhs) = composed_twice_add(
+        r"
+@ nucleum fragment
+functio twice(f32 x) → f32 {
+    redde x + x
+}
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde twice(x * 2.0)
+}
+",
+    );
+    assert_eq!(lhs, rhs, "both add operands must read the eval-once bind: {entry:#?}");
+    assert!(
+        !matches!(&lhs, MirOperand::Place(place) if place.base == MirPlaceBase::Local(entry.params[0].local)),
+        "the operand is a bind of the product, not the raw parameter: {entry:#?}"
     );
 }
 

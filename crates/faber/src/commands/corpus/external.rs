@@ -26,18 +26,21 @@
 //! first in the shared workspace.
 //! At most four workers collect rows, which are restored to input order. Roundtrip instead runs
 //! sequentially in process. Stdout receives schema-1 case rows and a summary; the recipe path also
-//! writes a human summary to stderr. Failure or no applicable cases exits 1; success returns.
+//! writes a human summary to stderr. Failure exits 1; an empty or all-not-applicable summary also
+//! exits 1, except for a non-empty roundtrip suite whose group-level target expectation explicitly
+//! marks all selected cases not applicable. Success returns.
 //!
 //! Bad configuration and workspace/write failures terminate through the parent's `fail_*` helpers.
-//! Other fixture, compiler, tool, and comparison failures become case rows. Child timeouts use the
-//! parent's bounded runner; in-process API compilation has no such deadline. Recipes can write
-//! files, create symlinks, and launch arbitrary tools, so the workspace is not a security sandbox.
+//! Other fixture, compiler, tool, and comparison failures become case rows. A bounded run timeout
+//! matches a known-fail timeout pin; without that pin it remains a case failure. In-process API
+//! compilation has no such deadline. Recipes can write files, create symlinks, and launch arbitrary
+//! tools, so the workspace is not a security sandbox.
 
 use super::fixture::{Fixture, stdin_stream};
 use super::{
     Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_check_only_library_candidate,
-    is_library_shaped, judge_lower_pass, ms, run_bounded, runner_lower_args, runner_run_args,
-    summary_status,
+    is_library_shaped, judge_lower_pass, ms, roundtrip_summary_status, run_bounded,
+    runner_lower_args, runner_run_args, summary_status,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -118,6 +121,7 @@ pub(super) fn execute(
     suite: &Path,
     target: &str,
     recipe: &SuiteTarget,
+    group_target_not_applicable: bool,
     faber: &Path,
     discover_ms: f64,
     started: Instant,
@@ -157,7 +161,13 @@ pub(super) fn execute(
         });
     }
     if mode == "roundtrip" {
-        execute_roundtrip(cases, target, discover_ms, started);
+        execute_roundtrip(
+            cases,
+            target,
+            group_target_not_applicable,
+            discover_ms,
+            started,
+        );
         return;
     }
     let preparation = Instant::now();
@@ -273,7 +283,13 @@ pub(super) fn execute(
 /// run at all, which is an availability exit rather than a case failure —
 /// no case is judged, so none may pass or fail.
 #[cfg(not(feature = "hir-faber"))]
-fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started: Instant) {
+fn execute_roundtrip(
+    _cases: &[Case],
+    target: &str,
+    _group_target_not_applicable: bool,
+    _discover_ms: f64,
+    _started: Instant,
+) {
     super::fail_unavailable(&format!(
         "[targets.{target}] roundtrip requires a faber build with feature `hir-faber`"
     ));
@@ -297,13 +313,21 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
 /// `diagnostic_contains` fragment, matched against `code:issue` identity
 /// summaries rather than bare message prose. Everything else — a pass that
 /// fails to emit, a known failure that changed shape, an unexpected pass —
-/// is a failing row. Cases run in suite order on a single worker, since
-/// each is one in-process compile pair. It does not run the program or compare an output golden,
+/// is a failing row. A non-empty suite-level group target pin can declare an
+/// all-not-applicable roundtrip a successful no-op; per-case all-N/A selections
+/// still fail. Cases run in suite order on a single worker, since each is one
+/// in-process compile pair. It does not run the program or compare an output golden,
 /// and it applies no child-process timeout to either compile. Case rows and the summary go to
 /// stdout; unlike the recipe path, this path prints no human summary. It exits 1 for failure or
-/// no applicable cases, and otherwise returns.
+/// no applicable cases, except for the declared group-level no-op, and otherwise returns.
 #[cfg(feature = "hir-faber")]
-fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
+fn execute_roundtrip(
+    cases: &[Case],
+    target: &str,
+    group_target_not_applicable: bool,
+    discover_ms: f64,
+    started: Instant,
+) {
     use super::Judged;
     use radix::module::driver::reemit_faber;
     use radix::module::driver::{Config, Session};
@@ -369,6 +393,26 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 .as_deref()
                 .filter(|phase| matches!(outcome, Judged::KnownFail) && *phase != "emit");
             match (outcome, failure) {
+                (_, failure) if !case.target.reject_tokens.is_empty() => {
+                    let (status, reason) = super::judge_reject_diagnostics(
+                        case,
+                        failure.is_none(),
+                        failure.as_deref().unwrap_or_default(),
+                        failure.as_deref().unwrap_or_default(),
+                    )
+                    .unwrap_or_else(|| {
+                        (
+                            "fail",
+                            Some("reject oracle did not produce a verdict".to_owned()),
+                        )
+                    });
+                    if status == "rejected" {
+                        rejected += 1;
+                    } else {
+                        failed += 1;
+                    }
+                    (status, Some("emit"), reason)
+                }
                 (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
                     failed += 1;
                     (
@@ -449,7 +493,14 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
             })
         );
     }
-    let status = summary_status(passed + rejected, expected_failures, failed);
+    let status = roundtrip_summary_status(
+        cases.len(),
+        passed + rejected,
+        expected_failures,
+        not_applicable,
+        failed,
+        group_target_not_applicable,
+    );
     println!(
         "{}",
         json!({
@@ -629,6 +680,63 @@ fn run_case(
     let source = case_dir.join(format!("main.{extension}"));
     let mut artifact = case_dir.join("program");
     let emitting = Instant::now();
+    if case.input.is_file() && !case.target.reject_tokens.is_empty() {
+        // The service API and some target-specific emitters accept a test-only
+        // source as an empty program, while the CLI check path owns its PKG001
+        // refusal. Judge header oracles through that shared front-end path before
+        // entering any external target route; a clean check still proceeds to the
+        // selected backend, whose target-specific diagnostics remain observable.
+        let check_args = vec![
+            faber.display().to_string(),
+            "check".to_owned(),
+            case.input.display().to_string(),
+        ];
+        let checked = run_bounded(
+            Command::new(faber)
+                .arg("check")
+                .arg(&case.input)
+                .current_dir(&case.dir),
+            Stdio::null(),
+            case.setup_timeout(),
+        );
+        match checked {
+            Ok(output) if !output.status.success() => {
+                let check_diagnostics = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stderr),
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                let (status, reason) = judge_api_emit_failure(case, &check_diagnostics);
+                let mut row = result(
+                    case,
+                    target,
+                    status,
+                    "emit",
+                    reason,
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let mut row = result(
+                    case,
+                    target,
+                    "fail",
+                    "emit",
+                    Some(error.describe("header diagnostics check")),
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+        }
+    }
     // Binary emit (the `clif` object): the API output carries bytes the text
     // channel cannot, so they travel here and replace the text on write.
     #[allow(unused_mut)]
@@ -647,7 +755,7 @@ fn run_case(
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
     let (emitted_code, emit_ms, emit_command) = if package_build {
-        let build_args = vec![
+        let mut build_args = vec![
             faber.display().to_string(),
             "build".to_owned(),
             "-t".to_owned(),
@@ -656,6 +764,9 @@ fn run_case(
             "--out-dir".to_owned(),
             case_dir.display().to_string(),
         ];
+        if recipe.release {
+            build_args.push("--release".to_owned());
+        }
         let built = run_bounded(
             Command::new(faber)
                 .args(&build_args[1..])
@@ -893,6 +1004,8 @@ fn run_case(
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
         format!("{emitted_code}\nfunc main() {{}}\n")
+    } else if target == "c" {
+        c_check_only_library_entry(case, faber, &emitted_code)
     } else {
         emitted_code
     };
@@ -982,8 +1095,15 @@ fn run_case(
     } else {
         recipe.run.clone()
     };
-    run_recipe.extend(case.args.iter().cloned());
-    let run = run_command(
+    let file_output = match super::FileOutputs::prepare(case) {
+        Ok(outputs) => outputs,
+        Err(reason) => {
+            row["reason"] = json!(reason);
+            return row;
+        }
+    };
+    run_recipe.extend(file_output.args(case));
+    let run = run_command_with_error(
         &run_recipe,
         &paths,
         &case_dir,
@@ -993,8 +1113,8 @@ fn run_case(
     row["timing_ms"]["run"] = json!(ms(running));
     let (argv, mut output) = match run {
         Ok(item) => item,
-        Err(reason) => {
-            row["reason"] = json!(reason);
+        Err(error) => {
+            record_run_error(case, error, &mut row);
             return row;
         }
     };
@@ -1009,11 +1129,60 @@ fn run_case(
     } else {
         judge_phase(case, "run", &output)
     };
+    let (status, reason) = file_output.judge(case, status, reason);
     row["status"] = json!(status);
     row["reason"] = json!(reason);
     lower_library_failure(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
+}
+
+fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
+    if error.timed_out {
+        let (status, reason) = super::judge_run_timeout(case, error.reason);
+        row["status"] = json!(status);
+        row["reason"] = json!(reason);
+    } else {
+        row["reason"] = json!(error.reason);
+    }
+}
+
+/// Give a library-shaped C corpus case the same empty executable entry used by the Go and Rust
+/// corpus lanes. The C emitter deliberately emits a trapping `main` for ordinary no-entry
+/// programs; only check-only corpus cases whose runner route independently confirms the absence
+/// of an entry are changed here, because their contract is to build and lower rather than execute
+/// a source entry.
+fn c_check_only_library_entry(case: &Case, faber: &Path, code: &str) -> String {
+    if !is_check_only_library_candidate(case) {
+        return code.to_owned();
+    }
+    let Some(adjusted) = replace_c_no_entry_main_with_empty(code) else {
+        return code.to_owned();
+    };
+    let args = runner_run_args(case);
+    let mut probe = Command::new(faber);
+    probe.args(&args).current_dir(&case.dir);
+    let Ok(output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
+        return code.to_owned();
+    };
+    if is_library_shaped(case, &output) {
+        adjusted
+    } else {
+        code.to_owned()
+    }
+}
+
+/// Replace only the C emitter's known no-entry trap statement, preserving any emitted setup and
+/// declarations around it. This runs only after the runner has confirmed the input is library-shaped.
+fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
+    const TRAP: &str = "    faber_trap_class(\"no entry function in MIR program\", ";
+    let start = code.find(TRAP)?;
+    let statement_end = code[start..].find(");")? + start + 2;
+    let mut adjusted = String::with_capacity(code.len());
+    adjusted.push_str(&code[..start]);
+    adjusted.push_str("    return 0;");
+    adjusted.push_str(&code[statement_end..]);
+    Some(adjusted)
 }
 
 /// Re-judge a failed external phase as library-shaped only after the runner independently refuses
@@ -1750,12 +1919,32 @@ fn run_command(
     stdin: Option<&Fixture>,
     limit: Duration,
 ) -> Result<(Vec<String>, Output), String> {
+    run_command_with_error(argv, paths, cwd, stdin, limit).map_err(|error| error.reason)
+}
+
+#[derive(Debug)]
+struct RecipeCommandError {
+    reason: String,
+    timed_out: bool,
+}
+
+fn run_command_with_error(
+    argv: &[String],
+    paths: &Paths<'_>,
+    cwd: &Path,
+    stdin: Option<&Fixture>,
+    limit: Duration,
+) -> Result<(Vec<String>, Output), RecipeCommandError> {
+    let other = |reason: String| RecipeCommandError {
+        reason,
+        timed_out: false,
+    };
     let mut expanded = Vec::new();
     for arg in argv {
         let value = expand(arg, paths);
         if let Some((parent, suffix)) = value.rsplit_once("/*") {
             let mut matches = fs::read_dir(parent)
-                .map_err(|error| format!("cannot expand {value}: {error}"))?
+                .map_err(|error| other(format!("cannot expand {value}: {error}")))?
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .filter(|path| {
@@ -1768,7 +1957,7 @@ fn run_command(
                 .collect::<Vec<_>>();
             matches.sort();
             if matches.is_empty() {
-                return Err(format!("no files match {value}"));
+                return Err(other(format!("no files match {value}")));
             }
             expanded.extend(matches);
         } else {
@@ -1776,15 +1965,18 @@ fn run_command(
         }
     }
     let Some(program) = expanded.first() else {
-        return Err("empty target command".to_owned());
+        return Err(other("empty target command".to_owned()));
     };
-    let input =
-        stdin_stream(stdin).map_err(|error| format!("cannot read stdin fixture: {error}"))?;
+    let input = stdin_stream(stdin)
+        .map_err(|error| other(format!("cannot read stdin fixture: {error}")))?;
     let output = run_bounded(
         Command::new(program).args(&expanded[1..]).current_dir(cwd),
         input,
         limit,
     )
-    .map_err(|error| error.describe(program))?;
+    .map_err(|error| RecipeCommandError {
+        reason: error.describe(program),
+        timed_out: error.is_timeout(),
+    })?;
     Ok((expanded, output))
 }

@@ -1,0 +1,1189 @@
+//! Collection loops: iteration classification, arrays, lockstep iteration, bounded
+//! kernel reductions and splits, enum members, cursor walks, and map and set snapshots.
+
+use super::{
+    ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
+    HirExpressionKind, HirExpressionLoweringVisitor, HirIteraMode, HirVisitor, IndexId, LocalBinding,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
+    MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand, MirOptionOp,
+    MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
+    MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId, body_bracket_stores_into,
+    bounded_kernel_reduction_identity, i64s_from_literal_index,
+};
+
+impl FunctionBuilder<'_> {
+    /// Mark a direct `ex` cursor producer as stepped instead of drained up front.
+    /// Only the open block's last `CursorStream` writing the operand temp qualifies.
+    /// Retype its result/temp to the existing element-list type. Return the generator
+    /// callee if marked, or `None` without a diagnostic if the shape/type is absent.
+    pub(super) fn mark_stepped_cursor_stream(
+        &mut self,
+        collection: &MirOperand,
+        kind: &CollectionIteraKind,
+        mode: HirIteraMode,
+    ) -> Option<DefId> {
+        let element = match kind {
+            CollectionIteraKind::Array(element)
+            | CollectionIteraKind::Cursor(element)
+            | CollectionIteraKind::AsyncCursor(element) => *element,
+            _ => return None,
+        };
+        let (HirIteraMode::Ex, MirOperand::Temp(temp), Some(current)) = (mode, collection, self.current) else {
+            return None;
+        };
+        let array = self.types.find_array(element)?;
+        let array_ty = MirType::semantic(array);
+        let Some(MirStatement {
+            kind:
+                MirStatementKind::RuntimeCall {
+                    destination: Some(destination),
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::CursorStream(stream), return_ty, .. },
+                },
+            ..
+        }) = self.block_mut(current).statements.last_mut()
+        else {
+            return None;
+        };
+        if *destination != MirPlace::temp(*temp) {
+            return None;
+        }
+        let callee = stream.callee;
+        stream.stepped = true;
+        *return_ty = array_ty;
+        self.temps[temp.0 as usize].ty = array_ty;
+        Some(callee)
+    }
+
+    /// Recognize cursor elements whose struct identity matches the content-frame type.
+    /// These walks refresh length at each condition because frames may arrive on demand.
+    pub(super) fn is_frame_cursor_walk(&self, kind: &CollectionIteraKind) -> bool {
+        let (CollectionIteraKind::Cursor(element) | CollectionIteraKind::AsyncCursor(element)) = kind else {
+            return false;
+        };
+        let frame = match self.normalized_type(*element) {
+            Type::Struct(def_id) => Some(*def_id),
+            Type::Applied(base, _) => match self.normalized_type(*base) {
+                Type::Struct(def_id) => Some(*def_id),
+                _ => None,
+            },
+            _ => None,
+        };
+        frame.is_some() && frame == self.context.scrinium_def
+    }
+
+    /// Select a collection walk from its analyzed type, mode, and coordinate count.
+    ///
+    /// Peels reference markers recursively. Arrays support value/index walks; bounded
+    /// arrays also split small literal capacities, and bounded byte/text buffers split
+    /// capacities through ten. Byte/text values, queues, stacks, sets, maps/ledgers,
+    /// and sync/async cursors have their dedicated `ex`/`de` paths. Tensors support rank
+    /// one or matching coordinates; matrices require two coordinates and literal `u8` axes.
+    /// Unsupported type/mode/coordinate combinations return `Unsupported`; the caller
+    /// rejects them with `MirError::unsupported` rather than emitting partial iteration MIR.
+    pub(in crate::lower) fn classify_collection_itera(
+        &self,
+        ty: TypeId,
+        mode: HirIteraMode,
+        coordinate_count: usize,
+    ) -> CollectionIteraKind {
+        let has_coordinates = coordinate_count > 0;
+        let normalized = self.normalized_type(ty);
+        match normalized {
+            Type::Tensor(elem, shape) => {
+                let literal = i64s_from_literal_index(*shape, self.types);
+                let rank = literal
+                    .as_ref()
+                    .map(Vec::len)
+                    .or_else(|| self.tensor_shape_rank(*shape));
+                match rank {
+                    Some(rank) if matches!(mode, HirIteraMode::Ex) && has_coordinates && rank == coordinate_count => {
+                        CollectionIteraKind::Shaped { element: *elem, rank, literal, matrix: false }
+                    }
+                    Some(1) if matches!(mode, HirIteraMode::Ex) && !has_coordinates => {
+                        CollectionIteraKind::Tensor(*elem, literal.and_then(|dims| dims.first().copied()))
+                    }
+                    _ => CollectionIteraKind::Unsupported,
+                }
+            }
+            Type::Matrix(elem, shape) => {
+                let dimensions = i64s_from_literal_index(*shape, self.types);
+                let literal_matrix = dimensions
+                    .as_ref()
+                    .is_some_and(|dims| dims.len() == 2 && dims.iter().all(|dim| u8::try_from(*dim).is_ok()));
+                if matches!(mode, HirIteraMode::Ex) && has_coordinates && coordinate_count == 2 && literal_matrix {
+                    CollectionIteraKind::Shaped { element: *elem, rank: 2, literal: dimensions, matrix: true }
+                } else {
+                    CollectionIteraKind::Unsupported
+                }
+            }
+            // Index iteration needs no split. Value splits cost N(N+1)/2 lanes; cap them
+            // at ten and fall back to runtime loops for larger or unknown list capacities.
+            Type::BoundedArray { element, .. } | Type::RangedArray { element, .. }
+                if matches!(mode, HirIteraMode::De) =>
+            {
+                CollectionIteraKind::Array(*element)
+            }
+            Type::BoundedArray { element, capacity } => {
+                let literal_n = if matches!(mode, HirIteraMode::Ex) {
+                    i64s_from_literal_index(*capacity, self.types).and_then(|dims| dims.first().copied())
+                } else {
+                    None
+                };
+                match literal_n {
+                    Some(n) if (0..=10).contains(&n) => CollectionIteraKind::BoundedArray(*element, n),
+                    Some(_) => CollectionIteraKind::Array(*element),
+                    None if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::Array(*element),
+                    None => CollectionIteraKind::Unsupported,
+                }
+            }
+            Type::BoundedOcteti { capacity } | Type::BoundedAscii { capacity } | Type::BoundedTextus { capacity } => {
+                let literal_n = if matches!(mode, HirIteraMode::Ex) {
+                    i64s_from_literal_index(*capacity, self.types)
+                        .and_then(|dims| dims.first().copied())
+                        .filter(|n| (0..=10).contains(n))
+                } else {
+                    None
+                };
+                match literal_n {
+                    Some(n) => match self.scalar_buffer_element(normalized) {
+                        Some(element) => CollectionIteraKind::BoundedArray(element, n),
+                        None => CollectionIteraKind::Unsupported,
+                    },
+                    None => CollectionIteraKind::Unsupported,
+                }
+            }
+            Type::Array(item) | Type::RangedArray { element: item, .. } => CollectionIteraKind::Array(*item),
+            // Keep bytes opaque rather than inventing a list carrier.
+            Type::Primitive(Primitive::Octeti) if matches!(mode, HirIteraMode::Ex) => {
+                match self.scalar_buffer_element(normalized) {
+                    Some(element) => CollectionIteraKind::Bytes(element),
+                    None => CollectionIteraKind::Unsupported,
+                }
+            }
+            Type::Primitive(Primitive::Textus | Primitive::Ascii) if matches!(mode, HirIteraMode::Ex) => {
+                CollectionIteraKind::Text(self.types.primitive(Primitive::Littera))
+            }
+            // Queue/stack walks expose values only; no index iteration is invented here.
+            Type::Queue(item) | Type::BoundedQueue { element: item, .. } if matches!(mode, HirIteraMode::Ex) => {
+                CollectionIteraKind::Queue(*item)
+            }
+            Type::Stack(item) | Type::BoundedStack { element: item, .. } if matches!(mode, HirIteraMode::Ex) => {
+                CollectionIteraKind::Stack(*item)
+            }
+            Type::Map(key, value) | Type::Ledger(key, value) if matches!(mode, HirIteraMode::Ex) && has_coordinates => {
+                CollectionIteraKind::MapEntries { key: *key, value: *value }
+            }
+            Type::Set(element) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::SetElements(*element),
+            Type::Map(key, _) | Type::Ledger(key, _) if matches!(mode, HirIteraMode::De) => {
+                CollectionIteraKind::MapKeys(*key)
+            }
+            Type::Map(_, value) | Type::Ledger(_, value) if matches!(mode, HirIteraMode::Ex) => {
+                CollectionIteraKind::MapValues(*value)
+            }
+            Type::Ref(_, inner) => self.classify_collection_itera(*inner, mode, coordinate_count),
+            Type::Cursor(value) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::Cursor(*value),
+            Type::AsyncCursor(value, _) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::AsyncCursor(*value),
+            _ => CollectionIteraKind::Unsupported,
+        }
+    }
+
+    /// Read a rank without requiring literal extents; a bare size parameter is unknown.
+    /// A tuple gives its arity, while scalar literal/runtime/affine/divided axes give one.
+    pub(super) fn tensor_shape_rank(&self, shape: IndexId) -> Option<usize> {
+        match self.types.get_index(shape) {
+            radix_types::IndexExpr::Tuple(dims) => Some(dims.len()),
+            radix_types::IndexExpr::Literal(_)
+            | radix_types::IndexExpr::Runtime(_)
+            | radix_types::IndexExpr::Affine { .. }
+            | radix_types::IndexExpr::Divide { .. } => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Produce tensor bounds, folding a literal shape or reading `TensorShape` once.
+    ///
+    /// A literal slice is returned in full: callers must ensure its length is `rank`.
+    /// Without literals, reads/unwraps the first `rank` shape entries using existing
+    /// list and option types. Rank zero yields no dynamic bounds.
+    ///
+    /// # Errors
+    /// Missing dynamic shape list/option rows record a missing-type error and return
+    /// `None`. Shape rank and the validity of assumed unwraps remain caller obligations.
+    pub(in crate::lower) fn tensor_axis_bounds(
+        &mut self,
+        tensor: &MirPlace,
+        literal: Option<&[i64]>,
+        rank: usize,
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        if let Some(dimensions) = literal {
+            return Some(
+                dimensions
+                    .iter()
+                    .map(|n| MirOperand::Constant(MirConstant::Int(*n)))
+                    .collect(),
+            );
+        }
+        let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let Some(array) = self.types.find_array(integer.semantic_id()) else {
+            self.errors
+                .push(MirError::missing_type(span, "tensor shape extent list"));
+            return None;
+        };
+        let Some(option) = self.types.find_equal(&Type::Option(integer.semantic_id())) else {
+            self.errors
+                .push(MirError::missing_type(span, "tensor shape extent option"));
+            return None;
+        };
+        let (array_ty, option_ty) = (MirType::semantic(array), MirType::semantic(option));
+        let shape_value = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorShape),
+            vec![MirOperand::Place(tensor.clone())],
+            array_ty,
+            span,
+        );
+        let mut bounds = Vec::with_capacity(rank);
+        for axis in 0..rank {
+            let bound = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![
+                    shape_value.clone(),
+                    MirOperand::Constant(MirConstant::Int(i64::try_from(axis).ok()?)),
+                ],
+                option_ty,
+                span,
+            );
+            bounds.push(self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: bound, mode: MirOptionUnwrapMode::Assume }),
+                integer,
+                span,
+            ));
+        }
+        Some(bounds)
+    }
+
+    /// Read declared variants for a bare enum-path `ex` source, or return `None`.
+    /// An empty vector means the metadata records no variants, not a failed lookup.
+    pub(super) fn enum_member_variants(&self, source: &HirExpression, mode: HirIteraMode) -> Option<Vec<DefId>> {
+        if !matches!(mode, HirIteraMode::Ex) {
+            return None;
+        }
+        let HirExpressionKind::Path(def_id) = &source.kind else {
+            return None;
+        };
+        self.context.enum_variants.get(def_id).cloned()
+    }
+
+    /// Construct empty-payload enum members in declaration order as a list operand.
+    /// Caller must supply unit variants and their enum type; no payload check occurs
+    /// here. Missing list type is diagnosed. Returns the operand and its list type.
+    pub(super) fn construct_enum_member_list(
+        &mut self,
+        enum_ty: TypeId,
+        variants: &[DefId],
+        span: Span,
+    ) -> Option<(MirOperand, TypeId)> {
+        let array_ty = self.require_array(enum_ty, span, "itera enum member list")?;
+        let mir_enum_ty = MirType::semantic(enum_ty);
+        let fields = variants
+            .iter()
+            .map(|variant| {
+                MirAggregateItem::Operand(self.construct_temp(
+                    MirAggregateKind::EnumVariant(*variant),
+                    MirAggregateFields::Ordered(Vec::new()),
+                    mir_enum_ty,
+                    span,
+                ))
+            })
+            .collect();
+        let operand = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(fields),
+            MirType::semantic(array_ty),
+            span,
+        );
+        Some((operand, array_ty))
+    }
+
+    /// Lower collections through indexed, shaped, or bounded-split strategies.
+    /// Materialize enum members/intervals; snapshot maps, sets, and text as required.
+    /// Mark direct generators before materialization, refresh growing cursor lengths,
+    /// and settle failable generators afterward. Unsupported/missing facts yield `None`.
+    pub(super) fn lower_array_itera(&mut self, iter: &ArrayIteraLowering<'_>) -> Option<()> {
+        let Some(iter_ty) = iter.iter.ty else {
+            self.errors
+                .push(MirError::missing_type(iter.iter.span, "itera collection source"));
+            return None;
+        };
+        // A bare enum path names a member series, not a runtime enum value.
+        let enum_member_array = match self.enum_member_variants(iter.iter, iter.mode) {
+            Some(variants) => Some(self.construct_enum_member_list(iter_ty, &variants, iter.iter.span)?),
+            None => None,
+        };
+        let interval_element = iter.materialized.as_ref().map(|(_, element)| *element);
+        let collection_kind = match &enum_member_array {
+            Some(_) => CollectionIteraKind::Array(iter_ty),
+            None => match interval_element {
+                Some(element) => CollectionIteraKind::Array(element),
+                None => self.classify_collection_itera(iter_ty, iter.mode, iter.coordinates.len()),
+            },
+        };
+        if matches!(&collection_kind, CollectionIteraKind::Unsupported) {
+            let is_map = matches!(self.normalized_type(iter_ty), Type::Map(_, _) | Type::Ledger(_, _));
+            self.errors.push(MirError::unsupported(
+                iter.iter.span,
+                if matches!(iter.mode, HirIteraMode::Ex) && is_map {
+                    "itera ex over tabula before map value iteration MIR lowering"
+                } else {
+                    "itera collection before iterator MIR lowering"
+                },
+            ));
+            return None;
+        }
+
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        // Materialized sources use list storage; borrowed sources use their payload type.
+        let collection_semantic = match &enum_member_array {
+            Some((_, array_ty)) => *array_ty,
+            None => match interval_element {
+                Some(element) => self.require_array(element, iter.iter.span, "itera ab interval source list")?,
+                None => match self.normalized_type(iter_ty) {
+                    Type::Ref(_, inner) => *inner,
+                    _ => iter_ty,
+                },
+            },
+        };
+        let collection = match enum_member_array {
+            Some((operand, _)) => operand,
+            None => match &iter.materialized {
+                Some((operand, _)) => operand.clone(),
+                None => self.lower_expr_value(iter.iter)?,
+            },
+        };
+        let stepped_callee = self.mark_stepped_cursor_stream(&collection, &collection_kind, iter.mode);
+        let stepped = stepped_callee.is_some();
+        let (collection, collection_ty) = match &collection_kind {
+            CollectionIteraKind::Cursor(element) | CollectionIteraKind::AsyncCursor(element) if stepped => (
+                collection,
+                MirType::semantic(self.require_array(*element, iter.iter.span, "itera cursor element list")?),
+            ),
+            CollectionIteraKind::Text(element) => {
+                let snapshot = self.text_scalar_snapshot(collection, *element, iter.iter.span)?;
+                let array_ty =
+                    MirType::semantic(self.require_array(*element, iter.iter.span, "itera text scalar list")?);
+                (MirOperand::Place(snapshot), array_ty)
+            }
+            CollectionIteraKind::Cursor(element) | CollectionIteraKind::AsyncCursor(element) => {
+                let array = self.require_array(*element, iter.iter.span, "itera cursor snapshot list")?;
+                let array_ty = MirType::semantic(array);
+                let snapshot = self.runtime_call_value(
+                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::DrainCursor),
+                    vec![collection],
+                    array_ty,
+                    iter.iter.span,
+                );
+                (snapshot, array_ty)
+            }
+            _ => (collection, MirType::semantic(collection_semantic)),
+        };
+        let settle = stepped_callee.and_then(|callee| {
+            self.context
+                .function_errors
+                .get(&callee)
+                .copied()
+                .map(|err_ty| (collection.clone(), err_ty))
+        });
+        let collection = self.materialize_operand_place(collection, collection_ty, iter.iter.span);
+        if let CollectionIteraKind::Shaped { element, rank, literal, matrix } = &collection_kind {
+            return self.lower_shaped_itera(iter, collection, *element, *rank, literal.as_deref(), *matrix);
+        }
+
+        let entries_map =
+            matches!(&collection_kind, CollectionIteraKind::MapEntries { .. }).then(|| collection.clone());
+        // Direct bracket stores may insert keys; detect size changes at every loop test.
+        let size_guard_map = (matches!(
+            &collection_kind,
+            CollectionIteraKind::MapKeys(_)
+                | CollectionIteraKind::MapValues(_)
+                | CollectionIteraKind::MapEntries { .. }
+        ) && {
+            let source = match &iter.iter.kind {
+                HirExpressionKind::NonNull(inner, radix_hir::HirNonNullKind::Value) => inner,
+                _ => iter.iter,
+            };
+            matches!(&source.kind, HirExpressionKind::Path(def) if body_bracket_stores_into(iter.body, *def))
+        })
+        .then(|| collection.clone());
+        let (iteration_place, binding_ty, array_de) = match &collection_kind {
+            CollectionIteraKind::Array(item) => {
+                let item_ty = MirType::semantic(*item);
+                let binding_ty = if matches!(iter.mode, HirIteraMode::De) {
+                    numerus
+                } else {
+                    item_ty
+                };
+                (collection, binding_ty, matches!(iter.mode, HirIteraMode::De))
+            }
+            CollectionIteraKind::Queue(item) | CollectionIteraKind::Stack(item) => {
+                (collection, MirType::semantic(*item), false)
+            }
+            CollectionIteraKind::MapKeys(key) => {
+                let (snapshot_place, binding_ty) =
+                    self.lower_map_itera_snapshot(collection, *key, MirCollectionOp::Keys, iter.iter.span)?;
+                (snapshot_place, binding_ty, false)
+            }
+            CollectionIteraKind::SetElements(element) => {
+                let (snapshot_place, binding_ty) =
+                    self.lower_set_itera_snapshot(collection, collection_semantic, *element, iter.iter.span)?;
+                (snapshot_place, binding_ty, false)
+            }
+            CollectionIteraKind::MapValues(value) => {
+                let (snapshot_place, binding_ty) =
+                    self.lower_map_itera_snapshot(collection, *value, MirCollectionOp::Values, iter.iter.span)?;
+                (snapshot_place, binding_ty, false)
+            }
+            CollectionIteraKind::MapEntries { key, value } => {
+                let (snapshot_place, _) =
+                    self.lower_map_itera_snapshot(collection, *key, MirCollectionOp::Keys, iter.iter.span)?;
+                (snapshot_place, MirType::semantic(*value), false)
+            }
+            CollectionIteraKind::Cursor(value) | CollectionIteraKind::AsyncCursor(value) => {
+                (collection, MirType::semantic(*value), false)
+            }
+            CollectionIteraKind::Tensor(elem, _) => {
+                // Bounds prove each projected lane live.
+                (collection, MirType::semantic(*elem), false)
+            }
+            CollectionIteraKind::BoundedArray(elem, _) => (collection, MirType::semantic(*elem), false),
+            CollectionIteraKind::Bytes(element) | CollectionIteraKind::Text(element) => {
+                (collection, MirType::semantic(*element), false)
+            }
+            // Shaped kinds returned above; unsupported kinds must not reach index emission.
+            CollectionIteraKind::Shaped { .. } | CollectionIteraKind::Unsupported => {
+                self.errors.push(MirError::unsupported(
+                    iter.iter.span,
+                    "itera collection before iterator MIR lowering",
+                ));
+                return None;
+            }
+        };
+
+        let size_guard = size_guard_map.map(|map_place| {
+            let start = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(map_place.clone())],
+                numerus,
+                iter.span,
+            );
+            (map_place, start)
+        });
+        if let CollectionIteraKind::BoundedArray(_, capacity) = &collection_kind {
+            let text = matches!(
+                self.normalized_type(collection_semantic),
+                Type::BoundedAscii { .. } | Type::BoundedTextus { .. }
+            );
+            if self.is_device_lowering() {
+                return self.lower_bounded_array_itera_kernel_reduction(
+                    iter,
+                    &iteration_place,
+                    binding_ty,
+                    *capacity,
+                    text,
+                );
+            }
+            return self.lower_bounded_array_itera_split(iter, iteration_place, binding_ty, *capacity, text);
+        }
+
+        let index = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: iter.span });
+        self.assign(
+            MirPlace::local(index),
+            MirOperand::Constant(MirConstant::Int(0)),
+            numerus,
+            iter.span,
+        );
+
+        // Stepped/content-frame cursors can grow on demand, so their length cannot be hoisted.
+        let hoisted_length = if stepped || self.is_frame_cursor_walk(&collection_kind) {
+            None
+        } else if let CollectionIteraKind::Tensor(_, literal_lanes) = &collection_kind {
+            let literal = literal_lanes.map(|lanes| [lanes]);
+            let bounds =
+                self.tensor_axis_bounds(&iteration_place, literal.as_ref().map(<[i64; 1]>::as_slice), 1, iter.span)?;
+            bounds.into_iter().next()
+        } else {
+            Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(iteration_place.clone())],
+                numerus,
+                iter.span,
+            ))
+        };
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: binding_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+        if let (CollectionIteraKind::Array(_), [(coordinate, _)]) = (&collection_kind, iter.coordinates) {
+            self.bindings
+                .insert(*coordinate, LocalBinding { local: index, ty: numerus });
+        }
+
+        let cond_id = self.fresh_block(iter.span);
+        let body_id = self.fresh_block(iter.body.span);
+        let increment_id = self.fresh_block(iter.span);
+        let after_id = self.fresh_block(iter.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), iter.span);
+
+        self.switch_to(cond_id);
+        if let Some((map_place, start)) = size_guard {
+            let current = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(map_place)],
+                numerus,
+                iter.span,
+            );
+            let changed = self.binary_temp(MirBinOp::NotEq, current, start, bivalens, iter.span);
+            let trap_id = self.fresh_block(iter.span);
+            let step_id = self.fresh_block(iter.span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: changed, then_block: trap_id, else_block: step_id },
+                iter.span,
+            );
+            self.switch_to(trap_id);
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_map_changed_size));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
+                },
+                span: iter.span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, iter.span);
+            self.switch_to(step_id);
+        }
+        let length = match hoisted_length {
+            Some(length) => length,
+            None => self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(iteration_place.clone())],
+                numerus,
+                iter.span,
+            ),
+        };
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(index)),
+            length.clone(),
+            bivalens,
+            iter.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_id, else_block: after_id },
+            iter.span,
+        );
+
+        self.switch_to(body_id);
+        let stack_reverse = matches!(&collection_kind, CollectionIteraKind::Stack(_));
+        let source_index = if stack_reverse {
+            // Stacks reverse the source index, not the zero-based visit counter.
+            let from_end = self.binary_temp(
+                MirBinOp::Sub,
+                length.clone(),
+                MirOperand::Place(MirPlace::local(index)),
+                numerus,
+                iter.span,
+            );
+            self.binary_temp(
+                MirBinOp::Sub,
+                from_end,
+                MirOperand::Constant(MirConstant::Int(1)),
+                numerus,
+                iter.span,
+            )
+        } else {
+            MirOperand::Place(MirPlace::local(index))
+        };
+        let value = if let (CollectionIteraKind::MapEntries { key, .. }, Some(map_place)) =
+            (&collection_kind, entries_map.clone())
+        {
+            let mut key_place = iteration_place;
+            key_place
+                .projections
+                .push(MirProjection::Index(source_index));
+            self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
+        } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
+            // Opaque queue/stack handles need runtime indexing, not physical projections.
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Index),
+                vec![MirOperand::Place(iteration_place.clone()), source_index],
+                binding_ty,
+                iter.span,
+            )
+        } else if array_de {
+            source_index
+        } else {
+            let mut indexed = iteration_place;
+            indexed.projections.push(MirProjection::Index(source_index));
+            MirOperand::Place(indexed)
+        };
+        self.assign(MirPlace::local(binding), value, binding_ty, iter.span);
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
+        self.visit_block(iter.body);
+        self.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
+
+        self.switch_to(increment_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            iter.span,
+        );
+        self.assign(MirPlace::local(index), next, numerus, iter.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), iter.span);
+
+        self.switch_to(after_id);
+        if let Some((operand, err_ty)) = settle {
+            let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+            self.lower_failable_call(MirCallee::Value(operand), Vec::new(), unit, err_ty, None, iter.span);
+        }
+        Some(())
+    }
+
+    /// Lower aligned list sources using one shared index and no truncation.
+    ///
+    /// Requires nonempty `sources`, one binder per source, and at most one coordinate
+    /// from analysis; the coordinate, if present, names the shared counter. Sources
+    /// are materialized left to right, then every length is compared with the first.
+    /// Mismatch emits a runtime panic edge before any iteration executes.
+    ///
+    /// # Errors
+    /// Missing types, non-list sources, non-`vacuum` results, or failed lowering return
+    /// `None`; successful construction returns unit, not proof of runtime lengths.
+    ///
+    /// # Panics
+    /// An empty `sources` slice indexes a missing first collection; counts are assumed,
+    /// not validated here, and extra binders/coordinates are not all consumed.
+    pub(in crate::lower) fn lower_itera_lockstep_expr(
+        &mut self,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let ty = self.expr_ty(expr)?;
+        if !self.is_vacuum(ty) {
+            self.errors
+                .push(MirError::unsupported(expr.span, "itera expression with non-vacuum result"));
+            return None;
+        }
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+
+        let mut collections = Vec::with_capacity(sources.len());
+        for source in sources {
+            let Some(source_ty) = source.ty else {
+                self.errors
+                    .push(MirError::missing_type(source.span, "itera lockstep collection source"));
+                return None;
+            };
+            let semantic = match self.normalized_type(source_ty) {
+                Type::Ref(_, inner) => *inner,
+                _ => source_ty,
+            };
+            let element = match self.types.get(semantic) {
+                Type::Array(inner)
+                | Type::BoundedArray { element: inner, .. }
+                | Type::RangedArray { element: inner, .. } => *inner,
+                _ => {
+                    self.errors.push(MirError::unsupported(
+                        source.span,
+                        "itera lockstep source before lista MIR lowering",
+                    ));
+                    return None;
+                }
+            };
+            let collection = self.lower_expr_value(source)?;
+            let collection_ty = MirType::semantic(semantic);
+            let place = self.materialize_operand_place(collection, collection_ty, source.span);
+            collections.push((place, MirType::semantic(element)));
+        }
+
+        let first_length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collections[0].0.clone())],
+            numerus,
+            expr.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+        let mismatch_message =
+            MirOperand::Constant(MirConstant::String(self.context.diagnostic_lockstep_length_mismatch));
+        for (place, _) in &collections[1..] {
+            let length = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(place.clone())],
+                numerus,
+                expr.span,
+            );
+            let equal = self.binary_temp(MirBinOp::Eq, first_length.clone(), length, bivalens, expr.span);
+            let ok_id = self.fresh_block(expr.span);
+            let mismatch_id = self.fresh_block(expr.span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: equal, then_block: ok_id, else_block: mismatch_id },
+                expr.span,
+            );
+            self.switch_to(mismatch_id);
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Panic,
+                        args: vec![mismatch_message.clone()],
+                        return_ty: numquam,
+                    },
+                },
+                span: expr.span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
+            self.switch_to(ok_id);
+        }
+
+        let index = self.next_local_id();
+        let coordinate_name = coordinates.first().map(|(_, name)| *name);
+        self.locals.push(MirLocalDecl {
+            id: index,
+            name: coordinate_name,
+            ty: numerus,
+            mutable: true,
+            span: expr.span,
+        });
+        if let Some((coordinate_def, _)) = coordinates.first() {
+            self.bindings
+                .insert(*coordinate_def, LocalBinding { local: index, ty: numerus });
+        }
+        self.assign(
+            MirPlace::local(index),
+            MirOperand::Constant(MirConstant::Int(0)),
+            numerus,
+            expr.span,
+        );
+
+        let mut binder_locals = Vec::with_capacity(bindings.len());
+        for ((binding_def, binding_name), (_, element_ty)) in bindings.iter().zip(collections.iter()) {
+            let binding = self.next_local_id();
+            self.locals.push(MirLocalDecl {
+                id: binding,
+                name: Some(*binding_name),
+                ty: *element_ty,
+                mutable: true,
+                span: expr.span,
+            });
+            self.bindings
+                .insert(*binding_def, LocalBinding { local: binding, ty: *element_ty });
+            binder_locals.push((binding, *element_ty));
+        }
+
+        let cond_id = self.fresh_block(expr.span);
+        let body_id = self.fresh_block(body.span);
+        let increment_id = self.fresh_block(expr.span);
+        let after_id = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(cond_id);
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(index)),
+            first_length,
+            bivalens,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_id, else_block: after_id },
+            expr.span,
+        );
+
+        self.switch_to(body_id);
+        for ((place, _), (binder_local, binder_ty)) in collections.iter().zip(binder_locals.iter()) {
+            let mut indexed = place.clone();
+            indexed
+                .projections
+                .push(MirProjection::Index(MirOperand::Place(MirPlace::local(index))));
+            self.assign(
+                MirPlace::local(*binder_local),
+                MirOperand::Place(indexed),
+                *binder_ty,
+                expr.span,
+            );
+        }
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
+        self.visit_block(body);
+        self.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), expr.span);
+
+        self.switch_to(increment_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            expr.span,
+        );
+        self.assign(MirPlace::local(index), next, numerus, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(after_id);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// Lower a supported bounded-list reduction in a device body as N straight-line steps.
+    /// The lane value is selected against the reduction identity before the body runs, so dead
+    /// slots cannot affect the accumulator. Other bodies fail closed until their effects can be
+    /// represented safely without control flow.
+    pub(super) fn lower_bounded_array_itera_kernel_reduction(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: &MirPlace,
+        binding_ty: MirType,
+        capacity: i64,
+        text: bool,
+    ) -> Option<()> {
+        let Some((accumulator, identity, reduction)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types)
+        else {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list iteration requires a supported pure reduction body",
+            ));
+            return None;
+        };
+        if text || !(0..=10).contains(&capacity) {
+            self.errors.push(MirError::unsupported(
+                iter.span,
+                "device bounded-list reduction capacity must be between 0 and 10",
+            ));
+            return None;
+        }
+
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collection.clone())],
+            numerus,
+            iter.iter.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: binding_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+
+        for lane in 0..capacity {
+            let live = self.binary_temp(
+                MirBinOp::Lt,
+                MirOperand::Constant(MirConstant::Int(lane)),
+                length.clone(),
+                boolean,
+                iter.span,
+            );
+            let mut indexed = collection.clone();
+            indexed
+                .projections
+                .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
+            let selected = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live.clone(),
+                    MirOperand::Place(indexed),
+                    MirOperand::Constant(identity.clone()),
+                ],
+                binding_ty,
+                iter.span,
+            );
+            self.assign(MirPlace::local(binding), selected, binding_ty, iter.span);
+
+            // Input selection makes eager evaluation safe; selecting the result as well keeps the
+            // accumulator unchanged for dead lanes, including signed-zero edge cases.
+            let reduced = self.lower_expr_value(reduction)?;
+            let Some(accumulator_binding) = self.bindings.get(&accumulator).copied() else {
+                self.errors.push(MirError::validation(
+                    iter.span,
+                    "bounded-list reduction accumulator binding is unavailable",
+                ));
+                return None;
+            };
+            let selected_result = self.runtime_call_value(
+                MirIntrinsic::TensorLift(MirLiftOp::Select),
+                vec![
+                    live,
+                    reduced,
+                    MirOperand::Place(MirPlace::local(accumulator_binding.local)),
+                ],
+                accumulator_binding.ty,
+                iter.span,
+            );
+            self.assign(
+                MirPlace::local(accumulator_binding.local),
+                selected_result,
+                accumulator_binding.ty,
+                iter.span,
+            );
+            if !self.current_is_open() {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// Split runtime length into `capacity + 1` unrolled arms; capacity must be 0..=10.
+    /// Arm k reads k live lanes; continue skips a lane, break exits all arms. Text uses
+    /// a scalar snapshot. Invalid lengths take default exit; valid length is assumed.
+    /// Missing types/context yield `None`.
+    pub(super) fn lower_bounded_array_itera_split(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        binding_ty: MirType,
+        capacity: i64,
+        text: bool,
+    ) -> Option<()> {
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let length = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![MirOperand::Place(collection.clone())],
+            numerus,
+            iter.iter.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+        // Snapshot text as scalars; direct text indexing has a different access contract.
+        let reads = if text {
+            self.text_scalar_snapshot(MirOperand::Place(collection), binding_ty.semantic_id(), iter.iter.span)?
+        } else {
+            collection
+        };
+
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: binding_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+
+        let after_id = self.fresh_block(iter.span);
+        let mut cases = Vec::new();
+        for k in 0..=capacity {
+            cases.push(MirSwitchCase { value: MirConstant::Int(k), target: self.fresh_block(iter.span) });
+        }
+        let arm_blocks = cases.iter().map(|case| case.target).collect::<Vec<_>>();
+        self.terminate_current(
+            MirTerminatorKind::Switch { value: length, cases, default: after_id },
+            iter.iter.span,
+        );
+
+        let mut reaches_after = false;
+        for (k, arm_id) in arm_blocks.into_iter().enumerate() {
+            self.switch_to(arm_id);
+            let arm_length = i64::try_from(k).ok()?;
+            for lane in 0..arm_length {
+                // Length arm k proves this literal lane is live.
+                let mut indexed = reads.clone();
+                indexed
+                    .projections
+                    .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
+                self.assign(MirPlace::local(binding), MirOperand::Place(indexed), binding_ty, iter.span);
+                let lane_end = self.fresh_block(iter.span);
+                self.breakables.push(BreakableContext {
+                    perge_target: Some(lane_end),
+                    rumpe_target: after_id,
+                    rumpe_used: false,
+                    resource_depth: self.resource_scopes.len(),
+                });
+                self.visit_block(iter.body);
+                let Some(ctx) = self.breakables.pop() else {
+                    self.errors.push(MirError::validation(
+                        iter.span,
+                        "breakable context popped before its body finished",
+                    ));
+                    return None;
+                };
+                reaches_after |= ctx.rumpe_used;
+                self.terminate_open_current(MirTerminatorKind::Goto(lane_end), iter.span);
+                self.switch_to(lane_end);
+            }
+            reaches_after |= self.terminate_open_current(MirTerminatorKind::Goto(after_id), iter.span);
+        }
+        if reaches_after {
+            self.switch_to(after_id);
+        } else {
+            self.seal_unreachable(after_id, iter.span);
+        }
+        Some(())
+    }
+
+    /// Bind a snapshotted map key, then return the live map's value projection.
+    /// A tuple key is destructured even with one part, matching analyzed coordinate
+    /// types. Analysis must establish coordinate/key-part arity; this helper uses zip.
+    pub(super) fn lower_map_entry_key_binding(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        key: TypeId,
+        key_read: MirPlace,
+        map_place: MirPlace,
+    ) -> MirOperand {
+        let key_ty = MirType::semantic(key);
+        let key_local = self.next_local_id();
+        let key_is_tuple = matches!(self.normalized_type(key), Type::Tuple(_));
+        let single = match iter.coordinates {
+            [(coordinate, name)] if !key_is_tuple => Some((*coordinate, *name)),
+            _ => None,
+        };
+        self.locals.push(MirLocalDecl {
+            id: key_local,
+            name: single.map(|(_, name)| name),
+            ty: key_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.assign(MirPlace::local(key_local), MirOperand::Place(key_read), key_ty, iter.span);
+        if let Some((coordinate, _)) = single {
+            self.bindings
+                .insert(coordinate, LocalBinding { local: key_local, ty: key_ty });
+        } else {
+            let parts = match self.normalized_type(key) {
+                Type::Tuple(parts) => parts.clone(),
+                _ => Vec::new(),
+            };
+            for (position, ((coordinate, name), part)) in iter.coordinates.iter().zip(parts).enumerate() {
+                let part_ty = MirType::semantic(part);
+                let part_local = self.next_local_id();
+                self.locals.push(MirLocalDecl {
+                    id: part_local,
+                    name: Some(*name),
+                    ty: part_ty,
+                    mutable: true,
+                    span: iter.span,
+                });
+                let mut part_read = MirPlace::local(key_local);
+                part_read
+                    .projections
+                    .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(
+                        i64::try_from(position).unwrap_or(i64::MAX),
+                    ))));
+                self.assign(MirPlace::local(part_local), MirOperand::Place(part_read), part_ty, iter.span);
+                self.bindings
+                    .insert(*coordinate, LocalBinding { local: part_local, ty: part_ty });
+            }
+        }
+        let mut value_read = map_place;
+        value_read
+            .projections
+            .push(MirProjection::Index(MirOperand::Place(MirPlace::local(key_local))));
+        MirOperand::Place(value_read)
+    }
+
+    /// Convert a set to a list snapshot and return its place and element type.
+    /// No order is promised. Missing list metadata or terminated conversion yields `None`.
+    pub(super) fn lower_set_itera_snapshot(
+        &mut self,
+        collection: MirPlace,
+        set_ty: TypeId,
+        element: TypeId,
+        span: Span,
+    ) -> Option<(MirPlace, MirType)> {
+        let element_ty = MirType::semantic(element);
+        let Some(array) = self.types.find_array(element) else {
+            self.errors
+                .push(MirError::missing_type(span, "copia element list snapshot"));
+            return None;
+        };
+        let array_ty = MirType::semantic(array);
+        let snapshot = self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: MirType::semantic(set_ty),
+                target_ty: array_ty,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Place(collection)],
+            array_ty,
+            span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+        let snapshot_place = self.materialize_operand_place(snapshot, array_ty, span);
+        Some((snapshot_place, element_ty))
+    }
+
+    /// Snapshot map keys or values into an existing list type and materialize it.
+    /// No order is imposed here. Missing list types are errors; a terminated call
+    /// returns `None`. Debug builds assert that `op` is `Keys` or `Values`.
+    pub(super) fn lower_map_itera_snapshot(
+        &mut self,
+        collection: MirPlace,
+        element: TypeId,
+        op: MirCollectionOp,
+        span: Span,
+    ) -> Option<(MirPlace, MirType)> {
+        debug_assert!(matches!(op, MirCollectionOp::Keys | MirCollectionOp::Values));
+        let element_ty = MirType::semantic(element);
+        let array_id = self.require_array(element, span, "itera map snapshot list")?;
+        let array_ty = MirType::semantic(array_id);
+        let snapshot = self.runtime_call_value(
+            MirIntrinsic::Collection(op),
+            vec![MirOperand::Place(collection)],
+            array_ty,
+            span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+        let snapshot_place = self.materialize_operand_place(snapshot, array_ty, span);
+        Some((snapshot_place, element_ty))
+    }
+}

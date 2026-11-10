@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+term = "modulus<u64>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "nucleum_sugar", "param_list", "parameter", "itera_stmt", "filum_clause", "incipit_stmt"]
+category = "arithmetic"
+summary = "Wrapping u64 host arithmetic retains its bit pattern through device-route kernel dispatch."
+syntax = "wrapping<u64> state; state ← state + gamma; splitmix64"
+related = ["wrapping<u64>", "device", "clif-jit"]
+
++++ faber
+@ public
+kernel dummy(tensor<f32, [1]> in, mut tensor<f32, [1]> out) → void {
+    out[0] ← in[0]
+}
+
+main {
+    let wrapping<u64> gamma ← 0x9e3779b97f4a7c15
+    let wrapping<u64> m1 ← 0xbf58476d1ce4e5b5
+    let wrapping<u64> m2 ← 0x94d049bb133111eb
+    mut wrapping<u64> st ← 42 ↦ wrapping<u64>
+    mut tensor<f32, [1]> out ← tensor<f32, [1]> {}
+    let tensor<f32, [1]> inp ← [1.0] ↦ tensor<f32, [1]>
+    dummy(inp, mut out)
+    let list<f32> ov ← out.flatten()
+    print "k,§"(ov[0])
+    for range 0 ‥ 6 let i {
+        st ← st + gamma
+        mut wrapping<u64> z ← st
+        z ← (z ⊻ (z ⇒ 30)) * m1
+        z ← (z ⊻ (z ⇒ 27)) * m2
+        z ← z ⊻ (z ⇒ 31)
+        let u64 d ← z ↦ u64 ⊥ 0
+        print "d,§"(d ⇒ 1)
+    }
+}
+
++++ text stdout
+k,1.0
+d,7677618015923734690
+d,8576384174174816755
+d,8096341394230448785
+d,2319695020527271598
+d,7517226546943366688
+d,1196610646175113144

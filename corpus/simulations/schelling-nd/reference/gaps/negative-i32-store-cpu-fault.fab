@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel neg_store(tensor<i32, [1]> in, mut tensor<i32, [4]> out) → void {
+    for from out at [y] thread lane let ov {
+        if y ≡ 0 then {
+            out[y] ← -1
+        } elif y ≡ 1 then {
+            out[y] ← 2147483647
+        } elif y ≡ 2 then {
+            out[y] ← in[0]
+        } else {
+            out[y] ← 0
+        }
+    }
+}
+
+main {
+    let tensor<i32, [1]> inp ← [-3] ↦ tensor<i32, [1]>
+    mut tensor<i32, [4]> out ← tensor<i32, [4]> {}
+    neg_store(inp, mut out)
+    let list<i32> of_ ← out.flatten()
+    print "o0,§"(of_[0])
+    print "o1,§"(of_[1])
+    print "o2,§"(of_[2])
+}

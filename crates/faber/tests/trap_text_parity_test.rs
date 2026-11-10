@@ -14,6 +14,8 @@
 //! appended to a progress log under `CARGO_TARGET_TMPDIR` that survives even
 //! an external kill of the whole process group.
 
+#![cfg(all(feature = "runner", feature = "mir-clif", feature = "device-runtime"))]
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -366,7 +368,16 @@ fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, St
         "runner run",
         budget,
     );
-    (output.status.code(), first_stderr_line(&output.stderr))
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let receipt = "engine: runner (explicit reference)\n";
+    assert!(
+        stderr.starts_with(receipt),
+        "{case}: explicit reference route receipt missing: {stderr}"
+    );
+    (
+        output.status.code(),
+        first_stderr_line(stderr[receipt.len()..].as_bytes()),
+    )
 }
 
 fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Option<i32>, String) {

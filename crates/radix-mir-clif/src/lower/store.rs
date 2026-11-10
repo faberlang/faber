@@ -1,7 +1,13 @@
 //! Conversion entry points and store policy: `convert`, explicit conversions, optional
 //! boxing, and the integer and decimal store checks a destination applies.
 
-use super::*;
+use super::{
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
+    MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
+    abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
+    rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
+    wrapping_u64_to_u64,
+};
 
 impl FunctionLower<'_, '_> {
     /// Dispatch materialization/explicit conversion/store policy; only drains may omit
@@ -149,6 +155,24 @@ impl FunctionLower<'_, '_> {
             self.builder.def_var(variable, exact);
             return Ok(());
         }
+        if conversion.store.is_none()
+            && wrapping_u64_to_u64(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            if !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("wrapping u64 to u64 without exact flow"));
+            }
+            let (value, rep) = self.scalar_wide(argument)?;
+            if rep != Rep::Int || !self.is_wide(value) {
+                return Err(Decline::new("wrapping u64 exact conversion carrier"));
+            }
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
         if bytes_u64_read(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -170,7 +194,8 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             return self.wide_u64_to_int_convert(conversion, value, to, variable);
         }
-        let value = if rep == Rep::Int {
+        let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
+        let value = if rep == Rep::Int && target_rep != Rep::Text {
             self.conversion_source_int(conversion, value)?
         } else {
             value
@@ -197,6 +222,44 @@ impl FunctionLower<'_, '_> {
         {
             return self.struct_json_convert(conversion, value, variable);
         }
+        // An open-data document decoded as a struct: one field walk with the interpreter's
+        // missing-field policy.
+        if rep == Rep::Opt
+            && slot_rep == Rep::Record
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Struct(_)
+            )
+        {
+            let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
+            let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
+            // Keep the dedicated valor collection decoder on its original path: it implements
+            // collection-valued defaults and validates matching collection tags in the source map.
+            if matches!(source, Type::Primitive(Primitive::Valor))
+                && let Type::Struct(def) = target
+                && self
+                    .state
+                    .input
+                    .structs
+                    .fields
+                    .get(def)
+                    .is_some_and(|fields| {
+                        fields.values().all(|field_ty| {
+                            matches!(
+                                resolve(self.state.input.types, field_ty.semantic_id()),
+                                Type::Array(_) | Type::Map(..) | Type::Set(_)
+                            )
+                        })
+                    })
+            {
+                return self.valor_struct_convert(conversion, value, variable);
+            }
+            return self.struct_json_decode(conversion, value, variable);
+        }
         // The operand carrier, not its declared open-data type, selects the payload tag.
         if rep != Rep::Opt
             && slot_rep == Rep::Opt
@@ -217,7 +280,7 @@ impl FunctionLower<'_, '_> {
             return Ok(());
         }
         // The same box, read under the other open-data name: identity for a type onto itself,
-        // and for a json document read as `valor` (which accepts every document).
+        // and for a json document read as `value` (which accepts every document).
         let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
         let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
         // EDGE: a struct converted onto its own type keeps its record handle, as a plain copy does.
@@ -243,6 +306,13 @@ impl FunctionLower<'_, '_> {
         {
             self.builder.def_var(variable, value);
             return Ok(());
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Record
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(target, Type::Struct(_))
+        {
+            return self.valor_struct_convert(conversion, value, variable);
         }
         if rep == Rep::Opt
             && slot_rep == Rep::Map
@@ -307,7 +377,7 @@ impl FunctionLower<'_, '_> {
         }
         self.refuse_nested_tuple_display(argument)?;
         let narrow = self.float_narrow(argument);
-        let rendered = self.render_text_at(value, rep, narrow)?;
+        let rendered = self.render_text_operand(value, rep, argument, narrow, false)?;
         self.builder.def_var(variable, rendered);
         Ok(())
     }

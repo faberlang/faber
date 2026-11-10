@@ -5,12 +5,12 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "async"
 canonical = true
 summary = "Braced canonical @ futura unit marker."
-syntax = "@ futura { }"
+syntax = "@ futura"
 related = ["futura", "annotation-sugar"]
 locale = "en"
 
 +++ faber
-@ future { }
+@ future
 fn f() → void {
     return
 }

@@ -228,7 +228,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
 }
 
 #[test]
-fn async_callable_import_wraps_declared_return_in_promissum() {
+fn async_callable_import_wraps_declared_return_in_promise() {
     let callable = InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),

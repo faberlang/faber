@@ -33,12 +33,12 @@ fn generator_call_binds_to_cursor() {
 }
 
 #[test]
-fn generator_call_is_not_a_lista() {
+fn generator_call_is_not_a_list() {
     assert!(errors(&program("sit lista<numerus> xs ← gen()")) > 0);
 }
 
 #[test]
-fn generator_call_collects_to_lista_by_conversion() {
+fn generator_call_collects_to_list_by_conversion() {
     assert_eq!(
         errors(&program("sit lista<numerus> xs ← gen() ↦ lista<numerus>")),
         0

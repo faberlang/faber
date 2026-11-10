@@ -10,10 +10,13 @@
 //! Builder/arena misuse and dependency panics are not caught. Translation performs no diagnostic,
 //! file or process I/O; generated runtime calls may allocate, print or terminate when executed.
 //!
-//! `abi.rs` owns runtime signatures/tags. Concern modules handle function frames, calls,
-//! operands, options, runtime effects, conversations, display, stores, devices and arithmetic;
-//! sibling modules cover closures, collections, conversions, decimal methods, lifts and wide
-//! arithmetic. `entry_shims.rs` wraps entries and `jit.rs` finishes objects/images.
+//! `abi.rs` owns runtime signatures/tags. This file keeps the module and function state and the
+//! dispatchers (`run`, `statement`, `assign`, `value`, `terminator`); children in `lower/` extend
+//! `FunctionLower` by concern: `frame`, `slots`, `operand`, `optional`, `calls` (including
+//! `runtime_call`), `runtime`, `device`, `sermo`, `display`, `store`, `arith`, plus closures,
+//! collections, conversions, decimal methods, list lifts, places and wide arithmetic.
+//! `entry_shims.rs` wraps entries and `jit.rs` finishes objects/images. MIR arrives via
+//! `radix-mir-lower`, `radix-mir` and `capability.rs`.
 
 use crate::capability::DeviceRoute;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -28,11 +31,12 @@ use radix_lexer::Interner;
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId,
     MirCallee, MirCaptureMode, MirClosureEnvironment, MirClosureEnvironmentId, MirCollectionOp,
-    MirConstant, MirConversion, MirDiagnosticKind, MirFunction, MirFunctionId, MirIntrinsic,
-    MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp, MirParamMode,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
+    MirConstant, MirConversion, MirDeviceBlockOp, MirDiagnosticKind, MirFunction, MirFunctionId,
+    MirIntrinsic, MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase,
+    MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
+    MirValueKind,
 };
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
@@ -44,10 +48,8 @@ use crate::abi::{self, AbiTy, RuntimeSymbol};
 pub(crate) use wide::PatternFacts;
 
 mod arith;
-mod call;
 mod closure;
 mod collections;
-mod conversation;
 mod convert;
 mod decimal_methods;
 mod device;
@@ -55,19 +57,22 @@ mod display;
 mod entry_shims;
 mod frame;
 mod jit;
+pub(crate) use jit::jit_libcall_symbols;
+mod calls;
+mod lift;
 mod operand;
-mod option;
+mod optional;
+mod place;
 mod runtime;
+mod sermo;
 mod slots;
 mod store;
-pub(crate) use jit::jit_libcall_symbols;
-mod lift;
-mod place;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
     numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -288,6 +293,25 @@ pub struct ProgramInput<'a> {
     pub device: Option<&'a DeviceRoute>,
 }
 
+/// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
+/// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
+fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match resolve(types, ty) {
+        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Map(_, element)
+        | Type::Option(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
+        _ => false,
+    }
+}
+
 /// Physical carriers, not semantic types: integers may be wide between stores; handles are `i64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rep {
@@ -478,17 +502,50 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
         // A dense tensor is a bridge registry handle; the element selects the dense cell
-        // kind both the creation call and the bridge agree on. Matrix, sparse and atomic
-        // device values have no bridge carrier and keep falling through.
-        Type::Tensor(element, _) if dense_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
+        // kind both the creation call and the bridge agree on. A vector element whose lanes
+        // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
+        // the interpreter's construction does. Matrix, sparse and atomic device values have
+        // no bridge carrier and keep falling through.
+        Type::Tensor(element, _)
+            if dense_kind_code(table, *element).is_some()
+                || dense_vector_lanes(table, *element).is_some() =>
+        {
+            Ok(Rep::Tensor)
+        }
         _ => Err(Decline::new("non-scalar value")),
+    }
+}
+
+/// Lane element kind code and lane count for a vector tensor element whose every lane is one
+/// dense scalar, or `None` for any other element. The lane count must be a literal index
+/// expression; a vector of vectors or a runtime width has no bridge carrier. The kind names the
+/// lane scalar only — the tensor's storage keeps boxed vector values, so host element reads of
+/// vector cells stay declined while creation and kernel binding work.
+pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(i64, u32)> {
+    match table.get(element) {
+        Type::Alias(_, inner) => dense_vector_lanes(table, *inner),
+        Type::Vector(lane, width) => {
+            let code = dense_kind_code(table, *lane)?;
+            match table.get_index(*width) {
+                radix_types::IndexExpr::Literal(count) => {
+                    let lanes = u32::try_from(*count).ok()?;
+                    Some((code, lanes))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
 /// Dense backing-kind code for a tensor element, or `None` when the element has no dense
 /// carrier. Mirrors the runner's dense-kind derivation (aliases peel; booleans, floats by
 /// width, and the integer widths with a dense cell participate; everything else does not)
-/// over the wire codes documented in [`crate::abi::device`].
+/// over the wire codes documented in [`crate::abi::device`], with one deliberate
+/// divergence: a `d64` element participates under the signed-64 kind, because a stored
+/// decimal cell is its `i64` mantissa (the same identification the device transport
+/// makes) and the element read/write sites apply the decimal store policy and rebuild
+/// the decimal handle around the raw carrier.
 pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     use crate::abi::device as device_abi;
     match table.get(element) {
@@ -505,7 +562,9 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => {
             Some(device_abi::DENSE_KIND_I32)
         }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+        // A stored `d64` cell is its `i64` mantissa: the same kind, with the
+        // decimal store policy and handle rebuild living at the cell sites.
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::D64) => {
             Some(device_abi::DENSE_KIND_I64)
         }
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8) => Some(device_abi::DENSE_KIND_U8),
@@ -515,6 +574,16 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => {
             Some(device_abi::DENSE_KIND_U64)
         }
+        // A wrapping cell carries its own bits: the host value rep is already
+        // the signed/unsigned integer carrier, so no conversion wraps the cell.
+        Type::ModularWord(width) | Type::SaturatingWord(width) => match width {
+            NumericWidth::I32 => Some(device_abi::DENSE_KIND_I32),
+            NumericWidth::I64 => Some(device_abi::DENSE_KIND_I64),
+            NumericWidth::U8 => Some(device_abi::DENSE_KIND_U8),
+            NumericWidth::U32 => Some(device_abi::DENSE_KIND_U32),
+            NumericWidth::U64 => Some(device_abi::DENSE_KIND_U64),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -930,6 +999,27 @@ enum Slot {
     Temp(MirTempId),
 }
 
+/// Whether a scalar return needs the runner's binary32 store rounding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnRounding {
+    Preserve,
+    F32,
+}
+
+/// Function body mode selected by the MIR signature.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FunctionKind {
+    Ordinary,
+    Generator,
+}
+
+/// Open-data versus other alternate-exit semantics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorChannel {
+    OpenData,
+    Other,
+}
+
 /// Per-function SSA and semantic/physical slots. Value IDs require definition-before-use;
 /// unit has no CLIF value.
 struct FunctionLower<'f, 'a> {
@@ -942,11 +1032,11 @@ struct FunctionLower<'f, 'a> {
     /// Semantic slot types for projection and conversion decisions.
     slot_tys: FxHashMap<Slot, MirType>,
     ret_rep: Rep,
-    ret_narrow: bool,
+    return_rounding: ReturnRounding,
     /// Alternate-exit carrier; `None` means an infallible function.
     error_rep: Option<Rep>,
     /// Whether the alternate exit is `ignotum`, the open-data channel that carries failure text.
-    error_ignotum: bool,
+    error_channel: Option<ErrorChannel>,
     /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
     refs: FxHashMap<&'static str, FuncRef>,
@@ -954,7 +1044,7 @@ struct FunctionLower<'f, 'a> {
     /// Hidden first argument; `None` only before entry binding, never a null-arena default.
     arena: Option<Value>,
     collector: Option<Value>,
-    generator: bool,
+    function_kind: FunctionKind,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
@@ -988,6 +1078,8 @@ struct FunctionLower<'f, 'a> {
     /// Tensor values computed so far in the current block. A value is block-local and may be the
     /// only name of a tensor between its definition and its store, so it is published as well.
     block_tensors: Vec<Value>,
+    /// Error text returned by the latest shape obligation; consumed by an adjacent `TryCall`.
+    pending_shape_error: Option<Value>,
 }
 
 /// The shadow-stack frame through which generated code publishes the tensors it holds.
@@ -1019,16 +1111,25 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         return Err(Decline::new("failable generator function"));
     }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
-    let ret_narrow = ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty);
+    let return_rounding =
+        if ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty) {
+            ReturnRounding::F32
+        } else {
+            ReturnRounding::Preserve
+        };
     let error_rep = function
         .error_ty
         .map(|error_ty| rep_of(state.input.types, error_ty))
         .transpose()?;
-    let error_ignotum = function.error_ty.is_some_and(|error_ty| {
-        matches!(
+    let error_channel = function.error_ty.map(|error_ty| {
+        if matches!(
             resolve(state.input.types, error_ty.semantic_id()),
             Type::Primitive(Primitive::Ignotum)
-        )
+        ) {
+            ErrorChannel::OpenData
+        } else {
+            ErrorChannel::Other
+        }
     });
     let mut context = state.module.make_context();
     context.func.signature = signature;
@@ -1042,14 +1143,18 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             slots: FxHashMap::default(),
             slot_tys: FxHashMap::default(),
             ret_rep,
-            ret_narrow,
+            return_rounding,
             error_rep,
-            error_ignotum,
+            error_channel,
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
             collector: None,
-            generator: function.is_generator,
+            function_kind: if function.is_generator {
+                FunctionKind::Generator
+            } else {
+                FunctionKind::Ordinary
+            },
             cells: handroll::FxHashSet::default(),
             scratch_floor: 0,
             pointer_params: Vec::new(),
@@ -1067,6 +1172,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             tensor_slots: Vec::new(),
             roots: None,
             block_tensors: Vec::new(),
+            pending_shape_error: None,
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -1114,6 +1220,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(created);
             }
             self.block_tensors.clear();
+            self.pending_shape_error = None;
             if !reachable.contains(&block.id) {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
@@ -1204,6 +1311,11 @@ impl FunctionLower<'_, '_> {
 
     /// Projected call results use scratch slots; unsupported aggregates decline.
     fn statement(&mut self, statement: &MirStatement) -> Lowered<()> {
+        // A shape obligation is recoverable only when it immediately guards a failable call.
+        // Any intervening statement preserves the interpreter's fatal-check behavior.
+        if self.pending_shape_error.is_some() {
+            self.trap_pending_shape_error()?;
+        }
         match &statement.kind {
             MirStatementKind::Assign { place, value } => self.assign(place, value),
             MirStatementKind::Call {
@@ -1250,131 +1362,6 @@ impl FunctionLower<'_, '_> {
                     Err(Decline::new("aggregate construction"))
                 }
             },
-        }
-    }
-
-    /// Select intrinsics; erase bookkeeping and refuse unknown operations.
-    fn runtime_call(
-        &mut self,
-        destination: Option<&MirPlace>,
-        call: &MirRuntimeCall,
-    ) -> Lowered<()> {
-        match &call.intrinsic {
-            // Eligibility markers are interpreter bookkeeping, not native instructions.
-            MirIntrinsic::EligibilityScope(_) => Ok(()),
-            MirIntrinsic::Diagnostic(kind) => {
-                let [argument] = call.args.as_slice() else {
-                    return Err(Decline::new("diagnostic arity"));
-                };
-                self.print(*kind, argument)
-            }
-            MirIntrinsic::Convert(conversion) => self.convert(destination, conversion, &call.args),
-            MirIntrinsic::FormatString { template } => {
-                let Some(destination) = destination else {
-                    return Err(Decline::new("format without destination"));
-                };
-                self.format_string(destination, *template, &call.args)
-            }
-            MirIntrinsic::FormatValue { spec } => {
-                let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("format value shape"));
-                };
-                let rendered = self.format_value(*spec, operand)?;
-                self.define_result(destination, Some(rendered), Rep::Text)
-            }
-            MirIntrinsic::Collection(MirCollectionOp::CordCursor) => {
-                let ([text], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("cord cursor shape"));
-                };
-                let (text, rep) = self.scalar(text)?;
-                if !matches!(rep, Rep::Text | Rep::Char) {
-                    return Err(Decline::new("cord cursor over a non-text"));
-                }
-                let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
-                self.define_result(destination, letters, Rep::List)
-            }
-            MirIntrinsic::Sermo(MirSermoOp::DrainCursor) => {
-                let ([cursor], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("cursor drain shape"));
-                };
-                let (cursor, rep) = self.scalar(cursor)?;
-                if rep != Rep::List {
-                    return Err(Decline::new("cursor drain of a non-list"));
-                }
-                let start = self.builder.ins().iconst(types::I64, 0);
-                let end = self.builder.ins().iconst(types::I64, i64::MAX);
-                let copied = self.call_runtime(&abi::LIST_SLICE, &[cursor, start, end])?;
-                self.define_result(destination, copied, Rep::List)
-            }
-            // Storage markers do not release process-global conversations or implement resource
-            // cleanup.
-            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage) => {
-                if destination.is_some() || call.args.len() != 1 {
-                    return Err(Decline::new("release storage marker shape"));
-                }
-                Ok(())
-            }
-            MirIntrinsic::SermoOpen => self.runtime_sermo_open(destination, call),
-            MirIntrinsic::SermoSetOpener => self.runtime_sermo_set_opener(call),
-            MirIntrinsic::Collection(
-                op @ (MirCollectionOp::TensorCreate
-                | MirCollectionOp::TensorFlatten
-                | MirCollectionOp::TensorFromFlat
-                | MirCollectionOp::TensorGet
-                | MirCollectionOp::TensorSet
-                | MirCollectionOp::TensorShape),
-            ) => self.tensor_collection(destination, *op, call, &call.args),
-            MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
-            MirIntrinsic::TensorShapeSize(expression) => {
-                self.tensor_shape_size(destination, expression, &call.args)
-            }
-            MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
-                    && self.state.input.interner.resolve(provider.name) == "argv" =>
-            {
-                let Some(destination) = destination else {
-                    return Err(Decline::new("entry args without destination"));
-                };
-                let list = self
-                    .call_runtime(&abi::device::ENTRY_ARGS, &[])?
-                    .expect("entry args returns a list");
-                self.define_result(destination, Some(list), Rep::List)
-            }
-            MirIntrinsic::Collection(op) => self.collection_op(destination, *op, &call.args),
-            MirIntrinsic::TypeCheck(op) => {
-                let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("type check shape"));
-                };
-                let result = self.type_check(op, operand)?;
-                self.define_result(destination, Some(result), Rep::Bool)
-            }
-            MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
-            MirIntrinsic::Cede => self.runtime_cede(destination, call),
-            MirIntrinsic::CursorStream(stream) => {
-                if stream.stepped {
-                    return Err(Decline::new("stepped cursor stream"));
-                }
-                let Some(destination) = destination else {
-                    return Err(Decline::new("cursor stream without destination"));
-                };
-                self.cursor_stream(destination, stream.callee, &call.args)
-            }
-            MirIntrinsic::Assert => self.runtime_assert(call),
-            MirIntrinsic::Panic => {
-                let [argument] = call.args.as_slice() else {
-                    return Err(Decline::new("panic arity"));
-                };
-                let (value, rep) = self.scalar(argument)?;
-                let message = self.render_text(value, rep)?;
-                // The abort message is observable output: a pending device fault comes first.
-                self.device_barrier()?;
-                self.abort_with(message)?;
-                // Continue in a dead block because MIR still supplies a terminator after panic.
-                let dead = self.builder.create_block();
-                self.builder.switch_to_block(dead);
-                Ok(())
-            }
-            _ => Err(Decline::new("runtime call")),
         }
     }
 
@@ -1453,11 +1440,27 @@ impl FunctionLower<'_, '_> {
         Ok((computed, rep))
     }
 
+    /// Preserve the original fatal behavior when a shape check is not the precondition of a
+    /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
+    fn trap_pending_shape_error(&mut self) -> Lowered<()> {
+        if let Some(error) = self.pending_shape_error.take() {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
+            self.trap_if(failed, "tensor runtime shape check failed")?;
+        }
+        Ok(())
+    }
+
     /// Emit CFG exits/status tuples/writeback; generators return void. `ReturnThread` declines;
     /// unreachable traps.
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
+        if self.pending_shape_error.is_some()
+            && !matches!(terminator.kind, MirTerminatorKind::TryCall { .. })
+        {
+            self.trap_pending_shape_error()?;
+        }
         match &terminator.kind {
-            MirTerminatorKind::Return(_) if self.generator => {
+            MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
                 self.leave_tensor_roots()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
@@ -1472,7 +1475,7 @@ impl FunctionLower<'_, '_> {
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = self.coerce(value, have, self.ret_rep)?;
-                    let value = if self.ret_narrow {
+                    let value = if self.return_rounding == ReturnRounding::F32 {
                         self.round_f32(value)
                     } else {
                         value

@@ -172,7 +172,7 @@ fn classify_source(source: &str) -> radix_types::Lowerability {
 }
 
 #[test]
-fn device_roles_from_hir_includes_genus_method_nucleum_annotation() {
+fn device_roles_from_hir_includes_class_method_kernel_annotation() {
     let source = r"
 genus Worker {
     @ nucleum
@@ -1495,7 +1495,7 @@ fn device_role_rejects_conflicting_vertex_fragment() {
 }
 
 #[test]
-fn device_role_accepts_nucleum_fragment_only() {
+fn device_role_accepts_kernel_fragment_only() {
     assert_eq!(
         crate::mir::device::device_role_for_hir_function(&role_func(false, true, false, false)),
         Some(MirDeviceRole::Fragment)
@@ -1516,7 +1516,7 @@ fn device_role_rejects_conflicting_entry_and_fragment() {
 }
 
 #[test]
-fn device_role_rejects_nucleum_fragment_plus_vertex() {
+fn device_role_rejects_kernel_fragment_plus_vertex() {
     assert_eq!(
         crate::mir::device::device_role_for_hir_function(&role_func(false, true, true, false)),
         None
@@ -1524,7 +1524,7 @@ fn device_role_rejects_nucleum_fragment_plus_vertex() {
 }
 
 #[test]
-fn device_role_rejects_nucleum_fragment_plus_graphics_fragment() {
+fn device_role_rejects_kernel_fragment_plus_graphics_fragment() {
     assert_eq!(
         crate::mir::device::device_role_for_hir_function(&role_func(false, true, false, true)),
         None
@@ -1532,7 +1532,7 @@ fn device_role_rejects_nucleum_fragment_plus_graphics_fragment() {
 }
 
 #[test]
-fn device_role_rejects_nucleum_entry_plus_graphics_fragment() {
+fn device_role_rejects_kernel_entry_plus_graphics_fragment() {
     assert_eq!(
         crate::mir::device::device_role_for_hir_function(&role_func(true, false, false, true)),
         None
@@ -1552,7 +1552,7 @@ fn first_function_item(analysis: &crate::driver::AnalyzedModule) -> (&crate::hir
 }
 
 #[test]
-fn nucleum_annotation_lowers_to_entry_role() {
+fn kernel_annotation_lowers_to_entry_role() {
     let source = r"
 @ nucleum
 functio k(f32 x) → f32 {
@@ -1571,7 +1571,7 @@ functio k(f32 x) → f32 {
 }
 
 #[test]
-fn nucleum_fragment_annotation_lowers_to_fragment_role() {
+fn kernel_fragment_annotation_lowers_to_fragment_role() {
     let source = r"
 @ nucleum fragment
 functio helper(f32 x) → f32 {
@@ -1594,7 +1594,7 @@ functio helper(f32 x) → f32 {
 }
 
 #[test]
-fn nucleum_fragment_is_not_a_dispatch_or_reflection_entry() {
+fn kernel_fragment_is_not_a_dispatch_or_reflection_entry() {
     let source = r"
 @ nucleum fragment
 functio helper(f32 x) → f32 {
@@ -1627,7 +1627,7 @@ functio k(f32 x) → f32 {
 }
 
 #[test]
-fn nucleum_fragment_call_composes_into_entry() {
+fn kernel_fragment_call_composes_into_entry() {
     let source = r"
 @ nucleum fragment
 functio helper(f32 x) → f32 {

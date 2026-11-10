@@ -234,7 +234,7 @@ pub fn advisory_rows(
     let mut hir_clone = hir.clone();
     let mut presentation_clone = result.presentation.clone();
     let mut interner_clone = interner.clone();
-    let unroll_errors = air_unroll::unroll(
+    let mut gate_errors = air_unroll::unroll(
         &mut hir_clone,
         &mut presentation_clone,
         &lanes,
@@ -243,16 +243,20 @@ pub fn advisory_rows(
     )
     .err()
     .unwrap_or_default();
-    let purity_errors = air_purity::check(
-        &mut hir_clone,
-        &mut lanes,
-        &mut interner_clone,
-        &result.types,
-    )
-    .err()
-    .unwrap_or_default();
-    let mut gate_errors = unroll_errors;
-    gate_errors.extend(purity_errors);
+    // Match the compiler pipeline: purity assumes unroll succeeded for every loop that needs
+    // expansion, so do not analyze a partially rewritten HIR after an unroll error.
+    if !gate_errors.iter().any(SemanticError::is_error) {
+        gate_errors.extend(
+            air_purity::check(
+                &mut hir_clone,
+                &mut lanes,
+                &mut interner_clone,
+                &result.types,
+            )
+            .err()
+            .unwrap_or_default(),
+        );
+    }
 
     let mut records = Vec::new();
     for (def_id, span, function) in functions {

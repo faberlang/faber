@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn runtime_extent_kernel_call_records_one_relation_and_one_size_binding() {
+    let source = r#"
+@ kernel
+@ public
+fn consume<size N>(tensor<f32, [N]> values) → void {}
+
+main {
+    let int n ← 4
+    let tensor<f32, [size n]> values ← tf32[size n] {}
+    consume(values)
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+
+    assert_eq!(result.result.shape_obligations.calls.len(), 1);
+    let (call, relations) = result
+        .result
+        .shape_obligations
+        .calls
+        .iter()
+        .next()
+        .expect("kernel call should retain its runtime boundary relation");
+    assert_eq!(relations.len(), 1, "{relations:?}");
+    assert_eq!(relations[0].boundary, ShapeRelationBoundary::Call);
+
+    let bindings = result
+        .result
+        .shape_obligations
+        .call_size_bindings
+        .get(call)
+        .expect("the generic size witness should be bound at this call");
+    assert_eq!(bindings.len(), 1, "{bindings:?}");
+    assert_eq!(bindings[0].parameter, 0);
+}
+
+#[test]
 fn runtime_extent_to_fixed_call_is_rejected_with_generic_remedy() {
     let source = r#"
 @ kernel
@@ -37,6 +79,61 @@ main {
         .expect("the fixed-call diagnostic has issue-specific help");
     assert!(help.contains("<size N>"), "help: {help}");
     assert!(help.contains("tf32[4]"), "help: {help}");
+}
+
+#[test]
+fn duplicate_call_relations_ignore_spans_and_resolve_distinct_ids() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let call = HirId(43);
+    checker.current_shape_call = Some(call);
+
+    let left = checker
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            11,
+        ))));
+    let right = checker
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            12,
+        ))));
+    checker.record_shape_relation(
+        left,
+        right,
+        radix_lexer::Span::new(1, 2),
+        ShapeRelationBoundary::Call,
+    );
+
+    let duplicate_left =
+        checker
+            .types
+            .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+                11,
+            ))));
+    let duplicate_right =
+        checker
+            .types
+            .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+                12,
+            ))));
+    assert_ne!(left, duplicate_left);
+    assert_ne!(right, duplicate_right);
+    checker.record_shape_relation(
+        duplicate_left,
+        duplicate_right,
+        radix_lexer::Span::new(3, 4),
+        ShapeRelationBoundary::Call,
+    );
+
+    let relations = checker
+        .shape_obligations
+        .calls
+        .get(&call)
+        .expect("the first call relation remains recorded");
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0].span, radix_lexer::Span::new(1, 2));
 }
 
 #[test]
@@ -554,7 +651,7 @@ fn tensor_param(
     }
 }
 
-fn magnitudo_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
+fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
     radix_hir::HirTypeParam {
         def_id,
         kind: radix_syntax::GenericParamKind::Magnitudo,
@@ -583,7 +680,7 @@ fn entry_relation_count(device_function: bool, static_extent: bool) -> usize {
     let generics = if static_extent {
         vec![]
     } else {
-        vec![magnitudo_param(DefId(9), n)]
+        vec![size_param(DefId(9), n)]
     };
     checker.install_function_shape_sources(&generics, &[first, second]);
     checker
@@ -600,7 +697,7 @@ fn host_function_keeps_the_repeated_size_entry_check() {
 
 #[test]
 fn device_function_records_no_entry_shape_relation() {
-    // Q3: kernels and nucleum fragments are checked at the typed call site
+    // Q3: kernels and kernel fragments are checked at the typed call site
     // and the host launch boundary, never by a runtime call at entry.
     assert_eq!(entry_relation_count(true, false), 0);
 }

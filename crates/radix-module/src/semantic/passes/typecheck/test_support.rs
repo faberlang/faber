@@ -380,12 +380,10 @@ pub fn assert_analysis_rejects_with_issue_la(source: &str, issue: &str) {
 // SemanticError helpers (before conversion to normalized driver diagnostics)
 // ---------------------------------------------------------------------------
 
-/// Test whether a semantic diagnostic omits `legacy_message` and carries `issue`.
-///
-/// Matches argument names and values exactly, independently of severity. Returns
-/// false when either condition fails; it does not assert or render the error.
-/// Unlike compile rejection helpers, this does not require the issue to be on
-/// an error-severity diagnostic or check an enclosing compilation result.
+/// Return whether `err` has no `legacy_message` argument and at least one `issue` argument
+/// whose value equals `issue`. Other arguments, including additional `issue` arguments, are
+/// unrestricted; this does not assert or render the error. It does not check severity or an
+/// enclosing compilation result.
 #[must_use]
 pub fn semantic_error_has_issue(err: &SemanticError, issue: &str) -> bool {
     crate::test_support::args_have_no_legacy_message(&err.args)

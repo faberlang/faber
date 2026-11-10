@@ -70,7 +70,9 @@ pub mod insere;
 /// Precision types and assignability rules re-exported from `radix-types`.
 pub mod instans_precision;
 /// List-to-tensor admission, shape classification, and literal inspection.
-pub mod lista_tensor_conversio;
+pub mod list_tensor_conversion;
+/// Compatibility re-export for downstream callers of the former module path.
+pub use list_tensor_conversion as lista_tensor_conversio;
 /// Two-dimensional matrix shape lowering and validation.
 pub mod matrix_shape;
 /// Numeric width policy from `radix-types` and conversion-hint recognition.
@@ -129,6 +131,9 @@ pub mod lower;
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;
+#[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
 /// Hash-map implementation re-exported from `handroll` for semantic table APIs.
 pub use handroll::FxHashMap;
 /// Hash-set implementation re-exported from `handroll` for semantic set APIs.
@@ -271,8 +276,8 @@ pub use index::{IndexExpr, IndexId, IndexVar, RuntimeExtentId};
 /// Index constraints, solver state, and rejection labels owned by [`index_infer`].
 pub use index_infer::{
     INCOMPATIBLE_INDEX_MSG, IndexConstraint, IndexInferError, IndexInferState,
-    MISSING_TENSOR_SHAPE_MSG, SCALAR_TO_TENSOR_CONVERSIO_MSG, TENSOR_ELEMENT_CONVERSIO_MSG,
-    TENSOR_SHAPE_CONVERSIO_MSG, TENSOR_TO_SCALAR_CONVERSIO_MSG,
+    MISSING_TENSOR_SHAPE_MSG, SCALAR_TO_TENSOR_CONVERSION_MSG, TENSOR_ELEMENT_CONVERSION_MSG,
+    TENSOR_SHAPE_CONVERSION_MSG, TENSOR_TO_SCALAR_CONVERSION_MSG,
 };
 /// Strict/broadcast index unifier and its errors, owned by [`index_unify`].
 pub use index_unify::{IndexUnifier, IndexUnifyError};
@@ -938,7 +943,7 @@ pub fn analyze_with_cli(
         }
     }
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::filum_independence::check(
+        diagnostics.extend(passes::thread_independence::check(
             proof_hir.as_ref().unwrap_or(&hir),
             &types,
             interner,
@@ -1582,8 +1587,8 @@ mod init_state_test;
 mod instans_precision_test;
 
 #[cfg(test)]
-#[path = "lista_tensor_conversio_test.rs"]
-mod lista_tensor_conversio_test;
+#[path = "list_tensor_conversion_test.rs"]
+mod list_tensor_conversion_test;
 
 #[cfg(test)]
 #[path = "mod_test.rs"]

@@ -280,34 +280,34 @@ fn lane_count_equals_the_width() {
 
         for op in BIN_OPS {
             let mut function = function_for(&fixture, &elementwise_op(op));
-            assert!(expand(&fixture, &mut function).is_empty());
+            assert_eq!(expand(&fixture, &mut function).len(), 0);
             assert_eq!(binaries(&function, op), w, "w{width} {op:?}");
             assert_eq!(constructs(&function), vec![w]);
         }
 
         let mut dot = function_for(&fixture, &MirVectorOp::Dot);
-        assert!(expand(&fixture, &mut dot).is_empty());
+        assert_eq!(expand(&fixture, &mut dot).len(), 0);
         assert_eq!(binaries(&dot, MirBinOp::Mul), w);
         assert_eq!(binaries(&dot, MirBinOp::Add), w - 1);
-        assert!(constructs(&dot).is_empty());
+        assert_eq!(constructs(&dot).len(), 0);
 
         let mut length = function_for(&fixture, &MirVectorOp::Norm);
-        assert!(expand(&fixture, &mut length).is_empty());
+        assert_eq!(expand(&fixture, &mut length).len(), 0);
         assert_eq!(binaries(&length, MirBinOp::Mul), w);
 
         let mut crea = function_for(&fixture, &MirVectorOp::Crea);
-        assert!(expand(&fixture, &mut crea).is_empty());
+        assert_eq!(expand(&fixture, &mut crea).len(), 0);
         assert_eq!(constructs(&crea), vec![w]);
         assert_eq!(binaries(&crea, MirBinOp::Mul), 0);
 
         let mut swizzle = function_for(&fixture, &MirVectorOp::Swizzle((0..width as u8).collect()));
-        assert!(expand(&fixture, &mut swizzle).is_empty());
+        assert_eq!(expand(&fixture, &mut swizzle).len(), 0);
         assert_eq!(constructs(&swizzle), vec![w]);
     }
 
     let fixture = fixture(3);
     let mut cross = function_for(&fixture, &MirVectorOp::Cross);
-    assert!(expand(&fixture, &mut cross).is_empty());
+    assert_eq!(expand(&fixture, &mut cross).len(), 0);
     assert_eq!(binaries(&cross, MirBinOp::Mul), 6);
     assert_eq!(binaries(&cross, MirBinOp::Sub), 3);
     assert_eq!(constructs(&cross), vec![3]);
@@ -317,7 +317,7 @@ fn lane_count_equals_the_width() {
 fn swizzle_reads_the_named_lanes_in_order() {
     let fixture = fixture(3);
     let mut function = function_for(&fixture, &MirVectorOp::Swizzle(vec![2, 0, 1]));
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     let lanes: Vec<u8> = all_statements(&function)
         .find_map(|statement| match &statement.kind {
             MirStatementKind::Construct { aggregate, .. } => Some(aggregate),
@@ -349,7 +349,7 @@ fn normalized_splits_the_block_and_keeps_the_tail() {
     for width in 2..=4 {
         let fixture = fixture(width);
         let mut function = function_for(&fixture, &MirVectorOp::Normalized);
-        assert!(expand(&fixture, &mut function).is_empty());
+        assert_eq!(expand(&fixture, &mut function).len(), 0);
 
         assert_eq!(function.blocks.len(), 4, "head, scale, zero, join");
         let ids: Vec<u32> = function.blocks.iter().map(|block| block.id.0).collect();
@@ -389,7 +389,7 @@ fn two_normalized_calls_in_one_block_both_expand() {
     let mut function = function_for(&fixture, &MirVectorOp::Normalized);
     let second = function.blocks[0].statements[0].clone();
     function.blocks[0].statements.insert(1, second);
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     assert!(!has_vector_op(&function));
     assert_eq!(function.blocks.len(), 7);
     assert_eq!(
@@ -498,7 +498,7 @@ fn destination_aliasing_an_operand_is_written_after_every_lane_read() {
         fixture.vector,
     );
     function.locals[0].ty = fixture.vector;
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     // The construct targets a fresh temp; only the final assign names `out`.
     let writes_out: Vec<bool> = all_statements(&function)
         .filter_map(|statement| match &statement.kind {
@@ -515,7 +515,7 @@ fn a_function_without_vector_ops_is_untouched() {
     let mut function = function_for(&fixture, &MirVectorOp::Crea);
     function.blocks[0].statements.remove(0);
     let before = function.clone();
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     assert_eq!(function, before);
 }
 
@@ -528,7 +528,7 @@ fn aliased_normalized_destination_is_copied_in_the_join() {
         vec![MirOperand::Place(place(2))],
         fixture.vector,
     );
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     assert_eq!(function.blocks.len(), 4);
     // Copy into `out` plus the marker; both arms write a fresh temp.
     assert_eq!(function.blocks[3].statements.len(), 2);
@@ -554,7 +554,7 @@ fn aliased_normalized_destination_is_copied_in_the_join() {
 fn direct_destination_is_written_by_the_final_lane_statement() {
     let fixture = fixture(3);
     let mut dot = function_for(&fixture, &MirVectorOp::Dot);
-    assert!(expand(&fixture, &mut dot).is_empty());
+    assert_eq!(expand(&fixture, &mut dot).len(), 0);
     // Three products and one partial sum in temps; the last add writes the
     // destination itself, with no result temp and no trailing copy.
     assert_eq!(dot.temps.len(), 4);
@@ -565,7 +565,7 @@ fn direct_destination_is_written_by_the_final_lane_statement() {
     ));
 
     let mut vector = function_for(&fixture, &elementwise_op(MirBinOp::Add));
-    assert!(expand(&fixture, &mut vector).is_empty());
+    assert_eq!(expand(&fixture, &mut vector).len(), 0);
     assert_eq!(vector.temps.len(), 3);
     assert!(matches!(
         &vector.blocks[0].statements[3].kind,
@@ -669,7 +669,7 @@ fn negate_unrolls_one_negation_per_lane() {
             a(),
             fixture.vector,
         );
-        assert!(expand(&fixture, &mut function).is_empty());
+        assert_eq!(expand(&fixture, &mut function).len(), 0);
         assert_eq!(unary_negations(&function), width as usize);
         assert_eq!(store_checks(&function), 0);
         assert_eq!(constructs(&function), vec![width as usize]);
@@ -716,7 +716,7 @@ fn a_destination_aliasing_the_vector_is_written_after_every_lane_read_of_a_scala
         args,
         fixture.vector,
     );
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     let statements: Vec<_> = all_statements(&function).collect();
     let write = statements
         .iter()
@@ -770,7 +770,7 @@ fn a_checked_scalar_op_stores_every_lane_under_the_element_type() {
                     checked: true,
                 },
             );
-            assert!(expand(&fixture, &mut function).is_empty());
+            assert_eq!(expand(&fixture, &mut function).len(), 0);
             assert_eq!(store_checks(&function), width as usize, "w{width}");
             assert_eq!(binaries(&function, MirBinOp::Mul), width as usize);
             assert_eq!(constructs(&function), vec![width as usize]);
@@ -793,7 +793,7 @@ fn a_checked_negation_stores_every_lane_under_the_element_type() {
             a(),
             fixture.vector,
         );
-        assert!(expand(&fixture, &mut function).is_empty());
+        assert_eq!(expand(&fixture, &mut function).len(), 0);
         assert_eq!(store_checks(&function), width as usize, "w{width}");
         assert_eq!(unary_negations(&function), width as usize);
         assert!(
@@ -892,7 +892,7 @@ fn comparison_and_logic_lanes_are_plain_binaries_into_a_bool_vector() {
                     vector_and_scalar(),
                     mask,
                 );
-                assert!(expand(&fixture, &mut scalar).is_empty());
+                assert_eq!(expand(&fixture, &mut scalar).len(), 0);
                 assert_eq!(binaries(&scalar, op), width as usize, "w{width} {op:?}");
                 for (lhs, rhs) in binary_operands(&scalar, op) {
                     let (peer, lane_read) = if scalar_first { (lhs, rhs) } else { (rhs, lhs) };
@@ -909,7 +909,7 @@ fn not_unrolls_one_boolean_negation_per_lane() {
     for width in 2..=4u64 {
         let (fixture, mask) = mask_fixture(width);
         let mut function = mask_function(&fixture, mask, MirVectorOp::Not, a(), mask);
-        assert!(expand(&fixture, &mut function).is_empty());
+        assert_eq!(expand(&fixture, &mut function).len(), 0);
         assert!(!has_vector_op(&function));
         assert_eq!(unary_nots(&function), width as usize);
         assert_eq!(unary_negations(&function), 0);
@@ -964,7 +964,7 @@ fn select_lets_a_scalar_branch_feed_every_lane() {
         MirOperand::Place(place(1)),
     ];
     let mut function = mask_function(&fixture, mask, MirVectorOp::Select, args, fixture.vector);
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     let then_reads = function
         .blocks
         .iter()
@@ -1004,6 +1004,6 @@ fn an_unchecked_scalar_op_carries_no_store_node() {
             checked: false,
         },
     );
-    assert!(expand(&fixture, &mut function).is_empty());
+    assert_eq!(expand(&fixture, &mut function).len(), 0);
     assert_eq!(store_checks(&function), 0);
 }

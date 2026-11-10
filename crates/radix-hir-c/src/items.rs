@@ -32,10 +32,11 @@ use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
-    HirLiteral, HirModule, HirParamMode, HirStatementKind,
+    DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem,
+    HirItemKind, HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use radix_lexer::Symbol;
+use radix_types::{Type, TypeTable};
 use std::fmt::Write as _;
 
 /// Checked direct-call surface of a same-module function or genus method.
@@ -58,6 +59,9 @@ pub(crate) struct Function {
     pub(crate) omissions: Vec<Omission>,
     /// `None` for a function with no result (`void`).
     pub(crate) ret: Option<Ty>,
+    /// The CLI argument-record parameter of an `@ command` function, rendered
+    /// in C (`faber_cli_args_1 l_args`); `None` for ordinary signatures.
+    pub(crate) cli_param: Option<String>,
     /// Alternate-exit payload class, or `None` for no error channel.
     /// Payloads require pointer representation because `faber_chan.value` is an unowned
     /// `const void *`; the channel itself is passed in a hidden final parameter.
@@ -164,6 +168,70 @@ impl HirVisitor for ConstantDependencies<'_> {
         }
         walk_expr(self, expr);
     }
+}
+
+/// Collect function definitions referenced by any expression in the module.
+///
+/// This is intentionally syntactic, not an entry-reachability analysis: a reference from an
+/// otherwise-unused function still prevents omission. That conservative rule lets executable
+/// modules omit only declarations no HIR expression names at all, without overlooking function
+/// values or calls hidden in nested blocks.
+#[derive(Default)]
+struct FunctionReferences(FxHashSet<DefId>);
+
+impl HirVisitor for FunctionReferences {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Path(def_id) = &expr.kind {
+            self.0.insert(*def_id);
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Whether a function signature contains a deferred/stream carrier unsupported by C.
+///
+/// Aliases and ordinary containers are followed because `classify` reaches their element types
+/// while deciding the C representation. Function-value signatures and unrelated unsupported
+/// classes remain outside this predicate, so this never broadens omission beyond async/generator
+/// declarations.
+fn contains_deferred_type(types: &TypeTable, ty: radix_hir::TypeId) -> bool {
+    match types.get(ty) {
+        Type::Promissum(_)
+        | Type::PromissumFailable(..)
+        | Type::Cursor(_)
+        | Type::AsyncCursor(..) => true,
+        Type::Alias(_, inner)
+        | Type::Ref(_, inner)
+        | Type::Array(inner)
+        | Type::RangedArray { element: inner, .. }
+        | Type::BoundedArray { element: inner, .. }
+        | Type::Option(inner)
+        | Type::Set(inner)
+        | Type::Queue(inner)
+        | Type::Stack(inner)
+        | Type::BoundedQueue { element: inner, .. }
+        | Type::BoundedStack { element: inner, .. } => contains_deferred_type(types, *inner),
+        Type::Map(key, value) | Type::Ledger(key, value) => {
+            contains_deferred_type(types, *key) || contains_deferred_type(types, *value)
+        }
+        _ => false,
+    }
+}
+
+/// A top-level declaration whose signature asks for C's unsupported deferred-call representation.
+fn is_deferred_function(types: &TypeTable, function: &HirFunction) -> bool {
+    function.is_async
+        || function.is_generator
+        || function
+            .params
+            .iter()
+            .any(|param| contains_deferred_type(types, param.ty))
+        || function
+            .ret_ty
+            .is_some_and(|ty| contains_deferred_type(types, ty))
+        || function
+            .err_ty
+            .is_some_and(|ty| contains_deferred_type(types, ty))
 }
 
 /// File-scope fragments retained until entry emission finishes discovering calls and helpers.
@@ -365,27 +433,29 @@ impl Emitter<'_> {
     /// Panics if classification, name lookup, or body emission visits an out-of-range type ID
     /// or symbol. In-range identities from unrelated arenas are not detected here.
     pub(crate) fn items(&mut self, hir: &HirModule) -> Result<Items, CodegenError> {
+        let mut references = FunctionReferences::default();
+        references.visit_program(hir);
         let mut order = Vec::new();
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_genus(item.def_id, genus)?;
                     order.push(item.def_id);
                 }
                 HirItemKind::Enum(declaration) => {
-                    if item
+                    if let Some(annotation) = item
                         .annotations
                         .iter()
-                        .any(|a| !self.ignorable_annotation(a))
+                        .find(|a| !self.ignorable_annotation(a))
                     {
-                        return Err(unsupported("annotation"));
+                        return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_enum(item.def_id, declaration)?;
                     order.push(item.def_id);
@@ -395,26 +465,50 @@ impl Emitter<'_> {
         }
         let mut items = Items::default();
         let mut functions: Vec<(DefId, &HirFunction)> = Vec::new();
+        // The CLI annotations (`@ command`, `@ alias`, ...) are the surface the
+        // driver analyzed; on the CLI route they are ignorable like visibility.
+        let cli_ignores_annotations = self.cli.is_some();
         for item in &hir.items {
-            if item
+            if let Some(annotation) = item
                 .annotations
                 .iter()
-                .any(|a| !self.ignorable_annotation(a))
+                .find(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
             {
-                return Err(unsupported("annotation"));
+                return Err(self.annotation_refusal(annotation));
             }
             match &item.kind {
                 // A test function is not part of the program: `faber run`
                 // runs the entry block only, and `faber test` is another route.
                 HirItemKind::Function(function) if function.test.is_some() => {}
-                // A generic function has no C body until it is instantiated at
-                // a concrete type. One nothing calls contributes nothing to the
-                // program (`faber run` runs the entry only), so it is skipped;
-                // a call to one is refused where it is written.
+                // A generic function has no C body until a supported direct
+                // call instantiates it. Uncalled declarations contribute no text;
+                // unsupported called shapes are refused at their call sites.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     self.generics.insert(item.def_id);
+                    self.generic_functions.insert(item.def_id, (**function).clone());
                 }
                 HirItemKind::Function(function) => {
+                    let raw = self.names.resolve_symbol(function.name);
+                    let exported = self.exported_functions.contains(raw);
+                    let cli_referenced = self.cli.as_ref().is_some_and(|plan| {
+                        plan.commands
+                            .iter()
+                            .any(|command| command.def_id == item.def_id)
+                    });
+                    // `faber run` executes only the entry block. A top-level async/generator
+                    // declaration with no expression or CLI-command reference cannot affect that
+                    // program, so do not force the C backend to invent a deferred-value
+                    // representation for dead source. Keep module units and exports complete, and
+                    // retain every declaration that any HIR expression mentions (including
+                    // references in unused bodies).
+                    if !self.module_only
+                        && !exported
+                        && !cli_referenced
+                        && !references.0.contains(&item.def_id)
+                        && is_deferred_function(self.types, function)
+                    {
+                        continue;
+                    }
                     self.signature(item.def_id, function, None)?;
                     functions.push((item.def_id, &**function));
                 }
@@ -639,6 +733,15 @@ impl Emitter<'_> {
         Ok((declaration, initializer))
     }
 
+    /// Return a construct-specific refusal for annotations whose semantics cannot be emitted.
+    fn annotation_refusal(&self, annotation: &HirAnnotation) -> CodegenError {
+        let construct = match self.names.resolve_symbol(annotation.family) {
+            "futura" | "future" => "futura annotation (async functions are not supported)",
+            _ => "annotation",
+        };
+        unsupported(construct)
+    }
+
     /// Validate a function's implemented C call surface and record it by definition ID.
     ///
     /// `receiver` is a previously collected genus for methods, otherwise `None`. Records header
@@ -688,9 +791,39 @@ impl Emitter<'_> {
         } else {
             None
         };
-        if function.cli_args.is_some() || function.test.is_some() {
-            return Err(unsupported("command or test function"));
+        if function.test.is_some() {
+            return Err(unsupported("test function"));
         }
+        // An `@ command` function carries its record parameter when the CLI
+        // plan registered a surface for it; any other `argumenta` parameter
+        // stays outside the C subset.
+        let cli_param = if let Some(param) = &function.cli_args {
+            let Some(plan) = &self.cli else {
+                return Err(unsupported("command function"));
+            };
+            let Some(surface) = plan
+                .commands
+                .iter()
+                .find(|command| command.def_id == def_id)
+                .and_then(|command| command.surface.as_ref())
+            else {
+                return Err(unsupported("command function"));
+            };
+            let kind = self.names.binding_kind(param.def_id).ok_or_else(|| {
+                unsupported("command parameter the name catalog does not classify")
+            })?;
+            let name = format!(
+                "{}{}",
+                match kind {
+                    radix_codegen_shared::names::BindingKind::Param => "p_",
+                    radix_codegen_shared::names::BindingKind::Local => "l_",
+                },
+                self.names.resolve_symbol(param.name)
+            );
+            Some(format!("{} {name}", surface.record))
+        } else {
+            None
+        };
         if function.body.is_none() {
             return Err(unsupported("function without a body"));
         }
@@ -747,6 +880,7 @@ impl Emitter<'_> {
                 ret,
                 err,
                 receiver,
+                cli_param,
             },
         );
         Ok(())
@@ -852,6 +986,14 @@ impl Emitter<'_> {
         if function.err.is_some() {
             slots.push("faber_chan *".to_owned());
         }
+        if let Some(cli_param) = &function.cli_param {
+            slots.push(
+                cli_param
+                    .split_once(' ')
+                    .map(|(record, _)| record.to_owned())
+                    .unwrap_or_else(|| cli_param.clone()),
+            );
+        }
         let params = if slots.is_empty() {
             "void".to_owned()
         } else {
@@ -882,13 +1024,14 @@ impl Emitter<'_> {
         let Some(signature) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
-        let (name, param_types, pointees, ret, err, receiver) = (
+        let (name, param_types, pointees, ret, err, receiver, cli_param) = (
             signature.name.clone(),
             signature.params.clone(),
             signature.pointee.clone(),
             signature.ret,
             signature.err,
             signature.receiver,
+            signature.cli_param.clone(),
         );
         self.scope = Namer::program_scope();
         self.loops = 0;
@@ -896,6 +1039,29 @@ impl Emitter<'_> {
         self.returns = ret.map_or(Returns::Void, Returns::Value);
         let (mut params, param_names) =
             self.definition_parameters(function, &param_types, &pointees, receiver)?;
+        // A CLI command's record parameter: claim the binding name and register
+        // it so body field reads reach the parser's struct.
+        if let Some(param) = &function.cli_args
+            && let Some(cli_param) = &cli_param
+        {
+            let Some(plan) = &self.cli else {
+                return Err(unsupported("command function"));
+            };
+            let Some(surface) = plan
+                .commands
+                .iter()
+                .find(|command| command.def_id == def_id)
+                .and_then(|command| command.surface.as_ref())
+            else {
+                return Err(unsupported("command function"));
+            };
+            let Some((_record, name)) = cli_param.split_once(' ') else {
+                return Err(unsupported("command parameter without a name"));
+            };
+            params.push(cli_param.clone());
+            self.cli_bindings
+                .insert(param.def_id, (surface.index, name.to_owned()));
+        }
         if err.is_some() {
             params.push("faber_chan *faber_e".to_owned());
         }

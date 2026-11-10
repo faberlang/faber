@@ -1,24 +1,9 @@
 //! Text rendering and output: value display, format strings, and print.
 
-use super::*;
-
-/// Whether a type contains dynamic `valor`/`json` data through collections or options.
-fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    match resolve(types, ty) {
-        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
-        Type::Map(_, element)
-        | Type::Option(element)
-        | Type::Queue(element)
-        | Type::Stack(element)
-        | Type::Array(element)
-        | Type::BoundedArray { element, .. }
-        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
-        _ => false,
-    }
-}
+use super::{
+    Decline, FunctionLower, InstBuilder, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
+    NumericWidth, Primitive, Rep, Type, Value, abi, holds_dynamic_data, resolve, types,
+};
 
 impl FunctionLower<'_, '_> {
     /// Default float display width; typed sites use `render_text_at`.
@@ -78,8 +63,8 @@ impl FunctionLower<'_, '_> {
         self.render_text_in(value, rep, narrow, false)
     }
 
-    /// As [`Self::render_text_at`], in the dynamic (`valor`/`json`) display when `dynamic`.
-    fn render_text_in(
+    /// As [`Self::render_text_at`], in the dynamic (`value`/`json`) display when `dynamic`.
+    pub(super) fn render_text_in(
         &mut self,
         value: Value,
         rep: Rep,
@@ -130,6 +115,38 @@ impl FunctionLower<'_, '_> {
         rendered.ok_or_else(|| Decline::new("text rendering result"))
     }
 
+    /// Render a statically unsigned `u64` from its full bit pattern; other values keep the
+    /// ordinary representation-selected renderer.
+    pub(super) fn render_text_operand(
+        &mut self,
+        value: Value,
+        rep: Rep,
+        operand: &MirOperand,
+        narrow: i64,
+        dynamic: bool,
+    ) -> Lowered<Value> {
+        if rep == Rep::Int && self.u64_sized_operand(operand) {
+            let exact = if self.is_wide(value) {
+                value
+            } else {
+                self.builder.ins().uextend(types::I128, value)
+            };
+            return self
+                .text_from_wide(exact)?
+                .ok_or_else(|| Decline::new("wide text result"));
+        }
+        self.render_text_in(value, rep, narrow, dynamic)
+    }
+
+    /// Zero-extend a narrow cell when its declared type is unsigned `u64`.
+    fn unsigned_u64_value(&mut self, value: Value) -> Value {
+        if self.is_wide(value) {
+            value
+        } else {
+            self.builder.ins().uextend(types::I128, value)
+        }
+    }
+
     /// Render operands in order; assemble `§` pieces. Invalid indices stay literal, empty
     /// templates give empty text.
     pub(super) fn format_string(
@@ -151,9 +168,9 @@ impl FunctionLower<'_, '_> {
             let (value, rep) = self.scalar_wide(arg)?;
             self.refuse_nested_tuple_display(arg)?;
             let narrow = self.float_narrow(arg);
-            // A hole shows its argument exactly as `print` does, `valor` data included.
+            // A hole shows its argument exactly as `print` does, `value` data included.
             let dynamic = self.dynamic_display(arg);
-            rendered.push(self.render_text_in(value, rep, narrow, dynamic)?);
+            rendered.push(self.render_text_operand(value, rep, arg, narrow, dynamic)?);
         }
         let mut parts: Vec<Part> = Vec::new();
         let mut literal = String::new();
@@ -210,8 +227,8 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Text)
     }
 
-    /// Whether a displayed operand shows in the dynamic (`valor`/`json`) display: its static
-    /// type holds `valor`/`json` data through lists, maps or options, the runner's rule.
+    /// Whether a displayed operand shows in the dynamic (`value`/`json`) display: its static
+    /// type holds `value`/`json` data through lists, maps or options, the runner's rule.
     pub(super) fn dynamic_display(&self, operand: &MirOperand) -> bool {
         self.operand_type(operand)
             .is_ok_and(|ty| holds_dynamic_data(self.state.input.types, ty.semantic_id(), 0))
@@ -230,6 +247,10 @@ impl FunctionLower<'_, '_> {
         let dynamic = self.dynamic_display(argument);
         match rep {
             Rep::Int if self.is_wide(value) => self.print_wide(stream, value)?,
+            Rep::Int if self.u64_sized_operand(argument) => {
+                let value = self.unsigned_u64_value(value);
+                self.print_wide(stream, value)?;
+            }
             Rep::Int => {
                 let reference = self.runtime_ref(&abi::PRINT_I64)?;
                 self.builder.ins().call(

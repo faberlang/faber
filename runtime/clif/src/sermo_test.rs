@@ -54,7 +54,7 @@ fn sermo_handles_are_run_scoped() {
 
     // Reset the registry before releasing the arena, as run_program does.
     table.reset();
-    unsafe { std::ptr::drop_in_place(first_slot) };
+    // Arena owns the Slot destructor; do not destroy it manually as well.
     drop(first_arena);
 
     let second_arena = crate::Arena::new();
@@ -73,8 +73,7 @@ fn sermo_handles_are_run_scoped() {
             .route(),
         "tempus:monotonicum"
     );
-
-    unsafe { std::ptr::drop_in_place(second_slot) };
+    // The arena, not this test, owns and destroys this Slot.
 }
 
 #[test]

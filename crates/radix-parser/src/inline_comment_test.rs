@@ -1,13 +1,16 @@
+#![allow(clippy::nonminimal_bool)]
+#![allow(clippy::unnecessary_literal_bound)]
+
 //! Parser boundaries that may own end-of-line `#` comments.
 
 use crate::test_support::parse_program_la;
 use crate::{ParseErrorKind, parse};
 use radix_diagnostics::PhaseErrorKind;
-use radix_lexer::{KeywordPack, LexErrorKind, lex, lex_with_locale_pack, lookup_keyword_spec};
+use radix_lexer::{KeywordPack, LexErrorKind, lex_with_locale_pack, lookup_keyword_spec};
 use radix_syntax::{ClassMemberKind, StmtKind};
 
 fn assert_inline_rejected(source: &str) {
-    let result = parse(lex(source));
+    let result = crate::test_support::parse_program_la(source);
     assert!(!result.success(), "expected refusal: {source}");
     let error = result
         .errors
@@ -24,7 +27,7 @@ fn assert_inline_rejected(source: &str) {
 
 #[test]
 fn accepts_comment_after_let_statement() {
-    let result = parse(lex("sit numerus x ← 1 # let\n"));
+    let result = crate::test_support::parse_program_la("sit numerus x ← 1 # let\n");
     assert!(result.success(), "{:?}", result.errors);
     let comment = result.program.as_ref().unwrap().statements[0]
         .trailing_comment
@@ -35,7 +38,7 @@ fn accepts_comment_after_let_statement() {
 
 #[test]
 fn accepts_comment_after_expression_statement() {
-    let result = parse(lex("f() # expression\n"));
+    let result = crate::test_support::parse_program_la("f() # expression\n");
     assert!(result.success(), "{:?}", result.errors);
     assert!(matches!(
         result.program.as_ref().unwrap().statements[0].kind,
@@ -50,7 +53,7 @@ fn accepts_comment_after_expression_statement() {
 
 #[test]
 fn accepts_comment_after_function_head_opening_brace() {
-    let result = parse(lex("functio f() → vacuum { # head\n}\n"));
+    let result = crate::test_support::parse_program_la("functio f() → vacuum { # head\n}\n");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Func(function) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected function declaration");
@@ -67,7 +70,7 @@ fn accepts_comment_after_function_head_opening_brace() {
 
 #[test]
 fn accepts_comment_after_if_opening_brace() {
-    let result = parse(lex("si verum { # branch\n}\n"));
+    let result = crate::test_support::parse_program_la("si verum { # branch\n}\n");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Si(si) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected conditional");
@@ -80,7 +83,7 @@ fn accepts_comment_after_if_opening_brace() {
 
 #[test]
 fn accepts_comment_after_closing_brace() {
-    let result = parse(lex("functio f() → vacuum { } # close\n"));
+    let result = crate::test_support::parse_program_la("functio f() → vacuum { } # close\n");
     assert!(result.success(), "{:?}", result.errors);
     let comment = result.program.as_ref().unwrap().statements[0]
         .trailing_comment
@@ -91,7 +94,8 @@ fn accepts_comment_after_closing_brace() {
 
 #[test]
 fn accepts_comment_after_class_field_declaration() {
-    let result = parse(lex("genus Canis {\n  sit textus nomen # field\n}\n"));
+    let result =
+        crate::test_support::parse_program_la("genus Canis {\n  sit textus nomen # field\n}\n");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Class(class) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected class declaration");
@@ -114,7 +118,7 @@ fn refuses_comment_after_operator_at_line_end() {
 
 #[test]
 fn hash_in_a_string_literal_remains_literal_content() {
-    let result = parse(lex("sit textus x ← \"a # b\"\n"));
+    let result = crate::test_support::parse_program_la("sit textus x ← \"a # b\"\n");
     assert!(result.success(), "{:?}", result.errors);
     assert!(
         !result.program.as_ref().unwrap().statements[0]
@@ -159,24 +163,34 @@ fn accepts_trailing_comment_with_english_and_latin_readers() {
         &EnglishTestPack,
     ));
     assert!(english.success(), "{:?}", english.errors);
-    assert!(
-        english.program.unwrap().statements[0]
-            .trailing_comment
-            .is_some()
+    assert_eq!(
+        english.interner.resolve(
+            english.program.as_ref().unwrap().statements[0]
+                .trailing_comment
+                .as_ref()
+                .expect("English trailing comment")
+                .text,
+        ),
+        " en"
     );
 
     let latin = parse_program_la("sit numerus x ← 1 # la\n");
     assert!(latin.success(), "{:?}", latin.errors);
-    assert!(
-        latin.program.unwrap().statements[0]
-            .trailing_comment
-            .is_some()
+    assert_eq!(
+        latin.interner.resolve(
+            latin.program.as_ref().unwrap().statements[0]
+                .trailing_comment
+                .as_ref()
+                .expect("Latin trailing comment")
+                .text,
+        ),
+        " la"
     );
 }
 
 #[test]
 fn unclaimed_full_line_comment_keeps_existing_placement_diagnostic() {
-    let result = parse(lex("# comment between declarations\n"));
+    let result = crate::test_support::parse_program_la("# comment between declarations\n");
     assert!(
         result.success(),
         "standalone comment should be claimed at program end"

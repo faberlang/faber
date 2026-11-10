@@ -242,8 +242,8 @@ pub enum FmirTextCliValueType {
     Fractus,
     /// A boolean value.
     Bivalens,
-    /// A final rest `textus` / `lista<textus>` operand. Consumes the
-    /// remaining argv as a list of text.
+    /// A final rest operand whose source type is `textus` or `lista<textus>`. It
+    /// consumes the remaining argv as a list of text.
     ListaTextus,
 }
 

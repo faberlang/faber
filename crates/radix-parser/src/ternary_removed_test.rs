@@ -6,11 +6,11 @@
 //! stays a reserved control-flow word that carries this diagnostic; `?` keeps
 //! its optional-chain forms.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok};
+use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
 
 #[test]
 fn question_colon_reports_migration_to_check_ballot() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c ? 1 : 2",
         ParseExpectation::Issue("conditional_question_colon_removed"),
     );
@@ -18,7 +18,7 @@ fn question_colon_reports_migration_to_check_ballot() {
 
 #[test]
 fn sic_secus_reports_migration_to_check_ballot() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "sit _ v ← c sic 1 secus 2",
         ParseExpectation::Issue("conditional_sic_removed"),
     );
@@ -27,7 +27,7 @@ fn sic_secus_reports_migration_to_check_ballot() {
 /// Pins the migration diagnostic by structure: error kind, code-bearing issue
 /// key and the exact arg list, never prose.
 fn assert_sic_migration_args(source: &str) {
-    let result = crate::test_support::parse_program(source);
+    let result = crate::test_support::parse_program_la(source);
     let error = result
         .errors
         .iter()
@@ -63,12 +63,13 @@ fn retired_words_are_ordinary_identifiers() {
     // KW-1: `sic` and the retired predicate words left the registry. Only the
     // exact `c sic <value>` shape on one line reports the migration; a binding
     // or reference by that name parses.
-    let _ = parse_ok("sit _ sic ← 1\nsit _ v ← sic");
-    let _ = parse_ok("sit _ v ← c\nsit _ w ← 2\nsit _ positivum ← 3\nsit _ nonnulla ← positivum");
-    let _ = parse_ok("sit _ v ← a\nsic ← 2");
+    let _ = parse_ok_la("sit _ sic ← 1\nsit _ v ← sic");
+    let _ =
+        parse_ok_la("sit _ v ← c\nsit _ w ← 2\nsit _ positivum ← 3\nsit _ nonnulla ← positivum");
+    let _ = parse_ok_la("sit _ v ← a\nsic ← 2");
 }
 
 #[test]
 fn optional_chain_forms_survive_the_removal() {
-    let _ = parse_ok("sit _ v ← a?.b\nsit _ w ← a?[0]\nsit _ x ← a?(1)");
+    let _ = parse_ok_la("sit _ v ← a?.b\nsit _ w ← a?[0]\nsit _ x ← a?(1)");
 }

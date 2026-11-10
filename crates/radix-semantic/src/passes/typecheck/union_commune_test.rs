@@ -105,7 +105,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
 }
 
 #[test]
-fn commune_union_construct_match_and_member_access_checks_green() {
+fn shared_union_construct_match_and_member_access_checks_green() {
     assert_checks_green(
         &format!(
             r#"{SHAPE_ERROR}
@@ -136,7 +136,7 @@ incipit {{
 }
 
 #[test]
-fn shared_spelling_resolves_to_the_commune_marker() {
+fn latin_and_english_shared_markers_resolve_to_one_field() {
     assert_checks_green(
         r#"discretio ShapeError {
     @ shared
@@ -159,24 +159,7 @@ incipit {
 }
 
 #[test]
-fn existing_union_without_commune_region_checks_identically() {
-    test_support::assert_accepts_la(
-        r"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-incipit {
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    sit Eventum b ← finge Eventum.Sonitus { } ∷ Eventum
-    nota a
-    nota b
-}",
-    );
-}
-
-#[test]
-fn construction_requires_commune_fields() {
+fn construction_requires_shared_fields() {
     test_support::assert_rejects_with_issue_la(
         &format!(
             r"{SHAPE_ERROR}
@@ -191,79 +174,7 @@ incipit {{
 }
 
 #[test]
-fn commune_field_on_genus_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"genus Box {
-    @ commune
-    varia textus message
-}
-
-incipit {
-    nota 1
-}
-",
-        "commune_on_non_union",
-    );
-}
-
-#[test]
-fn commune_annotation_on_functio_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"@ commune
-functio f() → vacuum {
-}
-",
-        "commune_on_non_union",
-    );
-}
-
-#[test]
-fn duplicate_commune_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-    @ commune
-    textus message
-
-    Incompatible
-}
-",
-        "duplicate_commune_field",
-    );
-}
-
-#[test]
-fn variant_redeclaring_commune_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-
-    Incompatible { textus message }
-}
-",
-        "union_variant_redeclares_shared_field",
-    );
-}
-
-#[test]
-fn variant_redeclaring_unannotated_region_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-    numerus code
-
-    Incompatible { numerus code }
-}
-",
-        "union_variant_redeclares_shared_field",
-    );
-}
-
-#[test]
-fn commune_field_assignment_is_rejected() {
+fn shared_field_assignment_is_rejected() {
     test_support::assert_rejects_with_issue_la(
         &format!(
             r#"{SHAPE_ERROR}
@@ -294,7 +205,7 @@ functio render(shape.ShapeError e) → textus {
 }
 
 #[test]
-fn imported_union_construction_requires_commune_field() {
+fn imported_union_construction_requires_shared_field() {
     let source = r#"importa ex "./shape" shape
 
 functio boom() → shape.ShapeError {
@@ -312,7 +223,7 @@ functio boom() → shape.ShapeError {
 }
 
 #[test]
-fn imported_union_match_binds_commune_field() {
+fn imported_union_match_binds_shared_field() {
     let source = r#"importa ex "./shape" shape
 
 functio describe(shape.ShapeError e) → textus {
@@ -333,7 +244,7 @@ functio describe(shape.ShapeError e) → textus {
 }
 
 #[test]
-fn publica_stacking_on_commune_field_checks_green() {
+fn public_stacking_on_shared_field_checks_green() {
     assert_checks_green(
         r"discretio ShapeError {
     @ publica

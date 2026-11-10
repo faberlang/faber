@@ -14,7 +14,7 @@ fn rust_code(result: crate::CompileResult) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_textus_scalar_index_emits_o1_ascii_one() {
+fn bounded_text_scalar_index_emits_o1_ascii_one() {
     let result = compile_and_get_result_la(
         r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
     redde xs[0]
@@ -41,7 +41,7 @@ incipit {
 }
 
 #[test]
-fn bounded_textus_conversions_follow_d7() {
+fn bounded_text_conversions_follow_d7() {
     let diagnostics = analyze_and_get_diagnostics_la(
         r"typus TextusOcto = textus<magnitudo 8>
 
@@ -66,7 +66,7 @@ incipit {
 /// at the type and checked at conversions.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn bounded_textus_is_carried_on_typescript() {
+fn bounded_text_is_carried_on_typescript() {
     let source = r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
     redde xs[0]
 }
@@ -95,7 +95,7 @@ incipit {
 /// declines with `go_type_unsupported`.
 #[cfg(feature = "hir-go")]
 #[test]
-fn bounded_textus_is_carried_on_go() {
+fn bounded_text_is_carried_on_go() {
     let source = r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
     redde xs[0]
 }

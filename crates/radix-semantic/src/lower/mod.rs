@@ -95,6 +95,16 @@ pub(super) struct TypeFormFrame {
     imported_alias: Option<Vec<Symbol>>,
 }
 
+/// Nominal fields used while synthesizing a destructured remainder.
+///
+/// Names and types belong to this lowering run. The parameter row preserves
+/// declaration order so an applied generic class can substitute its type args.
+#[derive(Clone)]
+struct DestructureStructShape {
+    fields: Vec<(Symbol, TypeId)>,
+    type_params: Vec<(Symbol, GenericParamKind)>,
+}
+
 use crate::cli::{CliOperand, CliOption, CliProgram, CliType};
 use crate::locale::LocalePack;
 use crate::{
@@ -216,6 +226,13 @@ pub struct Lowerer<'a> {
     /// destructuring, keyed by the unique local definition identity.
     local_types: FxHashMap<radix_hir::DefId, TypeId>,
 
+    /// Local nominal field schemas retained for destructuring-rest records.
+    /// Imported schemas remain available through the resolver's file metadata.
+    destructure_struct_shapes: FxHashMap<radix_hir::DefId, DestructureStructShape>,
+
+    /// Declared free-function return types for extracting known call subjects.
+    destructure_callable_returns: FxHashMap<radix_hir::DefId, TypeId>,
+
     /// Current function's scalar/value parameter ordinals, used to keep
     /// runtime Figura references portable across file interfaces.
     parameter_ordinals: FxHashMap<radix_hir::DefId, u32>,
@@ -227,6 +244,10 @@ pub struct Lowerer<'a> {
     /// a bare `tf32[2, n]` annotation is an invisible int-to-size crossing,
     /// and refusing it keeps a store and its size witness on the same page.
     figura_extent_admissible_locals: FxHashSet<radix_hir::DefId>,
+
+    /// Module-level `const size` declarations and their natural literals. They
+    /// are pre-scanned so signatures can use them regardless of declaration order.
+    module_static_sizes: FxHashMap<Symbol, u64>,
 
     /// Figura recursion inside a tuple/width extent position. Bare value
     /// names are refused only at this depth; a root-position name keeps the
@@ -375,8 +396,11 @@ impl<'a> Lowerer<'a> {
             current_span: Span::default(),
             local_scopes: Vec::new(),
             local_types: FxHashMap::default(),
+            destructure_struct_shapes: FxHashMap::default(),
+            destructure_callable_returns: FxHashMap::default(),
             parameter_ordinals: FxHashMap::default(),
             figura_extent_admissible_locals: FxHashSet::default(),
+            module_static_sizes: FxHashMap::default(),
             figura_extent_nesting: 0,
             figura_lift_nesting: 0,
             signature_type_nesting: 0,
@@ -490,6 +514,21 @@ impl<'a> Lowerer<'a> {
     /// This method does not validate multiple explicit entries itself: later
     /// entries replace earlier ones, so callers must enforce any uniqueness rule.
     pub fn lower_program(&mut self, program: &Program) -> HirModule {
+        // A static size at module scope is a constant item, not an implicit-entry
+        // local. Its value is needed while earlier or later callable signatures lower.
+        self.module_static_sizes = program
+            .statements
+            .iter()
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::SizeDecl(decl) if decl.is_static => match decl.init.kind {
+                    radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
+                        Some((decl.name.name, value))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
         // Import items and uses must share IDs regardless of their textual order.
         self.collect_kernel_glob_imports(program);
         self.lower_region(program);
@@ -646,8 +685,7 @@ impl<'a> Lowerer<'a> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -964,8 +1002,8 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        let textus = self.types.primitive(Primitive::Textus);
-        self.types.array(textus)
+        let text = self.types.primitive(Primitive::Textus);
+        self.types.array(text)
     }
 
     /// Build the synthetic argument record type for a mounted CLI command.
@@ -1026,12 +1064,12 @@ impl<'a> Lowerer<'a> {
             CliType::Bivalens => self.types.primitive(Primitive::Bivalens),
             CliType::Octeti => self.types.octeti_list(),
             CliType::ListaTextus => {
-                let textus = self.types.primitive(Primitive::Textus);
-                self.types.array(textus)
+                let text = self.types.primitive(Primitive::Textus);
+                self.types.array(text)
             }
             CliType::ListaNumerus => {
-                let numerus = self.types.primitive(Primitive::Numerus);
-                self.types.array(numerus)
+                let number = self.types.primitive(Primitive::Numerus);
+                self.types.array(number)
             }
         };
         let value = if rest && !matches!(ty, CliType::ListaTextus | CliType::ListaNumerus) {
@@ -1096,6 +1134,9 @@ impl<'a> Lowerer<'a> {
     fn lower_stmt_items(&mut self, stmt: &Stmt) -> Vec<HirItem> {
         match &stmt.kind {
             StmtKind::Var(decl) => self.lower_varia(stmt, decl).into_iter().collect(),
+            StmtKind::SizeDecl(decl) if decl.is_static => {
+                self.lower_module_size(stmt, decl).into_iter().collect()
+            }
             StmtKind::Func(decl) => self.lower_functio(stmt, decl).into_iter().collect(),
             StmtKind::Class(decl) => self.lower_gens(stmt, decl).into_iter().collect(),
             StmtKind::Enum(decl) => self.lower_ordo(stmt, decl).into_iter().collect(),

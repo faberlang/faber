@@ -1,4 +1,4 @@
-//! Coverage for nucleum-fragment definition checking.
+//! Coverage for kernel-fragment definition checking.
 //!
 //! These tests prove the V1 device-safe effect subset: allowed scalar/tensor
 //! bodies, explicit argument writes, fragment and device-intrinsic calls; and

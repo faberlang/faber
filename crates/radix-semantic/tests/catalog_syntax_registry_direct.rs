@@ -16,7 +16,7 @@ fn args(pairs: &[(&'static str, &'static str)]) -> Vec<DiagnosticArg> {
 }
 
 #[test]
-fn expected_keyword_registry_direct_names_the_expected_keyword() {
+fn latin_expected_keyword_registry_direct_names_the_expected_keyword() {
     let rendered = parse_message(
         ParseErrorKind::Expected,
         &args(&[("issue", "expected_keyword"), ("keyword", "si")]),
@@ -29,7 +29,7 @@ fn expected_keyword_registry_direct_names_the_expected_keyword() {
 }
 
 #[test]
-fn lege_lineam_registry_direct_names_both_particles() {
+fn latin_read_line_registry_direct_names_both_particles() {
     let rendered = parse_message(
         ParseErrorKind::Expected,
         &args(&[
@@ -65,7 +65,7 @@ fn assert_registry_direct_arm(issue: &'static str, arg_pairs: &[(&'static str, &
 }
 
 #[test]
-fn expected_mutability_keyword_registry_direct_has_an_arm() {
+fn latin_mutability_keyword_registry_direct_has_an_arm() {
     assert_registry_direct_arm(
         "expected_mutability_keyword",
         &[("fixum", "fixum"), ("varia", "varia")],
@@ -73,12 +73,12 @@ fn expected_mutability_keyword_registry_direct_has_an_arm() {
 }
 
 #[test]
-fn expected_method_declaration_registry_direct_has_an_arm() {
+fn latin_method_declaration_registry_direct_has_an_arm() {
     assert_registry_direct_arm("expected_method_declaration", &[("functio", "functio")]);
 }
 
 #[test]
-fn expected_praepara_hook_registry_direct_has_an_arm() {
+fn latin_prepare_hook_registry_direct_has_an_arm() {
     assert_registry_direct_arm(
         "expected_praepara_hook",
         &[
@@ -91,7 +91,7 @@ fn expected_praepara_hook_registry_direct_has_an_arm() {
 }
 
 #[test]
-fn expected_scribe_keyword_registry_direct_has_an_arm() {
+fn latin_write_keyword_registry_direct_has_an_arm() {
     assert_registry_direct_arm(
         "expected_scribe_keyword",
         &[
@@ -104,7 +104,7 @@ fn expected_scribe_keyword_registry_direct_has_an_arm() {
 }
 
 #[test]
-fn expected_incipit_keyword_registry_direct_has_an_arm() {
+fn latin_entrypoint_keyword_registry_direct_has_an_arm() {
     assert_registry_direct_arm(
         "expected_incipit_keyword",
         &[("incipit", "incipit"), ("incipiet", "incipiet")],
@@ -112,7 +112,7 @@ fn expected_incipit_keyword_registry_direct_has_an_arm() {
 }
 
 #[test]
-fn reducta_source_registry_direct_has_an_arm() {
+fn latin_reduce_source_registry_direct_has_an_arm() {
     let rendered = parse_message(
         ParseErrorKind::Expected,
         &args(&[("issue", "reducta_source")]),

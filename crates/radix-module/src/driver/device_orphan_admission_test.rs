@@ -203,7 +203,7 @@ fn orphan_issue_count(diagnostics: &[crate::diagnostics::Diagnostic]) -> usize {
 /// with no same-unit caller is demand-admitted, and the admission is
 /// diagnostic-only — no synthesized caller, instantiation twin, or entry.
 #[test]
-fn publica_template_admission_suppresses_orphan_without_side_effects() {
+fn public_template_admission_suppresses_orphan_without_side_effects() {
     let result = analyze_source_with_kernel_template_admissions(
         &test_session(Target::MirWgsl),
         "pkg-template.fab",
@@ -228,7 +228,7 @@ fn publica_template_admission_suppresses_orphan_without_side_effects() {
 /// Tier discipline: `@ interna` exports stay fail-closed — the admission is
 /// the publica package API fact, not a name match.
 #[test]
-fn interna_tier_export_is_not_admitted() {
+fn internal_tier_export_is_not_admitted() {
     let result = analyze_source_with_kernel_template_admissions(
         &test_session(Target::MirWgsl),
         "pkg-template-interna.fab",

@@ -17,7 +17,7 @@ use radix_syntax::GenericParamKind;
 use radix_types::AppliedArg;
 
 /// One unconstrained, default-free `magnitudo` descriptor for call fixtures.
-fn magnitudo_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
+fn size_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
         name: symbol,
         sort: GenericParamSort::Magnitudo,
@@ -115,12 +115,12 @@ fn file_interface_preserves_generic_kinded_args_in_order() {
     // order across the snapshot boundary; sizes never become fake types.
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let width = types.intern_index(IndexExpr::Literal(4));
-    let base = types.array(textus);
+    let base = types.array(text);
     let applied = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Type(textus), AppliedArg::Size(width)],
+        vec![AppliedArg::Type(text), AppliedArg::Size(width)],
     ));
 
     let snapshot =
@@ -152,7 +152,7 @@ fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim_m, dim_k]));
     let tensor = types.tensor_with_shape(elem, shape);
     FuncSig {
-        type_params: vec![magnitudo_param(m), magnitudo_param(k)],
+        type_params: vec![size_param(m), size_param(k)],
         params: vec![ParamType {
             ty: tensor,
             mode: crate::SemanticParamMode::Owned,
@@ -268,7 +268,7 @@ fn twin_callable_round_trips_param_witnesses_to_consumer_tables() {
 /// the wrapper the async/generator flags declare, so the consumer's `FuncSig`
 /// matches the exporter's.
 #[test]
-fn async_callable_import_wraps_return_in_promissum_failable() {
+fn async_callable_import_wraps_return_in_promise_failable() {
     let callable = InterfaceCallable {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
@@ -617,9 +617,9 @@ fn file_interface_default_rejects_unmapped_definition_references() {
 fn file_interface_round_trips_intersection_without_becoming_union() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let intersection = types.intern(Type::Intersection(vec![numerus, textus]));
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let intersection = types.intern(Type::Intersection(vec![number, text]));
 
     let snapshot =
         snapshot_interface_type(intersection, &types, &interner).expect("snapshot intersection");
@@ -680,17 +680,17 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let (resolver, _, foo) = resolver_with_struct_foo(&mut types, &mut interner);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let t = interner.intern("T");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             name: t,
             sort: GenericParamSort::Typus,
-            constraint: crate::TypeParamConstraint::OneOf(vec![foo, textus]),
+            constraint: crate::TypeParamConstraint::OneOf(vec![foo, text]),
             default: None,
         }],
         params: Vec::new(),
-        ret: textus,
+        ret: text,
         err: None,
         is_async: false,
         is_generator: false,
@@ -915,13 +915,13 @@ fn ranged_list_round_trips_through_the_snapshot() {
 }
 
 #[test]
-fn bounded_byte_list_round_trips_as_bounded_octeti() {
+fn bounded_byte_list_round_trips_as_bounded_bytes() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let capacity = types.intern_index(IndexExpr::Literal(16));
-    let octeti = types.bounded_octeti(capacity);
+    let bytes = types.bounded_octeti(capacity);
 
-    let snapshot = snapshot_interface_type(octeti, &types, &interner).expect("snapshot octeti");
+    let snapshot = snapshot_interface_type(bytes, &types, &interner).expect("snapshot octeti");
     let mut target_types = TypeTable::new();
     let mut target_interner = Interner::new();
     let imported = import_interface_type(&snapshot, &mut target_types, &mut target_interner)

@@ -136,8 +136,8 @@ impl ClusterConfig {
 
 /// Ownership guard for one spawned worker and its serialized temporary configuration.
 ///
-/// Drop best-effort kills and reaps a still-running child, then removes the JSON file. The
-/// containing directory and stderr log are retained for inspection.
+/// Drop best-effort kills and reaps a still-running child, then removes its temporary directory
+/// and the serialized configuration and stderr log it contains.
 pub(crate) struct WorkerProcess {
     child: Child,
     _directory: tempfile::TempDir,
@@ -190,7 +190,7 @@ impl WorkerProcess {
 }
 
 impl Drop for WorkerProcess {
-    /// Reap owned children without requiring a successful protocol shutdown; retain the log.
+    /// Reap owned children before the temporary directory (including its stderr log) is removed.
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
             self.child.kill().ok();
@@ -199,45 +199,64 @@ impl Drop for WorkerProcess {
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::prepare_worker_files;
-    use std::fs;
-    use std::os::unix::fs::symlink;
+#[cfg(test)]
+#[path = "client_test.rs"]
+mod tests;
 
-    #[test]
-    fn worker_files_do_not_follow_symlinks_in_predictable_legacy_directory() {
-        let targets = tempfile::tempdir().unwrap();
-        let config_target = targets.path().join("protected-config");
-        let log_target = targets.path().join("protected-log");
-        fs::write(&config_target, b"keep config").unwrap();
-        fs::write(&log_target, b"keep log").unwrap();
+/// Return an idle slot without treating a pending transfer as reusable.
+fn idle_data_channel<C>(channels: &[(Option<CompletionId>, C)]) -> Option<usize> {
+    channels.iter().position(|(pending, _)| pending.is_none())
+}
 
-        let mut worker = u64::MAX;
-        let legacy = loop {
-            let candidate =
-                std::env::temp_dir().join(format!("faber-cluster-{}-{worker}", std::process::id()));
-            match fs::create_dir(&candidate) {
-                Ok(()) => break candidate,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    worker = worker.checked_sub(1).expect("available worker id");
-                }
-                Err(error) => panic!("create legacy test directory: {error}"),
-            }
-        };
-        symlink(&config_target, legacy.join("worker.json")).unwrap();
-        symlink(&log_target, legacy.join("worker.log")).unwrap();
+/// Abort and remove one channel whose protocol stream can no longer be trusted.
+fn discard_data_channel<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    index: usize,
+    abort: impl FnOnce(&mut C),
+) {
+    let (_, mut channel) = channels.remove(index);
+    abort(&mut channel);
+}
 
-        let (directory, path, log) = prepare_worker_files(worker, b"worker configuration").unwrap();
-        drop(log);
-        assert_ne!(path.parent(), Some(legacy.as_path()));
-        assert_eq!(fs::read(&path).unwrap(), b"worker configuration");
-        assert_eq!(fs::read(&config_target).unwrap(), b"keep config");
-        assert_eq!(fs::read(&log_target).unwrap(), b"keep log");
-
-        drop(directory);
-        fs::remove_dir_all(legacy).unwrap();
+/// Observe a completion and reclaim the channel only after its exact receipt is seen.
+/// Failed observations abort and remove the desynchronized slot.
+fn observe_data_transfer<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    completion: CompletionId,
+    receive: impl FnOnce(&mut C) -> Result<CompletionId, String>,
+    abort: impl FnOnce(&mut C),
+) -> Result<(), String> {
+    let index = channels
+        .iter()
+        .position(|(pending, _)| pending.as_ref() == Some(&completion))
+        .ok_or_else(|| "halo completion has no data channel".to_owned())?;
+    let result = match receive(&mut channels[index].1) {
+        Ok(received) if received == completion => {
+            channels[index].0 = None;
+            Ok(())
+        }
+        Ok(_) => Err("halo transfer did not complete".to_owned()),
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        discard_data_channel(channels, index, abort);
     }
+    result
+}
+
+/// Abort and remove every bound channel while preserving idle reusable channels.
+fn abandon_bound_channels<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    mut abort: impl FnMut(&mut C),
+) {
+    channels.retain_mut(|(pending, channel)| {
+        if pending.is_some() {
+            abort(channel);
+            false
+        } else {
+            true
+        }
+    });
 }
 
 /// One admitted worker control channel plus reusable channels for pending halo snapshots.
@@ -646,25 +665,29 @@ impl WorkerClient {
     /// Returns connection, transport, worker, or acceptance-correlation errors.
     pub fn begin_transfer(&mut self, transfer: wire::PeerRange) -> Result<(), String> {
         let completion = transfer.completion;
-        let index = if let Some(index) = self
-            .data_channels
-            .iter()
-            .position(|(pending, _)| pending.is_none())
-        {
+        let index = if let Some(index) = idle_data_channel(&self.data_channels) {
             index
         } else {
             let channel = Self::connect(self.config.clone(), &self.coordinator)?;
             self.data_channels.push((None, Box::new(channel)));
             self.data_channels.len() - 1
         };
-        let (pending, channel) = &mut self.data_channels[index];
-        let request = channel.send(Message::BeginTransfer(transfer))?;
-        if !matches!(channel.receive()?, Message::Accepted { request: received } if received == request)
-        {
-            return Err("halo snapshot was not accepted".to_owned());
+        let result = {
+            let (pending, channel) = &mut self.data_channels[index];
+            (|| {
+                let request = channel.send(Message::BeginTransfer(transfer))?;
+                if !matches!(channel.receive()?, Message::Accepted { request: received } if received == request)
+                {
+                    return Err("halo snapshot was not accepted".to_owned());
+                }
+                *pending = Some(completion);
+                Ok(())
+            })()
+        };
+        if result.is_err() {
+            discard_data_channel(&mut self.data_channels, index, |channel| channel.abort());
         }
-        *pending = Some(completion);
-        Ok(())
+        result
     }
 
     /// Observe the named pending snapshots and release their channels for reuse.
@@ -676,18 +699,24 @@ impl WorkerClient {
     /// Returns an error for an unknown completion, transport/worker failure, or mismatched receipt.
     pub fn finish_transfers(&mut self, completions: &[CompletionId]) -> Result<(), String> {
         for completion in completions {
-            let (pending, channel) = self
-                .data_channels
-                .iter_mut()
-                .find(|(pending, _)| pending.as_ref() == Some(completion))
-                .ok_or_else(|| "halo completion has no data channel".to_owned())?;
-            if !matches!(channel.receive()?, Message::Completed { completion: received } if received == *completion)
-            {
-                return Err("halo transfer did not complete".to_owned());
-            }
-            *pending = None;
+            observe_data_transfer(
+                &mut self.data_channels,
+                *completion,
+                |channel| match channel.receive()? {
+                    Message::Completed { completion } => Ok(completion),
+                    _ => Err("halo transfer did not complete".to_owned()),
+                },
+                |channel| channel.abort(),
+            )?;
         }
         Ok(())
+    }
+
+    /// Abort and drop every pending auxiliary channel, preserving idle channels.
+    ///
+    /// This is used when a halo group is abandoned before every completion can be observed.
+    pub fn abandon_transfers(&mut self) {
+        abandon_bound_channels(&mut self.data_channels, |channel| channel.abort());
     }
 }
 
@@ -720,3 +749,7 @@ impl WorkerClient {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "client_test.rs"]
+mod transfer_pool_tests;

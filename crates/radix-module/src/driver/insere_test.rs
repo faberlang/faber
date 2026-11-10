@@ -41,7 +41,7 @@ fn static_literal(unit: &AnalyzedModule, name: &str) -> HirLiteral {
         .expect("static item")
 }
 
-fn assert_insere_issue(result: Result<AnalyzedModule, Vec<Diagnostic>>, issue: &str) {
+fn assert_embed_issue(result: Result<AnalyzedModule, Vec<Diagnostic>>, issue: &str) {
     let diagnostics = match result {
         Ok(unit) => unit.diagnostics,
         Err(diagnostics) => diagnostics,
@@ -55,7 +55,7 @@ fn assert_insere_issue(result: Result<AnalyzedModule, Vec<Diagnostic>>, issue: &
 }
 
 #[test]
-fn textus_embed_reads_file_next_to_single_file_source() {
+fn text_embed_reads_file_next_to_single_file_source() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(&dir.path().join("schema.sql"), b"CREATE TABLE t;\n");
     let main = dir.path().join("main.fab");
@@ -77,16 +77,16 @@ fn textus_embed_reads_file_next_to_single_file_source() {
 }
 
 #[test]
-fn textus_embed_rejects_invalid_utf8() {
+fn text_embed_rejects_invalid_utf8() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(&dir.path().join("bad.txt"), &[0x61, 0xff]);
     let main = dir.path().join("main.fab");
     write(&main, b"fixum textus S = insere \"bad.txt\"\nincipit {\n    nota S\n}\n");
-    assert_insere_issue(analyze_file(&main), "insere_invalid_utf8");
+    assert_embed_issue(analyze_file(&main), "insere_invalid_utf8");
 }
 
 #[test]
-fn octeti_embed_reads_raw_bytes() {
+fn bytes_embed_reads_raw_bytes() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(&dir.path().join("logo.bin"), &[0x89, 0x50, 0x00, 0xff]);
     let main = dir.path().join("main.fab");
@@ -106,7 +106,7 @@ fn missing_file_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
     let main = dir.path().join("main.fab");
     write(&main, b"fixum textus S = insere \"absens.txt\"\nincipit {\n    nota S\n}\n");
-    assert_insere_issue(analyze_file(&main), "insere_file_missing");
+    assert_embed_issue(analyze_file(&main), "insere_file_missing");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn absolute_path_is_an_error() {
     let main = dir.path().join("main.fab");
     let source = format!("fixum textus S = insere \"{}\"\nincipit {{\n    nota S\n}}\n", data.display());
     write(&main, source.as_bytes());
-    assert_insere_issue(analyze_file(&main), "insere_path_absolute");
+    assert_embed_issue(analyze_file(&main), "insere_path_absolute");
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn parent_escape_from_the_package_is_an_error() {
     write(&dir.path().join("secret.txt"), b"x");
     let main = dir.path().join("pkg").join("main.fab");
     write(&main, b"fixum textus S = insere \"../secret.txt\"\nincipit {\n    nota S\n}\n");
-    assert_insere_issue(analyze_file(&main), "insere_path_escapes_package");
+    assert_embed_issue(analyze_file(&main), "insere_path_escapes_package");
 }
 
 #[test]

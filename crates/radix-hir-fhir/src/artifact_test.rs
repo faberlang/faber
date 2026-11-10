@@ -55,7 +55,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number_type = types.primitive(Primitive::Numerus);
     artifact.types = types.snapshot();
 
     let expression = HirExpression {
@@ -65,7 +65,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             source: Box::new(HirExpression {
                 id: HirId(3),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
-                ty: Some(numerus),
+                ty: Some(number_type),
                 span: Span::default(),
             }),
             coordinates: Vec::new(),
@@ -76,7 +76,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             identity: None,
             mutable: false,
         },
-        ty: Some(numerus),
+        ty: Some(number_type),
         span: Span::default(),
     };
     let body = HirBlock::simple(
@@ -290,7 +290,7 @@ fn eligibility_markers_round_trip_without_fault_deferral() {
         let decoded = crate::decode::decode(&encoded).expect("decode");
         assert_eq!(artifact, decoded);
     }
-    assert!(SCHEMA_VERSION >= 62);
+    const { assert!(SCHEMA_VERSION >= 62) };
     assert!(radix_hir::HirBreakableKind::FacOmnia.defers_faults());
     assert!(radix_hir::HirBreakableKind::FacMachina.defers_faults());
 }

@@ -101,6 +101,8 @@ axis = "trục"
 lege = "đọc"
 lineam = "dòng"
 omnia = "tất_cả"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "theo_lô"
 machina = "thiết_bị"
 idonea = "đủ_điều_kiện"
 scriptum = "văn_bản_hóa"
@@ -382,8 +384,8 @@ message = "comment khối kiểu C chưa được kết thúc; Faber dùng # cho
 help = "đặt # trước comment thay cho // hoặc /* */"
 
 [diagnostics.LEX007]
-message = "không chấp nhận comment nội dòng"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # chỉ được ở cuối dòng kết thúc một câu lệnh hoàn chỉnh hoặc mở khối"
+help = "Đặt # sau câu lệnh hoàn chỉnh hoặc dấu ngoặc mở khối; không đặt trong biểu thức chưa hoàn chỉnh."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"
@@ -391,10 +393,6 @@ help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn
 [diagnostics.CODEGEN001]
 message = "không thể tái phát sinh mã nguồn"
 help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format và convert chưa thể giữ comment cuối dòng được chấp nhận"
-help = "giữ nguyên mã nguồn cho đến khi hỗ trợ tái phát sinh bảo toàn comment"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -801,8 +799,8 @@ message = "'{cape}' phải đứng trước '{dum}' trong vòng lặp '{fac}'"
 help = "viết trình xử lý trước điều kiện: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "khối '{fac}' chỉ nhận một từ bổ nghĩa, không dùng '{omnia}' cùng '{machina}'"
-help = "'{machina}' đã giao mọi lỗi một lần ở cuối khối; bỏ '{omnia}'"
+message = "khối '{fac}' chỉ nhận một từ bổ nghĩa; '{gregatim}' và '{omnia}' kiểu cũ dùng cùng một vị trí"
+help = "chỉ dùng một từ bổ nghĩa: '{gregatim}' là từ bổ nghĩa theo lô chuẩn; '{omnia}' kiểu cũ vẫn được chấp nhận ở cùng vị trí"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "dấu phẩy không còn ngăn cách các đối tượng của '{discerne}'"
@@ -1959,6 +1957,10 @@ help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
 [diagnostics.SEM010.issues.main_exit_requires_integer]
 message = "biểu thức mã thoát của main phải có kiểu số nguyên"
 help = "dùng biểu thức số nguyên cho mã thoát của main"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'giá trị thoát của main phải nằm trong phạm vi POSIX 0..255'
+help = 'dùng giá trị thoát main từ 0 đến 255'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "giá trị ngoại lai có kiểu không xác định ({found}) không thể lưu vào ô có kiểu {expected}"
@@ -4170,9 +4172,19 @@ radix_cubica = "căn_bậc_ba"
 exponentia = "hàm_mũ"
 logarithmus = "lôgarit_tự_nhiên"
 logarithmus_decimalis = "lôgarit_thập_phân"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "kích_hoạt_relu"
 crux_entropia = "entropy_chéo"
 activatio_softmax = "kích_hoạt_softmax"
@@ -4917,3 +4929,65 @@ help = 'viết {adfirma} cond {mori} message'
 [diagnostics.PARSE001.issues.membership_keyword_retired]
 message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
 help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "không tìm thấy tệp"
+help = "Kiểm tra đường dẫn và quyền truy cập."
+
+[diagnostics.ERR002]
+message = "không có quyền thực hiện thao tác"
+help = "Kiểm tra quyền cần thiết."
+
+[diagnostics.ERR003]
+message = "đường dẫn không phải thư mục"
+help = "Dùng đường dẫn thư mục cho thao tác này."
+
+[diagnostics.ERR004]
+message = "đường dẫn là thư mục, không phải tệp"
+help = "Dùng đường dẫn tệp thay vì thư mục."
+
+[diagnostics.ERR005]
+message = "đối số không hợp lệ"
+help = "Cung cấp đối số được thao tác chấp nhận."
+
+[diagnostics.ERR006]
+message = "mục đã tồn tại"
+help = "Chọn tên mới hoặc cho phép thay thế."
+
+[diagnostics.ERR007]
+message = "thao tác đã hết thời gian chờ"
+help = "Thử lại hoặc tăng thời gian chờ."
+
+[diagnostics.ERR008]
+message = "kết nối bị từ chối"
+help = "Kiểm tra dịch vụ có đang chạy và nhận kết nối."
+
+[diagnostics.ERR009]
+message = "kết nối bị đặt lại"
+help = "Thử kết nối lại."
+
+[diagnostics.ERR010]
+message = "địa chỉ đang được sử dụng"
+help = "Chọn địa chỉ khác hoặc giải phóng địa chỉ này."
+
+[diagnostics.ERR011]
+message = "thao tác nhập/xuất thất bại"
+help = "Kiểm tra thiết bị, luồng hoặc hệ thống tệp."
+
+[diagnostics.ERR012]
+message = "tài nguyên đã đóng"
+help = "Mở hoặc tạo tài nguyên trước khi dùng."
+
+[diagnostics.ERR013]
+message = "giá trị chưa được thiết lập"
+help = "Đặt giá trị trước khi đọc."
+
+[diagnostics.ERR014]
+message = "tài nguyên không khả dụng"
+help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
+
+[diagnostics.ERR015]
+message = "thao tác đã bị hủy"
+help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."

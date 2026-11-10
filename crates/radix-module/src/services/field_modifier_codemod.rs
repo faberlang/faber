@@ -14,7 +14,7 @@
 //! document. The service returns owned text or an error and never writes a
 //! file; callers own persistence and locale selection.
 
-use crate::lexer::{self, Token, TokenKind};
+use crate::lexer::{self, TokenKind};
 use crate::locale::{KeywordSurface, LocalePack};
 use crate::parser;
 use crate::syntax::{ClassMemberKind, StmtKind};
@@ -96,9 +96,14 @@ fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, S
     if !lexed.success() {
         return Err(format!("source does not lex ({} error(s))", lexed.errors.len()));
     }
-    let tokens: Vec<Token> = lexed.tokens.clone();
     // Bodyless declarations (`@ externa`, contracts) are legal in packages;
     // the codemod parses leniently and only reads field spans.
+    let token_starts: Vec<u32> = lexed
+        .tokens
+        .iter()
+        .filter(|token| !token.kind.is_trivia())
+        .map(|token| token.span.start)
+        .collect();
     let parsed = parser::parse_with_options(lexed, parser::ParseOptions { allow_bodyless_functions: true });
     // An unmarked field is itself a recoverable parse error; it is
     // exactly what this codemod repairs, so only other errors refuse the file.
@@ -138,11 +143,11 @@ fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, S
                 .map(|annotation| annotation.span.end)
                 .max()
                 .unwrap_or(member.span.start);
-            let first = tokens
+            let first = token_starts
                 .iter()
-                .find(|token| token.span.start >= floor && !token.kind.is_trivia())
+                .find(|&&start| start >= floor)
                 .ok_or_else(|| "field has no first token".to_owned())?;
-            offsets.push(first.span.start as usize);
+            offsets.push(*first as usize);
         }
     }
     offsets.sort_unstable();

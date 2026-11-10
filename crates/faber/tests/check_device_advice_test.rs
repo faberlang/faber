@@ -16,7 +16,7 @@ use temp::TempDir;
 
 fn acceptance(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../acceptance")
+        .join("../../corpus/acceptance")
         .join(name)
 }
 
@@ -24,8 +24,8 @@ fn faber_check(args: &[&str], package: &Path) -> (String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .arg("check")
         .arg("--no-diagnostics")
-        .arg(package)
         .args(args)
+        .arg(package)
         .stdin(Stdio::null())
         .output()
         .expect("spawn faber check");

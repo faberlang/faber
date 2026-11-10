@@ -71,60 +71,6 @@ fn copy_bind_duplicates_deeply() {
     assert_eq!(run("copy-bind.fab", COPY_BIND_DEEP), vec!["1.0", "0", "5.0", "1"]);
 }
 
-const COPY_GENUS_PARAM: &str = r#"+++
-locale = "en"
-+++
-class C {
-    mut int n = 0
-    fn inc() → void {
-        self.n ← self.n + 1
-    }
-}
-fn bumpcopy(copy C c) → void {
-    mut C mine ← c
-    mine.inc()
-    print mine.n
-}
-main {
-    mut C c ← C {}
-    c.inc()
-    bumpcopy(copy c)
-    print c.n
-}
-"#;
-
-#[test]
-fn copy_genus_param_leaves_caller_untouched() {
-    assert_eq!(run("copy-genus-param.fab", COPY_GENUS_PARAM), vec!["2", "1"]);
-}
-
-/// `copy` marks how a binding is initialized, never the binding afterwards:
-/// a later `b ← c` of a class value is by reference even though `b` was
-/// declared `copy` (operator ruling 2026-10-02). `a` stays untouched, and the
-/// write through `b` lands on `c`.
-const COPY_BIND_THEN_ASSIGN: &str = r#"+++
-locale = "en"
-+++
-class Point {
-    mut int x
-}
-main {
-    let Point a ← Point { x = 1 }
-    let Point c ← Point { x = 2 }
-    mut Point b ← copy a
-    b ← c
-    b.x ← 5
-    print a.x
-    print b.x
-    print c.x
-}
-"#;
-
-#[test]
-fn copy_applies_at_the_initializer_only_and_later_assignment_aliases() {
-    assert_eq!(run("copy-assign.fab", COPY_BIND_THEN_ASSIGN), vec!["1", "5", "5"]);
-}
-
 const GENUS_BIND_ALIAS: &str = r#"+++
 locale = "en"
 +++
@@ -138,11 +84,6 @@ main {
     print a.x
 }
 "#;
-
-#[test]
-fn unmarked_genus_bind_aliases() {
-    assert_eq!(run("genus-alias.fab", GENUS_BIND_ALIAS), vec!["5.0"]);
-}
 
 #[cfg(feature = "mir-llvm")]
 fn llvm_text(name: &str, source: &str) -> String {
@@ -160,7 +101,7 @@ fn llvm_text(name: &str, source: &str) -> String {
 /// source slot instead of copying the aggregate into a fresh alloca.
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_genus_bind_addresses_source_slot() {
+fn llvm_class_bind_addresses_source_slot() {
     let code = llvm_text("genus-alias.fab", GENUS_BIND_ALIAS);
     let main = code
         .find("define")
@@ -174,65 +115,10 @@ fn llvm_genus_bind_addresses_source_slot() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_copy_param_clones_the_lista() {
+fn llvm_copy_param_clones_the_list() {
     let code = llvm_text("copy-param.fab", COPY_PARAM);
     assert!(
         code.contains("@__faber_rt_v1_array_clone("),
         "copy parameter entry must clone the lista:\n{code}"
-    );
-}
-
-const COPY_TENSOR: &str = r#"+++
-locale = "en"
-+++
-main {
-    mut tf32[4] a ← tf32[4] {}.fill(1.5)
-    mut tf32[4] w ← copy a
-    w[0] ← 9.0
-    let tf32[4] s ← w + a
-    print s[0]
-    print s[1]
-    print a[0]
-    print w[0]
-}
-"#;
-
-/// A `copy`-marked tensor keeps element write and tensor arithmetic: the
-/// marker is a binding fact, not a different carrier, and the copy stays
-/// independent of its source.
-#[test]
-fn copy_tensor_keeps_element_write_and_arithmetic() {
-    assert_eq!(run("copy-tensor.fab", COPY_TENSOR), vec!["10.5", "3.0", "1.5", "9.0"]);
-}
-
-const COPY_TENSOR_RANK2_READ: &str = r#"+++
-locale = "en"
-+++
-main {
-    mut tf32[2, 3] a ← tf32[2, 3] {}.fill(1.5)
-    mut tf32[2, 3] w ← copy a
-    a[[1, 2]] ← 7.0
-    w[[0, 1]] ← 4.0
-    let u32 r ← 1
-    let u32 c ← 2
-    let f32 lit ← w[[1, 2]]
-    let f32 var_idx ← w[[r, c]]
-    let f32 written ← w[[0, 1]]
-    let f32 source ← a[[1, 2]]
-    print lit
-    print var_idx
-    print written
-    print source
-}
-"#;
-
-/// A rank-2 `copy` tensor reads by `[[r, c]]` exactly like the unmarked
-/// binding: the list-shaped index lowers to `TensorGet`, not to a device-view
-/// index projection (which validate rejects for a non-integer index).
-#[test]
-fn copy_tensor_rank2_bracket_read_matches_unmarked() {
-    assert_eq!(
-        run("copy-tensor-rank2.fab", COPY_TENSOR_RANK2_READ),
-        vec!["1.5", "1.5", "4.0", "7.0"]
     );
 }

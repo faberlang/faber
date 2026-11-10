@@ -41,7 +41,7 @@ use radix_types::numeric_range::{self as range, IntRange};
 pub(super) const U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION: &str =
     "u64_signed_arithmetic_requires_conversion";
 /// Diagnostic for an implicit crossing between integer, decimal, and float families.
-pub(super) const NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSIO: &str =
+pub(super) const NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION: &str =
     "numeric_family_crossing_requires_conversio";
 /// Diagnostic for implicit constant shaping that would lose integer precision.
 const FLOAT_CONSTANT_INEXACT: &str = "float_constant_inexact";
@@ -50,7 +50,7 @@ const FLOAT_CONSTANT_OUT_OF_RANGE: &str = "float_constant_out_of_range";
 /// Diagnostic for a statically negative integer shift count.
 const SHIFT_COUNT_NEGATIVE: &str = "shift_count_negative";
 /// Diagnostic for an exact integer constant inadmissible at its join or destination.
-const NUMERUS_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
+const NUMBER_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
 /// Diagnostic for a statically negative integer-power exponent.
 const POTENTIA_EXPONENT_NEGATIVE: &str = "potentia_exponent_negative";
 
@@ -352,7 +352,7 @@ impl TypeChecker<'_> {
     /// Returns an ID in this checker's arena and does not validate that precondition.
     pub(super) fn width_type(&mut self, width: NumericWidth) -> TypeId {
         if width == NumericWidth::I64 {
-            self.numerus_type()
+            self.number_type()
         } else {
             self.types.sized_numeric(Primitive::Numerus, width)
         }
@@ -505,7 +505,7 @@ impl TypeChecker<'_> {
     /// Reject the first constant outside the combined signed/unsigned 64-bit value range.
     ///
     /// Call after the typed-`inf` join, which permits larger exact constants. Reports
-    /// `numerus_literal_out_of_range` at that operand's span and returns `true`; typed
+    /// `number_literal_out_of_range` at that operand's span and returns `true`; typed
     /// widths and non-range operands do not fail this check. No operand HIR is changed.
     fn reject_unfit_constant(&mut self, sides: [(Operand, &HirExpression); 2]) -> bool {
         for (operand, expr) in sides {
@@ -515,7 +515,7 @@ impl TypeChecker<'_> {
                 Operand::Plain(_) | Operand::Other => true,
             };
             if !fits {
-                self.numerus_literal_out_of_range(expr.span);
+                self.number_literal_out_of_range(expr.span);
                 return true;
             }
         }
@@ -523,10 +523,10 @@ impl TypeChecker<'_> {
     }
 
     /// Append the named integer-constant range error at `span`, without changing HIR.
-    pub(super) fn numerus_literal_out_of_range(&mut self, span: radix_lexer::Span) {
+    pub(super) fn number_literal_out_of_range(&mut self, span: radix_lexer::Span) {
         self.error_issue(
             SemanticErrorKind::TypeMismatch,
-            NUMERUS_LITERAL_OUT_OF_RANGE,
+            NUMBER_LITERAL_OUT_OF_RANGE,
             span,
         );
     }
@@ -576,10 +576,10 @@ impl TypeChecker<'_> {
                 // A lone constant defaults to `int`, so it must
                 // fit a 64-bit integer; only an `inf` slot holds more.
                 if value.is_some_and(|v| !Self::fits_container_value(&v)) {
-                    self.numerus_literal_out_of_range(span);
+                    self.number_literal_out_of_range(span);
                     return Some(self.error_type);
                 }
-                Some(self.numerus_type())
+                Some(self.number_type())
             }
         }
     }
@@ -1169,7 +1169,7 @@ impl TypeChecker<'_> {
             self.types
                 .sized_numeric(Primitive::Fractus, NumericWidth::F32)
         } else {
-            self.fractus_type()
+            self.float_type()
         }
     }
 
@@ -1492,7 +1492,7 @@ impl TypeChecker<'_> {
     /// terms `u64`. Policy words contribute their width without reducing/clamping each
     /// intermediate here. Noninteger/unbounded terms and device functions retain `elem`.
     /// Returns an arena-local type; store checks still own whether the total fits its slot.
-    pub(super) fn summa_result_type(&mut self, elem: TypeId) -> TypeId {
+    pub(super) fn sum_result_type(&mut self, elem: TypeId) -> TypeId {
         if self.current_device_function {
             return elem;
         }

@@ -6,7 +6,7 @@
 //! a user type that shares a Latin type word is an ordinary name.
 
 use super::{ParseResult, parse};
-use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 
 struct EnLikePack;
 
@@ -100,7 +100,7 @@ fn assert_sealed(source: &str, word: &str) {
 }
 
 fn assert_latin_accepts(source: &str) {
-    let result = parse(lex(source));
+    let result = crate::test_support::parse_program_la(source);
     assert!(
         result.success(),
         "la file `{source}` must accept Latin type words: {:?}",
@@ -124,7 +124,7 @@ fn en_file_rejects_latin_null_type_in_union() {
 }
 
 #[test]
-fn en_file_rejects_latin_iuncta_type() {
+fn en_file_rejects_latin_tuple_type() {
     assert_sealed("fn f(iuncta<int, int> p) { }", "iuncta");
 }
 

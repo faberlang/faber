@@ -1,7 +1,28 @@
 //! Unit tests for section ordering, stable unknown-section handling, separators, and payload fidelity.
 
-use super::canonicalize_sections;
+use super::{canonicalize_sections, section_rank};
 use radix::module::driver::{SectionFormat, SectionStream, split_frontmatter};
+
+#[test]
+fn ranks_every_marker_family_by_stream_not_encoding() {
+    assert_eq!(section_rank("+++ toml"), Some(0));
+    assert_eq!(section_rank("+++ faber"), Some(1));
+    assert_eq!(section_rank("+++ faber test"), Some(2));
+    assert_eq!(section_rank("+++ text stdin"), Some(3));
+    assert_eq!(section_rank("+++ base64 stdin sha256:abc"), Some(3));
+    assert_eq!(section_rank("+++ json stdout"), Some(4));
+    assert_eq!(section_rank("+++ jsonl stderr"), Some(5));
+    assert_eq!(section_rank("+++ yaml stdout"), None);
+}
+
+#[test]
+fn markerless_canonicalization_keeps_plain_source_unchanged() {
+    let source = "main { print 1 }\n";
+    assert_eq!(
+        canonicalize_sections(source),
+        (source.to_owned(), Vec::new())
+    );
+}
 
 fn format_twice(source: &str) -> String {
     let (once, unknown) = canonicalize_sections(source);

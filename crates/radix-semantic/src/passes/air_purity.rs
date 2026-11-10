@@ -787,7 +787,7 @@ impl AirPurityChecker<'_> {
 
     /// Recover ranges for default, sized, or saturating integers after access/alias peeling.
     /// Missing types and other representations, including `RangedInt`, have no range here.
-    /// The default `Numerus` contributes its full i64 range, not its initializer's value.
+    /// The default `Number` contributes its full i64 range, not its initializer's value.
     fn declared_range(&self, expr: &HirExpression) -> Option<range::IntRange> {
         let mut ty = self.types.peel_access_marker(expr.ty?).1;
         while let Type::Alias(_, inner) = self.types.get(ty) {

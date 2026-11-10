@@ -29,6 +29,7 @@
 //! declarations; `expr` and `stmt` own executable text. All emitter state is in memory and fresh
 //! for each emission pass.
 
+mod cli;
 mod closure;
 mod conversio;
 mod enumeration;
@@ -53,6 +54,7 @@ mod tensor;
 mod valor;
 mod vector;
 
+pub use cli::{CliPlan, build_cli_plan};
 pub use host_worker_count::with_host_worker_count;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
@@ -91,6 +93,8 @@ mod float32_test;
 mod float_math_test;
 #[cfg(test)]
 mod genus_list_test;
+#[cfg(test)]
+mod instans_test;
 #[cfg(test)]
 mod item_test;
 #[cfg(test)]
@@ -138,7 +142,7 @@ use crate::ty::{Elem, Ty};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirModule};
+use radix_hir::{DefId, HirFunction, HirModule};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -237,6 +241,8 @@ pub struct CCodegen<'a> {
     module_only: bool,
     /// Package admission rules are enabled, independently of whether the fact tables are empty.
     package_mode: bool,
+    /// The analyzed CLI program's plan, when emission drives a CLI entry.
+    cli: Option<crate::cli::CliPlan>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -254,6 +260,7 @@ impl<'a> CCodegen<'a> {
             exported_functions: handroll::FxHashSet::default(),
             module_only: false,
             package_mode: false,
+            cli: None,
         }
     }
 
@@ -357,6 +364,37 @@ impl<'a> CCodegen<'a> {
         radix_codegen_shared::reject_hir_errors(hir)?;
         let (code, allocates) = self.emit(hir, types, arena)?;
         Ok(CPackageUnit { code, allocates })
+    }
+
+    /// Install the CLI plan subsequent passes emit around.
+    ///
+    /// The plan's def ids and field classes come from the caller, which
+    /// resolves commands against this module's own items and classifies the
+    /// CLI value vocabulary. Emission then always runs with the arena ABI:
+    /// the generated parsers allocate.
+    pub fn set_cli_plan(&mut self, plan: cli::CliPlan) {
+        self.cli = Some(plan);
+    }
+
+    /// Emit a CLI entry translation unit with the arena ABI the generated
+    /// parsers rely on.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the emission errors of the single pass; no partial source.
+    ///
+    /// # Panics
+    ///
+    /// Symbol or type lookup can panic for IDs outside the originating
+    /// interner or type arena.
+    pub fn generate_cli_unit(
+        &self,
+        hir: &HirModule,
+        types: &TypeTable,
+    ) -> Result<COutput, CodegenError> {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        let (code, _) = self.emit(hir, types, true)?;
+        Ok(COutput { code })
     }
 }
 
@@ -473,6 +511,9 @@ impl CCodegen<'_> {
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
+            generic_functions: FxHashMap::default(),
+            generic_instances: Vec::new(),
+            generic_instance_names: FxHashMap::default(),
             variants: FxHashMap::default(),
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
@@ -481,6 +522,7 @@ impl CCodegen<'_> {
             text_literal_index: FxHashMap::default(),
             closure_seq: 0,
             channels: Vec::new(),
+            channel_types: FxHashMap::default(),
             channel_handlers: FxHashSet::default(),
             imported_functions: self.imported_functions.clone(),
             module_bindings: self.module_bindings.clone(),
@@ -489,6 +531,9 @@ impl CCodegen<'_> {
             package_mode: self.package_mode,
             used_imports: Vec::new(),
             used_import_names: FxHashSet::default(),
+            cli: self.cli.clone(),
+            cli_bindings: FxHashMap::default(),
+            cli_entry_var: None,
         }
         .program(hir)
     }
@@ -564,9 +609,15 @@ pub(crate) struct Emitter<'a> {
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
     copies: Vec<DefId>,
-    /// Generic functions, skipped until instantiated; a call to one is
-    /// refused by name (a call to one nothing wrote contributes nothing).
+    /// Generic functions, skipped until a supported concrete instance is reached. Calls to
+    /// declarations outside that subset are refused by name.
     generics: FxHashSet<DefId>,
+    /// Generic declarations available for supported concrete call-site specialization.
+    generic_functions: FxHashMap<DefId, HirFunction>,
+    /// Prototypes and bodies of concrete generic instances discovered while writing calls.
+    generic_instances: Vec<GenericInstance>,
+    /// First generated C symbol for each declaration and concrete call type.
+    generic_instance_names: FxHashMap<(DefId, radix_types::TypeId), String>,
     /// Each enumeration variant: the enumeration and its position.
     variants: FxHashMap<DefId, (DefId, usize)>,
     /// Enumerations whose structural equality function was asked for.
@@ -587,8 +638,10 @@ pub(crate) struct Emitter<'a> {
     text_literal_index: FxHashMap<String, usize>,
     /// How many synthesized closure names have been claimed.
     closure_seq: u32,
-    /// Error channel receiving a failure in the active `do`/`catch` body.
+    /// Error channels active in `do`/`catch` bodies and caught conditional arms.
     channels: Vec<String>,
+    /// The resolved payload class for each locally handled channel.
+    channel_types: FxHashMap<String, Option<Ty>>,
     /// Handler labels referenced by emitted throw/call propagation paths.
     channel_handlers: FxHashSet<String>,
     /// Namespace function facts for this unit's package imports, keyed by the
@@ -607,6 +660,22 @@ pub(crate) struct Emitter<'a> {
     used_imports: Vec<UsedImport>,
     /// The import C symbols already recorded in `used_imports`.
     used_import_names: FxHashSet<String>,
+    /// The analyzed CLI program's plan, when emission drives a CLI entry.
+    cli: Option<crate::cli::CliPlan>,
+    /// A binding holding a CLI argument record: its surface index and the
+    /// claimed C variable name, by definition id.
+    cli_bindings: FxHashMap<DefId, (usize, String)>,
+    /// The claimed C variable of the entry's parsed record, set before the
+    /// entry block writes so its `args` local binds to it.
+    cli_entry_var: Option<String>,
+}
+
+/// One concrete generic function instance discovered by a direct call.
+struct GenericInstance {
+    /// Prototype emitted before all function bodies.
+    prototype: String,
+    /// Definition emitted after ordinary function bodies.
+    definition: String,
 }
 
 /// One local, parameter or module constant, by its C identifier.
@@ -627,8 +696,11 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async || !hir.entry_annotations.is_empty() {
-            return Err(unsupported("async entry or entry annotations"));
+        if hir.entry_is_async {
+            return Err(unsupported("async entry"));
+        }
+        if !hir.entry_annotations.is_empty() && self.cli.is_none() {
+            return Err(unsupported("entry annotation"));
         }
         // Every imported function's C symbol is a file-scope name of this
         // unit: the `extern` prototype declares it. A local private function
@@ -642,6 +714,27 @@ impl Emitter<'_> {
             self.items_scope.reserve(&import.c_name);
         }
         self.entry_args = hir.entry_args_name;
+        // The CLI plan's runtime needs precede emission: the record families
+        // the parsers build must be declared.
+        let cli_classes: Vec<crate::ty::Ty> = self
+            .cli
+            .as_ref()
+            .map(|plan| {
+                std::iter::once(&plan.entry)
+                    .chain(plan.commands.iter().filter_map(|c| c.surface.as_ref()))
+                    .flat_map(|surface| surface.fields.iter().map(|field| field.class))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for class in &cli_classes {
+            self.need_class(*class);
+            if let Ty::List(elem) = *class {
+                self.support.need(crate::helpers::Helper::List(
+                    elem,
+                    crate::helpers::ListOp::Push,
+                ));
+            }
+        }
         let mut items = self.items(hir)?;
         self.scope = Namer::program_scope();
         self.loops = 0;
@@ -657,12 +750,67 @@ impl Emitter<'_> {
                 "run-time constant initializer without an entry",
             ));
         }
+        // The CLI support text needs the command definitions' claimed C
+        // symbols, so it generates after the items collected their signatures.
+        let (cli_structs, cli_prototypes, cli_definitions, cli_prelude) = match &self.cli {
+            Some(plan) => {
+                if plan.subcommand {
+                    // Subcommand dispatch routes every call; the entry body
+                    // never runs.
+                    (
+                        cli::cli_structs(plan),
+                        cli::cli_prototypes(plan),
+                        cli::generate_cli_support(plan, &|def_id| {
+                            self.functions
+                                .get(&def_id)
+                                .map(|function| function.name.clone())
+                        })?,
+                        "    faber_cli_dispatch(faber_a, argc, argv);\n".to_owned(),
+                    )
+                } else {
+                    // Claim the record variable in the entry scope so a later
+                    // same-spelling local takes a suffixed name.
+                    let claimed = match self.cli_entry_var.clone() {
+                        Some(var) => var,
+                        None => {
+                            let claimed = self.scope.claim("l_args");
+                            self.cli_entry_var = Some(claimed.clone());
+                            claimed
+                        }
+                    };
+                    let parse = format!(
+                        "    faber_cli_args {claimed} = faber_cli_parse_0(faber_a, argc, argv);\n"
+                    );
+                    (
+                        cli::cli_structs(plan),
+                        cli::cli_prototypes(plan),
+                        cli::generate_cli_support(plan, &|def_id| {
+                            self.functions
+                                .get(&def_id)
+                                .map(|function| function.name.clone())
+                        })?,
+                        parse,
+                    )
+                }
+            }
+            None => (String::new(), String::new(), String::new(), String::new()),
+        };
         if !self.module_only {
             let entry_exit = hir.entry.as_ref().and_then(|entry| {
                 radix_codegen_shared::entry_exit::entry_exit_expr(entry, self.types)
             });
             if let Some(entry) = &hir.entry {
                 if let Some(exit) = entry_exit {
+                    if !cli_prelude.is_empty() {
+                        body.push_str(&cli_prelude);
+                        // The entry body may never read the record; the
+                        // build flags unused variables off, but an explicit
+                        // used-mark keeps -Wextra parameter checks quiet.
+                        let var = self.cli_entry_var.clone().unwrap_or_default();
+                        if !var.is_empty() && !crate::mentions_name(&body, &var) {
+                            body.push_str(&format!("    (void){var};\n"));
+                        }
+                    }
                     // The exit expression is the entry block's result, not a
                     // statement: run the body first, then return its value to
                     // the process as C's `int` status.
@@ -674,12 +822,36 @@ impl Emitter<'_> {
                     if exit_value.value != crate::expr::Value::Int {
                         return Err(unsupported("entry exit value is not an integer"));
                     }
+                    self.support.need(crate::helpers::Helper::Trap);
+                    let status = format!("faber_t{}", self.temps);
+                    self.temps += 1;
+                    self.line(
+                        &mut body,
+                        &format!("int64_t {status} = ({});", exit_value.text),
+                    );
+                    self.line(
+                        &mut body,
+                        &format!("if ({status} < 0 || {status} > 255) faber_trap(\"main exit code outside 0..255\");"),
+                    );
                     self.depth += 1;
-                    self.line(&mut body, &format!("return (int)({});", exit_value.text));
+                    self.line(&mut body, &format!("return (int){status};"));
                     self.depth -= 1;
+                } else if !cli_prelude.is_empty()
+                    && self.cli.as_ref().is_some_and(|plan| plan.subcommand)
+                {
+                    body.push_str(&cli_prelude);
                 } else {
+                    if !cli_prelude.is_empty() {
+                        body.push_str(&cli_prelude);
+                        let var = self.cli_entry_var.clone().unwrap_or_default();
+                        if !var.is_empty() && !crate::mentions_name(&body, &var) {
+                            body.push_str(&format!("    (void){var};\n"));
+                        }
+                    }
                     self.block(&mut body, entry)?;
                 }
+            } else if !cli_prelude.is_empty() {
+                body.push_str(&cli_prelude);
             }
         }
         // A closure body is written as its own top-level function, so flush
@@ -697,9 +869,15 @@ impl Emitter<'_> {
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
+        // Nested-list families are discovered while bodies were written (the
+        // support set holds their Struct rows), so their instantiations are
+        // collected after the bodies too.
+        let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
+        out.push_str(&nested_list_families);
+        out.push_str(&cli_structs);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
         // reference with its counts already in place.
@@ -715,8 +893,13 @@ impl Emitter<'_> {
             out.push_str(&items.constants);
             out.push('\n');
         }
+        let generic_prototypes = self
+            .generic_instances
+            .iter()
+            .map(|instance| instance.prototype.as_str())
+            .collect::<String>();
         let prototypes = format!(
-            "{}{closure_prototypes}{show_prototypes}{equal_prototypes}{copy_prototypes}",
+            "{}{generic_prototypes}{closure_prototypes}{show_prototypes}{equal_prototypes}{copy_prototypes}{cli_prototypes}",
             items.prototypes(&self.called)
         );
         if !prototypes.is_empty() {
@@ -728,18 +911,25 @@ impl Emitter<'_> {
         let import_prototypes = self.import_prototypes()?;
         out.push_str(&import_prototypes);
         out.push_str(&items.definitions(&self.called));
+        for instance in &self.generic_instances {
+            out.push_str(&instance.definition);
+        }
         out.push_str(&closure_definitions);
         out.push_str(&show_definitions);
         out.push_str(&equal_definitions);
         out.push_str(&copy_definitions);
+        out.push_str(&cli_definitions);
         if self.module_only {
             // Package modules have no entry point, but their emitted functions
             // may still propagate a text-payload fault into an unhandled abort.
             append_abort_class_selector(&mut out);
             return Ok((out, self.support.uses_arena()));
         }
-        if self.uses_args {
+        if self.uses_args || self.cli.is_some() {
             out.push_str("int main(int argc, char **argv) {\n");
+            if !self.uses_args {
+                out.push_str("    (void)argc;\n    (void)argv;\n");
+            }
         } else {
             out.push_str("int main(void) {\n");
         }

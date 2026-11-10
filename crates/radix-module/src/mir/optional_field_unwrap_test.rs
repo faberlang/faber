@@ -85,7 +85,7 @@ functio cape_indicem(Handle ∪ nihil manubrium) → numerus {
 ";
 
 #[test]
-fn sponte_field_bang_member_lowers_without_unwrap_on_raw_slot() {
+fn optional_field_bang_member_lowers_without_unwrap_on_raw_slot() {
     let errors = lower_errors(SPONTE_FIELD_BANG_MEMBER);
     assert!(
         errors.is_empty(),
@@ -99,7 +99,7 @@ fn sponte_field_bang_member_lowers_without_unwrap_on_raw_slot() {
 }
 
 #[test]
-fn scene_proba_parent_bang_index_lowers_and_validates() {
+fn scene_test_parent_bang_index_lowers_and_validates() {
     let errors = lower_errors(SCENE_PROBA_PARENT_BANG_INDEX);
     assert!(
         errors.is_empty(),

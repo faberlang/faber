@@ -122,14 +122,21 @@ impl QualifiedIdentity {
     /// are also retained; callers must not treat this output as a normalized filesystem path.
     #[must_use]
     pub fn display_key(&self) -> String {
-        let mut parts = Vec::new();
-        parts.push(self.provider.clone());
-        if let Some(package) = &self.package {
-            parts.push(package.clone());
+        let mut key = self.provider.clone();
+        {
+            let mut append = |part: &str| {
+                key.push_str("::");
+                key.push_str(part);
+            };
+            if let Some(package) = &self.package {
+                append(package);
+            }
+            for segment in &self.module_path {
+                append(segment);
+            }
+            append(&self.export_name);
         }
-        parts.extend(self.module_path.iter().cloned());
-        parts.push(self.export_name.clone());
-        parts.join("::")
+        key
     }
 }
 

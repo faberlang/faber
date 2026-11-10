@@ -1,6 +1,95 @@
 use super::*;
 
 #[test]
+fn f64_cell_addresses_are_current_and_preserve_tags() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+    let float_bits = |value: f64| i64::from_ne_bytes(value.to_bits().to_ne_bytes());
+    let list = list_new_from(
+        arena,
+        &[(TAG_FLOAT, float_bits(1.5)), (TAG_FLOAT, float_bits(2.5))],
+    );
+
+    let before = unsafe { __faber_clif_v1_list_f64_cell(arena, list, 1) };
+    assert_eq!(unsafe { *before }, float_bits(2.5));
+    unsafe { before.write(float_bits(9.25)) };
+    assert_eq!(unsafe { list_ref(list) }.items[1].0, TAG_FLOAT);
+    assert_eq!(
+        unsafe { __faber_clif_v1_list_get(arena, list, 1) },
+        float_bits(9.25)
+    );
+
+    for value in 0..8 {
+        unsafe {
+            __faber_clif_v1_list_push(arena, list, TAG_FLOAT, float_bits(f64::from(value)));
+        }
+    }
+    let current = unsafe { __faber_clif_v1_list_f64_cell(arena, list, 1) };
+    assert_ne!(before, current, "growth must trigger address reacquisition");
+    assert_eq!(unsafe { *current }, float_bits(9.25));
+    unsafe { current.write(float_bits(-0.5)) };
+    assert_eq!(
+        unsafe { __faber_clif_v1_list_get(arena, list, 1) },
+        float_bits(-0.5)
+    );
+}
+
+#[test]
+fn i64_cell_addresses_reacquire_after_growth_and_preserve_integer_bits() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+    let list = list_new_from(arena, &[(TAG_INT, -7), (TAG_INT, 11)]);
+
+    let before = unsafe { __faber_clif_v1_list_i64_cell(arena, list, 1) };
+    assert_eq!(unsafe { *before }, 11);
+    unsafe { before.write(-4) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_INT, -4));
+
+    for value in 0..8 {
+        unsafe { __faber_clif_v1_list_push(arena, list, TAG_INT, value) };
+    }
+    let current = unsafe { __faber_clif_v1_list_i64_cell(arena, list, 1) };
+    assert_ne!(before, current, "growth must trigger address reacquisition");
+    assert_eq!(unsafe { *current }, -4);
+    unsafe { current.write(i64::MIN) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_INT, i64::MIN));
+}
+
+#[test]
+fn bool_cell_addresses_preserve_tags_and_reacquire_after_growth() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+    let list = list_new_from(arena, &[(TAG_BOOL, 0), (TAG_BOOL, 1)]);
+
+    let before = unsafe { __faber_clif_v1_list_bool_cell(arena, list, 1) };
+    assert_eq!(unsafe { *before }, 1);
+    unsafe { before.write(0) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_BOOL, 0));
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, list, 1) }, 0);
+
+    for value in 0..8 {
+        unsafe { __faber_clif_v1_list_push(arena, list, TAG_BOOL, value & 1) };
+    }
+    let current = unsafe { __faber_clif_v1_list_bool_cell(arena, list, 1) };
+    assert_ne!(before, current, "growth must trigger address reacquisition");
+    assert_eq!(unsafe { *current }, 0);
+    unsafe { current.write(1) };
+    assert_eq!(unsafe { list_ref(list) }.items[1], (TAG_BOOL, 1));
+}
+
+#[test]
+fn read_line_preserves_blank_lines_and_distinguishes_eof() {
+    let mut input = std::io::Cursor::new(b"first\r\n\nlast\r");
+    assert_eq!(
+        read_line_from(&mut input).unwrap().as_deref(),
+        Some("first")
+    );
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some(""));
+    assert_eq!(read_line_from(&mut input).unwrap().as_deref(), Some("last"));
+    assert_eq!(read_line_from(&mut input).unwrap(), None);
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);
@@ -409,6 +498,26 @@ fn text_parse_bool_returns_one_zero_and_minus_one() {
 }
 
 #[test]
+fn entry_arguments_are_fresh_lists_of_text_cells() {
+    let arena = crate::test_arena_ptr();
+    let expected = vec!["a".to_owned(), "b".to_owned()];
+    let first = entry_argument_list(arena, &expected);
+    let second = entry_argument_list(arena, &expected);
+    assert_ne!(first, second);
+
+    let values = unsafe { list_ref(first) };
+    let rendered = values
+        .items
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, TAG_TEXT);
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rendered, expected);
+}
+
+#[test]
 fn arguments_skip_program_name_and_preserve_invalid_utf8() {
     let program = b"program\0";
     let text = b"ordinary\0";
@@ -628,5 +737,103 @@ fn allocations_span_chunks_and_straddle_chunk_boundaries() {
     // SAFETY: `trailing` is a live slice of this test's arena.
     unsafe {
         assert!((*trailing).iter().all(|&byte| byte == 0x44));
+    }
+}
+
+// The collect-based clamp-and-index the text helpers shipped with; kept here as
+// the behavioral oracle for the scalar-window helpers below.
+fn reference_text_slice(bytes: &[u8], start: i64, end: i64) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let chars: Vec<char> = text.chars().collect();
+    let (start, end) = clamp_range(start, end, chars.len());
+    chars[start..end].iter().collect()
+}
+
+#[test]
+fn text_slice_matches_reference_across_ascii_and_multibyte_windows() {
+    let samples: [(&str, &str); 2] = [
+        ("ascii hello", "ascii"),
+        (
+            "aé漢字bëfghij¥k",
+            "multibyte with two-byte and three-byte scalars",
+        ),
+    ];
+    let bounds = [
+        (0_i64, 3_i64),
+        (2, 5),
+        (5, 2),
+        (0, 0),
+        (-3, 4),
+        (3, -3),
+        (0, i64::MAX),
+        (-i64::MAX, 2),
+        (4, 4),
+        (7, 100),
+        (100, 200),
+        (-100, -1),
+    ];
+    for (text, label) in samples {
+        let bytes = text.as_bytes();
+        for (start, end) in bounds {
+            assert_eq!(
+                slice_text_characters(bytes, start, end),
+                reference_text_slice(bytes, start, end),
+                "{label}: window {start}..{end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_slice_on_ascii_bytes_is_the_byte_window() {
+    let text = "checkpoint_state,cell,density_bits";
+    let sliced = slice_text_characters(text.as_bytes(), 17, 21);
+    assert_eq!(sliced, "cell");
+    // A one-scalar window near the end must not depend on the text length.
+    let sliced = slice_text_characters(text.as_bytes(), 33, 34);
+    assert_eq!(sliced, "s");
+}
+
+#[test]
+fn text_slice_on_multibyte_text_splits_only_at_scalar_boundaries() {
+    let text = "aé漢字b";
+    let sliced = slice_text_characters(text.as_bytes(), 2, 4);
+    assert_eq!(sliced, "漢字");
+    let sliced = slice_text_characters(text.as_bytes(), 0, 1);
+    assert_eq!(sliced, "a");
+    let sliced = slice_text_characters(text.as_bytes(), 1, 2);
+    assert_eq!(sliced, "é");
+}
+
+#[test]
+fn text_len_counts_scalars_and_ascii_bytes_identically() {
+    let arena = crate::test_arena_ptr();
+    let ascii = text_new(arena, b"checkpoint,cell,density");
+    let multi = text_new(arena, "aé漢字b".as_bytes());
+    unsafe {
+        assert_eq!(__faber_clif_v1_text_len(arena, ascii), 23);
+        assert_eq!(__faber_clif_v1_text_len(arena, multi), 5);
+        assert_eq!(__faber_clif_v1_text_len(arena, text_new(arena, b"")), 0);
+    }
+}
+
+#[test]
+fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
+    let arena = crate::test_arena_ptr();
+    let ascii = text_new(arena, b"state,cell");
+    let multi = text_new(arena, "aé漢字b".as_bytes());
+    unsafe {
+        let at = __faber_clif_v1_text_index(arena, ascii, 6);
+        assert_eq!(text_str(text_bytes(at)), "c");
+        let at = __faber_clif_v1_text_index(arena, multi, 2);
+        assert_eq!(text_str(text_bytes(at)), "漢");
+        assert!(
+            __faber_clif_v1_text_index_opt(arena, ascii, 3)
+                .as_ref()
+                .expect("in-range optional index")
+                .bits
+                != 0
+        );
+        assert!(__faber_clif_v1_text_index_opt(arena, ascii, 99).is_null());
     }
 }

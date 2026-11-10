@@ -28,7 +28,7 @@ fn assert_unordered_lines(actual: &[String], expected: &[&str]) {
 }
 
 #[test]
-fn de_exemplar_runs_map_keys_then_bounded_list_indices() {
+fn ref_exemplar_runs_map_keys_then_bounded_list_indices() {
     let lines = run_lines(
         "reference/keyword/de/de.fab",
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/de/de.fab")),
@@ -39,7 +39,7 @@ fn de_exemplar_runs_map_keys_then_bounded_list_indices() {
 }
 
 #[test]
-fn itera_de_exemplar_runs_keys_lookups_and_bounded_list_indices() {
+fn reference_iteration_example_runs_key_lookups_and_bounded_list_indices() {
     let lines = run_lines(
         "reference/keyword/de/de-in-itera.fab",
         include_str!(concat!(

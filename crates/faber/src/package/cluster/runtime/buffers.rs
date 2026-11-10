@@ -377,7 +377,7 @@ impl ClusterRuntime {
         }
         if let Some(error) = growth_error {
             for (worker, remote) in allocated {
-                let _ = self.endpoints[worker].release(remote);
+                drop(self.endpoints[worker].release(remote));
             }
             return Err(error);
         }
@@ -438,8 +438,8 @@ impl ClusterRuntime {
     /// halo bytes are refilled by the triggering launch's halo plan before any consumer.
     ///
     /// # Errors
-    /// Returns identity exhaustion or worker allocate/read/write errors; a failed effect
-    /// leaves the new allocation in place for the caller's best-effort release.
+    /// Returns identity exhaustion or worker allocate/read/write errors; a failed read/write
+    /// releases the new allocation on a best-effort basis.
     fn allocate_grown_window(
         &mut self,
         partition: u32,
@@ -466,40 +466,46 @@ impl ClusterRuntime {
         self.endpoints[worker]
             .allocate(partition, remote, needed)
             .map_err(failure)?;
-        let owned_bytes = self.endpoints[previous.worker]
-            .read(
-                previous.remote,
-                previous.owned.start - previous.origin,
-                previous.owned.end - previous.owned.start,
-                previous.version,
-                previous.after,
-            )
-            .map_err(failure)?;
-        // The old owned bytes live at `owned.start * width`, which is never before the
-        // new window origin because the old radius was at most the new radius.
-        self.endpoints[worker]
-            .write(
+        let result = (|| {
+            let owned_bytes = self.endpoints[previous.worker]
+                .read(
+                    previous.remote,
+                    previous.owned.start - previous.origin,
+                    previous.owned.end - previous.owned.start,
+                    previous.version,
+                    previous.after,
+                )
+                .map_err(failure)?;
+            // The old owned bytes live at `owned.start * width`, which is never before the
+            // new window origin because the old radius was at most the new radius.
+            self.endpoints[worker]
+                .write(
+                    remote,
+                    previous.owned.start - origin,
+                    previous.version,
+                    &owned_bytes,
+                )
+                .map_err(failure)?;
+            Ok(Physical {
+                worker,
+                partition,
                 remote,
-                previous.owned.start - origin,
-                previous.version,
-                &owned_bytes,
-            )
-            .map_err(failure)?;
-        Ok(Physical {
-            worker,
-            partition,
-            remote,
-            origin,
-            bytes: needed,
-            owned: previous.owned.clone(),
-            version: previous.version,
-            after: 0,
-            halo_waits: vec![],
-            versions: vec![RangeVersion {
-                range: 0..needed,
+                origin,
+                bytes: needed,
+                owned: previous.owned.clone(),
                 version: previous.version,
-            }],
-        })
+                after: 0,
+                halo_waits: vec![],
+                versions: vec![RangeVersion {
+                    range: 0..needed,
+                    version: previous.version,
+                }],
+            })
+        })();
+        if result.is_err() {
+            drop(self.endpoints[worker].release(remote));
+        }
+        result
     }
 
     /// Write a checked logical byte range to staging or publish a new distributed version.
@@ -823,38 +829,49 @@ impl ClusterRuntime {
     /// Returns worker read/write/transfer errors. Earlier jobs may already have moved bytes or
     /// left pending transfers; callers must not resume a failed launch as if no work began.
     pub(super) fn begin_halos(&mut self, jobs: &mut [HaloJob], overlap: bool) -> HostResult<()> {
-        for job in jobs {
-            if self.config.local && job.source_worker != job.destination_worker {
-                let transfer = &job.transfer;
-                let bytes = self.endpoints[job.source_worker]
-                    .read(
-                        transfer.source,
-                        transfer.source_byte_offset,
-                        transfer.bytes,
-                        transfer.version.0,
-                        transfer.produced.0,
-                    )
-                    .map_err(failure)?;
-                self.endpoints[job.destination_worker]
-                    .write(
-                        transfer.destination,
-                        transfer.destination_byte_offset,
-                        transfer.version.0,
-                        &bytes,
-                    )
-                    .map_err(failure)?;
-            } else if overlap && !self.config.local && job.source_worker != job.destination_worker {
-                self.endpoints[job.source_worker]
-                    .begin_transfer(job.transfer.clone())
-                    .map_err(failure)?;
-                job.asynchronous = true;
-            } else {
-                self.endpoints[job.source_worker]
-                    .transfer(job.transfer.clone())
-                    .map_err(failure)?;
+        let result = (|| -> HostResult<()> {
+            for job in jobs {
+                if self.config.local && job.source_worker != job.destination_worker {
+                    let transfer = &job.transfer;
+                    let bytes = self.endpoints[job.source_worker]
+                        .read(
+                            transfer.source,
+                            transfer.source_byte_offset,
+                            transfer.bytes,
+                            transfer.version.0,
+                            transfer.produced.0,
+                        )
+                        .map_err(failure)?;
+                    self.endpoints[job.destination_worker]
+                        .write(
+                            transfer.destination,
+                            transfer.destination_byte_offset,
+                            transfer.version.0,
+                            &bytes,
+                        )
+                        .map_err(failure)?;
+                } else if overlap
+                    && !self.config.local
+                    && job.source_worker != job.destination_worker
+                {
+                    self.endpoints[job.source_worker]
+                        .begin_transfer(job.transfer.clone())
+                        .map_err(failure)?;
+                    job.asynchronous = true;
+                } else {
+                    self.endpoints[job.source_worker]
+                        .transfer(job.transfer.clone())
+                        .map_err(failure)?;
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for endpoint in &mut self.endpoints {
+                endpoint.abandon_transfers();
             }
         }
-        Ok(())
+        result
     }
 
     /// Observe all asynchronous jobs before publishing any of this slice's halo validity.
@@ -867,45 +884,53 @@ impl ClusterRuntime {
     /// Returns transfer observation or missing buffer/store metadata errors. Publication can be
     /// partial if metadata disappears during the second loop; callers own terminal failure policy.
     pub(super) fn finish_halos(&mut self, jobs: &[HaloJob]) -> HostResult<()> {
-        for job in jobs.iter().filter(|job| job.asynchronous) {
-            self.endpoints[job.source_worker]
-                .finish_transfers(&[job.transfer.completion])
-                .map_err(failure)?;
-        }
-        // Do not advertise a halo until every asynchronous copy in the group is observed.
-        for job in jobs {
-            let buffer = self
-                .buffers
-                .get_mut(&job.buffer)
-                .ok_or_else(|| failure("logical buffer vanished"))?;
-            let distributed = buffer
-                .distributed
-                .as_mut()
-                .ok_or_else(|| failure("private store vanished"))?;
-            distributed.valid.push(plan::VersionedRange::new(
-                job.destination_store,
-                job.range,
-                plan::BufferVersion::new(job.transfer.version.0),
-            ));
-            if !(self.config.local && job.source_worker != job.destination_worker) {
-                let destination = distributed
-                    .physical
-                    .iter_mut()
-                    .find(|physical| physical.partition == job.destination_partition)
-                    .ok_or_else(|| failure("halo destination vanished"))?;
-                destination.halo_waits.push(job.transfer.completion);
+        let result = (|| -> HostResult<()> {
+            for job in jobs.iter().filter(|job| job.asynchronous) {
+                self.endpoints[job.source_worker]
+                    .finish_transfers(&[job.transfer.completion])
+                    .map_err(failure)?;
             }
-            if let Some(span) = &mut self.stats.span {
-                span.transfers += 1;
-                span.moved_bytes += job.transfer.bytes;
-                if self.config.local || job.source_worker == job.destination_worker {
-                    span.host_staged_bytes += job.transfer.bytes;
-                } else {
-                    span.peer_bytes += job.transfer.bytes;
+            // Do not advertise a halo until every asynchronous copy in the group is observed.
+            for job in jobs {
+                let buffer = self
+                    .buffers
+                    .get_mut(&job.buffer)
+                    .ok_or_else(|| failure("logical buffer vanished"))?;
+                let distributed = buffer
+                    .distributed
+                    .as_mut()
+                    .ok_or_else(|| failure("private store vanished"))?;
+                distributed.valid.push(plan::VersionedRange::new(
+                    job.destination_store,
+                    job.range,
+                    plan::BufferVersion::new(job.transfer.version.0),
+                ));
+                if !(self.config.local && job.source_worker != job.destination_worker) {
+                    let destination = distributed
+                        .physical
+                        .iter_mut()
+                        .find(|physical| physical.partition == job.destination_partition)
+                        .ok_or_else(|| failure("halo destination vanished"))?;
+                    destination.halo_waits.push(job.transfer.completion);
+                }
+                if let Some(span) = &mut self.stats.span {
+                    span.transfers += 1;
+                    span.moved_bytes += job.transfer.bytes;
+                    if self.config.local || job.source_worker == job.destination_worker {
+                        span.host_staged_bytes += job.transfer.bytes;
+                    } else {
+                        span.peer_bytes += job.transfer.bytes;
+                    }
                 }
             }
+            Ok(())
+        })();
+        if result.is_err() {
+            for endpoint in &mut self.endpoints {
+                endpoint.abandon_transfers();
+            }
         }
-        Ok(())
+        result
     }
 
     /// Exercise synchronous halo planning, movement, and publication in focused runtime tests.

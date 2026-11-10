@@ -86,7 +86,7 @@ impl Interner {
     /// Use for identifiers and keyword-lookup keys only. The returned handle
     /// resolves to the normalized spelling, not necessarily the byte-exact
     /// spelling in source. Use token spans when diagnostics need the original
-    /// bytes. For string, ascii, backtick, octeti, and comment payloads, call
+    /// bytes. For string, ascii, backtick, byte-literal, and comment payloads, call
     /// [`Interner::intern_raw`] instead.
     pub fn intern(&mut self, s: &str) -> Symbol {
         let normalized: String = s.nfkc().collect();
@@ -241,6 +241,8 @@ pub struct Lexer<'a> {
     reader_type_latin_keys: HashMap<String, String>,
     /// Pack-wide reverse type spellings, even for types absent from the source.
     reader_type_surfaces: HashMap<String, String>,
+    /// Reader spelling to canonical key of each math prefix word.
+    reader_math_prefix_keys: HashMap<String, &'static str>,
     /// Code has been emitted since the last separately scanned line break.
     /// Literal-internal newlines are not trivia and do not reset this flag.
     line_has_code: bool,
@@ -268,6 +270,10 @@ impl<'a> Lexer<'a> {
             reader_keyword_surfaces: HashMap::new(),
             reader_type_latin_keys: HashMap::new(),
             reader_type_surfaces: HashMap::new(),
+            reader_math_prefix_keys: crate::MATH_PREFIX_KEYS
+                .iter()
+                .map(|key| ((*key).to_owned(), *key))
+                .collect(),
             line_has_code: false,
         }
     }
@@ -293,6 +299,14 @@ impl<'a> Lexer<'a> {
         }
         for (latin_key, surface) in pack.type_surfaces() {
             self.reader_type_surfaces.insert(latin_key, surface);
+        }
+        // A pack replaces the registry-direct Latin words: only its own
+        // method spellings read as prefix words.
+        self.reader_math_prefix_keys.clear();
+        for key in crate::MATH_PREFIX_KEYS {
+            let spelling = pack.intrinsic_spelling(key).unwrap_or(key);
+            self.reader_math_prefix_keys
+                .insert(spelling.to_owned(), key);
         }
         self
     }
@@ -327,6 +341,7 @@ impl<'a> Lexer<'a> {
             reader_keyword_surfaces: self.reader_keyword_surfaces,
             reader_type_latin_keys: self.reader_type_latin_keys,
             reader_type_surfaces: self.reader_type_surfaces,
+            reader_math_prefix_keys: self.reader_math_prefix_keys,
             has_latin_fallback: self.has_latin_fallback,
             keyword_surface: self.keyword_surface,
             interner: self.interner,
@@ -678,13 +693,17 @@ impl<'a> Lexer<'a> {
             '"' => return self.scan_string(start),
             '\'' => return self.scan_ascii_string(start),
             '`' => return self.scan_backtick_string(start),
-            '|' => return self.scan_octeti_string(start),
+            '|' => return self.scan_byte_string(start),
             '«' => return self.scan_guillemet_block_string(start),
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
             // U+1D40 is XID-compatible after NFKC, so claim it before the
             // identifier arm can normalize it to plain `T`.
             'ᵀ' => return self.emit_token(TokenKind::Transpose, start),
+            // The math constants are atoms, never names; `ℯ` would otherwise
+            // normalize to the identifier `e`.
+            'π' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::Pi), start),
+            'ℯ' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::E), start),
             c if is_ident_start(c) => return self.scan_identifier(start),
             c => {
                 if let Some(kind) = self.scan_operator(c) {
@@ -942,14 +961,14 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::BacktickString(sym), start);
     }
 
-    /// Scan a compile-time `octeti` literal delimited by ASCII pipes.
+    /// Scan a compile-time byte literal delimited by ASCII pipes.
     ///
     /// Captures any contents until `|`; the expected hex/whitespace vocabulary is
     /// not checked here. `||` is empty. Newlines are retained, and backslashes have
     /// no special role.
     /// EOF retains a partial token alongside an error. Hex-pair validation belongs
     /// to `octeti_literal`, used by semantic analysis, rather than to tokenization.
-    fn scan_octeti_string(&mut self, start: u32) {
+    fn scan_byte_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
             match self.cursor.peek() {
@@ -1019,7 +1038,7 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::String(sym), start);
     }
 
-    /// Scan a block `textus` literal delimited by guillemets `«` and `»`.
+    /// Scan a block string literal delimited by guillemets `«` and `»`.
     ///
     /// Block strings may contain newlines and unescaped `"` characters. Backslash
     /// escapes use shallow delimiter search, followed by escape validation only

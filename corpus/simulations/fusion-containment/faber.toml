@@ -7,8 +7,5 @@ edition = "2026"
 source = "src"
 entry = "main.fab"
 
-[build]
-kind = "bin"
-
 [locale]
 locale = "la"

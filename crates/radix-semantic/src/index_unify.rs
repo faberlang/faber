@@ -85,13 +85,14 @@ impl<'a> IndexUnifier<'a> {
     ///
     /// # Panics
     ///
-    /// Panics when the index count does not fit `u32`, or a traversed ID is
-    /// outside the borrowed arena.
+    /// The traversal bound saturates at the maximum representable ID when
+    /// the arena contains more entries than `u32` can name. A traversed ID
+    /// outside the borrowed arena still panics through the arena lookup.
     pub fn resolve(&mut self, id: IndexId) -> IndexId {
         let mut current = id;
         let mut path: Vec<IndexVar> = Vec::new();
         let mut seen = 0u32;
-        let limit = u32::try_from(self.types.index_count()).expect("index table fits u32");
+        let limit = u32::try_from(self.types.index_count()).unwrap_or(u32::MAX);
         while let IndexExpr::Infer(var) = self.types.get_index(current) {
             let var = *var;
             let Some(next) = self.substitutions.get(&var).copied() else {
@@ -277,8 +278,6 @@ impl<'a> IndexUnifier<'a> {
                 Ok(self.types.intern_index(IndexExpr::Tuple(unified)))
             }
             (IndexExpr::Literal(la), IndexExpr::Literal(lb)) if la == lb => Ok(a),
-            // The literal-mismatch arms sit after the guard above: a preceding
-            // unguarded literal pair would shadow it.
             (IndexExpr::Tuple(_) | IndexExpr::Literal(_), IndexExpr::Literal(_))
             | (IndexExpr::Literal(_), IndexExpr::Tuple(_)) => Err(IndexUnifyError::Mismatch),
             (IndexExpr::Param(pa), IndexExpr::Param(pb)) if pa == pb => Ok(a),
@@ -290,7 +289,7 @@ impl<'a> IndexUnifier<'a> {
     /// Address a trailing-aligned axis, synthesizing leading ones as needed.
     /// Internal callers provide `pos < rank` and `rank >= dims.len()`.
     fn padded_dim(&mut self, dims: &[IndexId], rank: usize, pos: usize) -> IndexId {
-        let pad = rank.saturating_sub(dims.len());
+        let pad = rank - dims.len();
         if pos < pad {
             self.literal_one()
         } else {

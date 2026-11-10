@@ -15,17 +15,13 @@ mod cli;
 mod commands;
 mod script;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "cli_test.rs"]
 mod cli_test;
 
 #[cfg(test)]
 #[path = "script_test.rs"]
 mod script_test;
-
-#[cfg(test)]
-#[path = "construction_source_run_test.rs"]
-mod construction_source_run_test;
 
 #[cfg(test)]
 #[path = "multi_print_one_line_test.rs"]

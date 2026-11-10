@@ -1,6 +1,7 @@
 +++ toml
 term = "itera-filum-flattened-stride-reject"
 kind = "reject"
+diagnostics = ["SEM010:filum_independence_unproven"]
 category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "range_expr", "assignment", "place"]
 canonical = false
@@ -10,6 +11,7 @@ diagnostic = "SEM010:filum_independence_unproven"
 
 [case.expect]
 check_only = true
+stderr_contains = "independence: write_not_own_coordinate"
 
 +++ faber
 

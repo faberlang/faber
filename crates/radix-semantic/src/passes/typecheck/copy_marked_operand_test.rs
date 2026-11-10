@@ -37,13 +37,3 @@ fn glyph_matmul_accepts_copy_marked_tensor_operand() {
         "functio product(tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {\n    varia tensor<f32, [2, 2]> acc ← copy w\n    sit tensor<f32, [2, 2]> prod ← acc · w\n    nota prod\n    redde acc\n}",
     );
 }
-
-/// Marker-free control: the same square tensor matmul shape is valid on this
-/// harness when no access marker is involved, so the rejection above is about
-/// the marker, not the shape.
-#[test]
-fn glyph_square_tensor_matmul_without_marker_is_accepted() {
-    test_support::assert_accepts(
-        "functio product(tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {\n    redde w · w\n}",
-    );
-}

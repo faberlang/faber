@@ -59,6 +59,11 @@ pub(crate) fn literal_to_hir(
             value: *value,
             text: *text,
         }),
+        // A math constant is its digits: each store rounds them once.
+        Literal::MathAtom { atom, text } => Ok(HirLiteral::FloatText {
+            value: atom.value(),
+            text: *text,
+        }),
         Literal::String(value) => Ok(HirLiteral::String(*value)),
         Literal::Ascii(value) => Ok(HirLiteral::Ascii(*value)),
         Literal::Octeti(value) => Ok(HirLiteral::Octeti(*value)),

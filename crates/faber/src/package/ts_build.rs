@@ -157,8 +157,17 @@ pub(crate) fn build_ts_program(
         );
 
     // Resolve before replacing the project so a missing tool preserves the previous build.
-    // Earlier analysis and embedded-runtime extraction may already have touched their caches.
-    let build_tool = require_tool(&recipe.build).map_err(|diag| vec![diag])?;
+    // Canonicalize before changing the child directory because lookup may return a relative
+    // path from PATH or an explicit relative command. Earlier analysis and runtime extraction
+    // may already have touched their caches.
+    let build_tool = require_tool(&recipe.build)
+        .map_err(|diag| vec![diag])?
+        .canonicalize()
+        .map_err(|err| {
+            vec![build_error(format!(
+                "failed to resolve build tool path: {err}"
+            ))]
+        })?;
 
     let name = sanitize_file_stem(layout.binary_name());
     let root = project_root(layout);
@@ -254,11 +263,11 @@ fn write_project(
 
 /// Execute the nonempty recipe build vector in the project root, capturing both output streams.
 ///
-/// `build_tool` is the executable already resolved by `require_tool`; recipe arguments are
-/// passed literally without shell expansion. Successful output is discarded; launch and
-/// nonzero-exit failures become build diagnostics containing command/output context. There is
-/// no timeout, shell expansion, or build-placeholder substitution. An empty `recipe.build`
-/// would panic on indexing; the caller must have passed it through `require_tool` first.
+/// `build_tool` is the absolute executable path resolved before changing to `root`; recipe
+/// arguments are passed literally without shell expansion. Successful output is discarded;
+/// launch and nonzero-exit failures become build diagnostics containing command/output context.
+/// There is no timeout, shell expansion, or build-placeholder substitution. The caller must
+/// have passed the recipe through `require_tool` before indexing its command vector.
 fn run_build(recipe: &TsRecipe, build_tool: &Path, root: &Path) -> Result<(), Diagnostic> {
     let output = Command::new(build_tool)
         .args(&recipe.build[1..])

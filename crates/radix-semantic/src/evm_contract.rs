@@ -114,31 +114,43 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
         }
         // Annotations can be stored on both a member wrapper and its method payload. Check both
         // attachment surfaces; neither methods nor fields can select a contract environment.
-        let annotations: Vec<_> = match &stmt.kind {
-            StmtKind::Func(func) => func.annotations.iter().collect(),
-            StmtKind::Class(class) => class
-                .members
-                .iter()
-                .flat_map(|member| {
-                    member.annotations.iter().chain(match &member.kind {
-                        ClassMemberKind::Method(method) => method.annotations.iter(),
-                        ClassMemberKind::Field(_) => [].iter(),
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        for annotation in annotations {
-            if is_contract_annotation(annotation, interner) {
-                errors.push(error(
-                    annotation.span,
-                    "contract_annotation_invalid",
-                    "class_required",
-                ));
+        match &stmt.kind {
+            StmtKind::Func(func) => {
+                for annotation in &func.annotations {
+                    reject_non_class_annotation(annotation, interner, &mut errors);
+                }
             }
+            StmtKind::Class(class) => {
+                for member in &class.members {
+                    for annotation in &member.annotations {
+                        reject_non_class_annotation(annotation, interner, &mut errors);
+                    }
+                    if let ClassMemberKind::Method(method) = &member.kind {
+                        for annotation in &method.annotations {
+                            reject_non_class_annotation(annotation, interner, &mut errors);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     errors
+}
+
+/// Reject a compiler-owned contract marker attached anywhere other than a class statement.
+fn reject_non_class_annotation(
+    annotation: &Annotation,
+    interner: &Interner,
+    errors: &mut Vec<SemanticError>,
+) {
+    if is_contract_annotation(annotation, interner) {
+        errors.push(error(
+            annotation.span,
+            "contract_annotation_invalid",
+            "class_required",
+        ));
+    }
 }
 
 /// Borrow the first HIR item carrying the compiler-owned `contract` annotation family.
@@ -298,7 +310,7 @@ impl HirVisitor for Constructions<'_> {
 
 /// Recognize booleans and integer scalar families, recursively peeling aliases.
 ///
-/// Plain `Numerus` and booleans are accepted directly. Width-specific integers, modular words,
+/// Plain `Number` and booleans are accepted directly. Width-specific integers, modular words,
 /// and saturating words are limited to signed/unsigned 8-, 16-, 32-, and 64-bit widths. There is
 /// no inference fallback: unresolved and other types return `false`. Alias chains must be finite
 /// and acyclic; this predicate does not detect cycles or establish an ABI representation.

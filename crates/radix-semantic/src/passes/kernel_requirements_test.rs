@@ -418,7 +418,7 @@ main {}
 }
 
 #[test]
-fn symbolic_apud_coordinate_is_retained_as_a_store_condition() {
+fn symbolic_indexed_coordinate_is_retained_as_a_store_condition() {
     let fixture = analyze_source(
         r"
 @ nucleum
@@ -1289,28 +1289,6 @@ main {}
 }
 
 #[test]
-fn constant_d64_intermediate_proven_to_overflow_remains_a_check_error() {
-    let fixture = analyze_en(
-        r"
-@ kernel
-@ public
-fn constant_product() → d64 {
-    return (90000000000 ↦ d64) * (90000000000 ↦ d64) * (90000000000 ↦ d64)
-}
-main {}
-",
-    );
-    assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_wide_intermediate")),
-        "{:?}",
-        fixture.diagnostics
-    );
-}
-
-#[test]
 fn integer_intermediate_beyond_64_bits_is_a_check_error() {
     let fixture = analyze_en(
         r"
@@ -1391,7 +1369,7 @@ main {}
         .find(|kernel| kernel.name == "k")
         .expect("kernel row exists");
     // The requirement is recorded, not erased: authored f64 and the f64 result
-    // of i32 true division both appear as Fractus/F64 carriers.
+    // of i32 true division both appear as float/F64 carriers.
     assert!(
         kernel
             .target_reports

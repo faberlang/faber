@@ -208,10 +208,7 @@ fn block_terminates(
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
 ) -> bool {
-    // A terminating statement suffices for this structural classification; no
-    // separate unreachable-code or loop-jump state is carried between statements.
-    // Lowering also puts control-flow expressions in block tails, so ignoring
-    // the optional tail would miss returns nested in lowered blocks.
+    // Lowering places control-flow expressions in block tails, so inspect both.
     if block
         .statements
         .iter()

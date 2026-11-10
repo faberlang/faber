@@ -208,7 +208,7 @@ fn faber_render_comments_render_at_structural_positions() {
     );
     // Annotation-preceding trivia renders before the annotation sequence.
     assert!(
-        code.contains("# before annotation\n@ futura { }\nfunctio f"),
+        code.contains("# before annotation\n@ futura\nfunctio f"),
         "annotation-preceding comment must render before the annotation:\n{code}"
     );
 }
@@ -239,7 +239,7 @@ fn faber_render_comment_bearing_branches_stay_braced_eligible_blocks_stay_compac
 // =============================================================================
 
 #[test]
-fn faber_render_explicit_tacet_prints_implicit_ends_do_not() {
+fn latin_faber_render_explicit_pass_prints_implicit_ends_do_not() {
     let unit = analyze_latin_source(TRIVIA_SOURCE);
     let code = render(&unit, &pack_for("la"));
 

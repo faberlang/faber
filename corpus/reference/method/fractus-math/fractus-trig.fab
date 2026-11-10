@@ -1,0 +1,102 @@
++++ toml
+term = "fractus-trig"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Inverse and hyperbolic trigonometry as methods on a scalar float: asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh."
+syntax = "x.asin() | x.acos() | x.atan() | x.sinh() | x.cosh() | x.tanh() | x.asinh() | x.acosh() | x.atanh()"
+related = ["fractus-math", "tensor", "fractus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# fractus-trig — Inverse and hyperbolic trigonometry on a scalar float
+# =============================================================================
+#
+# What this teaches:
+#   • The full trigonometric family as methods: the inverses `asin`, `acos`,
+#     `atan`, the hyperbolics `sinh`, `cosh`, `tanh`, and their inverses
+#     `asinh`, `acosh`, `atanh`, beside `sin`, `cos`, `tan` (see fractus-math)
+#   • Angles are in radians; `asin` lands in [-π/2, π/2], `acos` in [0, π]
+#   • IEEE results — a domain miss is NaN, a pole is infinity, nothing traps
+#
+# Common mistakes:
+#   • hand-writing an `atan` series or `x.sin() / x.cos()` — the methods exist
+#   • expecting `asin(2.0)` or `acosh(0.5)` to fail — each is NaN, as in IEEE
+#
+# See also: fractus-math, tensor, fractus
+# =============================================================================
+
+# WHY: each target computes these with its host math library, and those agree
+# to the last bit or so, not always exactly. The checks compare against
+# reference values at a relative 1e-12, tight enough to catch a wrong function
+# or a weak series, and print the verdict; the IEEE edge cases print raw.
+
+fn close(string name, f64 actual, f64 expected) → string {
+    let f64 scale ← expected.abs().maximum(1.0e-300)
+    if (actual - expected).abs() / scale ≤ 1.0e-12 then return "§ ok"(name)
+    return name + " off"
+}
+
+main {
+    let f64 half ← 0.5
+    let f64 quarter ← -0.25
+    let f64 three ← -3.0
+    let f64 two ← -2.0
+    let f64 one_half ← 1.5
+    let f64 ten ← 10.0
+    print close("asin", half.asin(), 0.5235987755982988)
+    print close("asin", quarter.asin(), -0.25268025514207865)
+    print close("acos", half.acos(), 1.0471975511965976)
+    print close("acos", quarter.acos(), 1.8234765819369751)
+    print close("atan", half.atan(), 0.46364760900080615)
+    print close("atan", three.atan(), -1.2490457723982544)
+    print close("sinh", half.sinh(), 0.5210953054937474)
+    print close("sinh", two.sinh(), -3.6268604078470186)
+    print close("cosh", half.cosh(), 1.1276259652063807)
+    print close("cosh", two.cosh(), 3.7621956910836314)
+    print close("tanh", half.tanh(), 0.46211715726000974)
+    print close("tanh", two.tanh(), -0.9640275800758169)
+    print close("asinh", half.asinh(), 0.48121182505960347)
+    print close("asinh", two.asinh(), -1.4436354751788103)
+    print close("acosh", one_half.acosh(), 0.9624236501192069)
+    print close("acosh", ten.acosh(), 2.993222846126381)
+    print close("atanh", half.atanh(), 0.5493061443340549)
+    print close("atanh", quarter.atanh(), -0.2554128118829953)
+
+    let f64 out ← 2.0
+    let f64 low ← 0.5
+    let f64 pole ← 1.0
+    let f64 far ← -1000.0
+    print out.asin()
+    print low.acosh()
+    print pole.atanh()
+    print far.sinh()
+    print far.cosh()
+}
+
++++ text stdout
+asin ok
+asin ok
+acos ok
+acos ok
+atan ok
+atan ok
+sinh ok
+sinh ok
+cosh ok
+cosh ok
+tanh ok
+tanh ok
+asinh ok
+asinh ok
+acosh ok
+acosh ok
+atanh ok
+atanh ok
+NaN
+NaN
+inf
+-inf
+inf

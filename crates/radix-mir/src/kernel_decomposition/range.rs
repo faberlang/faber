@@ -5,7 +5,11 @@
 //! alias different iterations and destroy the producer/consumer edges. No runtime loop is moved
 //! to the host. Unsupported operations and expansion exhaustion fail closed.
 
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, MirBlock, MirFunction, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
+    MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirValidationContext, MirValueKind, PlanMappingError, Type,
+};
 use crate::{MirBinOp, MirConstant, MirIntrinsic, MirLocal, MirUnOp, MirValue, MirValueId};
 
 const MAX_EXPANSION: usize = 4096;

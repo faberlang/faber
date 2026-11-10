@@ -126,7 +126,7 @@ fn test_metadata(item: &crate::hir::HirItem) -> &HirTestMetadata {
 }
 
 #[test]
-fn lowers_requirit_to_guarded_throw() {
+fn lowers_require_to_guarded_throw() {
     // `requirit cond iace err` desugars to `si non (cond) { iace err }`:
     // a Si expression whose condition is the negated condition and whose
     // then-block throws the error payload.
@@ -258,7 +258,7 @@ functio run(lista<numerus> ∪ nihil xs) → vacuum {
 }
 
 #[test]
-fn lowers_custodi_to_first_class_statement_in_source_order() {
+fn lowers_guard_to_first_class_statement_in_source_order() {
     let source = r"
 functio probe(numerus n) → numerus {
   custodi {
@@ -412,7 +412,7 @@ fn lowers_suite_modifiers_into_nested_test_metadata() {
 }
 
 #[test]
-fn preserves_sponte_markers_on_hir_declarations() {
+fn preserves_optional_markers_on_hir_declarations() {
     let source = r#"functio invite(textus email sponte vel "anon") → vacuum {}
 
 genus User {
@@ -723,7 +723,7 @@ functio g(numerus ∪ textus y) → vacuum {}";
 }
 
 #[test]
-fn radix_typus_allowed_domain_dedups_duplicate_types() {
+fn sqrt_type_allowed_domain_dedups_duplicate_types() {
     let source = r"@ radix { param = T, allowed = numerus, allowed = numerus }
 functio load<T>(T value) → T {
     redde value
@@ -763,7 +763,7 @@ fn lower_generic_type_alias_binds_own_type_params() {
 }
 
 #[test]
-fn radix_typus_allowed_domain_dedups_alias_with_target() {
+fn sqrt_type_allowed_domain_dedups_alias_with_target() {
     // A `typus` alias and the type it resolves to are distinct arena entries,
     // so `@allowed(Id, numerus)` with `typus Id = numerus` must collapse to a
     // single member through the canonical sort key — otherwise the constraint
@@ -795,7 +795,7 @@ functio load<T>(T value) → T {
 }
 
 #[test]
-fn radix_typus_allowed_constraints_equal_across_alias_spelling() {
+fn sqrt_type_allowed_constraints_equal_across_alias_spelling() {
     // The P2 impact is constraint *equality*: two semantically-equal OneOf
     // constraints must compare equal (type_param_constraints_equal →
     // union_members_equal length guard) even when one spelling carries the
@@ -829,7 +829,7 @@ functio store<T>(T value) → T {
 }
 
 #[test]
-fn radix_typus_allowed_domain_dedups_alias_even_when_not_typeid_adjacent() {
+fn sqrt_type_allowed_domain_dedups_alias_even_when_not_typeid_adjacent() {
     // Same raw-id sort shape as the union repair (fbe894af): `dedup_by(equals)`
     // only removes *adjacent* equals-equal members. With an unrelated member
     // (`L`) sorted between the alias (`Id`) and its target (`numerus`), both
@@ -867,7 +867,7 @@ functio load<T>(T value) → T {
 }
 
 #[test]
-fn radix_typus_allowed_domain_keeps_non_alias_members() {
+fn sqrt_type_allowed_domain_keeps_non_alias_members() {
     // Non-alias members must be untouched: distinct concrete types stay in the
     // domain, and the dedup must not merge them.
     let source = r"@ radix { param = T, allowed = textus, allowed = numerus }
@@ -907,7 +907,7 @@ fn interface_params_keep_signature_name_when_runtime_alias_is_present() {
 }
 
 #[test]
-fn lowers_implendum_method_posture() {
+fn lowers_interface_method_posture() {
     let source = r"implendum Streamer {
   functio next() fient → numerus ⇥ textus
 }";
@@ -922,7 +922,7 @@ fn lowers_implendum_method_posture() {
 }
 
 #[test]
-fn lowers_implendum_legacy_annotations_to_posture() {
+fn lowers_interface_legacy_annotations_to_posture() {
     let source = r"implendum Streamer {
   @ futura
   @ cursor
@@ -939,7 +939,7 @@ fn lowers_implendum_legacy_annotations_to_posture() {
 }
 
 #[test]
-fn mismatched_implendum_annotation_and_posture_spellings_reject() {
+fn mismatched_interface_annotation_and_posture_spellings_reject() {
     assert_lower_rejects_issue(
         r"implendum Streamer {
   @ cursor
@@ -950,7 +950,7 @@ fn mismatched_implendum_annotation_and_posture_spellings_reject() {
 }
 
 #[test]
-fn lowers_futura_into_hir_annotation_and_async_flag() {
+fn lowers_future_into_hir_annotation_and_async_flag() {
     let source = r"
 @ futura
 functio f() → vacuum { redde }
@@ -985,7 +985,7 @@ functio f() → numerus { cede 1 }
 }
 
 #[test]
-fn lowers_futura_cursor_annotations_to_async_stream_posture() {
+fn lowers_future_cursor_annotations_to_async_stream_posture() {
     let source = r"
 @ futura
 @ cursor
@@ -1001,7 +1001,7 @@ functio f() → numerus { cede 1 }
 }
 
 #[test]
-fn lowers_fiet_posture_to_async_finite() {
+fn lowers_async_posture_to_async_finite() {
     let source = "functio f() fiet → vacuum { redde }";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
@@ -1013,7 +1013,7 @@ fn lowers_fiet_posture_to_async_finite() {
 }
 
 #[test]
-fn lowers_fiunt_posture_to_sync_stream() {
+fn lowers_generator_posture_to_sync_stream() {
     let source = "functio f() fiunt → numerus { cede 1 }";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
@@ -1025,7 +1025,7 @@ fn lowers_fiunt_posture_to_sync_stream() {
 }
 
 #[test]
-fn lowers_fient_posture_to_async_stream() {
+fn lowers_async_generator_posture_to_async_stream() {
     let source = "functio f() fient → numerus { cede 1 }";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
@@ -1063,7 +1063,7 @@ functio f() fiunt → numerus { cede 1 }
 }
 
 #[test]
-fn lowers_cede_source_to_yield_intent() {
+fn lowers_yield_source_to_yield_intent() {
     let source = r"
 functio stream() fiunt → numerus {
   cede 1
@@ -1184,7 +1184,7 @@ functio plane_fragment() → vacuum { redde }
 }
 
 #[test]
-fn lowers_nucleum_into_entry_role() {
+fn lowers_kernel_into_entry_role() {
     let source = r"
 @ nucleum
 functio k() → vacuum { redde }
@@ -1201,7 +1201,7 @@ functio k() → vacuum { redde }
 }
 
 #[test]
-fn lowers_nucleum_fragment_into_fragment_role() {
+fn lowers_kernel_fragment_into_fragment_role() {
     let source = r"
 @ nucleum fragment
 functio helper() → vacuum { redde }
@@ -1241,7 +1241,7 @@ functio main() → vacuum { redde }
 }
 
 #[test]
-fn lowers_braced_futura_into_hir_annotation_and_async_flag() {
+fn lowers_braced_future_into_hir_annotation_and_async_flag() {
     let source = r"
 @ futura { }
 functio f() → vacuum { redde }
@@ -1259,7 +1259,7 @@ functio f() → vacuum { redde }
 }
 
 #[test]
-fn braced_and_sugar_optio_produce_identical_hir_annotations() {
+fn braced_and_sugar_option_produce_identical_hir_annotations() {
     let sugar = r#"
 @ optio target brevis "t" longum "target" typus lista<textus> descriptio "Target language" ubique vel "rust"
 functio f() → vacuum { redde }
@@ -1306,7 +1306,7 @@ functio f() → vacuum { redde }
 }
 
 #[test]
-fn promotes_nondum_sugar_and_braced_to_identical_hir_fields() {
+fn promotes_unstable_sugar_and_braced_to_identical_hir_fields() {
     let sugar = r#"
 @ nondum rs "pending"
 functio f() → vacuum { redde }
@@ -1319,7 +1319,7 @@ functio f() → vacuum { redde }
 }
 
 #[test]
-fn target_only_nondum_lowers_to_hir_availability() {
+fn target_only_unstable_lowers_to_hir_availability() {
     let source = r"
 implendum tempus {
   @ nondum rs
@@ -1340,7 +1340,7 @@ implendum tempus {
 }
 
 #[test]
-fn reason_only_nondum_lowers_to_hir_availability() {
+fn reason_only_unstable_lowers_to_hir_availability() {
     let source = r#"
 implendum tempus {
   @ nondum "timer handles are not implemented"
@@ -1361,7 +1361,7 @@ implendum tempus {
 }
 
 #[test]
-fn promotes_verte_rename_sugar_and_braced_to_identical_hir_fields() {
+fn promotes_rename_rename_sugar_and_braced_to_identical_hir_fields() {
     let sugar = r#"
 @ verte rs "push"
 functio f() → vacuum { tacet }
@@ -1374,7 +1374,7 @@ functio f() → vacuum { tacet }
 }
 
 #[test]
-fn promotes_radix_lane_sugar_and_braced_to_identical_hir_fields() {
+fn promotes_sqrt_lane_sugar_and_braced_to_identical_hir_fields() {
     let sugar = r#"
 @ radix lane "air"
 functio f() → numerus { redde 1 }
@@ -1422,7 +1422,7 @@ fn assert_matching_hir_annotations_on_first_item(sugar: &str, canonical: &str) {
 
 // ── F-013: Praefixum block form (D8.4) ──
 #[test]
-fn preserves_praefixum_static_block() {
+fn preserves_comptime_static_block() {
     let source = r"
 fixum numerus N = praefixum {
   redde 2 + 3
@@ -1466,7 +1466,7 @@ functio onero() → vacuum {
 
 // ── F-014: LegeExpr.line preservation (lineam flag) ──
 #[test]
-fn preserves_lege_lineam_flag() {
+fn preserves_read_line_flag() {
     let source = r"
 functio lector() → textus {
   redde lege
@@ -1490,7 +1490,7 @@ functio lector() → textus {
 
 // ── F-014: IncipitStmt.exitus preservation ──
 #[test]
-fn preserves_incipit_exitus() {
+fn preserves_main_exit() {
     let source = r"
 functio inire() → vacuum {
   incipit exitus 0 {
@@ -1519,7 +1519,7 @@ functio inire() → vacuum {
 
 // ── F-014: Top-level varia mutability preservation ──
 #[test]
-fn preserves_top_level_varia_mutability() {
+fn preserves_top_level_mut_mutability() {
     let source = "varia numerus counter ← 0";
 
     let (lowered, _, _) = lower_source(source);
@@ -1531,7 +1531,7 @@ fn preserves_top_level_varia_mutability() {
 }
 
 #[test]
-fn preserves_top_level_fixum_immutability() {
+fn preserves_top_level_const_immutability() {
     let source = "sit numerus answer ← 42";
 
     let (lowered, _, _) = lower_source(source);
@@ -1569,7 +1569,7 @@ fn assert_hir_annotation_values_match(
 // ── F-079: EligeStmt.catch and IteraStmt.catch preserved as Handled ──
 
 #[test]
-fn lowers_elige_with_cape_into_handled_expression() {
+fn lowers_switch_with_catch_into_handled_expression() {
     let source = r"
 functio dispatch(numerus x) → vacuum {
   elige x {
@@ -1598,7 +1598,7 @@ functio dispatch(numerus x) → vacuum {
 }
 
 #[test]
-fn lowers_itera_with_cape_into_handled_expression() {
+fn lowers_for_with_catch_into_handled_expression() {
     let source = r"
 functio traverse() → vacuum {
   itera ex [1, 2, 3] sit item ergo nota item cape err {
@@ -1623,8 +1623,8 @@ functio traverse() → vacuum {
 }
 
 #[test]
-fn llm_pack_kernel_annotation_lowers_to_latin_nucleum_family() {
-    // annotation-locale wave 1: surface `@ kernel` under en → HIR family "nucleum".
+fn llm_pack_kernel_annotation_lowers_to_latin_kernel_family() {
+    // annotation-locale wave 1: surface `@ kernel` under en → HIR family "kernel".
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
 
@@ -1688,7 +1688,7 @@ fn validate_locale_pack_ok(pack: &crate::locale::LocalePack) -> bool {
 /// surface for its support keywords (`เริ่ม` incipit, `คงที่` fixum) —
 /// pack-authoritative, no Latin support vocabulary.
 #[test]
-fn localized_tensor_vacua_surface_lowers_to_latin_identity() {
+fn localized_tensor_empty_surface_lowers_to_latin_identity() {
     let latin_source = "incipit {\n  sit tensor<f32, []> empty ← vacua\n}\n";
     let thai_source = "เริ่ม {\n  กำหนด เทนเซอร์<f32, []> empty ← เซตว่าง\n}\n";
 
@@ -1731,7 +1731,7 @@ fn entry_statements(lowered: &crate::hir::LoweredProgram) -> &[crate::hir::HirSt
 }
 
 #[test]
-fn unshadowed_lege_lowers_to_readline() {
+fn unshadowed_read_lowers_to_readline() {
     let (lowered, _, _) = lower_source(
         r"
 incipit {
@@ -1751,7 +1751,7 @@ incipit {
 }
 
 #[test]
-fn shadowed_lege_lowers_to_name_load() {
+fn shadowed_read_lowers_to_name_load() {
     let (lowered, _, _) = lower_source(
         r#"
 incipit {
@@ -1778,7 +1778,7 @@ incipit {
 }
 
 #[test]
-fn shadowed_lege_fn_call_lowers_to_call_on_path() {
+fn shadowed_read_fn_call_lowers_to_call_on_path() {
     let (lowered, _, _) = lower_source(
         r#"
 functio lege(textus path) → textus {
@@ -1806,7 +1806,7 @@ incipit {
 }
 
 #[test]
-fn unshadowed_vacua_lowers_to_vacua() {
+fn unshadowed_empty_lowers_to_empty() {
     let (lowered, _, _) = lower_source(
         r"
 incipit {
@@ -1826,7 +1826,7 @@ incipit {
 }
 
 #[test]
-fn bound_vacua_lowers_to_name_load() {
+fn bound_empty_lowers_to_name_load() {
     // Binding-wins (operator ruling af36ba9a; landed 11acc3ed6): the parser
     // Vacua claim is only a fallback. A live same-named value binding wins
     // in bare expression position, matching the semantic pin
@@ -1857,7 +1857,7 @@ incipit {
 }
 
 #[test]
-fn vacua_call_lowers_to_call_on_path() {
+fn empty_call_lowers_to_call_on_path() {
     let (lowered, _, _) = lower_source(
         r"
 functio vacua() → numerus { redde 1 }
@@ -1882,7 +1882,7 @@ incipit {
 }
 
 #[test]
-fn shadowed_scriptum_fn_call_lowers_to_call_on_path() {
+fn shadowed_format_fn_call_lowers_to_call_on_path() {
     let (lowered, _, _) = lower_source(
         r#"
 functio scriptum(textus t) → textus {
@@ -1909,7 +1909,7 @@ incipit {
 }
 
 #[test]
-fn unshadowed_scriptum_lowers_to_scriptum() {
+fn unshadowed_format_lowers_to_format() {
     let (lowered, _, _) = lower_source(
         r#"
 incipit {
