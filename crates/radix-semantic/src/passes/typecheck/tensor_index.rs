@@ -94,8 +94,10 @@ fn is_tensor_matmul(method_name: &str) -> bool {
 /// this helper does not validate its type, mutability, or a later write.
 ///
 /// These are initializer snapshots keyed by `DefId`, not live collection-length facts.
-/// Unsupported initializers add nothing and do not clear an earlier entry; lexical scope
-/// teardown does not remove these tables. Do not reuse a definition ID for another binding.
+/// Unsupported initializers add nothing. Reassignments discard their destination entry;
+/// potentially mutating calls and projected stores clear all counts because aliases may
+/// name the changed collection. Lexical scope teardown does not remove these tables. Do not
+/// reuse a definition ID for another binding.
 pub(super) fn record_shape_witness_from_init(
     checker: &mut TypeChecker<'_>,
     def_id: DefId,

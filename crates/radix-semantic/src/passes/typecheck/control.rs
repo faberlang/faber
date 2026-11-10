@@ -1485,11 +1485,13 @@ impl TypeChecker<'_> {
     /// Invalidate flow knowledge before an assignment target is typechecked.
     ///
     /// A bare path resets binding, field, and interval facts via
-    /// `invalidate_flow_fact`. A field chain removes all field facts rooted at
-    /// its base and kills mutable-source intervals, preserving the base type.
-    /// Other projections kill mutable-source intervals only. This conservative
-    /// alias handling does not validate writability or annotate the target;
-    /// those operations remain the assignment checker's responsibility.
+    /// `invalidate_flow_fact`, and drops that binding's initializer-length
+    /// snapshot. A field chain removes all field facts rooted at its base,
+    /// invalidates collection snapshots conservatively, and kills
+    /// mutable-source intervals while preserving the base type. Other
+    /// projections kill mutable-source intervals and collection snapshots.
+    /// This does not validate writability or annotate the target; those
+    /// operations remain the assignment checker's responsibility.
     pub(crate) fn invalidate_assignment_target(&mut self, target: &HirExpression) {
         // A bare-path store re-points the binding: its own fact and every
         // field fact rooted at it go. A field-chain store (`p.nomen ← v`)
@@ -1497,7 +1499,10 @@ impl TypeChecker<'_> {
         // sibling fields) but leaves the base's own fact: writing through a
         // narrowed `ref Node ∪ none cur` does not make `cur` none again.
         match field_path_key(target) {
-            Some((base, path)) if path.is_empty() => self.invalidate_flow_fact(base),
+            Some((base, path)) if path.is_empty() => {
+                self.static_collection_lengths.remove(&base);
+                self.invalidate_flow_fact(base);
+            }
             Some((base, _)) => {
                 self.field_facts.retain(|(root, _), _| *root != base);
                 self.kill_mutable_source_ranges();
@@ -1537,6 +1542,19 @@ impl TypeChecker<'_> {
     /// reason. Missing bindings count as mutable, losing precision rather than
     /// preserving an unestablished proof. Type and field facts are not changed.
     pub(crate) fn kill_mutable_source_ranges(&mut self) {
+        // A call or aliased/projected store can change any collection still
+        // reachable by a binding, including immutable aliases. Drop all
+        // initializer counts instead of treating them as live-length facts.
+        self.static_collection_lengths.clear();
+        self.kill_mutable_source_ranges_only();
+    }
+
+    /// Kill mutable subjects' intervals without invalidating length snapshots.
+    ///
+    /// The loop-entry effect scan uses this when the body only contains projected
+    /// stores: the checked store invalidates collection evidence when reached, but
+    /// a tensor-element write cannot change a list's length before loop entry.
+    fn kill_mutable_source_ranges_only(&mut self) {
         // A list bounding a fact may be the very object a `mut` name writes
         // (`let xs ← ys`, an unmarked parameter beside a `mut` one, a field or
         // element read), so every list source is killed, `let` or not. Only the
@@ -1586,8 +1604,13 @@ impl TypeChecker<'_> {
         };
         collector.visit_block(block);
         let kills = collector.kills_ranges;
+        let kills_collection_lengths = collector.kills_collection_lengths;
         if kills {
-            self.kill_mutable_source_ranges();
+            if kills_collection_lengths {
+                self.kill_mutable_source_ranges();
+            } else {
+                self.kill_mutable_source_ranges_only();
+            }
         }
     }
 
@@ -1835,9 +1858,11 @@ struct AssignmentTargetCollector<'a> {
     /// Bindings that root a field-chain store; only their field facts go.
     field_roots: FxHashSet<DefId>,
     /// A call, a store through a projection, or a copy/sink into a place was
-    /// seen: any of them may write a mutable source, so interval facts about
-    /// mutable sources are killed.
+    /// seen: interval facts about mutable sources are killed.
     kills_ranges: bool,
+    /// An unknown or non-read-only call may mutate a reachable collection, so
+    /// its initializer-length snapshots must die before entering a loop body.
+    kills_collection_lengths: bool,
     /// Whether a method call is a registry intrinsic that only reads and so
     /// writes no list. Absent where only assignment targets are wanted.
     read_only: Option<&'a ReadOnlyCall<'a>>,
@@ -1876,11 +1901,15 @@ impl HirVisitor for AssignmentTargetCollector<'_> {
                     .is_some_and(|is_read_only| is_read_only(receiver, *name, args.len()));
                 if !read_only {
                     self.kills_ranges = true;
+                    self.kills_collection_lengths = true;
                 }
             }
             HirExpressionKind::Call(..)
             | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::SinkInto { .. } => self.kills_ranges = true,
+            | HirExpressionKind::SinkInto { .. } => {
+                self.kills_ranges = true;
+                self.kills_collection_lengths = true;
+            }
             _ => {}
         }
         walk_expr(self, expr);

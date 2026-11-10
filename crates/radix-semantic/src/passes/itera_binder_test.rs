@@ -190,6 +190,41 @@ functio known_unequal() → vacuum {
 }
 
 #[test]
+fn lockstep_mutation_invalidates_copied_list_length_snapshots() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r"
+functio matching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3, 4] sit y et z { nota y, z }
+}
+functio mismatching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3] sit y et z { nota y, z }
+}
+",
+    );
+    let unproven_count = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+        })
+        .count();
+    assert_eq!(unproven_count, 2, "diagnostics: {diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_mismatch")
+        }),
+        "stale initializer length must not prove a mismatch: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn lockstep_maps_and_sets_have_their_own_refusal() {
     for source in [
         r#"
