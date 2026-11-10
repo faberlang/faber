@@ -27,7 +27,7 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
-use crate::ty::{Elem, Inner, Ty, classify};
+use crate::ty::{Elem, Inner, IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
@@ -165,8 +165,33 @@ impl Emitter<'_> {
         elements: &[HirArrayElement],
     ) -> Result<Operand, CodegenError> {
         let elem = self.list_elem(expr)?;
+        self.list_literal_with_elem(expr, elements, elem)
+    }
+
+    /// Build a literal with the destination element representation supplied by an ascription.
+    /// The literal node can carry its inferred `int` element type even when the enclosing
+    /// ascription requires sized element stores.
+    pub(crate) fn list_literal_with_elem(
+        &mut self,
+        expr: &HirExpression,
+        elements: &[HirArrayElement],
+        elem: Elem,
+    ) -> Result<Operand, CodegenError> {
         if elements.is_empty() {
-            return self.empty_list(expr);
+            self.support.need(Helper::List(elem, ListOp::New));
+            let text = if self.is_fixed(expr) {
+                let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
+                let Some(capacity) = capacity else {
+                    return Err(unsupported("bounded list with a capacity not known here"));
+                };
+                format!(
+                    "faber_list_{}_new_fixed(faber_a, {capacity})",
+                    self.elem_suffix(elem)?
+                )
+            } else {
+                format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?)
+            };
+            return Ok(self.list_operand(text, elem));
         }
         if elements
             .iter()
@@ -368,6 +393,11 @@ impl Emitter<'_> {
             list.text,
             position.text
         );
+        let call = if matches!(elem, Elem::Sized(width) if width != IntWidth::U64) {
+            format!("((int64_t){call})")
+        } else {
+            call
+        };
         let text = wrap(&prelude, &call);
         // A boolean element is a truth operand and carries its parentheses.
         let text = if elem == Elem::Bool {

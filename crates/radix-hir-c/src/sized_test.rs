@@ -96,9 +96,7 @@ fn an_in_place_twin_on_a_sized_list_checks_the_element_width() {
 /// The checked indexed store retains the runtime trap for an overflowing product.
 #[test]
 fn an_in_place_twin_overflowing_a_sized_list_traps_at_the_store() {
-    let code = emitted(
-        "main {\n    mut list<i32> xs ← [50000]\n    xs[0].multiply(50000)\n}",
-    );
+    let code = emitted("main {\n    mut list<i32> xs ← [50000]\n    xs[0].multiply(50000)\n}");
     assert!(code.contains("faber_store_i32("), "{code}");
     assert!(code.contains("faber_mul("), "{code}");
     assert!(code.contains("\"assignment\""), "{code}");

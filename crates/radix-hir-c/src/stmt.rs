@@ -245,7 +245,16 @@ impl Emitter<'_> {
             );
             return Ok(());
         };
-        let value = self.expr(init)?;
+        let value =
+            if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
+                let before = self.unbounded_literals;
+                self.unbounded_literals = before || !self.is_bounded_type(ty);
+                let value = self.list_literal_with_elem(init, elements, elem);
+                self.unbounded_literals = before;
+                value?
+            } else {
+                self.expr(init)?
+            };
         let value = if copy { self.copy_value(value)? } else { value };
         let value = self.store_value(value, class)?;
         self.need_class(class);
