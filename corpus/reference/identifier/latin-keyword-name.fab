@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+term = "latin-keyword-identifier"
+category = "identifier"
+summary = "A Latin keyword spelling remains an ordinary identifier outside keyword position."
+
++++ faber
+main {
+    let int functio ← 7
+    print functio
+}
+
++++ text stdout
+7

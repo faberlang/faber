@@ -117,6 +117,12 @@ impl Parser {
         // annotation form's marker rides.
         let mut head_annotation: Option<Annotation> = None;
 
+        if matches!(self.peek().kind, TokenKind::Ident(_))
+            && let Some(error) = self.wrong_locale_statement_keyword_error()
+        {
+            return Err(error);
+        }
+
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
 
@@ -240,6 +246,108 @@ impl Parser {
             leading_trivia,
             trailing_comment,
         })
+    }
+
+    /// Build a locale-sealing diagnostic when a foreign keyword occupies statement-head syntax.
+    ///
+    /// Keywords remain ordinary identifiers outside their grammar positions. This gate therefore
+    /// runs only at a statement boundary and requires a following token shape that cannot be a
+    /// normal expression using the identifier by itself (a call such as `functio()` remains valid).
+    fn wrong_locale_statement_keyword_error(&self) -> Option<ParseError> {
+        if self.keyword_surface != radix_lexer::KeywordSurfaceMode::PackAuthoritative {
+            return None;
+        }
+        let TokenKind::Ident(symbol) = self.peek().kind else {
+            return None;
+        };
+        let source = self.interner.resolve(symbol);
+        if self.reader_keyword_latin_keys.contains_key(source) {
+            return None;
+        }
+        let expected = self.reader_keyword_surfaces.get(source)?;
+        let spec = lookup_keyword_spec(source)?;
+        let identity = spec.token_kind.as_ref()?;
+        let KeywordScope::Contextual(owners) = spec.scope else {
+            return None;
+        };
+        let statement_keyword = owners.iter().any(|owner| {
+            matches!(
+                owner,
+                KeywordOwner::DeclarationIntroducer
+                    | KeywordOwner::ControlFlow
+                    | KeywordOwner::StatementIntroducer
+                    | KeywordOwner::ScribeStatement
+            )
+        });
+        if !statement_keyword {
+            return None;
+        }
+
+        let looks_like_statement = if identity == &TokenKind::Functio {
+            self.same_line_through(2)
+                && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                && self.peek_at(2).kind == TokenKind::LParen
+        } else if matches!(
+            identity,
+            TokenKind::Sit | TokenKind::Varia | TokenKind::Fixum
+        ) {
+            self.same_line_through(3)
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(_) | TokenKind::Underscore(_)
+                )
+                && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                && matches!(
+                    self.peek_at(3).kind,
+                    TokenKind::Assign
+                        | TokenKind::ConversioAssign
+                        | TokenKind::AwaitAssign
+                        | TokenKind::Eq
+                )
+        } else {
+            self.same_line_through(1)
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(_)
+                        | TokenKind::Integer(_)
+                        | TokenKind::BigInteger(_)
+                        | TokenKind::Float(_)
+                        | TokenKind::FloatText { .. }
+                        | TokenKind::String(_)
+                        | TokenKind::AsciiString(_)
+                        | TokenKind::BacktickString(_)
+                        | TokenKind::OctetiString(_)
+                        | TokenKind::RegexString(_)
+                        | TokenKind::Underscore(_)
+                        | TokenKind::LBrace
+                )
+        };
+        if !looks_like_statement {
+            return None;
+        }
+
+        Some(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
+                .with_arg("issue", "wrong_locale_keyword")
+                .with_arg("keyword", source)
+                .with_arg("expected", expected.clone()),
+        )
+    }
+
+    /// Whether a lookahead token is on the same physical line as the current token.
+    fn same_line_through(&self, offset: usize) -> bool {
+        let start = self
+            .non_trivia_indices
+            .partition_point(|&index| index < self.pos);
+        let Some(&first) = self.non_trivia_indices.get(start) else {
+            return false;
+        };
+        let Some(&last) = self.non_trivia_indices.get(start + offset) else {
+            return false;
+        };
+        !self.tokens[first..last]
+            .iter()
+            .any(|token| token.kind == TokenKind::Newline)
     }
 
     /// Attach an annotation stack to the following statement, preserving trivia on both sides.

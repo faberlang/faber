@@ -1529,6 +1529,31 @@ impl Parser {
         }
     }
 
+    /// Build a locale-sealing diagnostic when a foreign registry word occupies a keyword slot.
+    ///
+    /// This helper is called only by grammar branches that already require a keyword, so it
+    /// does not reserve Latin-looking identifiers in expression or name positions.
+    fn wrong_locale_keyword_error(&self) -> Option<ParseError> {
+        if self.keyword_surface != KeywordSurfaceMode::PackAuthoritative {
+            return None;
+        }
+        let TokenKind::Ident(symbol) = self.peek().kind else {
+            return None;
+        };
+        let source = self.interner.resolve(symbol);
+        if self.reader_keyword_latin_keys.contains_key(source) {
+            return None;
+        }
+        lookup_keyword_spec(source)?;
+        let expected = self.reader_keyword_surfaces.get(source)?;
+        Some(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
+                .with_arg("issue", "wrong_locale_keyword")
+                .with_arg("keyword", source)
+                .with_arg("expected", expected.clone()),
+        )
+    }
+
     /// Require the current word to be the given keyword identity.
     ///
     /// The diagnostic names the stable `expected_keyword` issue; the expected
@@ -1543,6 +1568,9 @@ impl Parser {
             self.advance();
             Ok(())
         } else {
+            if let Some(error) = self.wrong_locale_keyword_error() {
+                return Err(error);
+            }
             let keyword =
                 spelling.map_or_else(|| "keyword".to_owned(), |latin| self.keyword_surface(latin));
             Err(
@@ -1566,6 +1594,8 @@ impl Parser {
         if self.check_keyword_ident(identity) {
             self.advance();
             Ok(())
+        } else if let Some(error) = self.wrong_locale_keyword_error() {
+            Err(error)
         } else {
             Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())

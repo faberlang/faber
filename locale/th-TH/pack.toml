@@ -858,6 +858,10 @@ help = "เขียน hint เป็นอนุประโยค via หล�
 message = "ต้องมีนิพจน์"
 help = "ระบุนิพจน์ที่ถูกต้องในตำแหน่งนี้"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "คีย์เวิร์ด '{keyword}' ไม่ได้ประกาศไว้บนพื้นผิวผู้อ่านนี้"
+help = "ใช้ '{expected}' สำหรับภาษาผู้อ่านของไฟล์นี้"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "ad รูปแบบนิพจน์ต้องไม่มีบล็อก"
 help = "ใช้ ad 'route' (ตัวเปิด) ↦ T โดยไม่มีบล็อก"

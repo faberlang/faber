@@ -902,6 +902,10 @@ help = "將提示寫成目標之後的 via 子句：`{lista}<b8, {magnitudo} 16>
 message = "需要運算式"
 help = "在此位置提供有效的運算式"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "關鍵字「{keyword}」未在此讀取器介面中宣告"
+help = "在此檔案的讀取器語言中使用「{expected}」"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "運算式形式的 ad 不得有區塊"
 help = "使用不含區塊的 ad 'route'（開端）↦ T"

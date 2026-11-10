@@ -31,6 +31,19 @@ impl KeywordPack for EnLikePack {
             "return" => Some("redde"),
             "mut" => Some("varia"),
             "print" => Some("nota"),
+            "for" => Some("itera"),
+            "from" => Some("ex"),
+            _ => None,
+        }
+    }
+
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        match latin_key {
+            "functio" => Some("fn"),
+            "sit" => Some("let"),
+            "nota" => Some("print"),
+            "itera" => Some("for"),
+            "ex" => Some("from"),
             _ => None,
         }
     }
@@ -89,6 +102,30 @@ fn wrong_locale_types(result: &ParseResult) -> Vec<String> {
         .collect()
 }
 
+fn wrong_locale_keywords(result: &ParseResult) -> Vec<(String, String)> {
+    result
+        .errors
+        .iter()
+        .filter(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_keyword")
+        })
+        .map(|error| {
+            let value = |name| {
+                error
+                    .args
+                    .iter()
+                    .find(|arg| arg.name == name)
+                    .map(|arg| arg.value.clone())
+                    .unwrap_or_default()
+            };
+            (value("keyword"), value("expected"))
+        })
+        .collect()
+}
+
 fn assert_sealed(source: &str, word: &str) {
     let result = parse_en(source);
     assert_eq!(
@@ -104,6 +141,64 @@ fn assert_latin_accepts(source: &str) {
     assert!(
         result.success(),
         "la file `{source}` must accept Latin type words: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn en_file_names_the_reader_spelling_for_latin_function_keyword() {
+    let result = parse_en("functio f() → int { return 1 }");
+    assert_eq!(
+        wrong_locale_keywords(&result),
+        vec![("functio".to_owned(), "fn".to_owned())],
+        "foreign function declaration should carry its en spelling: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn en_file_names_the_reader_spelling_for_latin_statement_keyword() {
+    let result = parse_en("fn f() { sit int value ← 1 }");
+    assert_eq!(
+        wrong_locale_keywords(&result),
+        vec![("sit".to_owned(), "let".to_owned())],
+        "foreign binding statement should carry its en spelling: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn en_file_names_the_reader_spelling_for_latin_loop_mode_in_a_keyword_slot() {
+    let result = parse_en("fn f() { for ex xs let x {} }");
+    assert_eq!(
+        wrong_locale_keywords(&result),
+        vec![("ex".to_owned(), "from".to_owned())],
+        "foreign loop mode should carry its en spelling: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn latin_keyword_looking_binding_remains_an_ordinary_identifier() {
+    let result = parse_en("fn f() { let int functio ← 1\n print functio }");
+    assert!(
+        wrong_locale_keywords(&result).is_empty(),
+        "a Latin-looking local name is not a keyword outside keyword position: {:?}",
+        result.errors
+    );
+    assert!(
+        result.success(),
+        "ordinary identifier should parse: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn user_named_latin_keyword_call_is_not_a_wrong_locale_statement() {
+    let result = parse_en("fn f() { functio() }");
+    assert!(
+        wrong_locale_keywords(&result).is_empty(),
+        "a call-shaped identifier remains an expression: {:?}",
         result.errors
     );
 }
