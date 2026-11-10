@@ -7,7 +7,7 @@
 //! with both (`radix-mir-clif/tests/abi_symbols.rs`).
 
 use crate as root;
-use crate::{dec, format_rt, inf, ins, regex_rt, sermo};
+use crate::{dec, format_rt, inf, ins, regex_rt, sermo, tensor};
 
 macro_rules! sym {
     ($module:ident, $name:ident) => {
@@ -222,5 +222,29 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_set_opener_i64),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_nil),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_valor),
+        sym!(tensor, __faber_clif_v1_tensor_create),
+        sym!(tensor, __faber_clif_v1_tensor_get),
+        sym!(tensor, __faber_clif_v1_tensor_get_opt),
+        sym!(tensor, __faber_clif_v1_tensor_set),
+        sym!(tensor, __faber_clif_v1_tensor_copy_into),
+        sym!(tensor, __faber_clif_v1_tensor_sum),
+        sym!(tensor, __faber_clif_v1_tensor_empty),
+        sym!(tensor, __faber_clif_v1_tensor_extent),
+        sym!(tensor, __faber_clif_v1_tensor_length),
+        sym!(tensor, __faber_clif_v1_tensor_shape),
+        sym!(tensor, __faber_clif_v1_tensor_flatten),
+        sym!(tensor, __faber_clif_v1_tensor_from_flat),
+        sym!(tensor, __faber_clif_v1_tensor_flat_failure),
+        sym!(tensor, __faber_clif_v1_tensor_from_bytes),
+        sym!(tensor, __faber_clif_v1_tensor_create_lanes),
+        sym!(tensor, __faber_clif_v1_tensor_shape_check),
+        sym!(tensor, __faber_clif_v1_tensor_shape_size),
+        sym!(tensor, __faber_clif_v1_tensor_lift),
+        sym!(tensor, __faber_clif_v1_tensor_matmul),
+        sym!(tensor, __faber_clif_v1_frame_enter),
+        sym!(tensor, __faber_clif_v1_frame_leave),
+        sym!(tensor, __faber_clif_v1_tensor_pin),
+        sym!(tensor, __faber_clif_v1_device_flush),
+        sym!(tensor, __faber_clif_v1_device_finish),
     ]
 }

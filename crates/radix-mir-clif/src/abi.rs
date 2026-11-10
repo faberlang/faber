@@ -1817,22 +1817,6 @@ pub mod device {
         params: &[Ptr, Ptr, I64, I32],
         ret: Some(I64),
     };
-    /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
-    /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
-    /// image or a flat list built into a tensor, and a device call.
-    pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
-        [
-            TENSOR_CREATE.name,
-            TENSOR_CREATE_LANES.name,
-            TENSOR_EMPTY.name,
-            TENSOR_FROM_BYTES.name,
-            TENSOR_FROM_FLAT.name,
-            TENSOR_FROM_FLAT_LANES.name,
-            DEVICE_CALL.name,
-            DEVICE_TRY_CALL.name,
-        ]
-        .contains(&symbol.name)
-    }
 
     /// Make queued device work observable before host output: () -> void. A kernel's results are
     /// read back when the host reads them, so the fault a launch recorded would otherwise
@@ -1870,11 +1854,49 @@ pub mod device {
     /// Finish the device session at program end: flush launched work, deliver leftover
     /// recoverable faults as the unhandled-fault failure, and release device resources.
     /// Called by the generated entry shim after the entry returns, before the run status.
+    /// The archive's host-tensor route exports a no-op under the same name.
     pub const DEVICE_FINISH: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_device_finish",
         params: &[],
         ret: None,
     };
+    /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
+    /// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
+    /// Op codes are 0 add, 1 subtract, 2 multiply. A `TAG_TENSOR` cell carries a handle;
+    /// any other cell is a scalar broadcast over the tensor's shape, and two tensors must
+    /// share one shape. Each element follows the scalar operator in the wider domain and
+    /// stores under the result kind, where the numeric model applies widths.
+    pub const TENSOR_LIFT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_lift",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
+    /// i/k/j accumulation order: (left handle, right handle, result element kind) -> handle.
+    /// Contracted extents must agree; a wider receiver or argument ends the run with the
+    /// interpreter's rank failures.
+    pub const TENSOR_MATMUL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_matmul",
+        params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+
+    /// Whether a call to `symbol` can free tensors, so lowering publishes its roots first.
+    pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
+        [
+            TENSOR_CREATE.name,
+            TENSOR_CREATE_LANES.name,
+            TENSOR_EMPTY.name,
+            TENSOR_FROM_BYTES.name,
+            TENSOR_FROM_FLAT.name,
+            TENSOR_FROM_FLAT_LANES.name,
+            TENSOR_LIFT.name,
+            TENSOR_MATMUL.name,
+            DEVICE_CALL.name,
+            DEVICE_TRY_CALL.name,
+        ]
+        .contains(&symbol.name)
+    }
 }
 
 /// Encode one shape-check obligation set as descriptor bytes for
@@ -2172,4 +2194,30 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAILED,
     SERMO_FAULT_KIND,
     SERMO_FAULT_PATH,
+    // The host-tensor surface the runtime archive exports for the object
+    // route (the JIT bridge serves the same names from the embedder's table).
+    device::TENSOR_CREATE,
+    device::TENSOR_GET,
+    device::TENSOR_GET_OPT,
+    device::TENSOR_SET,
+    device::TENSOR_COPY_INTO,
+    device::TENSOR_SUM,
+    device::TENSOR_EMPTY,
+    device::TENSOR_EXTENT,
+    device::TENSOR_LENGTH,
+    device::TENSOR_SHAPE,
+    device::TENSOR_FLATTEN,
+    device::TENSOR_FROM_FLAT,
+    device::TENSOR_FLAT_FAILURE,
+    device::TENSOR_FROM_BYTES,
+    device::TENSOR_CREATE_LANES,
+    device::TENSOR_SHAPE_CHECK,
+    device::TENSOR_SHAPE_SIZE,
+    device::TENSOR_LIFT,
+    device::TENSOR_MATMUL,
+    device::FRAME_ENTER,
+    device::FRAME_LEAVE,
+    device::TENSOR_PIN,
+    device::DEVICE_FLUSH,
+    device::DEVICE_FINISH,
 ];

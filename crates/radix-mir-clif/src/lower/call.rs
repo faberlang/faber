@@ -3,11 +3,11 @@
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
     MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunction,
-    MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
-    MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType,
-    Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot,
-    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
-    cranelift_error, param_value_type, rep_of, resolve, types,
+    MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
+    MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
+    MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
+    Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value,
+    abi, cranelift_error, param_value_type, rep_of, resolve, types,
 };
 
 #[derive(Clone, Copy)]
@@ -1039,6 +1039,24 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
+                self.tensor_matmul(destination, call, &call.args)
+            }
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::TensorAdd
+                | MirCollectionOp::TensorSub
+                | MirCollectionOp::TensorMul),
+            ) => {
+                let lift = match op {
+                    MirCollectionOp::TensorAdd => MirLiftOp::Add,
+                    MirCollectionOp::TensorSub => MirLiftOp::Sub,
+                    _ => MirLiftOp::Mul,
+                };
+                self.tensor_lift(destination, lift, call, &call.args)
+            }
+            MirIntrinsic::TensorLift(op @ (MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)) => {
+                self.tensor_lift(destination, *op, call, &call.args)
+            }
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.tensor_shape_size(destination, expression, &call.args)

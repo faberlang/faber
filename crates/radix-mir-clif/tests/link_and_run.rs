@@ -406,15 +406,42 @@ fn build_and_run(
     types: &TypeTable,
     interner: &mut Interner,
 ) -> Output {
-    let object = radix_mir_clif::emit_program(
-        program,
-        types,
-        interner,
-        Some(MirFunctionId(1)),
-        ["true", "false", "none", "tuple"].map(str::to_owned),
-        &radix_mir_clif::StructMeta::default(),
-    )
-    .expect("object emission succeeds");
+    build_and_run_emitter(name, program, types, interner, false)
+}
+
+/// [`build_and_run`] with the emission mode chosen: a host-tensor route or the
+/// plain object route. The archive serves the tensor ABI either way; without a
+/// route, emission itself refuses tensor values.
+fn build_and_run_emitter(
+    name: &str,
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &mut Interner,
+    host_tensors: bool,
+) -> Output {
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let object = if host_tensors {
+        radix_mir_clif::emit_program_with_device(
+            program,
+            types,
+            interner,
+            Some(MirFunctionId(1)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &radix_mir_clif::StructMeta::default(),
+            Some(&route),
+        )
+        .expect("object emission succeeds")
+    } else {
+        radix_mir_clif::emit_program(
+            program,
+            types,
+            interner,
+            Some(MirFunctionId(1)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &radix_mir_clif::StructMeta::default(),
+        )
+        .expect("object emission succeeds")
+    };
 
     // tempfile gives each concurrent test process a private scratch directory
     // and removes the whole tree on success or when an assertion unwinds.
@@ -1671,4 +1698,186 @@ fn sermo_fault_answers_the_text_recovery() {
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+/// One rank-one f64 tensor program: create by fill, lift-multiply by a scalar,
+/// and sum. The MIR mirrors what package lowering emits for a small
+/// `tf64[4]` program.
+fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor_id = types.intern(Type::Tensor(float_id, extent));
+    let shape_list_id = types.array(integer_id);
+    let tensor = MirType::semantic(tensor_id);
+    let shape_list = MirType::semantic(shape_list_id);
+    let float = MirType::semantic(float_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let construct = |place: MirPlace, aggregate: MirAggregate| {
+        statement(MirStatementKind::Construct {
+            destination: place,
+            aggregate,
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let incipit = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: tensor,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: shape_list,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: float,
+                mutable: false,
+                span: span(),
+            },
+        ],
+        vec![],
+        vec![block(
+            0,
+            vec![
+                construct(
+                    MirPlace::local(MirLocalId(0)),
+                    MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                ),
+                construct(
+                    MirPlace::local(MirLocalId(1)),
+                    MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: shape_list,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Constant(MirConstant::Int(4)),
+                        )]),
+                    },
+                ),
+                assign(
+                    MirPlace::local(MirLocalId(2)),
+                    0,
+                    float,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(3.0))),
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(0))),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    tensor,
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(0))),
+                    MirIntrinsic::TensorLift(MirLiftOp::Mul),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    ],
+                    tensor,
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(2))),
+                    MirIntrinsic::Collection(MirCollectionOp::Sum),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    float,
+                ),
+                nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+    (
+        MirProgram {
+            functions: vec![incipit],
+        },
+        take_table(types),
+    )
+}
+
+/// The TypeTable is built by value in fixtures; hand it back unchanged.
+fn take_table(types: &TypeTable) -> TypeTable {
+    types.clone()
+}
+
+/// The host-tensor route runs the tensor program against the archive's own
+/// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
+/// to 36.
+#[test]
+fn host_tensor_object_runs_lift_and_sum() {
+    let mut types = TypeTable::new();
+    let (program, types) = tensor_lift_program(&mut types);
+    let mut interner = Interner::new();
+    let output = build_and_run_emitter("tensor-lift", &program, &types, &mut interner, true);
+    assert!(output.status.success(), "tensor program failed: {output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.trim(), "36.0", "sum of 4 × 3.0 lifted by 3.0");
+}
+
+/// The route-emitted object imports the tensor ABI and the frame protocol by
+/// name: the linked archive serves exactly those entries. (`emit_program` is
+/// the fixture boundary and does not classify; route-versus-no-route
+/// classification is proven by the capability tests.)
+#[test]
+fn host_tensor_object_imports_the_tensor_abi() {
+    let mut types = TypeTable::new();
+    let (program, types) = tensor_lift_program(&mut types);
+    let mut interner = Interner::new();
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let object = radix_mir_clif::emit_program_with_device(
+        &program,
+        &types,
+        &mut interner,
+        Some(MirFunctionId(1)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &radix_mir_clif::StructMeta::default(),
+        Some(&route),
+    )
+    .expect("route emission admits the tensor program");
+    for symbol in [
+        "__faber_clif_v1_tensor_create",
+        "__faber_clif_v1_tensor_lift",
+        "__faber_clif_v1_tensor_sum",
+        "__faber_clif_v1_frame_enter",
+        "__faber_clif_v1_frame_leave",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "object must import {symbol}"
+        );
+    }
 }

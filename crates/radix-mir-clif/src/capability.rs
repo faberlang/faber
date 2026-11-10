@@ -35,10 +35,10 @@ use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
-    MirIntrinsic, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode,
-    MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
-    MirValueKind, ValidatedMir,
+    MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
+    MirParamMode, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind,
+    MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -1380,7 +1380,14 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorSet
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorAdd
+                        | MirCollectionOp::TensorSub
+                        | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorMatMul
                 )
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::flat_tensor_conversion(

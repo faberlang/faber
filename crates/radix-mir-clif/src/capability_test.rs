@@ -570,6 +570,103 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
     );
 }
 
+/// The route admits the elementwise add, subtract, multiply lift and the matrix
+/// product; without one, both stay named subset refusals the object route can
+/// quote. The unsupported lift operators stay refused even with a route.
+#[test]
+fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let float_value = MirType::semantic(float);
+    let route = crate::capability::DeviceRoute::default();
+
+    let lift = |op: MirLiftOp| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, tensor), local(2, float_value)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::TensorLift(op),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+    for op in [MirLiftOp::Add, MirLiftOp::Sub, MirLiftOp::Mul] {
+        let program = lift(op);
+        let plain = classify_with_types(&program, &types);
+        assert!(
+            plain
+                .gaps()
+                .iter()
+                .any(|gap| gap.shape().contains("TensorLift")),
+            "no route refuses the lift by name: {:?}",
+            plain.gaps()
+        );
+        let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(routed.is_capable(), "route admits {op:?}: {routed:?}");
+    }
+
+    let program = lift(MirLiftOp::Div);
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("TensorLift")),
+        "the route keeps unsupported lift operators refused: {:?}",
+        routed.gaps()
+    );
+
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let row = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let rows = types.intern_index(radix_types::IndexExpr::Tuple(vec![row, row]));
+    let matrix = MirType::semantic(types.intern(Type::Tensor(float, rows)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, matrix), local(1, matrix)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+            matrix,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let plain = classify_with_types(&program, &types);
+    assert!(
+        plain
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("TensorMatMul")),
+        "no route refuses the matrix product by name: {:?}",
+        plain.gaps()
+    );
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed.is_capable(),
+        "route admits the matrix product: {routed:?}"
+    );
+}
+
 #[test]
 fn aggregate_construction_names_gap() {
     let types = TypeTable::new();

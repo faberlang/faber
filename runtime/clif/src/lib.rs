@@ -28,6 +28,13 @@ mod magnus;
 mod regex_program;
 mod regex_rt;
 mod symbols;
+pub(crate) mod tensor;
+// The exact float-sum accumulator is shared with the compiler's MIR crate by
+// path inclusion, so the archive's tensor sums cannot drift from the
+// interpreter's; it names `handroll::Magnus`, which the archive takes as a
+// real dependency.
+#[path = "../../../crates/radix-mir/src/float_sum.rs"]
+pub(crate) mod float_sum;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
@@ -390,7 +397,7 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 
 /// One text handle: `[len: i64][bytes...]` in the arena, the layout the
 /// generated literals are baked in.
-fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
+pub(crate) fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
     arena.put_text(bytes)
 }
 
@@ -491,7 +498,7 @@ pub struct Record {
 /// # Safety
 ///
 /// `handle` is a list returned by `__faber_clif_v1_list_new` family calls.
-unsafe fn list_ref<'a>(handle: *const List) -> &'a List {
+pub(crate) unsafe fn list_ref<'a>(handle: *const List) -> &'a List {
     unsafe { &*handle }
 }
 
@@ -503,7 +510,7 @@ unsafe fn list_mut<'a>(handle: *mut List) -> &'a mut List {
     unsafe { &mut *handle }
 }
 
-fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
+pub(crate) fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
     arena.put(List {
         items: ArenaBuf::from_slice(arena, items),
     })

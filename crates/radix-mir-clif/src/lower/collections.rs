@@ -1,9 +1,10 @@
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirMathFunction,
-    MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall, MirShapeCheck, MirType,
-    Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId, TypeTable, Value, abi,
-    convert, dense_kind_code, dense_vector_lanes, lift, rep_of, resolve, trap_text, types,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
+    MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
+    MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
+    TypeTable, Value, abi, convert, dense_kind_code, dense_vector_lanes, lift, rep_of, resolve,
+    trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -2648,5 +2649,97 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("tensor shape check result"))?;
         self.pending_shape_error = Some(error);
         Ok(())
+    }
+
+    /// Multiply a rank-two tensor by a rank-two tensor or a vector through the
+    /// tensor ABI, with the result element kind from the call's result type.
+    pub(super) fn tensor_matmul(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left, right] = args else {
+            return Err(Decline::new("tensor matmul arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor matmul without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let (left, left_rep) = self.scalar(left)?;
+        if left_rep != Rep::Tensor {
+            return Err(Decline::new("tensor matmul left operand"));
+        }
+        let (right, right_rep) = self.scalar(right)?;
+        if right_rep != Rep::Tensor {
+            return Err(Decline::new("tensor matmul right operand"));
+        }
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self
+            .call_runtime(&abi::device::TENSOR_MATMUL, &[left, right, kind])?
+            .expect("tensor matmul returns a handle");
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Apply one elementwise lift operator over a tensor and a tensor or
+    /// broadcast scalar through the tensor ABI. Operands cross as tagged
+    /// cells: a tensor carries its handle, a scalar its numeric carrier.
+    pub(super) fn tensor_lift(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirLiftOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left, right] = args else {
+            return Err(Decline::new("tensor lift arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor lift without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let op = match op {
+            MirLiftOp::Add => 0,
+            MirLiftOp::Sub => 1,
+            MirLiftOp::Mul => 2,
+            _ => return Err(Decline::new("tensor lift operator")),
+        };
+        let op = self.builder.ins().iconst(types::I64, op);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let (left_tag, left_bits) = self.tensor_lift_cell(left)?;
+        let (right_tag, right_bits) = self.tensor_lift_cell(right)?;
+        let handle = self.call_runtime(
+            &abi::device::TENSOR_LIFT,
+            &[op, left_tag, left_bits, right_tag, right_bits, kind],
+        )?;
+        let handle = handle.ok_or_else(|| Decline::new("tensor lift result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// One lift operand's tagged cell: a tensor carries its handle, a numeric
+    /// scalar its carrier; anything else declines by name.
+    fn tensor_lift_cell(&mut self, operand: &MirOperand) -> Lowered<(Value, Value)> {
+        let (value, rep) = self.scalar(operand)?;
+        match rep {
+            Rep::Tensor | Rep::Int | Rep::Float => {}
+            _ => return Err(Decline::new("tensor lift operand")),
+        }
+        let tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(rep)?);
+        let bits = self.element_bits_unpinned(value, rep);
+        Ok((tag, bits))
+    }
+
+    /// The dense element kind code of a tensor call's result type, or a named
+    /// decline for a non-tensor result or a non-dense element.
+    fn tensor_result_kind(&self, call: &MirRuntimeCall) -> Lowered<i64> {
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        dense_kind_code(self.state.input.types, *element)
+            .ok_or_else(|| Decline::new("tensor result element"))
     }
 }
