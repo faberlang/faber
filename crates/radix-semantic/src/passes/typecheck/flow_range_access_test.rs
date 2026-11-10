@@ -19,11 +19,35 @@ fn en_pack() -> LocalePack {
         .expect("installed en pack should load")
 }
 
-fn accepted_in_en(source: &str) {
+fn analyze_in_en(source: &str) -> crate::test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(en_pack());
-    let result = analyze_source_with_config(source, config);
+    analyze_source_with_config(source, config)
+}
+
+fn accepted_in_en(source: &str) {
+    let result = analyze_in_en(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
+
+/// Only the final read loses its proof; earlier reads must remain accepted.
+fn final_at_needs_handler_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(
+        errors[0].kind,
+        crate::SemanticErrorKind::OperandTypesInvalid
+    );
+    assert_eq!(errors[0].issue(), Some(NEEDS_HANDLER));
+    assert_eq!(
+        usize::try_from(errors[0].span.start).expect("span offset fits"),
+        source.rfind("xs.at(i)").expect("final read")
+    );
 }
 
 fn accepted(source: &str) {
@@ -53,6 +77,61 @@ fn english_at_call_in_a_range_loop_preserves_the_parameter_length_proof() {
          for range 0 ‥ xs.length() let i {\n\
              s ← s + xs.at(i)\n\
              s ← s + xs.at(i)\n\
+         }\n\
+         return s\n\
+         }",
+    );
+}
+
+#[test]
+fn english_guarded_reads_survive_read_only_intrinsics() {
+    accepted_in_en(
+        "fn pick(list<int> xs, int i) → int {\n\
+         if i ≺ 0 or i ≥ xs.length() { panic \"out of range\" }\n\
+         let int first ← xs.at(i)\n\
+         let int length ← xs.slice(i, xs.length()).length()\n\
+         return first + xs.at(i) + length\n\
+         }",
+    );
+}
+
+#[test]
+fn english_mutation_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn pick(mut list<int> xs, int i) → int {\n\
+         if i ≥ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             xs.append(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_user_call_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn echo(int n) → int { return n }\n\
+         fn pick(list<int> xs, int i) → int {\n\
+         if i ≥ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             let int echoed ← echo(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_loop_prescan_does_not_exempt_a_mutating_intrinsic() {
+    final_at_needs_handler_in_en(
+        "fn total(mut list<int> xs) → int {\n\
+         mut int s ← 0\n\
+         for range 0 ‥ xs.length() let i {\n\
+             s ← s + xs.at(i)\n\
+             xs.append(1)\n\
          }\n\
          return s\n\
          }",
