@@ -513,6 +513,115 @@ fn assert_ascending_guard_at(builder: &FunctionBuilder<'_>, carrier_max: i64) {
 }
 
 #[test]
+fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let start_call = DefId(101);
+    let end_call = DefId(102);
+    let step_call = DefId(103);
+    let identity_call = DefId(104);
+    let call = |definition, id| {
+        let callee = HirExpression {
+            id: HirId(id + 100),
+            kind: HirExpressionKind::Path(definition),
+            ty: None,
+            span: Span::default(),
+        };
+        HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Call(Box::new(callee), Vec::new(), Vec::new(), None),
+            ty: Some(integer),
+            span: Span::default(),
+        }
+    };
+    let start = call(start_call, 1);
+    let end = call(end_call, 2);
+    let step = call(step_call, 3);
+    let identity = call(identity_call, 4);
+    let source = HirExpression {
+        id: HirId(5),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(start),
+            end: Box::new(end),
+            step: Some(Box::new(step)),
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(6),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(7),
+                kind: HirExpressionKind::Path(BINDER),
+                ty: Some(integer),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let binding = (BINDER, ITEM);
+    let expression = HirExpression {
+        id: HirId(8),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Max,
+            &source,
+            &[],
+            None,
+            None,
+            Some(&binding),
+            Some(&body),
+            Some(&identity),
+            &expression,
+        )
+        .expect("range reduction lowers");
+
+    let calls: Vec<_> = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => Some(*source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [start_call, end_call, step_call, identity_call]);
+
+    let identity_block = builder
+        .blocks
+        .iter()
+        .position(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. }
+                        if *source == identity_call
+                )
+            })
+        })
+        .expect("identity has a materialized call");
+    let (advance, _, _) = advance_block(&builder);
+    assert!(reaches(&builder, 0, identity_block), "source setup reaches the identity");
+    assert!(reaches(&builder, identity_block, advance), "identity precedes the range walk");
+    assert!(
+        !reaches(&builder, advance, identity_block),
+        "no back edge re-evaluates the identity"
+    );
+}
+
+#[test]
 fn range_increment_stops_before_out_of_bound() {
     // The corpus walk: eight values to the inclusive i64 endpoint with the
     // default stride. The literal bounds ascend, so the top edge guards the
