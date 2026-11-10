@@ -48,6 +48,7 @@ use radix_lexer::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -742,7 +743,7 @@ impl LocalePack {
             &diagnostic.args,
         )?;
         if let Some(issue) = missing_issue {
-            message.push_str(&format!(" [locale pack missing row: {code}.{issue}]"));
+            write!(message, " [locale pack missing row: {code}.{issue}]").ok();
         }
         let help = template
             .help
