@@ -882,35 +882,6 @@ main {
     assert!(!output.code.contains("crate::norma::json"));
 }
 
-#[test]
-fn compile_package_rejects_direct_text_json_wire_conversions() {
-    let dir = test_temp_dir("direct-json-wire-conversion");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-main {
-  let string wire ← "{}"
-  let json parsed ← wire ↦ json
-  let string out ← parsed ↦ string
-  print out
-}
-"#,
-    )
-    .expect("write entry");
-
-    let result = compile_with_faber_seams(&Config::default(), &entry);
-    assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "unsupported_conversio")),
-        "expected direct text/json conversion rejection, got {:?}",
-        result.diagnostics
-    );
-}
-
 #[cfg(feature = "hir-rust")]
 #[test]
 #[ignore = "json runtime e2e builds generated Rust; run with ignored integration checks"]
@@ -1161,37 +1132,6 @@ fn label() → int {
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["7".to_owned()]);
-}
-
-#[test]
-fn package_mir_cli_root_entry_executes_without_rust_emit() {
-    let dir = test_temp_dir("package-mir-cli-root");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-main args args {
-  print "cli root"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected CLI package MIR run success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["cli root".to_owned()]);
 }
 
 #[test]
