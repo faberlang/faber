@@ -17,6 +17,15 @@ fn char_literals_comparisons_iteration_and_printing_use_unicode_scalars() {
 }
 
 #[test]
+fn template_holes_render_chars_as_unicode_scalars() {
+    let code = emitted("main {\n    let char c ← 'a'\n    print \"§0\"(c)\n}");
+    assert!(
+        code.contains("faber_char_text(faber_a, (uint32_t)(l_c))"),
+        "{code}"
+    );
+}
+
+#[test]
 fn char_function_signatures_use_the_codepoint_cell() {
     let code = emitted("fn echo(char c) → char {\n    return c\n}\nmain {\n    print echo('a')\n}");
     assert!(code.contains("static uint32_t f_echo("), "{code}");

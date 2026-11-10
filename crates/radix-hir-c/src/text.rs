@@ -22,6 +22,7 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
+use crate::ty::{Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::HirExpression;
 use radix_lexer::Symbol;
@@ -130,11 +131,11 @@ impl Emitter<'_> {
     ///
     /// Nonconstant bindable operands other than plain names are held in argument
     /// order before rendering, so repeated or unused holes do not repeat those
-    /// source expressions. Names remain inline reads, not snapshots. All arguments
-    /// are passed through `show` at emission time, including unused arguments, so
-    /// an unshowable unused argument can still reject the template. The resulting
-    /// display expressions are not themselves cached: repeated holes can render
-    /// the same held value more than once.
+    /// source expressions. Names remain inline reads, not snapshots. Each argument is
+    /// rendered before selecting holes, including unused arguments, so an unshowable
+    /// unused argument can still reject the template. The analyzed type is retained for
+    /// character rendering even though chars use an integer-like C carrier. Display
+    /// expressions are not cached: repeated holes can render a held value more than once.
     ///
     /// Multi-piece output joins in the arena; a single piece reuses its text and
     /// includes the argument prelude. An empty piece list currently emits a bare
@@ -166,11 +167,23 @@ impl Emitter<'_> {
             }
         }
         // Construct display source for every argument before selecting holes:
-        // subset acceptance must not depend on whether an argument is used.
-        let shown = operands
+        // subset acceptance must not depend on whether an argument is used. A character
+        // shares the integer C carrier, but its semantic type selects Unicode text display.
+        let shown = args
             .iter()
-            .map(|operand| self.show(operand))
-            .collect::<Result<Vec<_>, _>>()?;
+            .zip(&operands)
+            .map(|(arg, operand)| {
+                if arg.ty.map(|ty| classify(self.types, ty)).transpose()? == Some(Ty::Char) {
+                    self.support.need(Helper::TextAlloc);
+                    Ok(format!(
+                        "faber_char_text(faber_a, (uint32_t)({}))",
+                        operand.text
+                    ))
+                } else {
+                    self.show(operand)
+                }
+            })
+            .collect::<Result<Vec<_>, CodegenError>>()?;
         let raw = self.names.resolve_symbol(template).to_owned();
         let mut parts = Vec::new();
         for piece in template_pieces(&raw) {
