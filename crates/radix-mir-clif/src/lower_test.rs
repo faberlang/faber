@@ -1655,3 +1655,108 @@ fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
         }
     }
 }
+
+thread_local! {
+    static CAPTURED_IR: std::cell::RefCell<Option<Vec<String>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+pub(super) fn capture_ir(function: &cranelift_codegen::ir::Function) {
+    CAPTURED_IR.with_borrow_mut(|captured| {
+        if let Some(functions) = captured {
+            functions.push(function.display().to_string());
+        }
+    });
+}
+
+/// A tuple parameter is published once on entry and a copied tuple once on assignment,
+/// regardless of the number of collecting calls between assignments.
+#[test]
+fn tuple_roots_update_on_assignment_not_collecting_calls() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tuple = MirType::semantic(types.intern(Type::Tuple(vec![tensor])));
+    let tensor = MirType::semantic(tensor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for calls in [1, 4] {
+        let mut program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tuple)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let mut callee = program.functions[0].clone();
+        callee.id = MirFunctionId(1);
+        callee.locals.push(local(1, tuple));
+        callee.locals.push(local(2, tensor));
+        callee.params = vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: tuple,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }];
+        callee.blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    ty: tuple,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }];
+        for _ in 0..calls {
+            callee.blocks[0].statements.push(MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(2)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            });
+        }
+        program.functions.push(callee);
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+        lower_program(&input).expect("tuple parameter and assignment lower");
+        let functions = CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap());
+        let callee = &functions[1];
+        assert_eq!(callee.matches(" = bor.").count(), 2, "{callee}");
+        let stores = callee
+            .lines()
+            .filter(|line| line.trim_start().starts_with("store"))
+            .count();
+        assert_eq!(stores, calls + 2, "{callee}");
+    }
+}

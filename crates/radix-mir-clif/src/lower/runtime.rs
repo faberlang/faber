@@ -107,7 +107,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("result representation mismatch"));
         }
         if let Some(value) = value {
-            self.builder.def_var(variable, value);
+            self.define_slot(variable, value);
         }
         Ok(())
     }

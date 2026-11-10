@@ -1,7 +1,7 @@
 use super::{
     Block, Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, TensorRoots, Type,
-    TypeId, TypeTable, abi, resolve, types,
+    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, Slot, TensorRoots,
+    Type, TypeId, TypeTable, Value, Variable, abi, resolve, types,
 };
 
 impl ModuleState<'_> {
@@ -45,6 +45,16 @@ impl FunctionLower<'_, '_> {
             return;
         }
         let base = self.builder.declare_var(types::I64);
+        let tuples = self.builder.declare_var(types::I64);
+        let tuple_params = function
+            .params
+            .iter()
+            .filter_map(|param| {
+                let &(variable, _) = self.slots.get(&Slot::Local(param.local))?;
+                let word = self.tuple_slots.iter().position(|root| *root == variable)?;
+                Some((word, self.builder.use_var(variable)))
+            })
+            .collect();
         let prologue = self.builder.create_block();
         let body = self.builder.create_block();
         self.builder.ins().jump(prologue, &[]);
@@ -54,6 +64,8 @@ impl FunctionLower<'_, '_> {
         }
         self.roots = Some(TensorRoots {
             base,
+            tuples,
+            tuple_params,
             prologue,
             body,
             words: 0,
@@ -65,16 +77,31 @@ impl FunctionLower<'_, '_> {
         let Some(roots) = self.roots.as_ref() else {
             return Ok(());
         };
-        let (base, prologue, body, words) = (roots.base, roots.prologue, roots.body, roots.words);
+        let (base, tuples, prologue, body, words) = (
+            roots.base,
+            roots.tuples,
+            roots.prologue,
+            roots.body,
+            roots.words,
+        );
+        let tuple_params = roots.tuple_params.clone();
         self.builder.switch_to_block(prologue);
-        let count = self
-            .builder
-            .ins()
-            .iconst(types::I64, i64::try_from(words).unwrap_or(i64::MAX));
+        let count = self.builder.ins().iconst(
+            types::I64,
+            i64::try_from(words + self.tuple_slots.len()).unwrap_or(i64::MAX),
+        );
         let frame = self
             .call_unrooted(&abi::device::FRAME_ENTER, &[count])?
             .ok_or_else(|| Decline::new("frame address"))?;
         self.builder.def_var(base, frame);
+        let tuple_base = self
+            .builder
+            .ins()
+            .iadd_imm_s(frame, i64::try_from(words * 8).unwrap_or(i64::MAX));
+        self.builder.def_var(tuples, tuple_base);
+        for (word, value) in tuple_params {
+            self.store_tuple_root(tuple_base, word, value);
+        }
         self.builder.ins().jump(body, &[]);
         Ok(())
     }
@@ -99,20 +126,6 @@ impl FunctionLower<'_, '_> {
             }
             word += 1;
         }
-        for slot in self.tuple_slots.clone() {
-            if let Some(&(variable, Rep::Tuple)) = self.slots.get(&slot) {
-                let aggregate = self.builder.use_var(variable);
-                let tag = self
-                    .builder
-                    .ins()
-                    .iconst(types::I64, abi::device::AGGREGATE_ROOT_TAG);
-                let tagged = self.builder.ins().bor(aggregate, tag);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::new(), tagged, base, word * 8);
-                word += 1;
-            }
-        }
         for handle in self.block_tensors.clone() {
             self.builder
                 .ins()
@@ -122,6 +135,33 @@ impl FunctionLower<'_, '_> {
         if let Some(roots) = self.roots.as_mut() {
             roots.words = roots.words.max(usize::try_from(word).unwrap_or(usize::MAX));
         }
+    }
+
+    /// Define a whole slot and update its aggregate root on assignment.
+    /// Tensor slots retain their existing collecting-call publication policy.
+    pub(super) fn define_slot(&mut self, variable: Variable, value: Value) {
+        self.builder.def_var(variable, value);
+        if let Some(roots) = &self.roots
+            && let Some(word) = self.tuple_slots.iter().position(|root| *root == variable)
+        {
+            let base = self.builder.use_var(roots.tuples);
+            self.store_tuple_root(base, word, value);
+        }
+    }
+
+    /// Tag and publish one arena list pointer in the tuple region of the frame.
+    fn store_tuple_root(&mut self, base: Value, word: usize, value: Value) {
+        let tag = self
+            .builder
+            .ins()
+            .iconst(types::I64, abi::device::AGGREGATE_ROOT_TAG);
+        let tagged = self.builder.ins().bor(value, tag);
+        self.builder.ins().store(
+            MemFlagsData::new(),
+            tagged,
+            base,
+            i32::try_from(word * 8).expect("tuple root offset"),
+        );
     }
 
     /// Close this function's root frame; emitted before every return.

@@ -100,7 +100,7 @@ impl FunctionLower<'_, '_> {
             } else if rep == Rep::Tuple
                 && super::device::tuple_tensor_payload(self.state.input.types, ty.semantic_id())
             {
-                self.tuple_slots.push(slot);
+                self.tuple_slots.push(variable);
             }
         } else {
             let variable = self.builder.declare_var(types::I8);

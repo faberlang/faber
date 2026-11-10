@@ -1840,8 +1840,8 @@ pub mod device {
     pub const AGGREGATE_ROOT_TAG: i64 = i64::MIN;
 
     /// Open a root frame for one generated function: (word count) -> the address of that many
-    /// zeroed words. The function stores tensor handles and marked tuple-list pointers there before
-    /// any call that can collect. The frame stack is the collector's view of its live tensor roots.
+    /// zeroed words. The function updates marked tuple-list pointers on assignment and stores
+    /// tensor handles before collecting calls. The frame stack is the collector's root view.
     pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_frame_enter",
         params: &[I64],

@@ -686,7 +686,7 @@ struct FunctionLower<'f, 'a> {
     /// so these are the roots the function publishes (see [`TensorRoots`]).
     tensor_slots: Vec<Slot>,
     /// Tensor-bearing tuple slots, including nested list payloads, published as tagged roots.
-    tuple_slots: Vec<Slot>,
+    tuple_slots: Vec<Variable>,
     /// The root frame of a function that holds tensors or tuple aggregates; `None` otherwise.
     roots: Option<TensorRoots>,
     /// Tensor values computed so far in the current block. A value is block-local and may be the
@@ -702,11 +702,15 @@ struct FunctionLower<'f, 'a> {
 /// A bridged tensor is a registry handle in a variable, which the collector cannot see. A tuple
 /// variable is a runtime list whose tensor cells are likewise invisible unless its list pointer is
 /// published with the aggregate tag. Functions with either kind of slot open a frame and
-/// publish them before calls that can collect; the prologue is emitted last because the frame size
-/// is known only once the body has been lowered.
+/// update tuple roots on assignment and publish tensor roots before collecting calls. The
+/// prologue is emitted last because the frame size is known only once the body has been lowered.
 struct TensorRoots {
     /// The frame address, defined by the prologue.
     base: Variable,
+    /// Base of the assignment-updated tuple region, after the transient tensor words.
+    tuples: Variable,
+    /// Tuple arguments bound in the entry block, published once by the prologue.
+    tuple_params: Vec<(usize, Value)>,
     /// The block that opens the frame and enters the body.
     prologue: Block,
     /// The body's first block.
@@ -795,6 +799,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let config = lower.state.module.isa().frontend_config();
         lower.builder.finalize(config);
     }
+    #[cfg(test)]
+    lower_test::capture_ir(&context.func);
     state
         .module
         .define_function(func_id, &mut context)
@@ -920,7 +926,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
-            self.builder.def_var(variable, computed);
+            self.define_slot(variable, computed);
         }
         Ok(())
     }

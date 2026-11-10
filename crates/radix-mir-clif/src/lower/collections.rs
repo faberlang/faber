@@ -101,7 +101,7 @@ impl FunctionLower<'_, '_> {
         if slot_rep != Rep::Tuple {
             return Err(Decline::new("tuple destination representation"));
         }
-        self.builder.def_var(variable, list);
+        self.define_slot(variable, list);
         Ok(())
     }
 
