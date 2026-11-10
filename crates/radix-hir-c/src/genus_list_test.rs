@@ -83,6 +83,28 @@ fn an_entry_local_class_list_requests_its_family_before_declarations() {
 }
 
 #[test]
+fn class_list_families_precede_structural_records_that_store_them() {
+    let code = emitted(
+        "class Point {\n    mut int x = 0\n}\nmain {\n    let record<items: list<Point>> record ← record<items: list<Point>> { items = [] }\n    print record.items.length()\n}",
+    );
+
+    let family = code
+        .find("FABER_LIST_FAMILY(g_Point, faber_elem_g_Point, NULL)")
+        .expect("the Point list family must be emitted");
+    let record_body = code
+        .find("\nstruct faber_record_")
+        .expect("the structural record body must be emitted");
+    assert!(
+        code.contains("faber_list_g_Point *f_items;"),
+        "the structural record must store its Point list:\n{code}"
+    );
+    assert!(
+        family < record_body,
+        "the Point list family must precede the record field that uses it:\n{code}"
+    );
+}
+
+#[test]
 fn class_lists_support_empty_values_append_and_nested_fields() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nclass Group {\n    mut list<Point> points\n}\nmain {\n    mut list<Point> points ← []\n    mut Point point ← { x = 3 }\n    points.append(point)\n    mut Group group ← { points = points }\n    print group.points[0].x\n}",

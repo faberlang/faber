@@ -123,18 +123,9 @@ pub(crate) struct Field {
 impl Emitter<'_> {
     /// Emit deterministic typedefs for structural records in the type arena.
     /// Record IDs are assigned after their child types, so ascending arena order emits nested
-    /// by-value records before their parents.
+    /// by-value records before their parents. Genus-list families are declared between the genus
+    /// forward typedefs and record bodies so structural fields can use those list pointers.
     pub(crate) fn record_declarations(&mut self) -> Result<String, CodegenError> {
-        let mut out = String::new();
-        let mut genera = self
-            .genera
-            .values()
-            .map(|genus| genus.c_name.clone())
-            .collect::<Vec<_>>();
-        genera.sort();
-        for name in genera {
-            writeln!(out, "typedef struct {name} {name};").ok();
-        }
         let record_ids = self
             .types
             .types()
@@ -155,6 +146,23 @@ impl Emitter<'_> {
         if records.is_empty() {
             return Ok(String::new());
         }
+        for (_, fields) in &records {
+            for field in fields {
+                self.need_class(field.ty);
+            }
+        }
+
+        let mut out = String::new();
+        let mut genera = self
+            .genera
+            .values()
+            .map(|genus| genus.c_name.clone())
+            .collect::<Vec<_>>();
+        genera.sort();
+        for name in genera {
+            writeln!(out, "typedef struct {name} {name};").ok();
+        }
+        out.push_str(&self.genus_list_family_declarations());
         for (id, _) in &records {
             writeln!(out, "typedef struct faber_record_{id} faber_record_{id};").ok();
         }
@@ -164,12 +172,44 @@ impl Emitter<'_> {
                 out.push_str("    char faber_record_empty;\n");
             }
             for field in fields {
-                self.need_class(field.ty);
                 writeln!(out, "    {};", self.declare(field.ty, &field.c_name, true)?).ok();
             }
             out.push_str("};\n\n");
         }
         Ok(out)
+    }
+
+    /// Emit aliases and runtime list-family definitions for collected genus elements.
+    /// Genus pointers are valid with only the forward typedefs emitted by `record_declarations`.
+    fn genus_list_family_declarations(&mut self) -> String {
+        let mut out = String::new();
+        let mut elements = self
+            .genus_list_elements
+            .iter()
+            .filter_map(|def_id| {
+                self.genera
+                    .get(def_id)
+                    .map(|genus| (*def_id, genus.c_name.clone()))
+            })
+            .collect::<Vec<_>>();
+        elements.sort_by(|left, right| left.1.cmp(&right.1));
+        for (def_id, c_name) in elements {
+            self.support.need(crate::helpers::Helper::List(
+                Elem::Genus(def_id),
+                ListOp::Struct,
+            ));
+            writeln!(out, "typedef {c_name} *faber_elem_{c_name};").ok();
+            // The element is a pointer, so a bounded genus list's spare cells hold NULL.
+            writeln!(
+                out,
+                "FABER_LIST_FAMILY({c_name}, faber_elem_{c_name}, NULL)"
+            )
+            .ok();
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out
     }
 
     /// Build deterministic field metadata for a table-local structural record type.
@@ -599,44 +639,34 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Emit forward typedefs, required genus-list family aliases, and struct bodies in `order`.
+    /// Emit genus forward typedefs, optionally including their list families, and struct bodies.
     ///
     /// Supply collected definition IDs in declaration order without duplicates; absent IDs are
     /// silently skipped. Pointer aliases must precede bodies for mutually referring genera.
-    /// Empty classes receive a dummy byte because C forbids empty structs. Enumeration bodies
-    /// come from `enumeration.rs`. This records requested genus-list family support, but does not
-    /// discover additional genera by traversing field types; `need_class` supplies that worklist.
+    /// If structural records exist, their list families have already been emitted before the
+    /// record bodies; otherwise family declarations stay here with the genus bodies. Empty
+    /// classes receive a dummy byte because C forbids empty structs. Enumeration bodies come from
+    /// `enumeration.rs`. This does not discover additional genera by traversing field types;
+    /// `need_class` supplies that worklist.
     ///
     /// # Errors
     /// Propagates unsupported field type spellings or enum-body errors.
     ///
     /// # Panics
     /// Panics if a field's function signature refers outside the matching type arena.
-    pub(crate) fn genus_declarations(&mut self, order: &[DefId]) -> Result<String, CodegenError> {
+    pub(crate) fn genus_declarations(
+        &mut self,
+        order: &[DefId],
+        include_list_families: bool,
+    ) -> Result<String, CodegenError> {
         let mut out = String::new();
         for def_id in order {
             if let Some(genus) = self.genera.get(def_id) {
                 writeln!(out, "typedef struct {0} {0};", genus.c_name).ok();
             }
         }
-        for def_id in order {
-            if self.genus_list_elements.contains(def_id)
-                && let Some(genus) = self.genera.get(def_id)
-            {
-                self.support.need(crate::helpers::Helper::List(
-                    Elem::Genus(*def_id),
-                    ListOp::Struct,
-                ));
-                writeln!(out, "typedef {0} *faber_elem_{0};", genus.c_name).ok();
-                // The element is a pointer, so its typed zero is NULL: a
-                // bounded genus list's spare cells hold a null element.
-                writeln!(
-                    out,
-                    "FABER_LIST_FAMILY({0}, faber_elem_{0}, NULL)",
-                    genus.c_name
-                )
-                .ok();
-            }
+        if include_list_families {
+            out.push_str(&self.genus_list_family_declarations());
         }
         if !out.is_empty() {
             out.push('\n');
