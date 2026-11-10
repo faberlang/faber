@@ -5,11 +5,26 @@
 //! `0 ≤ start ≤ end ≤ len`, the empty window at the end included. Everything
 //! unproven keeps the handler requirement with the same diagnostic.
 //!
-//! Fixtures use latin spellings (`itera ab`, `sit`, `varia`, `et`).
+//! Most fixtures use Latin spellings (`itera ab`, `sit`, `varia`, `et`); the locale-specific
+//! regression keeps its English surface to exercise pre-scan intrinsic effect classification.
 
-use crate::test_support::{analyze_source, assert_rejects_with_issue};
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_source, analyze_source_with_config, assert_rejects_with_issue};
+use radix_target::Target;
 
 const NEEDS_HANDLER: &str = "failable_call_requires_handler";
+
+fn en_pack() -> LocalePack {
+    LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack should load")
+}
+
+fn accepted_in_en(source: &str) {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    let result = analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
 
 fn accepted(source: &str) {
     let result = analyze_source(source);
@@ -29,6 +44,20 @@ fn int_fn(params: &str, body: &str) -> String {
 }
 
 // ── at ────────────────────────────────────────────────────────────────────
+
+#[test]
+fn english_at_call_in_a_range_loop_preserves_the_parameter_length_proof() {
+    accepted_in_en(
+        "fn total(list<int> xs) → int {\n\
+         mut int s ← 0\n\
+         for range 0 ‥ xs.length() let i {\n\
+             s ← s + xs.at(i)\n\
+             s ← s + xs.at(i)\n\
+         }\n\
+         return s\n\
+         }",
+    );
+}
 
 #[test]
 fn at_inside_a_range_loop_over_the_length_is_proven() {
