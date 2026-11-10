@@ -303,6 +303,21 @@ int main(int argc, char **argv) {
             failures++;
         }
         {
+            static const char *const malformed_repetitions[] = {
+                "a{2,1}", "*a", "a**", "a{100000}"
+            };
+            size_t i;
+            for (i = 0; i < sizeof malformed_repetitions / sizeof malformed_repetitions[0]; ++i) {
+                translated = faber_regex_scan(
+                    &arena, malformed_repetitions[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "syntax:", 7) != 0) {
+                    fprintf(stderr, "FAIL regex malformed repetition [%s]: %s\n",
+                            malformed_repetitions[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
+        }
+        {
             faber_regex *literal = faber_regex_literal(&arena, "x+", "im");
             faber_regex *flagged = faber_regex_literal(&arena, "(?i)\\d+", "");
             faber_regex *malformed_literal = faber_regex_literal(&arena, "(", "");

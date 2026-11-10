@@ -195,6 +195,50 @@ static inline bool faber_regex_posix_name(const char *pattern, size_t start, siz
     return false;
 }
 
+/* Validate a counted repetition and return the first byte after its closing brace. */
+static inline bool faber_regex_counted_repeat(const char *pattern, size_t length, size_t start,
+                                              size_t *end, const char **error) {
+    size_t i = start + 1;
+    unsigned lower = 0, upper = 0;
+    bool lower_over_limit = false, upper_over_limit = false;
+    bool has_comma = false, has_upper = false;
+
+    while (i < length && pattern[i] >= '0' && pattern[i] <= '9') {
+        unsigned digit = (unsigned)(pattern[i++] - '0');
+        if (lower > 100u || lower * 10u + digit > 1000u) {
+            lower_over_limit = true;
+        } else {
+            lower = lower * 10u + digit;
+        }
+    }
+    if (i == start + 1) goto invalid;
+    if (i < length && pattern[i] == ',') {
+        ++i;
+        has_comma = true;
+        if (i < length && pattern[i] >= '0' && pattern[i] <= '9') {
+            has_upper = true;
+            while (i < length && pattern[i] >= '0' && pattern[i] <= '9') {
+                unsigned digit = (unsigned)(pattern[i++] - '0');
+                if (upper > 100u || upper * 10u + digit > 1000u) {
+                    upper_over_limit = true;
+                } else {
+                    upper = upper * 10u + digit;
+                }
+            }
+        }
+    }
+    if (i >= length || pattern[i] != '}' || lower_over_limit || upper_over_limit ||
+        (has_comma && has_upper && upper < lower)) {
+        goto invalid;
+    }
+    *end = i + 1;
+    return true;
+
+invalid:
+    *error = "syntax: invalid counted repetition";
+    return false;
+}
+
 /* Scanner for the supported dialect subset. `translated` is a NUL-terminated
    spelling for the later engine layer; no matching is performed here. */
 static inline const char *faber_regex_scan(faber_arena *arena, const char *pattern,
@@ -208,6 +252,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
     unsigned bits = 0;
     bool in_class = false, first_class = false, verbose, dotall;
+    bool repeatable = false, repeated = false, lazy_repeat = false;
     out[0] = '\0';
     *error = NULL;
     for (i = 0; i < flag_length; ++i) {
@@ -236,6 +281,9 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
             if (c == ']' && !first_class) {
                 if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
                 in_class = false;
+                repeatable = true;
+                repeated = false;
+                lazy_repeat = false;
                 ++i;
                 continue;
             }
@@ -271,6 +319,9 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         if (c == '[') {
             in_class = true;
             first_class = true;
+            repeatable = false;
+            repeated = false;
+            lazy_repeat = false;
             if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
             ++i;
             if (i < n && pattern[i] == '^') {
@@ -285,12 +336,18 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                 if (*error == NULL) *error = "regex translation buffer overflow";
                 return NULL;
             }
+            repeatable = true;
+            repeated = false;
+            lazy_repeat = false;
             continue;
         }
         if (c == '(') {
             if (i + 1 < n && pattern[i + 1] == '?') {
                 if (i + 2 < n && pattern[i + 2] == ':') {
                     flag_stack[depth++] = bits;
+                    repeatable = false;
+                    repeated = false;
+                    lazy_repeat = false;
                     if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
                     i += 3;
                     continue;
@@ -323,6 +380,9 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                         return NULL;
                     }
                     flag_stack[depth++] = bits;
+                    repeatable = false;
+                    repeated = false;
+                    lazy_repeat = false;
                     if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
                     i = j + 1;
                     continue;
@@ -356,6 +416,9 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                             return NULL;
                         }
                         flag_stack[depth++] = bits;
+                        repeatable = false;
+                        repeated = false;
+                        lazy_repeat = false;
                         if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
                         i = j + 1;
                         continue;
@@ -420,12 +483,18 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                        prior options when that group's closing parenthesis arrives. */
                     flag_stack[depth++] = bits;
                     bits = local;
+                    repeatable = false;
+                    repeated = false;
+                    lazy_repeat = false;
                     if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
                     i = j + 1;
                     continue;
                 }
             }
             flag_stack[depth++] = bits;
+            repeatable = false;
+            repeated = false;
+            lazy_repeat = false;
             if (!faber_regex_append_byte(out, capacity, &used, '(')) goto too_long;
             ++i;
             continue;
@@ -434,6 +503,9 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
             if (depth == 0) { *error = "unopened group"; return NULL; }
             bits = flag_stack[--depth];
             if (!faber_regex_append_byte(out, capacity, &used, ')')) goto too_long;
+            repeatable = true;
+            repeated = false;
+            lazy_repeat = false;
             ++i;
             continue;
         }
@@ -441,10 +513,56 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
             if (dotall) {
                 if (!faber_regex_append_byte(out, capacity, &used, '.')) goto too_long;
             } else if (!faber_regex_append(out, capacity, &used, "[^\\n]", 5)) goto too_long;
+            repeatable = true;
+            repeated = false;
+            lazy_repeat = false;
+            ++i;
+            continue;
+        }
+        if (c == '*' || c == '+' || c == '?' || c == '{') {
+            size_t repeat_end = i + 1;
+            if (repeated && c == '+') {
+                *error = "possessive: possessive quantifiers are not supported";
+                return NULL;
+            }
+            if (repeated && c == '?' && !lazy_repeat) {
+                if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+                lazy_repeat = true;
+                ++i;
+                continue;
+            }
+            if (!repeatable || repeated) {
+                *error = "syntax: repetition operator has no repeatable atom";
+                return NULL;
+            }
+            if (c == '{' &&
+                !faber_regex_counted_repeat(pattern, n, i, &repeat_end, error)) {
+                return NULL;
+            }
+            if (!faber_regex_append(out, capacity, &used, pattern + i, repeat_end - i)) {
+                goto too_long;
+            }
+            i = repeat_end;
+            repeated = true;
+            lazy_repeat = false;
+            continue;
+        }
+        if (c == '}') {
+            *error = "syntax: unmatched repetition brace";
+            return NULL;
+        }
+        if (c == '|' || c == '^' || c == '$') {
+            if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+            repeatable = false;
+            repeated = false;
+            lazy_repeat = false;
             ++i;
             continue;
         }
         if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+        repeatable = true;
+        repeated = false;
+        lazy_repeat = false;
         ++i;
     }
     if (in_class) { *error = "unclosed character class"; return NULL; }

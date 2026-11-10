@@ -36,12 +36,22 @@
 # 2026-11-10: -4 for vi, which now translates PARSE030.issue.copy_into_chain and
 # PARSE018.issue.ad_pattern_route_deferred (message + help each).
 
+# 2026-11-10: +5 each (all six packs) for the GAS001 base row and its two
+# generic AIR provider/import issue rows. The en and la packs own these rows;
+# the translated packs retain the producer message until they translate them.
+
 # 2026-11-10: -24 each for ar, hi, th-TH, vi, zh-Hans and zh-Hant after
 # the merged diagnostic catalogue dropped retired rows.
+
+# 2026-11-10: +10 each (all six packs) for the five new
+# SEM010.reducta_range_source_* rows (message + help each): the named refusals
+# for the clauses a range reduction source cannot carry. The `en` pack carries
+# them; the others render the producer's English message until they translate
+# the rows.
 [budget]
-ar = 796
-hi = 849
-"th-TH" = 849
-vi = 718
-"zh-Hans" = 855
-"zh-Hant" = 857
+ar = 811
+hi = 864
+"th-TH" = 864
+vi = 733
+"zh-Hans" = 870
+"zh-Hant" = 872

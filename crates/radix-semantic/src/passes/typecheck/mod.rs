@@ -816,8 +816,9 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Compile-time `lista<numerus>` shape witnesses for index constraint sources.
     pub shape_witnesses: FxHashMap<DefId, crate::index::IndexId>,
-    /// Statically known live lengths of list literals, retained for shape-hole
-    /// inference when a flat source is first bound to a local.
+    /// List lengths recorded from initializers, for lockstep length proofs and
+    /// shape-hole inference. Only immutable bindings' entries are read: a mutable
+    /// binding's entry is its initializer count, not its live length.
     pub static_collection_lengths: FxHashMap<DefId, u64>,
 
     /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped

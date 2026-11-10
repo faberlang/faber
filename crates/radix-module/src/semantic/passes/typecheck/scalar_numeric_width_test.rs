@@ -10,15 +10,19 @@ use crate::semantic::passes::typecheck::test_support;
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_codegen_rejects_f16_until_runtime_representation_exists() {
-    test_support::assert_rejects_with_issue_la(
+fn rust_codegen_carries_bare_f16_through_f32() {
+    let result = test_support::compile_and_get_result_la(
         r"
 functio keep(f16 x) → f16 {
     redde x
 }
 ",
-        "rust_target_fractus_f16_unsupported",
     );
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+    let Some(crate::Output::Rust(output)) = result.output else {
+        panic!("expected Rust output")
+    };
+    assert!(output.code.contains("f32"), "{}", output.code);
 }
 
 #[cfg(feature = "hir-rust")]
