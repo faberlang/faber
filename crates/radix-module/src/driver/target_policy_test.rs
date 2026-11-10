@@ -31,6 +31,24 @@ fn rust_empty_program_has_no_unsupported_errors() {
 }
 
 #[test]
+fn rust_policy_retains_future_syntax_traversal_surface() {
+    // Rust currently emits no target-policy diagnostics, so runtime output alone cannot catch
+    // accidental deletion of the traversal documented for future syntax refusals.
+    let source = include_str!("target_policy.rs");
+    for traversal in [
+        "fn scan_rust_stmt(",
+        "fn scan_rust_probandum(",
+        "fn scan_rust_block(",
+        "fn scan_rust_if_body(",
+        "fn scan_rust_else(",
+        "fn scan_rust_expr(",
+        "scan_rust_stmt(stmt, file, &mut diagnostics);",
+    ] {
+        assert!(source.contains(traversal), "missing retained Rust traversal: {traversal}");
+    }
+}
+
+#[test]
 fn rust_simple_function_has_no_unsupported_errors() {
     let (program, _) = parse_program("functio f() → vacuum { tacet }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
