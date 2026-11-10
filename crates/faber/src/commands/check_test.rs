@@ -714,8 +714,12 @@ locale = "en"
 
 #[test]
 fn check_target_needs_a_path_not_stdin() {
+    // Other tests can change the test process's cwd in parallel. Give this
+    // child a private cwd rather than inheriting that process-wide state.
+    let cwd = tempfile::tempdir().expect("create isolated cwd");
     let binary = super::format_test::faber_binary();
     let mut child = Command::new(&binary)
+        .current_dir(cwd.path())
         .args(["check", "--target", "rust"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
