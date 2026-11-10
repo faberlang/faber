@@ -3812,15 +3812,17 @@ static inline float faber_f32_lift_mul(float x, float y) { return x * y; }
 static inline float faber_f32_lift_div(float x, float y) { return x / y; }
 
 /* One lift family: `_pair` over two equal-length lists, `_left` and `_right`
- * for a scalar on the right or left. `OP` is the element operation. */
-#define FABER_LIST_LIFT(FN, INTYPE, INLIST, OUTTYPE, OUTLIST, OP)                        \
+ * for a scalar on the right or left. `OP` is the element operation; `LABEL`
+ * is the runner's operation label, so a length mismatch traps with the same
+ * message the MIR runner reports (behavior cases pin that text). */
+#define FABER_LIST_LIFT(FN, INTYPE, INLIST, OUTTYPE, OUTLIST, OP, LABEL)                 \
     static inline OUTLIST *faber_list_##FN##_lift_pair(faber_arena *arena,               \
                                                        const INLIST *a,                  \
                                                        const INLIST *b) {                \
         int64_t at;                                                                      \
         OUTLIST *out;                                                                    \
         if (a->len != b->len) {                                                          \
-            faber_trap("lista elementwise length mismatch");                            \
+            faber_trap(LABEL " length mismatch");                                        \
         }                                                                                \
         out = OUTLIST##_new(arena, a->len);                                              \
         for (at = 0; at < a->len; at++) {                                                \
@@ -3852,37 +3854,37 @@ static inline float faber_f32_lift_div(float x, float y) { return x / y; }
         return out;                                                                      \
     }
 
-FABER_LIST_LIFT(i64_add, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_add)
-FABER_LIST_LIFT(i64_sub, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_sub)
-FABER_LIST_LIFT(i64_mul, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_mul)
-FABER_LIST_LIFT(i64_div, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_div)
-FABER_LIST_LIFT(f64_add, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_add)
-FABER_LIST_LIFT(f64_sub, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_sub)
-FABER_LIST_LIFT(f64_mul, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_mul)
-FABER_LIST_LIFT(f64_div, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_div)
-FABER_LIST_LIFT(f32_add, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_add)
-FABER_LIST_LIFT(f32_sub, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_sub)
-FABER_LIST_LIFT(f32_mul, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_mul)
-FABER_LIST_LIFT(f32_div, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_div)
+FABER_LIST_LIFT(i64_add, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_add, "lista add")
+FABER_LIST_LIFT(i64_sub, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_sub, "lista sub")
+FABER_LIST_LIFT(i64_mul, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_mul, "lista mul")
+FABER_LIST_LIFT(i64_div, int64_t, faber_list_i64, int64_t, faber_list_i64, faber_i64_lift_div, "lista div")
+FABER_LIST_LIFT(f64_add, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_add, "lista add")
+FABER_LIST_LIFT(f64_sub, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_sub, "lista sub")
+FABER_LIST_LIFT(f64_mul, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_mul, "lista mul")
+FABER_LIST_LIFT(f64_div, double, faber_list_f64, double, faber_list_f64, faber_f64_lift_div, "lista div")
+FABER_LIST_LIFT(f32_add, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_add, "lista add")
+FABER_LIST_LIFT(f32_sub, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_sub, "lista sub")
+FABER_LIST_LIFT(f32_mul, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_mul, "lista mul")
+FABER_LIST_LIFT(f32_div, float, faber_list_f32, float, faber_list_f32, faber_f32_lift_div, "lista div")
 
-FABER_LIST_LIFT(i64_lt, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_LT_SCALAR)
-FABER_LIST_LIFT(i64_gt, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_GT_SCALAR)
-FABER_LIST_LIFT(i64_le, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_LE_SCALAR)
-FABER_LIST_LIFT(i64_ge, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_GE_SCALAR)
-FABER_LIST_LIFT(i64_eq, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_EQ_SCALAR)
-FABER_LIST_LIFT(i64_ne, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_NE_SCALAR)
-FABER_LIST_LIFT(f64_lt, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_LT_F64)
-FABER_LIST_LIFT(f64_gt, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_GT_F64)
-FABER_LIST_LIFT(f64_le, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_LE_F64)
-FABER_LIST_LIFT(f64_ge, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_GE_F64)
-FABER_LIST_LIFT(f64_eq, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_EQ_F64)
-FABER_LIST_LIFT(f64_ne, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_NE_F64)
-FABER_LIST_LIFT(f32_lt, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_LT_F32)
-FABER_LIST_LIFT(f32_gt, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_GT_F32)
-FABER_LIST_LIFT(f32_le, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_LE_F32)
-FABER_LIST_LIFT(f32_ge, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_GE_F32)
-FABER_LIST_LIFT(f32_eq, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_EQ_F32)
-FABER_LIST_LIFT(f32_ne, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_NE_F32)
+FABER_LIST_LIFT(i64_lt, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_LT_SCALAR, "lista lt")
+FABER_LIST_LIFT(i64_gt, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_GT_SCALAR, "lista gt")
+FABER_LIST_LIFT(i64_le, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_LE_SCALAR, "lista lt-eq")
+FABER_LIST_LIFT(i64_ge, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_GE_SCALAR, "lista gt-eq")
+FABER_LIST_LIFT(i64_eq, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_EQ_SCALAR, "lista value-eq")
+FABER_LIST_LIFT(i64_ne, int64_t, faber_list_i64, bool, faber_list_bool, FABER_LIST_NE_SCALAR, "lista value-not-eq")
+FABER_LIST_LIFT(f64_lt, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_LT_F64, "lista lt")
+FABER_LIST_LIFT(f64_gt, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_GT_F64, "lista gt")
+FABER_LIST_LIFT(f64_le, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_LE_F64, "lista lt-eq")
+FABER_LIST_LIFT(f64_ge, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_GE_F64, "lista gt-eq")
+FABER_LIST_LIFT(f64_eq, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_EQ_F64, "lista value-eq")
+FABER_LIST_LIFT(f64_ne, double, faber_list_f64, bool, faber_list_bool, FABER_LIST_NE_F64, "lista value-not-eq")
+FABER_LIST_LIFT(f32_lt, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_LT_F32, "lista lt")
+FABER_LIST_LIFT(f32_gt, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_GT_F32, "lista gt")
+FABER_LIST_LIFT(f32_le, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_LE_F32, "lista lt-eq")
+FABER_LIST_LIFT(f32_ge, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_GE_F32, "lista gt-eq")
+FABER_LIST_LIFT(f32_eq, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_EQ_F32, "lista value-eq")
+FABER_LIST_LIFT(f32_ne, float, faber_list_f32, bool, faber_list_bool, FABER_LIST_NE_F32, "lista value-not-eq")
 
 /* Whole-list equality (`≡` / `≢`): a length check then per-element equality,
  * one `bool` (the lifted comparisons are the ones with a list result). */

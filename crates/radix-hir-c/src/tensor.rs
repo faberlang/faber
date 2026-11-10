@@ -265,7 +265,8 @@ impl Emitter<'_> {
         r: Operand,
     ) -> Result<Operand, CodegenError> {
         let effect = l.effect || r.effect;
-        let float_family = |elem: TensorElem| matches!(elem, TensorElem::Float | TensorElem::Float32);
+        let float_family =
+            |elem: TensorElem| matches!(elem, TensorElem::Float | TensorElem::Float32);
         let (elem, call, release) = match (l.value, r.value) {
             (Value::Tensor(a), Value::Tensor(b)) if a == b => {
                 if !float_family(a) {
@@ -276,7 +277,21 @@ impl Emitter<'_> {
                     HirBinOp::Sub => "sub",
                     HirBinOp::Hadamard => "mul",
                     HirBinOp::HadamardDiv => "div",
-                    HirBinOp::Dot => "matmul",
+                    HirBinOp::Dot => {
+                        // TARGET: the C carrier's matrix product is rank-two by
+                        // rank-two only; the runner also computes batched and
+                        // vector-argument products, so those shapes are refused
+                        // here by name rather than trapping at run.
+                        let rank_of = |expr: &HirExpression| {
+                            expr.ty.and_then(|ty| tensor_shape_rank(self.types, ty))
+                        };
+                        if rank_of(left) != Some(2) || rank_of(right) != Some(2) {
+                            return Err(unsupported(
+                                "tensor matrix product outside the C rank-two subset",
+                            ));
+                        }
+                        "matmul"
+                    }
                     _ => return Err(unsupported("tensor operator")),
                 };
                 let release =
@@ -294,7 +309,9 @@ impl Emitter<'_> {
                     Value::Float32
                 };
                 if scalar != expected {
-                    return Err(unsupported("tensor lift of a scalar outside the element family"));
+                    return Err(unsupported(
+                        "tensor lift of a scalar outside the element family",
+                    ));
                 }
                 let name = match (op, tensor_on_left) {
                     (HirBinOp::Add, _) => "add",
@@ -307,7 +324,11 @@ impl Emitter<'_> {
                 };
                 let tensor_expr = if tensor_on_left { left } else { right };
                 let release = u8::from(is_fresh_tensor(tensor_expr));
-                (a, format!("faber_tensor_{}_lift_{name}", a.marker()), release)
+                (
+                    a,
+                    format!("faber_tensor_{}_lift_{name}", a.marker()),
+                    release,
+                )
             }
             _ => return Err(unsupported("tensor operator between mismatched operands")),
         };
@@ -317,7 +338,8 @@ impl Emitter<'_> {
         let prelude = self.sequence(&mut operands)?;
         let [l, r] = operands;
         // The lift helper takes the tensor first and the scalar second in both orders.
-        let (first, second) = if matches!(l.value, Value::Tensor(_)) && !matches!(r.value, Value::Tensor(_))
+        let (first, second) = if matches!(l.value, Value::Tensor(_))
+            && !matches!(r.value, Value::Tensor(_))
             || matches!(l.value, Value::Tensor(_)) && matches!(r.value, Value::Tensor(_))
         {
             (l.text, r.text)
