@@ -123,7 +123,7 @@ clausura_legacy_expr ::= 'إغلاق' clausura_params? ('→' type_annotation)? 
 # [056] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
 # [057] clausura_param
-clausura_param ::= type_annotation IDENTIFIER
+clausura_param ::= type_annotation name_slot
 # [058] genus_decl
 genus_decl ::= 'صنف' IDENTIFIER generic_params? ('حقق' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
 # [059] genus_member
@@ -1357,9 +1357,8 @@ use a top-level function.
 `_` fills a **type-level slot**; `?` fills a **name slot** (operator ruling
 2026-11-02). Neither is a substitute for the other. `_` remains the type hole
 in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
-`case _` pattern it remains the match-anything wildcard. `?` is accepted in
-every positional name slot: a `let` binding, a parameter, an array-pattern
-element, or a loop binder. A name hole binds nothing, cannot be read, may
+`case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
+closure parameter, an array-pattern element, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
 and `const ?` are refused by name. A `let` marker may be omitted from any

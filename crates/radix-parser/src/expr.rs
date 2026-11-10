@@ -365,6 +365,12 @@ impl Parser {
             return self.parse_check_ballot_tail(cond, start, first_inner_id);
         }
         if self.check(&TokenKind::Question) {
+            // In an `itera` source at the outer head depth, a bare `?` starts
+            // the optional-marker-free loop binder. Nested expressions retain
+            // the legacy conditional migration diagnostic.
+            if self.itera_source_and_barred_at == Some(self.expression_contexts) {
+                return Ok(cond);
+            }
             return Err(self.invalid_expression_error("conditional_question_colon_removed"));
         }
         if self.at_retired_sic_conditional() {
@@ -3518,7 +3524,7 @@ impl Parser {
         // as a closure param pair and then hard-fail on the `ergo`
         // wrong-context rejection, which is intentionally not rolled back.
         let second_slot = |kind: &TokenKind| match kind {
-            TokenKind::Underscore(_) | TokenKind::Tag => true,
+            TokenKind::Underscore(_) | TokenKind::Tag | TokenKind::Question => true,
             TokenKind::Ident(sym) => !self.ident_is_structure_keyword(*sym),
             _ => false,
         };
@@ -3533,7 +3539,7 @@ impl Parser {
                 if is_param_mode {
                     match self.peek_at(1).kind {
                         TokenKind::Ident(name) => !self.ident_is_structure_keyword(name),
-                        TokenKind::Underscore(_) => true,
+                        TokenKind::Underscore(_) | TokenKind::Question => true,
                         _ => false,
                     }
                 } else {
@@ -3608,7 +3614,19 @@ impl Parser {
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
         let ty = self.parse_type()?;
-        let name = self.parse_ident()?;
+        let name = if self.check(&TokenKind::Question) {
+            let span = self.advance().span;
+            Ident {
+                name: self.interner.intern("?"),
+                span,
+            }
+        } else {
+            self.parse_ident()?
+        };
+        if self.interner.resolve(name.name) == "?" && ty.mode.is_some() {
+            self.errors
+                .push(Self::expected_issue_error("expected_identifier", name.span));
+        }
         let span = param_start.merge(self.previous_span());
         Ok(ClausuraParam { ty, name, span })
     }

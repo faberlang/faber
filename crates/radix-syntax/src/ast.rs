@@ -263,6 +263,8 @@ pub enum BindingPattern {
     Ident(Ident),
     /// Discard a binding slot, retaining the underscore span.
     Wildcard(Span),
+    /// Discard a positional name slot written as `?`.
+    NameHole(Span),
     /// Positional destructuring; `elements` preserves slot order and `is_rest` is optional.
     Array {
         /// Positional patterns in source order; empty for no explicit slots.

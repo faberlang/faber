@@ -2281,7 +2281,9 @@ impl Lowerer<'_> {
                 default: None,
                 span: param.span,
             });
-            self.bind_local(param.name.name, def_id);
+            if self.interner.resolve(param.name.name) != "?" {
+                self.bind_local(param.name.name, def_id);
+            }
         }
 
         let body = match &closure.body {

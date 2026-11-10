@@ -1186,7 +1186,7 @@ clausura_signature := (clausura_param | '(' clausura_params? ')') return_clause?
 fac_block := 'fac' fac_modifier? block_stmt cape_clause?
 clausura_legacy_expr := 'clausura' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
 clausura_params := clausura_param (',' clausura_param)*
-clausura_param  := type_annotation IDENTIFIER
+clausura_param  := type_annotation name_slot
 
 genus_decl    := 'genus' IDENTIFIER generic_params? ('implet' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
 genus_member  := annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
