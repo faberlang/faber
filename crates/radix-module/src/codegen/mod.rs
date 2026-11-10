@@ -1466,6 +1466,13 @@ fn generate_c_from_analyzed(
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
     r#gen.set_display_tokens(analysis.display_tokens().clone());
+    r#gen.set_discard_binding_exprs(
+        analysis
+            .presentation()
+            .discard_binding_stmts
+            .iter()
+            .map(|binding| binding.expr_id),
+    );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     let code = match host_worker_count {
         Some(count) => c::with_host_worker_count(output.code, count),
@@ -1492,6 +1499,7 @@ pub fn generate_c_cli(
     types: &TypeTable,
     interner: &Interner,
     cli_program: &crate::cli::CliProgram,
+    presentation: &radix_hir::HirPresentation,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
     {
@@ -1503,6 +1511,12 @@ pub fn generate_c_cli(
         let hir = hir.without_unavailable_declarations(interner);
         let mut r#gen = c::CCodegen::new(&hir, interner);
         r#gen.set_display_tokens(display_tokens.clone());
+        r#gen.set_discard_binding_exprs(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .map(|binding| binding.expr_id),
+        );
         // Command definitions resolve against this module's own function
         // items; a command the module lacks fails the plan build.
         let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {

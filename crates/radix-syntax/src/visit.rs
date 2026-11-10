@@ -709,7 +709,7 @@ fn walk_binding_pattern<V: Visitor>(visitor: &mut V, pattern: &BindingPattern) {
     };
     match pattern {
         BindingPattern::Ident(ident) => visitor.visit_ident(ident),
-        BindingPattern::Wildcard(_) => {}
+        BindingPattern::Wildcard(_) | BindingPattern::NameHole(_) => {}
         BindingPattern::Array {
             elements, is_rest, ..
         } => {

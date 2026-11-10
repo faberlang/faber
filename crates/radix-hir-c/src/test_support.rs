@@ -42,9 +42,10 @@ pub(crate) fn compile_c(name: &str, source: &str) -> CompileResult {
 /// # Panics
 /// Panics if compilation produces no output or output for another target.
 pub(crate) fn program(name: &str, source: &str) -> String {
-    match compile_c(name, source).output {
+    let result = compile_c(name, source);
+    match result.output {
         Some(Output::C(out)) => out.code,
-        _ => panic!("expected a C program for {name}"),
+        _ => panic!("expected a C program for {name}: {:?}", result.diagnostics),
     }
 }
 

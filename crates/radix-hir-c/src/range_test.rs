@@ -103,20 +103,16 @@ fn a_written_step_aborts_unless_positive() {
 }
 
 #[test]
-fn nested_range_clause_is_named_until_nested_lowering_is_added() {
-    let source = "main {\n    for range 0‥2, range 0‥3 let i, j {\n        print i, j\n    }\n}";
-    let result = crate::test_support::compile_c("case.fab", &crate::test_support::inline(source));
+fn nested_range_clause_lowers_to_two_c_loops() {
+    let code =
+        emitted("main {\n    for range 0‥2, range 0‥3 let i, j {\n        print i, j\n    }\n}");
     assert!(
-        result.output.is_none(),
-        "nested clauses unexpectedly lowered"
+        code.contains("faber_r0"),
+        "outer range loop missing: {code}"
     );
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| { diagnostic.issue() == Some("itera_nested_clause_unsupported") }),
-        "expected the named nested-clause refusal, got {:?}",
-        result.diagnostics
+        code.contains("faber_r1"),
+        "inner range loop missing: {code}"
     );
 }
 

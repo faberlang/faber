@@ -1,0 +1,27 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Maps and sets are not lockstep lists, boolean sources are not iterable, and a lockstep binder must be a plain name per source."
+syntax = "for from <a> and <b> let <x> and <y>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["SEM010:itera_lockstep_map_or_set_unsupported", "SEM010:itera_source_not_iterable"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn maps(map<string, int> values, list<int> xs) → void {
+    for from values and xs let value and x { print value, x }
+}
+
+fn sets(set<int> values, list<int> xs) → void {
+    for from values and xs let value and x { print value, x }
+}
+
+fn boolean_source() → void {
+    for from (1 ≡ 2) and [3] let flag and value { print value }
+}

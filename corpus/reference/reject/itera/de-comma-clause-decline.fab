@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Key iteration remains a single-source head and cannot be combined with a comma clause."
+syntax = "for de <map>, from <xs> let <key>, <x>"
+related = ["ex", "itera", "apud"]
+locale = "la"
+diagnostics = ["PARSE001:itera_de_comma_clause"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio de_comma(tabula<textus, numerus> values, lista<numerus> xs) → vacuum {
+    itera de values, ex xs sit key, x {
+        nota key, x
+    }
+}

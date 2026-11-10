@@ -92,7 +92,7 @@ impl Emitter<'_> {
         let Ty::Func(id) = classify(self.types, ty)? else {
             return Err(unsupported("closure of another class"));
         };
-        if self.captures(params, body) {
+        if self.has_closure_capture(params, body) {
             return Err(unsupported("capturing closure"));
         }
         let (param_types, pointee) = self.closure_params(params)?;
@@ -168,7 +168,9 @@ impl Emitter<'_> {
     /// introduced solely through the visitor's `visit_def` hook are not exempted. In particular,
     /// references to loop, pattern, and handler bindings can be reported as captures even when
     /// the bindings occur inside the body. `false` is not a general proof of body emitability.
-    fn captures(&self, params: &[HirParam], body: &HirExpression) -> bool {
+    /// Keyed-sort selectors are lowered as file-scope closure helpers too, so their synthesized
+    /// parameter and body must pass this same check before they are queued.
+    pub(crate) fn has_closure_capture(&self, params: &[HirParam], body: &HirExpression) -> bool {
         let mut free = FreeVars::default();
         for param in params {
             free.declared.insert(param.def_id);

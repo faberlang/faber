@@ -1,10 +1,13 @@
+//! Direct, indirect and failable calls, device dispatch, runtime intrinsics, and call ABI helpers.
+
 use super::{
-    AbiParam, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirBlockId,
-    MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunctionId, MirIntrinsic,
-    MirOperand, MirParamMode, MirPlace, MirProviderKind, MirRuntimeCall, MirSermoOp, MirType,
-    Module, NumericWidth, Primitive, Rep, SemanticMutability, Slot, StackSlot, StackSlotData,
-    StackSlotKind, TryCallInfo, TryTarget, Type, Value, abi, param_value_type, pointer_param,
-    pointer_rep, rep_of, resolve, types,
+    AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
+    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
+    MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType,
+    Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot,
+    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
+    cranelift_error, param_value_type, rep_of, resolve, types,
 };
 
 #[derive(Clone, Copy)]
@@ -17,6 +20,164 @@ struct DeviceTryCall<'a> {
     error_block: MirBlockId,
     result_rep: Rep,
     error_rep: Rep,
+}
+
+/// Mutable address passing requires a supported non-unit carrier.
+pub(super) fn pointer_rep(table: &TypeTable, ty: MirType) -> bool {
+    rep_of(table, ty).is_ok_and(|rep| rep != Rep::Unit)
+}
+/// Non-generator mutable parameters use copy-in/copy-out addresses.
+pub(super) fn pointer_param(table: &TypeTable, function: &MirFunction, index: usize) -> bool {
+    !function.is_generator
+        && function
+            .params
+            .get(index)
+            .is_some_and(|param| param.mode == MirParamMode::MutRef && pointer_rep(table, param.ty))
+}
+/// Whole-local writes cannot use handle-only reference passing.
+fn rebinds_local(function: &MirFunction, id: MirLocalId) -> bool {
+    let whole = |place: &MirPlace| {
+        place.projections.is_empty()
+            && matches!(place.base, MirPlaceBase::Local(found) if found == id)
+    };
+    function.blocks.iter().any(|block| {
+        block
+            .statements
+            .iter()
+            .any(|statement| match &statement.kind {
+                MirStatementKind::Assign { place, .. } => whole(place),
+                MirStatementKind::Call { destination, .. }
+                | MirStatementKind::RuntimeCall { destination, .. } => {
+                    destination.as_ref().is_some_and(whole)
+                }
+                MirStatementKind::Construct { destination, .. } => whole(destination),
+            })
+            || match &block.terminator.kind {
+                MirTerminatorKind::TryCall {
+                    destination,
+                    error_place,
+                    ..
+                } => destination.as_ref().is_some_and(whole) || whole(error_place),
+                _ => false,
+            }
+    })
+}
+
+impl ModuleState<'_> {
+    /// Optional metadata overrides the declared parameter type.
+    pub(super) fn param_type(
+        &self,
+        function: MirFunctionId,
+        index: usize,
+        declared: MirType,
+    ) -> MirType {
+        self.input
+            .structs
+            .optional_params
+            .get(&(function, index))
+            .copied()
+            .unwrap_or(declared)
+    }
+
+    /// Arena/collector/environment precede parameters; failable returns are status/result/error
+    /// bits. Refuse unsupported modes/omissions.
+    pub(super) fn signature_for(&self, function: &MirFunction) -> Lowered<Signature> {
+        let mut signature = self.module.make_signature();
+        signature.params.push(AbiParam::new(self.pointer));
+        if function.is_generator {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+        if self.closure_environment(function.id).is_some() {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+        for (index, param) in function.params.iter().enumerate() {
+            if crate::capability::is_mut_union(self.input.types, param) {
+                return Err(Decline::new("mutable union parameter"));
+            }
+            // An optional parameter crosses as its box (the override type); a by-address slot
+            // would need the caller's place to hold a box too, which no caller provides.
+            if self
+                .input
+                .structs
+                .optional_params
+                .contains_key(&(function.id, index))
+                && pointer_param(self.input.types, function, index)
+            {
+                return Err(Decline::new("optional parameter omission"));
+            }
+            if !matches!(
+                param.mode,
+                MirParamMode::Owned | MirParamMode::Ref | MirParamMode::MutRef | MirParamMode::Move
+            ) || (matches!(param.mode, MirParamMode::Ref | MirParamMode::MutRef)
+                && !pointer_param(self.input.types, function, index)
+                && rebinds_local(function, param.local))
+            {
+                return Err(Decline::new(format!(
+                    "reference parameter {index} mode {:?} of f{}",
+                    param.mode, function.id.0
+                )));
+            }
+            let rep = rep_of(
+                self.input.types,
+                self.param_type(function.id, index, param.ty),
+            )?;
+            let Some(cl) = rep.cl_type() else {
+                return Err(Decline::new("unit parameter"));
+            };
+            if pointer_param(self.input.types, function, index) {
+                signature.params.push(AbiParam::new(types::I64));
+            } else {
+                signature.params.push(AbiParam::new(cl));
+            }
+        }
+        let rep = rep_of(self.input.types, function.return_ty)?;
+        if function.is_generator {
+            return Ok(signature);
+        }
+        if function.error_ty.is_some() {
+            signature.returns.push(AbiParam::new(types::I8));
+        }
+        if let Some(cl) = rep.cl_type() {
+            signature.returns.push(AbiParam::new(cl));
+        }
+        if let Some(error_ty) = function.error_ty {
+            rep_of(self.input.types, error_ty)?;
+            signature.returns.push(AbiParam::new(types::I64));
+        }
+        Ok(signature)
+    }
+
+    /// Declare/queue once so recursive calls resolve before definitions.
+    pub(super) fn function_id(&mut self, id: MirFunctionId) -> Lowered<FuncId> {
+        if let Some(found) = self.functions.get(&id) {
+            return Ok(*found);
+        }
+        // A dispatch target has no host body to declare; calls to it route through the
+        // bridge before ever reaching here, so arriving means a non-call reference
+        // (a function constant or the entry) tried to make the device body a host value.
+        if self.device_target(id) {
+            return Err(Decline::new("device function as host value"));
+        }
+        let function = self
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown callee"))?;
+        let signature = self.signature_for(function)?;
+        let func_id = self
+            .module
+            .declare_function(
+                &format!("faber_clif_fn_{}", id.0),
+                Linkage::Local,
+                &signature,
+            )
+            .map_err(cranelift_error)?;
+        self.functions.insert(id, func_id);
+        self.pending.push(id);
+        Ok(func_id)
+    }
 }
 
 impl FunctionLower<'_, '_> {

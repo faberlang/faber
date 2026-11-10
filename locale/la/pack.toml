@@ -5865,9 +5865,6 @@ message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere
 message = "iterae vinculorum greges clausularum numerum non congruunt"
 help = "unum vinculi comma separatum gregem pro unaquaque clausula scribe"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "clausulae ansae interpositae nondum sustinentur"
-help = "una clausula ansae nunc utere"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "longitudines fontium simul ambulantium aequales demonstrari non possunt"
@@ -5877,14 +5874,53 @@ help = "fontes longitudinibus aequalibus statice cognitis utere"
 message = "tabulae et copiae fontes simul ambulantes esse non possunt"
 help = "fontibus lista per `et` iunctis utere"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "clausula `{ex}` simul ambulans intervallum cum aliis fontibus miscere non potest"
 help = "clausula `{ab}` ad intervallum utere, aut solis fontibus per `{ex}` iunctis"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "clausula intervalli `{ab}` fontes per `{et}` iungere non potest"
 help = "unumquodque intervallum ut clausulam comma separatam scribe"
 
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "Forma ligaminis iterationis non sustinetur"
+help = "Unum nomen simplex pro quolibet fonte scribe; destructio in iteratione unius fontis valet"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "Iteratio filum unum fontem requirit"
+help = "Utere {filum} cum iteratione unius fontis"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "Forma ligaminis iterationis simultaneae non sustinetur"
+help = "Unum nomen simplex pro quolibet fonte simultaneo liga"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "Iteratio simultanea unum coordinatum commune ad summum admittit"
+help = "Uno coordinato communi vel nullo cum {apud} utere"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "Longitudines fontium iterationis simultaneae differunt"
+help = "Fontibus aequalis longitudinis utere"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "Numerus ligaminum fontibus iterationis simultaneae non congruit"
+help = "Unum nomen pro quolibet fonte simultaneo liga"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "Fons iterationis simultaneae lista non est"
+help = "Fontibus listarum in iteratione simultanea utere"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "Ligamen finis intervalli aliud ligamen obumbrat"
+help = "Ligamen renomina ne nomen in limite intervalli adhibitum communicet"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "Iteratio intervalli fontes intervalli et non-intervalli miscet"
+help = "Post {ab} solis intervallis utere, aut {ex} pro fontibus listarum"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "Numerus ligaminum intervalli fontibus non congruit"
+help = "Unum nomen pro quolibet fonte intervalli liga"
 # Stable runtime fault-code explanations.
 
 [diagnostics.ERR001]

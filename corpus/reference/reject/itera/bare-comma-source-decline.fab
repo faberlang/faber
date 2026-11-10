@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A comma opens another loop clause and cannot introduce an unmarked source."
+syntax = "for from <xs>, <ys> let <x>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["PARSE001:itera_bare_comma_source"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bare_comma(list<int> xs, list<int> ys) → void {
+    for from xs, ys let x {
+        print x
+    }
+}
