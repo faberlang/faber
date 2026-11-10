@@ -8,7 +8,6 @@ summary = "The selected gradient call syntax is recognized, then rejected until 
 syntax = "call() ∇ [argument]"
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:gradient_expression_unsupported"
 diagnostics = ["SEM010:gradient_expression_unsupported"]
 
 [case.expect]
