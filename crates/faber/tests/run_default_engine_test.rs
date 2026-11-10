@@ -1499,6 +1499,57 @@ main {{
     );
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn cpu_lane_kernel_stats_do_not_print_debug_omissions() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("probe.fab");
+    fs::write(
+        &source,
+        r#"+++
+locale = "en"
++++
+@ public
+kernel probe<size F, size C>(tensor<f32, [F, C]> x, mut tensor<f32, [C, C]> out) → void {
+    for from out at [i, j] thread lane let o {
+        mut f32 cnt ← 0.0
+        for range 0 ‥ F let t {
+            if x[[t, i]] ≤ x[[t, j]] {
+                cnt ← cnt + 1.0
+            }
+        }
+        out[[i, j]] ← cnt
+    }
+}
+
+main {
+    let tensor<f32, [4, 3]> x ← tf32[4, 3] {}
+    mut tensor<f32, [3, 3]> out ← tf32[3, 3] {}
+    probe(x, mut out)
+    print out[[0, 1]]
+}
+"#,
+    )
+    .expect("write lane-kernel program");
+
+    let result = outcome(
+        faber()
+            .args(["run", "--device", "cpu", "--strict-engine", "--stats"])
+            .arg(&source),
+    );
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout)
+            .lines()
+            .any(|line| line == "4.0"),
+        "the kernel output is 4.0: {result:?}"
+    );
+    assert!(
+        !result.stderr.contains("DEBUG omitted"),
+        "device image omissions must not leak to stderr: {result:?}"
+    );
+}
+
 fn strict_cpu_kernel_run(source: &str, name: &str) -> Outcome {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));

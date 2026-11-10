@@ -838,6 +838,10 @@ help = "添加条件表达式"
 message = "需要 '{block}' 代码块或 '{ergo}' 主体"
 help = "添加 '{block}'，或用 '{ergo}' 引入单个语句"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "需要 '{block}' 代码块或 '{ergo}' 主体"
+help = "添加 '{block}'，或用 '{ergo}' 引入单个语句"
+
 [diagnostics.PARSE026]
 message = "∴ 仅用于 compact clausurae；单语句主体请使用 ergo"
 help = "单语句主体使用 'ergo'，或用花括号包裹主体"

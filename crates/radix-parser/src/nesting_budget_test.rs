@@ -98,7 +98,7 @@ fn type_test_chain(tests: usize) -> String {
     format!("sit _ value ← root{}", " est T".repeat(tests))
 }
 
-fn nested_figura(depth: usize) -> String {
+fn nested_shape(depth: usize) -> String {
     format!(
         "functio f(tensor<f32, {}1{}> value) → vacuum {{}}",
         "[".repeat(depth),
@@ -108,7 +108,7 @@ fn nested_figura(depth: usize) -> String {
 
 /// Parenthesized figura arithmetic: `(` recurses through the figura atom, a
 /// separate entry from the `[` tuple.
-fn nested_figura_parens(depth: usize) -> String {
+fn nested_shape_parens(depth: usize) -> String {
     format!(
         "functio f(tensor<f32, {}1{}> value) → vacuum {{}}",
         "(".repeat(depth),
@@ -118,7 +118,7 @@ fn nested_figura_parens(depth: usize) -> String {
 
 /// Spelled-lift parenthesis: `magnitudo ( magnitudo ( ...` recurses through the
 /// lift extent.
-fn nested_figura_lift_parens(depth: usize) -> String {
+fn nested_shape_lift_parens(depth: usize) -> String {
     format!(
         "functio f(tensor<f32, {}1{}> value) → vacuum {{}}",
         "magnitudo (".repeat(depth),
@@ -307,17 +307,17 @@ fn repeated_type_tests_past_the_budget_report_a_count_diagnostic() {
 }
 
 #[test]
-fn nested_figura_past_the_budget_reports_a_nesting_diagnostic() {
+fn nested_shape_past_the_budget_reports_a_nesting_diagnostic() {
     assert_parse_error_matches_la(
-        &nested_figura(OVER_BUDGET_DEPTH),
+        &nested_shape(OVER_BUDGET_DEPTH),
         ParseExpectation::Issue("nesting_too_deep"),
     );
 }
 
 #[test]
-fn nested_figura_parens_past_the_budget_fail_closed() {
-    assert_recursion_fails_closed("nested_figura_parens", nested_figura_parens);
-    assert_recursion_fails_closed("nested_figura_lift_parens", nested_figura_lift_parens);
+fn nested_shape_parens_past_the_budget_fail_closed() {
+    assert_recursion_fails_closed("nested_shape_parens", nested_shape_parens);
+    assert_recursion_fails_closed("nested_shape_lift_parens", nested_shape_lift_parens);
 }
 
 #[test]

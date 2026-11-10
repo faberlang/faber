@@ -3839,11 +3839,13 @@ fn si_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3856,11 +3858,13 @@ fn si_secus_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3873,11 +3877,13 @@ fn elige_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3890,11 +3896,13 @@ fn dum_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
