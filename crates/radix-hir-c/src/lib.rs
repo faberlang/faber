@@ -884,7 +884,6 @@ impl Emitter<'_> {
         let (equal_prototypes, equal_definitions) = self.equal_functions()?;
         let (copy_prototypes, copy_definitions) = self.copy_functions()?;
         let genus_order = items.genus_order.clone();
-        items.genera = self.genus_declarations(&genus_order)?;
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
@@ -894,6 +893,9 @@ impl Emitter<'_> {
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
         let record_declarations = self.record_declarations()?;
+        // A structural record's by-value body needs its list field family first.
+        // Without structural records, retain the families beside genus declarations.
+        items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);
