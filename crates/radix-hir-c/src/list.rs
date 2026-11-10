@@ -347,6 +347,7 @@ impl Emitter<'_> {
             // as a scalar store does; a value that already carries the class
             // is left alone.
             Elem::Modular(width) => self.settle(operand, Ty::Modular(width))?,
+            Elem::Saturating(width) => self.settle(operand, Ty::Saturating(width))?,
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
             Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
@@ -1644,7 +1645,7 @@ impl Emitter<'_> {
             }
             // Sized elements do not constrain the total to their own width. Each addition still
             // enforces the runtime's exact window; a later store enforces the destination width.
-            MirCollectionOp::Sum if matches!(elem, Elem::Sized(_)) => {
+            MirCollectionOp::Sum if matches!(elem, Elem::Sized(_) | Elem::Saturating(_)) => {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
                 Operand::new(

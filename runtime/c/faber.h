@@ -1567,6 +1567,48 @@ static inline faber_text faber_text_make(faber_arena *arena, const char *from, s
     return faber_text_seal(buffer, bytes, cps);
 }
 
+/* The shared text walker also handles a truncated UTF-8 sequence without reading
+ * beyond the NUL-terminated payload. Its definitions live with the text methods. */
+static inline size_t faber_utf8_step(const unsigned char *p);
+static inline uint32_t faber_utf8_decode(const unsigned char *p, size_t length);
+
+/* Decode one Unicode scalar from the runtime's UTF-8 text convention, advancing the byte
+ * cursor. Valid text yields the Unicode scalar value; malformed input follows text indexing. */
+static inline uint32_t faber_text_next(const char **cursor) {
+    const unsigned char *at = (const unsigned char *)*cursor;
+    size_t length = faber_utf8_step(at);
+    uint32_t value = faber_utf8_decode(at, length);
+    *cursor += length;
+    return value;
+}
+
+static inline faber_text faber_char_text(faber_arena *arena, uint32_t value) {
+    char bytes[4];
+    size_t count;
+    if (value <= 0x7F) {
+        bytes[0] = (char)value;
+        count = 1;
+    } else if (value <= 0x7FF) {
+        bytes[0] = (char)(0xC0 | (value >> 6));
+        bytes[1] = (char)(0x80 | (value & 0x3F));
+        count = 2;
+    } else if (value <= 0xFFFF && (value < 0xD800 || value > 0xDFFF)) {
+        bytes[0] = (char)(0xE0 | (value >> 12));
+        bytes[1] = (char)(0x80 | ((value >> 6) & 0x3F));
+        bytes[2] = (char)(0x80 | (value & 0x3F));
+        count = 3;
+    } else if (value >= 0x10000 && value <= 0x10FFFF) {
+        bytes[0] = (char)(0xF0 | (value >> 18));
+        bytes[1] = (char)(0x80 | ((value >> 12) & 0x3F));
+        bytes[2] = (char)(0x80 | ((value >> 6) & 0x3F));
+        bytes[3] = (char)(0x80 | (value & 0x3F));
+        count = 4;
+    } else {
+        faber_trap("invalid Unicode scalar");
+    }
+    return faber_text_make(arena, bytes, count, 1);
+}
+
 static inline faber_text faber_concat(faber_arena *arena, faber_text a, faber_text b) {
     const faber_text_header *a_header = faber_text_hdr(a);
     const faber_text_header *b_header = faber_text_hdr(b);

@@ -286,7 +286,9 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
-            Elem::Sized(width) | Elem::Modular(width) => width.c_type().to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
+                width.c_type().to_owned()
+            }
             Elem::Bits(width) => crate::ty::int_width_of_bits(width).c_type().to_owned(),
             Elem::OptionalInt => "faber_opt_i64".to_owned(),
             Elem::Genus(def_id) => {
@@ -317,7 +319,9 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
-            Elem::Sized(width) | Elem::Modular(width) => width.marker().to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
+                width.marker().to_owned()
+            }
             Elem::Bits(width) => width.faber_marker().to_owned(),
             Elem::OptionalInt => "opt_i64".to_owned(),
             Elem::Genus(def_id) => self
