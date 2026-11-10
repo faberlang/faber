@@ -28,7 +28,9 @@ fn a_closure_with_a_mut_list_parameter_takes_the_arena() {
         "main {\n    mut list<int> xs ← [1, 2, 3]\n    let (mut list<int>) → void grow ← mut list<int> ys ∴ ys.append(9)\n    grow(mut xs)\n    print xs\n}",
     );
     assert!(
-        code.contains("static void f_closure_0(faber_arena *faber_a, void *faber_env, faber_list_i64 *p_ys)"),
+        code.contains(
+            "static void f_closure_0(faber_arena *faber_a, void *faber_env, faber_list_i64 *p_ys)"
+        ),
         "{code}"
     );
 }

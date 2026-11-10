@@ -1060,7 +1060,10 @@ impl Emitter<'_> {
             operands.push(operand);
         }
         let prelude = self.sequence(&mut operands)?;
-        let arguments: Vec<String> = operands.iter().map(|operand| operand.text.clone()).collect();
+        let arguments: Vec<String> = operands
+            .iter()
+            .map(|operand| operand.text.clone())
+            .collect();
         let call = self.indirect_call(id, name, &arguments)?;
         let ret = returns(self.types, ret_ty)?;
         let value = ret.map_or(Value::Void, Value::from);

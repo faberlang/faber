@@ -246,8 +246,10 @@ impl Emitter<'_> {
         } else {
             body.push_str(&format!("    {call};\n"));
         }
-        self.thunks
-            .push((format!("{signature};\n"), format!("{signature} {{\n{body}}}\n")));
+        self.thunks.push((
+            format!("{signature};\n"),
+            format!("{signature} {{\n{body}}}\n"),
+        ));
         self.thunk_names.insert(def_id, thunk.clone());
         Ok(format!("((faber_fn){{(void (*)(void)){thunk}, NULL}})"))
     }
@@ -275,7 +277,9 @@ impl Emitter<'_> {
             .referenced
             .iter()
             .copied()
-            .filter(|def_id| !free.declared.contains(def_id) && !self.functions.contains_key(def_id))
+            .filter(|def_id| {
+                !free.declared.contains(def_id) && !self.functions.contains_key(def_id)
+            })
             .collect();
         defs.sort_by_key(|def_id| def_id.0);
         let mut captures = Vec::new();
@@ -450,7 +454,10 @@ impl Emitter<'_> {
         for (index, capture) in pending.captures.iter().enumerate() {
             self.need_class(capture.ty);
             let name = self.scope.claim(&capture.name);
-            env_struct.push_str(&format!("    {};\n", self.declare(capture.ty, &format!("c{index}"), true)?));
+            env_struct.push_str(&format!(
+                "    {};\n",
+                self.declare(capture.ty, &format!("c{index}"), true)?
+            ));
             env_prelude.push_str(&format!(
                 "    {} = faber_e->c{index};\n",
                 self.declare(capture.ty, &name, false)?

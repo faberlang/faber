@@ -1159,7 +1159,10 @@ impl Emitter<'_> {
         // The callback is read once, ahead of the loop, since each element calls through it.
         let text = text.replacen(
             "(__extension__ ({",
-            &format!("(__extension__ ({{ faber_fn faber_ho_f = {};", function.text),
+            &format!(
+                "(__extension__ ({{ faber_fn faber_ho_f = {};",
+                function.text
+            ),
             1,
         );
         self.need_class(result_class);

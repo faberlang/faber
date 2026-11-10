@@ -393,9 +393,7 @@ fn an_unbounded_queue_is_carried_by_the_list_family() {
 #[test]
 fn a_bounded_queue_stays_refused_by_name() {
     assert_eq!(
-        rejected(
-            "main {\n    mut queue<int, size 2> window ← empty\n    window.append(3)\n}",
-        ),
+        rejected("main {\n    mut queue<int, size 2> window ← empty\n    window.append(3)\n}",),
         "queue or stack type"
     );
 }
