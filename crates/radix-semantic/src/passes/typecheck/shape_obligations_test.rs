@@ -629,6 +629,97 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
     );
 }
 
+#[test]
+fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let n = interner.intern("N");
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let element = checker
+        .types
+        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let param_n = checker.types.intern_index(IndexExpr::Param(n));
+    let shape = checker.types.intern_index(IndexExpr::Tuple(vec![param_n]));
+    let tensor = checker.types.tensor_with_shape(element, shape);
+    let list = checker.types.array(tensor);
+    let parameter = |def_id, ty| HirParam {
+        def_id,
+        name: n,
+        ty,
+        mode: radix_hir::HirParamMode::In,
+        optional: false,
+        sponte: false,
+        default: None,
+        span: radix_lexer::Span::default(),
+    };
+    let generic = radix_hir::HirTypeParam {
+        def_id: DefId(9),
+        kind: radix_syntax::GenericParamKind::Magnitudo,
+        name: n,
+        span: radix_lexer::Span::default(),
+        constraint: radix_hir::HirTypeParamConstraint::Any,
+        default: None,
+    };
+
+    // The list comes first, but a tensor parameter supplies the size when there is one.
+    checker.current_function_def = Some(DefId(10));
+    checker.install_function_shape_sources(
+        &[generic.clone()],
+        &[parameter(DefId(11), list), parameter(DefId(12), tensor)],
+    );
+    let binding = checker
+        .shape_obligations
+        .function_size_bindings
+        .get(&DefId(10))
+        .and_then(|rows| rows.first())
+        .expect("size should be witnessed");
+    assert!(matches!(
+        checker.types.get_index(binding.witness),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter: 1,
+            axis: 0
+        })
+    ));
+
+    // A list alone carries the size through its first element, and a nested call reads the
+    // caller's list binding.
+    checker.current_shape_param_sources.clear();
+    checker.current_shape_param_call_sources.clear();
+    checker.current_function_def = Some(DefId(20));
+    checker.install_function_shape_sources(&[generic], &[parameter(DefId(21), list)]);
+    let binding = checker
+        .shape_obligations
+        .function_size_bindings
+        .get(&DefId(20))
+        .and_then(|rows| rows.first())
+        .expect("a list of tensors should witness its size");
+    assert!(matches!(
+        checker.types.get_index(binding.witness),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis {
+            parameter: 0,
+            axis: 0
+        })
+    ));
+    assert!(
+        checker
+            .shape_obligations
+            .functions
+            .get(&DefId(20))
+            .is_none_or(Vec::is_empty),
+        "a list element has no entry equation"
+    );
+    checker.current_shape_call = Some(HirId(44));
+    let call_witness = checker.runtime_substitute_shape_params(param_n);
+    assert!(matches!(
+        checker.types.get_index(call_witness),
+        IndexExpr::Runtime(RuntimeExtentId::TensorBindingElementAxis {
+            binding: DefId(21),
+            axis: 0
+        })
+    ));
+}
+
 fn tensor_param(
     checker: &mut TypeChecker<'_>,
     def_id: DefId,
