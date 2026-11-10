@@ -1541,8 +1541,36 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     let mut signature = transformer_shape_signature(function, op, validation)?;
     let mut bound: Vec<MirLocalId> = Vec::new();
     if let Some(operand) = transformer_operand_local(function, op) {
-        signature.input.source_local = Some(operand);
-        bound.push(operand);
+        // Shape resolution names the logical recipe operand. A folded prefix can define that
+        // local inside this very subchain; it is not a caller-provided buffer. Keep its shape
+        // facts, but bind a real full-shape input and let the emitter compose the prefix at each
+        // row load. Otherwise the unit gains an unwritten read resource and shifts every call
+        // argument, including the explicit output, by one slot.
+        let input = if function.params.iter().any(|param| param.local == operand) {
+            operand
+        } else {
+            let operand_ty = function_local_ty(function, operand)?;
+            let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
+                .map_err(PlanMappingError::mapping)?;
+            function
+                .params
+                .iter()
+                .find(|param| {
+                    Some(param.local) != signature.output.source_local
+                        && tensor_element_ty(param.ty, validation)
+                            .is_ok_and(|ty| ty == signature.input.element_ty)
+                        && crate::tensor_type::tensor_dims(param.ty, validation)
+                            .is_ok_and(|shape| shape == dims)
+                })
+                .map(|param| param.local)
+                .ok_or_else(|| {
+                    PlanMappingError::mapping(format!(
+                        "folded transformer recipe {op:?} requires a full-shape tensor input"
+                    ))
+                })?
+        };
+        signature.input.source_local = Some(input);
+        bound.push(input);
     }
     // The base recipe already owns the ID-vector slot. Record its local identity and
     // exclude it from generic data-flow discovery to avoid a second buffer for one input.
