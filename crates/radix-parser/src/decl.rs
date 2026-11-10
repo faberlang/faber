@@ -120,7 +120,10 @@ impl Parser {
         if matches!(self.peek().kind, TokenKind::Ident(_))
             && let Some(error) = self.wrong_locale_statement_keyword_error()
         {
-            return Err(error);
+            // Keep the ordinary identifier syntax for recovery and syntax-only tools.
+            // The diagnostic still prevents successful compilation; it never claims
+            // the foreign spelling as a keyword on this reader surface.
+            self.errors.push(error);
         }
 
         let kind = match self.peek().kind {
@@ -254,7 +257,7 @@ impl Parser {
     /// runs only at a statement boundary and requires a following token shape that cannot be a
     /// normal expression using the identifier by itself (a call such as `functio()` remains valid).
     fn wrong_locale_statement_keyword_error(&self) -> Option<ParseError> {
-        if self.keyword_surface != radix_lexer::KeywordSurfaceMode::PackAuthoritative {
+        if !self.wrong_locale_keyword_hints {
             return None;
         }
         let TokenKind::Ident(symbol) = self.peek().kind else {
@@ -305,6 +308,8 @@ impl Parser {
                         | TokenKind::Eq
                 )
         } else {
+            // `name { ... }` can be a construction expression, not a keyword head.
+            // Leave that ambiguous shape to ordinary name/type resolution.
             self.same_line_through(1)
                 && matches!(
                     self.peek_at(1).kind,
@@ -319,7 +324,6 @@ impl Parser {
                         | TokenKind::OctetiString(_)
                         | TokenKind::RegexString(_)
                         | TokenKind::Underscore(_)
-                        | TokenKind::LBrace
                 )
         };
         if !looks_like_statement {
@@ -329,6 +333,7 @@ impl Parser {
         Some(
             ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
                 .with_arg("issue", "wrong_locale_keyword")
+                .with_arg("recovery", "identifier")
                 .with_arg("keyword", source)
                 .with_arg("expected", expected.clone()),
         )

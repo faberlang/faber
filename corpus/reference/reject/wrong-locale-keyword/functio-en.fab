@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+grammar = ["functio_decl"]
 term = "wrong-locale-functio"
 kind = "reject"
 category = "locale"

@@ -147,6 +147,8 @@ pub struct Parser {
     options: ParseOptions,
     /// Whether undeclared source spellings may claim canonical registry keywords.
     keyword_surface: KeywordSurfaceMode,
+    /// English-only migration hints; other packs keep undeclared words as ordinary names.
+    wrong_locale_keyword_hints: bool,
     /// Authored keyword spelling to canonical Latin identity.
     reader_keyword_latin_keys: HashMap<String, String>,
     /// Canonical keyword identity to preferred diagnostic spelling.
@@ -317,6 +319,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         reader_math_prefix_keys,
         has_latin_fallback,
         keyword_surface,
+        reader_pack_id,
         interner,
         ..
     } = lex_result;
@@ -339,6 +342,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         keyword_surface,
         has_latin_fallback,
     );
+    parser.wrong_locale_keyword_hints = reader_pack_id.as_deref() == Some("en");
     parser.reader_math_prefix_keys = reader_math_prefix_keys;
     parser.parse_program()
 }
@@ -457,6 +461,7 @@ impl Parser {
             transpose_marker_glyph_method,
             options,
             keyword_surface,
+            wrong_locale_keyword_hints: false,
             reader_keyword_latin_keys,
             reader_keyword_surfaces,
             reader_type_latin_keys,
@@ -1529,12 +1534,12 @@ impl Parser {
         }
     }
 
-    /// Build a locale-sealing diagnostic when a foreign registry word occupies a keyword slot.
+    /// Hint at the English spelling when a Latin registry word occupies a keyword slot.
     ///
     /// This helper is called only by grammar branches that already require a keyword, so it
     /// does not reserve Latin-looking identifiers in expression or name positions.
     fn wrong_locale_keyword_error(&self) -> Option<ParseError> {
-        if self.keyword_surface != KeywordSurfaceMode::PackAuthoritative {
+        if !self.wrong_locale_keyword_hints {
             return None;
         }
         let TokenKind::Ident(symbol) = self.peek().kind else {
