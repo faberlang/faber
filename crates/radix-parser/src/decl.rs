@@ -386,6 +386,11 @@ impl Parser {
         allow_compile_time: bool,
     ) -> Result<StmtKind, ParseError> {
         let (mut ty, binding) = self.parse_typed_binding(keyword)?;
+        if (mutability == AstMutability::Mutable || allow_compile_time)
+            && let BindingPattern::NameHole(span) = &binding
+        {
+            return Err(Self::expected_issue_error("expected_identifier", *span));
+        }
 
         let mut compile_time = false;
         let (init, await_form) = if self.eat(&TokenKind::Assign) {
@@ -856,7 +861,15 @@ impl Parser {
                     .with_arg("issue", "size_is_write_once"),
             );
         }
-        let name = self.parse_ident()?;
+        let name = if self.check(&TokenKind::Question) && !allow_static {
+            let span = self.advance().span;
+            Ident {
+                name: self.interner.intern("?"),
+                span,
+            }
+        } else {
+            self.parse_ident()?
+        };
         let is_static = if self.eat(&TokenKind::Eq) {
             if !allow_static {
                 return Err(
@@ -969,7 +982,10 @@ impl Parser {
         // Static `=` belongs only to `const size`; a deferred let receives a
         // named initializer diagnostic rather than falling through as a type.
         if self.check_keyword_ident(TokenKind::Magnitudo)
-            && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::Ident(_) | TokenKind::Question
+            )
         {
             return self.parse_size_decl(AstMutability::Immutable, false, keyword);
         }
@@ -1011,6 +1027,11 @@ impl Parser {
             return self.parse_object_binding_pattern();
         }
 
+        if matches!(self.peek().kind, TokenKind::Question) {
+            let span = self.advance().span;
+            return Ok(BindingPattern::NameHole(span));
+        }
+
         if let TokenKind::Underscore(_) = self.peek().kind {
             let span = self.peek().span;
             self.advance();
@@ -1042,7 +1063,9 @@ impl Parser {
                 break;
             }
 
-            let element = if let TokenKind::Underscore(_) = self.peek().kind {
+            let element = if matches!(self.peek().kind, TokenKind::Question) {
+                BindingPattern::NameHole(self.advance().span)
+            } else if let TokenKind::Underscore(_) = self.peek().kind {
                 let span = self.peek().span;
                 self.advance();
                 BindingPattern::Wildcard(span)
@@ -1451,7 +1474,15 @@ impl Parser {
             let axis = self.parse_axis_marker();
             let ty = self.parse_type()?;
 
-            let name = self.parse_param_name()?;
+            let name = if self.check(&TokenKind::Question) {
+                let span = self.advance().span;
+                Ident {
+                    name: self.interner.intern("?"),
+                    span,
+                }
+            } else {
+                self.parse_param_name()?
+            };
             self.note_value_binding(&name);
 
             let sponte = self.parse_post_name_marker();
@@ -1469,6 +1500,11 @@ impl Parser {
             } else {
                 None
             };
+
+            if self.interner.resolve(name.name) == "?" && (ty.mode.is_some() || alias.is_some()) {
+                self.errors
+                    .push(Self::expected_issue_error("expected_identifier", name.span));
+            }
 
             let span = start.merge(self.previous_span());
             params.push(Param {

@@ -27,6 +27,78 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
+fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
+    let result = parse_ok_la(
+        "functio f(numerus ?) → numerus { redde 1 }\nfunctio g() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, medius, ?] ← [1, 2, 3]\nitera ex [4, 5] ? { nota 0 }\n}\n",
+    );
+    assert!(
+        result.errors.is_empty(),
+        "name-hole forms parse: {:?}",
+        result.errors
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(function) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    assert_eq!(symbol_name(&result, function.params[0].name.name), "?");
+    let StmtKind::Func(body) = &program.statements[1].kind else {
+        panic!("expected function");
+    };
+    let statements = &body.body.as_ref().expect("body").statements;
+    let StmtKind::Var(local) = &statements[0].kind else {
+        panic!("expected discarded let");
+    };
+    assert!(matches!(local.binding, BindingPattern::NameHole(_)));
+    let StmtKind::SizeDecl(size) = &statements[1].kind else {
+        panic!("expected discarded size binding");
+    };
+    assert_eq!(symbol_name(&result, size.name.name), "?");
+    let StmtKind::Var(closure) = &statements[2].kind else {
+        panic!("expected closure initializer");
+    };
+    let Some(closure_init) = &closure.init else {
+        panic!("expected closure initializer expression");
+    };
+    let ExprKind::Clausura(closure_expr) = &closure_init.kind else {
+        panic!("expected closure expression");
+    };
+    assert_eq!(symbol_name(&result, closure_expr.params[0].name.name), "?");
+    let StmtKind::Var(array) = &statements[3].kind else {
+        panic!("expected array destructuring");
+    };
+    let BindingPattern::Array { elements, .. } = &array.binding else {
+        panic!("expected array pattern");
+    };
+    assert!(matches!(elements[0], BindingPattern::NameHole(_)));
+    assert!(matches!(elements[2], BindingPattern::NameHole(_)));
+    let StmtKind::Itera(iter) = &statements[4].kind else {
+        panic!("expected loop");
+    };
+    assert!(matches!(iter.bindings[0][0], BindingPattern::NameHole(_)));
+    assert_eq!(iter.mutability, AstMutability::Immutable);
+}
+
+#[test]
+fn name_hole_with_explicit_access_or_constant_mode_is_refused_by_name() {
+    for source in [
+        "functio f() → vacuum { varia numerus ? ← 3 }\n",
+        "functio f(de numerus ?) → numerus { redde 1 }\n",
+        "functio f(varia numerus ?) → numerus { redde 1 }\n",
+        "functio f() → vacuum { fixum numerus ? = 3 }\n",
+    ] {
+        let result = parse_program_la(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| has_arg(error, "issue", "expected_identifier")),
+            "name hole with explicit mut/ref/const mode should be refused: {source:?}; {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
 fn parses_capta_trap_expression() {
     // UT: `capta { ... }` parses in expression position; the block body is an
     // ordinary statement block whose trailing expression is the success value.

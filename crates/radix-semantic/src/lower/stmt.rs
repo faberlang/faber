@@ -64,6 +64,7 @@ fn binding_pattern_span(pattern: &radix_syntax::BindingPattern) -> Span {
     match pattern {
         radix_syntax::BindingPattern::Ident(ident) => ident.span,
         radix_syntax::BindingPattern::Wildcard(span)
+        | radix_syntax::BindingPattern::NameHole(span)
         | radix_syntax::BindingPattern::Array { span, .. }
         | radix_syntax::BindingPattern::Object { span, .. } => *span,
     }
@@ -100,7 +101,9 @@ fn binding_pattern_has_name(
 ) -> bool {
     match pattern {
         radix_syntax::BindingPattern::Ident(ident) => ident.name == name,
-        radix_syntax::BindingPattern::Wildcard(_) => false,
+        radix_syntax::BindingPattern::Wildcard(_) | radix_syntax::BindingPattern::NameHole(_) => {
+            false
+        }
         radix_syntax::BindingPattern::Array {
             elements, is_rest, ..
         } => {
@@ -155,7 +158,9 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Var(decl) => lowerer.lower_var_stmt(decl),
         StmtKind::SizeDecl(decl) => {
             let def_id = lowerer.next_def_id();
-            lowerer.bind_local(decl.name.name, def_id);
+            if lowerer.interner.resolve(decl.name.name) != "?" {
+                lowerer.bind_local(decl.name.name, def_id);
+            }
             // Declared sizes are already size terms. Unlike ordinary scalar
             // values, they do not need an explicit lift in annotation extents.
             lowerer.figura_extent_admissible_locals.insert(def_id);
@@ -358,9 +363,13 @@ impl Lowerer<'_> {
         // A pattern of holes only binds nothing; its initializer lowers to one
         // expression statement below, which already evaluates it once.
         let binds = rest.is_some()
-            || elements
-                .iter()
-                .any(|element| !matches!(element, radix_syntax::BindingPattern::Wildcard(_)));
+            || elements.iter().any(|element| {
+                !matches!(
+                    element,
+                    radix_syntax::BindingPattern::Wildcard(_)
+                        | radix_syntax::BindingPattern::NameHole(_)
+                )
+            });
         let (mut out, hoisted_subject) = if binds {
             self.destructure_subject(init, is_await, span)
         } else {
@@ -393,7 +402,8 @@ impl Lowerer<'_> {
                     };
                     out.push(self.destructured_local(def_id, ident.name, init_expr, mutable));
                 }
-                radix_syntax::BindingPattern::Wildcard(_) => authored.push(None),
+                radix_syntax::BindingPattern::Wildcard(_)
+                | radix_syntax::BindingPattern::NameHole(_) => authored.push(None),
                 radix_syntax::BindingPattern::Array { .. } => {
                     self.error("nested_array_destructuring");
                 }
@@ -1091,7 +1101,8 @@ impl Lowerer<'_> {
                     size: radix_hir::HirLocalSize::None,
                 })
             }
-            radix_syntax::BindingPattern::Wildcard(span) => {
+            radix_syntax::BindingPattern::Wildcard(span)
+            | radix_syntax::BindingPattern::NameHole(span) => {
                 let init = match decl.init.as_ref() {
                     Some(expr) => self.lower_expr(expr),
                     None => error_expr(self, *span),
@@ -1312,12 +1323,13 @@ impl Lowerer<'_> {
         let binding_span = binding_pattern_span(first_binding);
         let binding_name = match first_binding {
             radix_syntax::BindingPattern::Ident(ident) => ident.name,
+            radix_syntax::BindingPattern::NameHole(_) => {
+                self.fresh_itera_binding_name(first_binding)
+            }
             radix_syntax::BindingPattern::Array { .. }
             | radix_syntax::BindingPattern::Object { .. } => {
                 self.fresh_itera_binding_name(first_binding)
             }
-            // The normalized loop grammar has no top-level wildcard binder.
-            // Keep the parser's broader shared-pattern recovery fail-closed.
             radix_syntax::BindingPattern::Wildcard(_) => {
                 self.error_with_args_at(
                     vec![radix_diagnostics::DiagnosticArg::new(
@@ -1416,8 +1428,10 @@ impl Lowerer<'_> {
                 (def_id, ident.name)
             })
             .collect();
-        for (def_id, name) in &bindings {
-            self.bind_local(*name, *def_id);
+        for (authored, (def_id, name)) in iter_stmt.bindings[0].iter().zip(&bindings) {
+            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
+                self.bind_local(*name, *def_id);
+            }
         }
         let sources = clause
             .sources
@@ -1452,18 +1466,23 @@ impl Lowerer<'_> {
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
         let mut bindings = Vec::new();
         for binding in source_bindings {
-            let radix_syntax::BindingPattern::Ident(ident) = binding else {
-                self.error_with_args_at(
-                    vec![radix_diagnostics::DiagnosticArg::new(
-                        "issue",
-                        unsupported_issue,
-                    )],
-                    binding_pattern_span(binding),
-                );
-                return None;
+            let (def_id, name) = match binding {
+                radix_syntax::BindingPattern::Ident(ident) => (self.next_def_id(), ident.name),
+                radix_syntax::BindingPattern::NameHole(_) => {
+                    (self.next_def_id(), self.fresh_itera_binding_name(binding))
+                }
+                _ => {
+                    self.error_with_args_at(
+                        vec![radix_diagnostics::DiagnosticArg::new(
+                            "issue",
+                            unsupported_issue,
+                        )],
+                        binding_pattern_span(binding),
+                    );
+                    return None;
+                }
             };
-            let def_id = self.next_def_id();
-            bindings.push((def_id, ident.name));
+            bindings.push((def_id, name));
         }
         Some(bindings)
     }
@@ -1506,9 +1525,9 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
-        let bindings = &iter_stmt.bindings[0];
+        let source_bindings = &iter_stmt.bindings[0];
         let Some(bindings) =
-            self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
+            self.lower_itera_name_bindings(source_bindings, "itera_binder_pattern_unsupported")
         else {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         };
@@ -1520,8 +1539,10 @@ impl Lowerer<'_> {
             .collect();
 
         self.push_scope();
-        for (def_id, name) in &bindings {
-            self.bind_local(*name, *def_id);
+        for (authored, (def_id, name)) in source_bindings.iter().zip(&bindings) {
+            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
+                self.bind_local(*name, *def_id);
+            }
         }
         let body = self.lower_ergo_body(&iter_stmt.body);
         self.pop_scope();
@@ -2374,7 +2395,9 @@ fn enter_itera_scope(
         lowerer.bind_local(ident.name, def_id);
         (def_id, ident.name)
     });
-    lowerer.bind_local(binding_name, binding);
+    if !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
+        lowerer.bind_local(binding_name, binding);
+    }
     if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {
         lowerer.record_itera_element_labels(&clause.sources[0], binding);
     }
@@ -2391,10 +2414,9 @@ fn enter_itera_scope(
             iter_stmt.mutability,
             false,
         ),
-        // Wildcard binders returned above, so only identifiers reach here.
-        radix_syntax::BindingPattern::Ident(_) | radix_syntax::BindingPattern::Wildcard(_) => {
-            Vec::new()
-        }
+        radix_syntax::BindingPattern::Ident(_)
+        | radix_syntax::BindingPattern::Wildcard(_)
+        | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
     };
     let mut body = lowerer.lower_ergo_body(&iter_stmt.body);
     body.statements.splice(0..0, pattern_locals);
