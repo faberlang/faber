@@ -1531,6 +1531,13 @@ impl Emitter<'_> {
             if matches!(operand.value, Value::Int | Value::Exact) && operand.stored != Some(param) {
                 operand = self.store_sized(&operand, width, "\"argument\"");
             }
+        } else if matches!(param, Ty::Modular(_) | Ty::Saturating(_))
+            && matches!(operand.value, Value::Int | Value::Exact)
+            && operand.stored != Some(param)
+        {
+            // Policy words apply their reduction/clamp at the parameter store too.
+            // A call argument has no dedicated HIR store node, so normalize it here.
+            operand = self.settle(operand, param)?;
         } else if operand.value == Value::Exact && param == Ty::Int {
             if operand.constant.is_some() {
                 return Err(unsupported("integer constant beyond i64"));
