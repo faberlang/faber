@@ -5961,3 +5961,42 @@ fn tensor_sin_cos_have_elementwise_kernel_plans() {
         .expect_err("unimplemented tensor math remains unplannable");
     assert!(error.message.contains("TensorMath(Ln)"), "{error}");
 }
+
+#[test]
+fn folded_softmax_signature_binds_external_inputs_not_the_computed_local() {
+    let mut types = TypeTable::new();
+    let mut function = softmax_rank2_function(&mut types);
+    let tensor = function.params[0].ty;
+    let mut peer = function.params[0].clone();
+    peer.local = MirLocalId(2);
+    function.params.push(peer);
+    let mut local = function.locals[0].clone();
+    local.id = MirLocalId(3);
+    function.locals.push(local);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("softmax fixture");
+    };
+    call.args[0] = MirOperand::Place(MirPlace::local(MirLocalId(3)));
+    function.blocks[0].statements.insert(
+        0,
+        tensor_kernel_collection_call(MirCollectionOp::TensorAdd, &[0, 2], 3, tensor),
+    );
+    let validation = MirValidationContext::new(&types);
+    let signature = transformer_subchain_signature_for_emission(
+        &function,
+        MirCollectionOp::TensorSoftmax,
+        &validation,
+        &[MirLocalId(1)],
+    )
+    .expect("folded softmax signature");
+    let reads: Vec<_> = signature
+        .resources_by_binding()
+        .filter(|resource| resource.access == MirKernelResourceAccess::Read)
+        .map(|resource| resource.source_local)
+        .collect();
+    assert_eq!(reads, [Some(MirLocalId(0)), Some(MirLocalId(2))]);
+    assert_eq!(signature.output.source_local, Some(MirLocalId(1)));
+    assert_eq!(signature.output.binding, 2);
+    assert_eq!(signature.dispatch_size.x, 16);
+}
