@@ -290,7 +290,7 @@ fn eligibility_markers_round_trip_without_fault_deferral() {
         let decoded = crate::decode::decode(&encoded).expect("decode");
         assert_eq!(artifact, decoded);
     }
-    assert!(SCHEMA_VERSION >= 62);
+    const { assert!(SCHEMA_VERSION >= 62) };
     assert!(radix_hir::HirBreakableKind::FacOmnia.defers_faults());
     assert!(radix_hir::HirBreakableKind::FacMachina.defers_faults());
 }

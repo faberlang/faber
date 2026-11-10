@@ -49,32 +49,6 @@ fn is_bounded_capacity_head(name: &str) -> bool {
 // TYPE PARSING
 
 impl Parser {
-    /// Try to parse a type expression without requiring one.
-    ///
-    /// This helper is intentionally conservative: it only enters type parsing on
-    /// tokens that can begin canonical type syntax. Callers that know they are in
-    /// type position should call `parse_type` and receive a diagnostic instead.
-    /// `Ok(None)` leaves input untouched. Once a candidate start is recognized, errors
-    /// propagate with consumption intact; this is not a transactional lookahead parser.
-    #[allow(dead_code)]
-    pub(super) fn try_parse_type(&mut self) -> Result<Option<TypeExpr>, ParseError> {
-        if self.check_keyword_ident(TokenKind::De)
-            || self.check_keyword_ident(TokenKind::Varia)
-            || self.check_keyword_ident(TokenKind::Own)
-            || self.check_keyword_ident(TokenKind::Copy)
-            || self.check_keyword_ident(TokenKind::Iuncta)
-            || self.check_keyword_ident(TokenKind::Modulus)
-            || matches!(self.peek().kind, TokenKind::Underscore(_))
-            || matches!(self.peek().kind, TokenKind::Ident(_))
-            || self.check(&TokenKind::LParen)
-            || self.check(&TokenKind::Cup)
-        {
-            Ok(Some(self.parse_type()?))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Parse a required type expression.
     ///
     /// The precedence skeleton is union of intersections of mode-prefixed atoms.
@@ -284,7 +258,7 @@ impl Parser {
             let (name, path, name_str, authored_word) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
-                self.parse_lista_width_sugar(&name, width)?
+                self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
             {
@@ -693,7 +667,7 @@ impl Parser {
     ///
     /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
     /// capacity. Interned synthetic names and the element span use the original head's span.
-    fn parse_lista_width_sugar(
+    fn parse_list_width_sugar(
         &mut self,
         name: &Ident,
         width: &str,
@@ -1098,7 +1072,7 @@ impl Parser {
     /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
     ///
     /// A minus is legal on literals and infinity, never before a name. Affine name bounds
-    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// take one size name plus or minus one natural literal (for example, `A - 1`); this
     /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
     /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
     /// was consumed.

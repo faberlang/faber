@@ -44,7 +44,7 @@ functio genera(u64 semen, u64 id) → lista<f64> ⇥ textus {
             sit f64 cosinus ← 1.0 - 2.0 * uniforme(semen, id, 1, 0, 0)
             sit f64 azimuth ← 6.283185307179586 * uniforme(semen, id, 1, 0, 1)
             sit f64 transversa ← 0.4 * (1.0 - cosinus * cosinus).radix()
-            redde [r, 0.0, z, transversa * azimuth.cosinus(), transversa * azimuth.sinus(), 0.4 * cosinus]
+            redde [r, 0.0, z, transversa * azimuth.cos(), transversa * azimuth.sin(), 0.4 * cosinus]
         }
         si index ≡ 18446744073709551615 {
             iace "position rejection counter exhausted"

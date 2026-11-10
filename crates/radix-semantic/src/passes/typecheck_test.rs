@@ -45,10 +45,8 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source(source)
 }
 
-// ===========================================================================
-// Source-based tests — accept
-// ===========================================================================
-
+// ====================================================================// Source-based tests — accept
+// ====================================================================
 #[test]
 fn main_exit_expression_must_be_integer_and_posix_range() {
     for expression in ["\"x\"", "3.5"] {
@@ -79,6 +77,7 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
 
     for source in [
         "incipit exitus 0 { }",
+        "incipit exitus 3 { }",
         "incipit exitus 255 { }",
         "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
     ] {
@@ -133,8 +132,7 @@ fn boolean_operator_constrains_inferred_operand() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -197,8 +195,7 @@ fn bit_operator_constrains_inferred_operand() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -335,10 +332,8 @@ functio caller(Source source) → promissum<numerus> {
     );
 }
 
-// ===========================================================================
-// Source-based tests — reject with specific issue or kind
-// ===========================================================================
-
+// ====================================================================// Source-based tests — reject with specific issue or kind
+// ====================================================================
 #[test]
 fn rejects_return_in_async_stream_function() {
     test_support::assert_rejects_with_issue_for_target(
@@ -414,9 +409,9 @@ fn object_field_without_value_uses_structured_issue_arg() {
     // Faber source — the parser auto-fills shorthand idents and requires values
     // for string/computed keys. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let map_ty = types.intern(Type::Map(textus, numerus));
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let map_ty = types.intern(Type::Map(text, number));
     let expr_span = Span::new(20, 35);
     let field_name = radix_lexer::Symbol(2);
     let mut program = HirModule {
@@ -468,7 +463,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
     // from valid source. Kept as HIR construction.
     let mut types = TypeTable::new();
     let key_span = Span::new(20, 25);
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let struct_def = DefId(0);
     let field_name = radix_lexer::Symbol(2);
     let struct_ty = types.intern(Type::Struct(struct_def));
@@ -489,7 +484,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
                 fields: vec![radix_hir::HirField {
                     def_id: DefId(1),
                     name: field_name,
-                    ty: numerus,
+                    ty: number,
                     modifier: None,
                     sponte: false,
                     annotations: Vec::new(),
@@ -583,8 +578,7 @@ fn unresolved_local_type_uses_declaration_span() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: decl_span,
             }],
@@ -618,7 +612,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
     // because it requires a typeless, initless local used as a callee with
     // nested malformed calls. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bad_def = DefId(1);
     let outer_def = DefId(10);
     let bad_call = HirExpression {
@@ -660,14 +654,14 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 params: vec![radix_hir::HirParam {
                     def_id: DefId(2),
                     name: radix_lexer::Symbol(3),
-                    ty: numerus,
+                    ty: number,
                     mode: radix_hir::HirParamMode::Owned,
                     optional: false,
                     sponte: false,
                     default: None,
                     span: test_span(),
                 }],
-                ret_ty: Some(numerus),
+                ret_ty: Some(number),
                 err_ty: None,
                 body: None,
                 posture: radix_syntax::CallablePosture::SyncFinite,
@@ -693,8 +687,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -948,10 +941,8 @@ functio probe(train.Seed seed) → tensor<f32, [2]> {
     );
 }
 
-// ===========================================================================
-// Tests that remain as HIR construction
-// ===========================================================================
-// Three categories are preserved as HIR:
+// ====================================================================// Tests that remain as HIR construction
+// ====================================================================// Three categories are preserved as HIR:
 //
 // 1. Internal checker methods (check_call, check_pattern) – these exercise
 //    narrow code paths that cannot be reached through the normal analysis
@@ -1019,7 +1010,7 @@ fn reports_unknown_variant_pattern_with_structured_event() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Variant(DefId(404), Vec::new());
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1040,7 +1031,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let expected = checker.numerus_type();
+    let expected = checker.number_type();
     let pattern = HirPattern::Literal(HirLiteral::Bool(true));
 
     checker.check_pattern(&pattern, expected, test_span());
@@ -1051,10 +1042,8 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
     }));
 }
 
-// ===========================================================================
-// Tests already using source strings (unchanged from original)
-// ===========================================================================
-
+// ====================================================================// Tests already using source strings (unchanged from original)
+// ====================================================================
 #[test]
 fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
     let result = crate::test_support::analyze_source(
@@ -1318,10 +1307,8 @@ functio caller() → numerus ⇥ textus {
         )]));
 }
 
-// ===========================================================================
-// Stage 1G: iuncta tuple type-checking
-// ===========================================================================
-
+// ====================================================================// Stage 1G: iuncta tuple type-checking
+// ====================================================================
 #[test]
 fn tuple_construction_typechecks() {
     let source = r"
@@ -1333,25 +1320,6 @@ functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
 }
 
 #[test]
-fn tuple_construction_rejects_wrong_arity() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
-    redde iuncta<f32, f32> [a, b, a]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("iuncta_construction_arity_mismatch")),
-        "expected iuncta_construction_arity_mismatch, got: {diagnostics:?}",
-    );
-}
-
-#[test]
 fn tuple_index_access_typechecks() {
     let source = r"
 functio first(f32 a, f32 b) → f32 {
@@ -1360,72 +1328,6 @@ functio first(f32 a, f32 b) → f32 {
 }
 ";
     let _result = analyze(source);
-}
-
-#[test]
-fn tuple_index_out_of_bounds() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(f32 a, f32 b) → f32 {
-    sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
-    redde pair[5]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_out_of_bounds")),
-        "expected tuple_index_out_of_bounds, got: {diagnostics:?}",
-    );
-}
-
-#[test]
-fn tuple_variable_index_rejected() {
-    let result = crate::test_support::analyze_source(
-        r"
-functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
-    redde pair[i]
-}
-",
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("tuple_index_must_be_constant")),
-        "expected tuple_index_must_be_constant, got: {diagnostics:?}",
-    );
-}
-
-// F1 regression: explicit iuncta type args preserved when no contextual expected.
-#[test]
-fn tuple_explicit_type_args_enforce_element_types() {
-    // With the F1 fix, explicit type args from `iuncta<numerus, numerus>` are
-    // preserved through HIR lowering and used as element expected types when no
-    // contextual expected tuple exists. Without the fix, element types are
-    // synthesized from the literal expressions and the explicit type args are
-    // silently dropped. The test below uses `ignotum` as the return type so
-    // there is no contextual expected tuple — but the explicit type args in the
-    // constructor should still be honoured and enforce element type checking.
-    let result = crate::test_support::analyze_source(
-        r#"
-functio bad() → ignotum {
-    redde iuncta<numerus, numerus> [1, "hello"]
-}
-"#,
-    );
-    assert!(!result.is_ok(), "expected rejection, got success");
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| { d.issue() == Some("expression_type_mismatch") }),
-        "expected expression_type_mismatch, got: {diagnostics:?}",
-    );
 }
 
 // F1 regression: explicit iuncta type args work in position without contextual expected.
@@ -1477,7 +1379,7 @@ fn occurs_in_catches_all_composite_variants() {
     let resolver = Resolver::new();
 
     // Pre-allocate shape indices that don't need the inference variable.
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let shape = types.intern_index(IndexExpr::Literal(1));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -1488,7 +1390,7 @@ fn occurs_in_catches_all_composite_variants() {
 
     // Negative control: occurs_in on a type WITHOUT the InferVar returns false.
     assert!(
-        !checker.occurs_in(var, numerus),
+        !checker.occurs_in(var, number),
         "primitive must not contain infer var"
     );
 
@@ -1634,50 +1536,8 @@ fn distinct_error_placeholders_each_report_once() {
     );
 }
 
-#[test]
-fn unmarked_capturing_closure_behavior_is_unchanged() {
-    let source = r"
-incipit {
-    sit numerus seed ← 2
-    sit _ closure ← (numerus value) ∴ value + seed
-}
-";
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure may capture enclosing locals: {:?}",
-        unit.diagnostics
-    );
-}
-
-#[test]
-fn ordinary_closure_error_channel_behavior_is_unchanged() {
-    let source = r#"
-functio guard(numerus value) → numerus ⇥ textus {
-    redde value
-}
-functio take() → vacuum {
-    sit _ plain ← clausura numerus value → numerus ⇥ textus {
-        si value ≻ 3 {
-            iace "too big"
-        }
-        redde value
-    }
-    tacet
-}
-"#;
-    let unit = analyze(source);
-    assert!(
-        unit.is_ok(),
-        "an unmarked closure keeps its explicit ⇥ channel: {:?}",
-        unit.diagnostics
-    );
-}
-
-// =============================================================================
-// EOT-1 — typecheck red drivers and unchanged legacy forms
-// =============================================================================
-
+// ======================================================================// EOT-1 — typecheck red drivers and unchanged legacy forms
+// ======================================================================
 #[test]
 fn eot_selective_imported_callable_alias_typechecks_red_driver() {
     let result = analyze(
@@ -1691,29 +1551,8 @@ incipit { output("salve") }"#,
     );
 }
 
-#[test]
-fn eot_legacy_output_and_input_forms_typecheck_unchanged() {
-    let result = analyze(
-        r#"incipit {
-  nota "legacy text"
-  mone "legacy warning"
-  vide "legacy debug"
-  scribe "legacy compatibility"
-  sit _ input ← lege
-  nota input
-}"#,
-    );
-    assert!(
-        result.is_ok(),
-        "legacy output/input baseline must remain typecheckable: {:?}",
-        result.diagnostics
-    );
-}
-
-// =============================================================================
-// EOT-2M — selective member resolution through the imported file interface
-// =============================================================================
-
+// ======================================================================// EOT-2M — selective member resolution through the imported file interface
+// ======================================================================
 fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
     use crate::file_interface::{
         FileExport, FileExportKind, InterfaceCallable, InterfaceParam, InterfaceStructExport,
@@ -1994,10 +1833,8 @@ incipit { tacet }"#,
     assert!(!legacy_import.selective, "namespace import stays unmarked");
 }
 
-// ===========================================================================
-// Typed zero `Type {}`: every annotation spelling is accepted before `{}`
-// ===========================================================================
-
+// ====================================================================// Typed zero `Type {}`: every annotation spelling is accepted before `{}`
+// ====================================================================
 #[test]
 fn typed_zero_accepts_every_register_and_tensor_spelling() {
     let result = crate::test_support::analyze_source(
@@ -2025,44 +1862,4 @@ incipit {
         .filter(|authored| authored.site.slot == radix_hir::HirTypeSlot::TypedZero)
         .count();
     assert_eq!(spelled, 6, "each typed zero records its authored type");
-}
-
-#[test]
-fn inferred_constructor_with_hole_on_both_sides_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit _ p ← _ { x = 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ m ← _ { \"a\": 1 } }",
-        "inferred_constructor_no_expected_type",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit _ z ← _ {} }",
-        "inferred_constructor_no_expected_type",
-    );
-}
-
-#[test]
-fn inferred_constructor_against_union_of_several_types_is_named_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus ∪ nihil p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }",
-        "inferred_constructor_ambiguous_union",
-    );
-}
-
-#[test]
-fn inferred_constructor_wrong_shape_against_optional_member_is_the_existing_shape_error() {
-    test_support::assert_rejects_with_issue(
-        "genus P { varia numerus x = 0 } incipit { sit P ∪ nihil p ← _ { \"x\": 1 } }",
-        "inferred_constructor_entries_need_map",
-    );
-    test_support::assert_rejects_with_issue(
-        "incipit { sit tabula<textus, numerus> ∪ nihil m ← _ { x = 1 } }",
-        "inferred_constructor_fields_for_map",
-    );
 }

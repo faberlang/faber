@@ -130,7 +130,7 @@ impl BackendLeaf {
     /// Returns `Some` only for Metal and CUDA; AMD and unknown IDs return `None`. This conversion
     /// does not check Cargo features, runtime availability, or target capabilities.
     #[must_use]
-    pub fn from_fmir_backend(backend: FmirDeviceBackend) -> Option<Self> {
+    pub fn from_fmir_backend(backend: &FmirDeviceBackend) -> Option<Self> {
         match backend {
             FmirDeviceBackend::Metal => Some(Self::Metal),
             FmirDeviceBackend::Cuda => Some(Self::Cuda),

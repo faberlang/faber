@@ -39,7 +39,7 @@ use radix_hir::{
     HirExpressionKind, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
     HirOptionalChainKind, HirOwnerRef, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
-use radix_lexer::{Interner, Symbol, TokenKind};
+use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type, TypeId};
 
 use crate::ops::binop_left_associative;
@@ -305,6 +305,16 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Widen { operand, .. } => {
                 self.write_expr_prec(operand, parent_prec, names, surface, writer);
             }
+            HirExpressionKind::Literal(HirLiteral::FloatText { text, .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(atom) = [radix_lexer::MathAtom::Pi, radix_lexer::MathAtom::E]
+                        .into_iter()
+                        .find(|atom| atom.digits() == self.interner.resolve(*text)) =>
+            {
+                // Authored `π` / `ℯ`: lowering gave it the atom's digits and
+                // recorded the node id; the glyph is the authored surface.
+                writer.write(&atom.glyph().to_string());
+            }
             HirExpressionKind::Literal(lit) => self.write_literal(lit, surface, writer),
             // `lege`/`lineam` are two distinct reads: bare whole-input `lege`
             // versus the line-oriented `lineam`. The lowered flag carries the
@@ -414,6 +424,20 @@ impl super::FaberCodegen<'_> {
                 // prints as `√ √`. A radical binds like unary `-`, so a looser
                 // operand keeps its parentheses.
                 writer.write(prefix);
+                writer.write(" ");
+                self.write_expr_prec(receiver, 12, names, surface, writer);
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && self.glyph_ids.contains(&expr.id)
+                    && let Some(word) = self.math_prefix_word(*name, surface) =>
+            {
+                // Authored `sin x`: lowering recorded the node id with the
+                // glyph ids; the word is the output pack's method spelling.
+                // It binds like a radical, so a looser operand keeps its
+                // parentheses.
+                writer.write(&word);
                 writer.write(" ");
                 self.write_expr_prec(receiver, 12, names, surface, writer);
             }
@@ -726,7 +750,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Itera {
                 mode,
                 coordinates,
-                filum,
+                filum: thread_clause,
                 binding_name,
                 iter,
                 body: block,
@@ -756,7 +780,7 @@ impl super::FaberCodegen<'_> {
                     self.write_expr(iter, names, surface, writer);
                 }
                 self.write_apud_coordinates(coordinates, surface, writer);
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 writer.write(" ");
                 // A destructuring binder lowers to a synthetic element local
                 // plus a leading run of pattern locals; re-sugar that run.
@@ -1367,7 +1391,7 @@ impl super::FaberCodegen<'_> {
                 source,
                 coordinates,
                 group,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 identity,
@@ -1389,7 +1413,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_expr_prec(group, 12, names, surface, writer);
                 }
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
                     body.as_ref(),
@@ -1412,7 +1436,7 @@ impl super::FaberCodegen<'_> {
                 coordinates,
                 group,
                 order,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 ..
@@ -1443,7 +1467,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword("scan_order"));
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(order.keyword_key()));
-                self.write_filum_clause(Some(*filum), surface, writer);
+                self.write_thread_clause(Some(*thread_clause), surface, writer);
                 self.write_binder_body_clause(
                     Some(*binding),
                     Some(body),
@@ -1558,13 +1582,13 @@ impl super::FaberCodegen<'_> {
     ///
     /// The symbol is the authored binding name, not a lane number. Keeping it
     /// preserves the declared source head and references in the body.
-    fn write_filum_clause(
+    fn write_thread_clause(
         &self,
-        filum: Option<(DefId, Symbol)>,
+        thread_clause: Option<(DefId, Symbol)>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some((_, lane)) = filum {
+        if let Some((_, lane)) = thread_clause {
             writer.write(" ");
             writer.write(surface.contextual_keyword("filum"));
             writer.write(" ");
@@ -1606,11 +1630,12 @@ impl super::FaberCodegen<'_> {
     /// `owner` identifies the target's authored type site and inferred-constructor
     /// witness. `entries == None` takes the ordinary `source ∷ target` path;
     /// `Some`, including an empty slice, permits template/nominal/record/collection
-    /// constructor recovery according to the target type. Record fields sort by
-    /// label, while nominal fields retain order and spread sources follow `ex`.
-    /// The target type is rendered before trying those recovery paths, so its
-    /// failure remains recorded even when a constructor branch does not use that
-    /// text. Type-rendering errors are deferred to generation, not returned here.
+    /// constructor recovery according to the target type. Record and nominal constructor fields
+    /// retain their HIR/source order; record type declarations are independently rendered in
+    /// canonical label order. Nominal spread sources follow `ex`. The target type is rendered
+    /// before trying those recovery paths, so its failure remains recorded even when a
+    /// constructor branch does not use that text. Type-rendering errors are deferred to
+    /// generation, not returned here.
     #[allow(clippy::too_many_arguments)]
     fn write_verte_expr(
         &self,
@@ -1693,12 +1718,14 @@ impl super::FaberCodegen<'_> {
                     } else {
                         writer.write(&rendered_target);
                     }
-                    let ordered = sorted_record_entries(entries, self.interner);
-                    if ordered.is_empty() {
+                    if entries.is_empty() {
                         writer.write(" {}");
                     } else {
+                        // Construction entries are source-ordered HIR, unlike the canonical
+                        // label order used to render the record type itself. Preserve that order
+                        // for re-emission and round trips, whether or not a type-form witness exists.
                         writer.write(" { ");
-                        for (idx, field) in ordered.into_iter().enumerate() {
+                        for (idx, field) in entries.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
@@ -2540,6 +2567,20 @@ impl super::FaberCodegen<'_> {
         })
     }
 
+    /// The output spelling of a math prefix word (`sin`, `atanh`) when
+    /// `name` is one of `radix_lexer::MATH_PREFIX_KEYS`, as authored canonical
+    /// or in the output pack's spelling; a pack without a row keeps the key.
+    fn math_prefix_word(&self, name: Symbol, surface: &impl KeywordSurface) -> Option<String> {
+        let spelling = self.symbol_to_string(name);
+        radix_lexer::MATH_PREFIX_KEYS
+            .into_iter()
+            .find_map(|canonical| {
+                let localized = surface.intrinsic_surface(canonical);
+                (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))
+                    .then(|| localized.unwrap_or_else(|| canonical.to_owned()))
+            })
+    }
+
     /// `receiver.method(argument)` for an authored numeric twin call, in the
     /// output locale's surface spelling. `None` emits no argument for a unary
     /// twin. A missing intrinsic surface row retains the canonical method name.
@@ -2734,28 +2775,6 @@ impl super::FaberCodegen<'_> {
             }
         }
     }
-}
-
-/// Borrow record entries in canonical label-spelling order without changing HIR.
-///
-/// Analysis must supply named record keys; non-name comparisons are equal rather
-/// than rejected here. Stable sorting retains equal-label order and uses the
-/// matching interner rather than numeric symbol order.
-fn sorted_record_entries<'a>(
-    entries: &'a [HirObjectField],
-    interner: &Interner,
-) -> Vec<&'a HirObjectField> {
-    let mut ordered: Vec<&'a HirObjectField> = entries.iter().collect();
-    ordered.sort_by(|left, right| match (&left.key, &right.key) {
-        (
-            HirObjectKey::Ident(left_name) | HirObjectKey::String(left_name),
-            HirObjectKey::Ident(right_name) | HirObjectKey::String(right_name),
-        ) => interner
-            .resolve(*left_name)
-            .cmp(interner.resolve(*right_name)),
-        _ => std::cmp::Ordering::Equal,
-    });
-    ordered
 }
 
 /// The stored value with the checker's implicit conversion and widening

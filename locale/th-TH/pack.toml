@@ -101,6 +101,8 @@ axis = "แกน"
 lege = "อ่าน"
 lineam = "บรรทัด"
 omnia = "ทั้งหมด"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "เป็นชุด"
 machina = "อุปกรณ์"
 idonea = "เข้าเกณฑ์"
 scriptum = "จารึก"
@@ -363,10 +365,6 @@ help = "วางคอมเมนต์หลังคำสั่งที่
 [diagnostics.CODEGEN001]
 message = "ไม่สามารถสร้างซอร์สซ้ำได้"
 help = "แก้ปัญหาการสร้างซอร์สซ้ำก่อนจัดรูปแบบหรือแปลง"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format และ convert ยังไม่สามารถเก็บคอมเมนต์ท้ายบรรทัดที่ยอมรับได้"
-help = "คงซอร์สเดิมไว้จนกว่าจะรองรับการสร้างซ้ำที่เก็บคอมเมนต์"
 
 [diagnostics.PARSE000]
 message = "เกิดข้อผิดพลาดของ lexer ระหว่างการแยกวิเคราะห์"
@@ -773,8 +771,8 @@ message = "ในลูป '{fac}' ต้องเขียน '{cape}' ก่�
 help = "เขียนตัวจัดการก่อนเงื่อนไข: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "บล็อก '{fac}' รับคำปรับได้หนึ่งคำ ไม่ใช้ '{omnia}' ร่วมกับ '{machina}'"
-help = "'{machina}' ส่งมอบข้อผิดพลาดทั้งหมดหนึ่งครั้งเมื่อจบบล็อกอยู่แล้ว ให้ตัด '{omnia}' ออก"
+message = "บล็อก '{fac}' ใช้คำปรับได้เพียงคำเดียว; '{gregatim}' และ '{omnia}' แบบเดิมใช้ช่องเดียวกัน"
+help = "ใช้คำปรับเพียงคำเดียว: '{gregatim}' เป็นคำปรับแบบชุดมาตรฐาน และยังยอมรับ '{omnia}' แบบเดิมในช่องเดียวกัน"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "เครื่องหมายจุลภาคไม่ใช้คั่นหัวข้อของ '{discerne}' อีกต่อไป"
@@ -1652,8 +1650,8 @@ message = "f64 ไม่รองรับในเคอร์เนล nucleum
 help = "ใช้ f32 สำหรับค่าทศนิยมของเคอร์เนล"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "การเก็บค่าที่มีความกว้าง {width} อาจ trap ในเคอร์เนล nucleum"
-help = "พิสูจน์ว่าการเก็บค่าอยู่ในช่วง หรือใช้เซลล์แบบ wrapping หรือ saturating"
+message = "การเก็บค่าที่มีความกว้าง {width} ไม่สามารถใส่ได้ในเคอร์เนล nucleum: ไม่มีค่าใดที่มันสร้างขึ้นใส่ได้"
+help = "การเก็บค่านี้จะ trap ทุกครั้งที่ทำงาน; เปลี่ยนค่า หรือเก็บลงในเซลล์ที่กว้างกว่า แบบ wrapping หรือ saturating"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "ขอบเขต '{fac} {machina}' ต้องไม่ซ้อน '{fac} {machina}' อีกชั้น"
@@ -3897,9 +3895,19 @@ radix_cubica = "รากที่สาม"
 exponentia = "เอกซ์โพเนนเชียล"
 logarithmus = "ลอการิทึมธรรมชาติ"
 logarithmus_decimalis = "ลอการิทึมฐานสิบ"
-sinus = "ไซน์"
-cosinus = "โคไซน์"
-tangens = "แทนเจนต์"
+sin = "ไซน์"
+cos = "โคไซน์"
+tan = "แทนเจนต์"
+asin = "อาร์กไซน์"
+acos = "อาร์กโคไซน์"
+atan = "อาร์กแทนเจนต์"
+sinh = "ไซน์ไฮเพอร์โบลิก"
+cosh = "โคไซน์ไฮเพอร์โบลิก"
+tanh = "แทนเจนต์ไฮเพอร์โบลิก"
+asinh = "อาร์กไซน์ไฮเพอร์โบลิก"
+acosh = "อาร์กโคไซน์ไฮเพอร์โบลิก"
+atanh = "อาร์กแทนเจนต์ไฮเพอร์โบลิก"
+atan2 = "อาร์กแทนเจนต์สองค่า"
 activatio_relu = "เรลูแอกทิเวชัน"
 crux_entropia = "ครอสเอนโทรปี"
 activatio_softmax = "ซอฟต์แมกซ์"

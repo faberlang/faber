@@ -196,7 +196,7 @@ pub fn constant_ty_with_index(
 ) -> Result<MirType, MirTypeError> {
     let primitive = match constant {
         MirConstant::Int(_) => Primitive::Numerus,
-        MirConstant::UInt(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::U64)),
+        MirConstant::UInt(_) => return Ok(sized_number_or_fallback(types, NumericWidth::U64)),
         MirConstant::Bool(_) => Primitive::Bivalens,
         MirConstant::Unit => Primitive::Vacuum,
         MirConstant::String(_) => Primitive::Textus,
@@ -215,14 +215,14 @@ pub fn constant_ty_with_index(
         MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
         // An exact bignum constant is the unbounded integer; the sized type
         // is interned whenever an `inf` is declared.
-        MirConstant::Magnus(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::Inf)),
+        MirConstant::Magnus(_) => return Ok(sized_number_or_fallback(types, NumericWidth::Inf)),
     };
     Ok(MirType::semantic(types.primitive(primitive)))
 }
 
 /// The interned `number<width>` row, or the unsized `number` row when that
 /// width is not declared.
-fn sized_numerus_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
+fn sized_number_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
     types
         .find_sized_numeric(Primitive::Numerus, width)
         .map_or_else(
@@ -307,9 +307,9 @@ pub fn tuple_index_projection(
 /// Arrays, tensors, and vectors yield their element type; maps and ledgers yield their value
 /// type. Unbounded text yields text. Byte sequences require an interned `number<u8>`;
 /// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`. Tuple
-/// element reads use [`tuple_index_projection`]. Aliases are followed, but index operand types,
-/// bounds, and runtime encodings are not checked. Every successful result is semantic-only,
-/// even when `base_ty` has a layout hint.
+/// element reads use [`tuple_index_projection`]. Aliases and access-marker wrappers are followed,
+/// but index operand types, bounds, and runtime encodings are not checked. Every successful result
+/// is semantic-only, even when `base_ty` has a layout hint.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base,
@@ -350,7 +350,9 @@ pub fn index_projection_result_ty(
         Type::Tuple(_) => Err(MirTypeError::unsupported(
             "tuple index projection (use tuple_index_projection for tuple element reads)",
         )),
-        Type::Alias(_, target) => index_projection_result_ty(MirType::semantic(*target), types),
+        Type::Alias(_, target) | Type::Ref(_, target) => {
+            index_projection_result_ty(MirType::semantic(*target), types)
+        }
         _ => Err(MirTypeError::unsupported("index projection base")),
     }
 }

@@ -60,6 +60,9 @@ pub mod access;
 /// Aggregate literals, closure contracts, and nominal construction checks.
 pub mod aggregate;
 #[cfg(test)]
+#[path = "applied_nullable_fields_test.rs"]
+mod applied_nullable_fields_test;
+#[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
 /// Function, constructor, and method invocation checking.
@@ -218,7 +221,7 @@ pub mod itera_element;
 /// Validation of the compiler-owned JSON struct contract.
 pub mod json_genus;
 /// Character/text conversion checks and the code-point conversion hint.
-pub mod littera_conversio;
+pub mod littera_conversion;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
 /// Evidence-only shape comparison for tensor lockstep heads, without solving new equalities.
@@ -275,7 +278,7 @@ mod keyed_literal_test;
 #[path = "ordering_test.rs"]
 mod ordering_test;
 /// Built-in conversions for ordered enum declarations.
-pub mod ordo_conversio;
+pub mod ordo_conversion;
 /// Pattern payload typing and introduction of pattern-local bindings.
 pub mod pattern;
 /// Binder and source checks for Cartesian range-product iteration.
@@ -613,6 +616,9 @@ pub(crate) struct TypeChecker<'a> {
     /// Locals declared `fixum T x = e`: their initializer is an `=`
     /// position, a compile-time store.
     compile_time_locals: FxHashSet<DefId>,
+    /// Authored glyph node ids from lowering. On a decimal literal the only
+    /// glyph is a math atom (`π`, `ℯ`), whose digits round into a `d64`.
+    glyph_ids: FxHashSet<HirId>,
     /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
@@ -634,6 +640,8 @@ pub(crate) struct TypeChecker<'a> {
     /// Result type of each `t.sum(axis n)` expansion, read as the expected
     /// bucket shape when the synthesized reduction node is checked.
     axis_reduction_results: FxHashMap<HirId, TypeId>,
+    /// The key count of each axis expansion is known independently of its runtime extents.
+    axis_reduction_ranks: FxHashMap<HirId, usize>,
     /// Node ids of `empty` literals rewritten into the typed zero, handed to
     /// the presentation sidecar when the check finishes.
     pub(super) empty_dense_ids: Vec<HirId>,
@@ -686,7 +694,7 @@ pub(crate) struct TypeChecker<'a> {
     pub variant_parent: FxHashMap<DefId, DefId>,
 
     /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
-    pub ordo_members: FxHashMap<DefId, Vec<ordo_conversio::OrdoMemberFact>>,
+    pub ordo_members: FxHashMap<DefId, Vec<ordo_conversion::OrdoMemberFact>>,
 
     /// Generic type parameters keyed by their declaring struct/enum def, in
     /// declaration order. Absent or empty means the nominal is not generic.
@@ -987,6 +995,9 @@ pub(crate) fn typecheck_with_config(
         checker
             .compile_time_locals
             .extend(presentation.compile_time_locals.iter().copied());
+        checker
+            .glyph_ids
+            .extend(presentation.glyph_ids.iter().copied());
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1106,11 +1117,13 @@ impl<'a> TypeChecker<'a> {
             tensor_edge_policy_imported_requirements: FxHashMap::default(),
             tensor_edge_policy_runtime_params: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
+            glyph_ids: FxHashSet::default(),
             static_size_values: FxHashMap::default(),
             const_int_values: FxHashMap::default(),
             module_const_ints: FxHashSet::default(),
             numeric_twin_ids: Vec::new(),
             axis_reduction_results: FxHashMap::default(),
+            axis_reduction_ranks: FxHashMap::default(),
             empty_dense_ids: Vec::new(),
             inferred_constructor_ids: Vec::new(),
             axis_sugar: Vec::new(),
@@ -1369,6 +1382,7 @@ impl<'a> TypeChecker<'a> {
         if let Some(entry) = &mut hir.entry {
             let prev_await_context = self.current_await_context;
             let prev_await_return_context = self.current_await_return_context;
+            let prev_main_frame = self.in_main_frame;
             self.current_await_context = hir.entry_is_async;
             self.current_await_return_context = false;
             self.in_main_frame = true;
@@ -1388,7 +1402,7 @@ impl<'a> TypeChecker<'a> {
                     );
                 }
             }
-            self.in_main_frame = false;
+            self.in_main_frame = prev_main_frame;
             self.current_await_context = prev_await_context;
             self.current_await_return_context = prev_await_return_context;
         }
@@ -1461,14 +1475,6 @@ mod ascii_index_test;
 mod littera_test;
 
 #[cfg(test)]
-#[path = "littera_conversio_test.rs"]
-mod littera_conversio_test;
-
-#[cfg(test)]
-#[path = "ascii_format_pack_conversio_test.rs"]
-mod ascii_format_pack_conversio_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 
@@ -1481,16 +1487,16 @@ mod bounded_capacity_slot_test;
 mod bounded_identity_test;
 
 #[cfg(test)]
-#[path = "bounded_lista_test.rs"]
-mod bounded_lista_test;
+#[path = "bounded_list_test.rs"]
+mod bounded_list_test;
 
 #[cfg(test)]
 #[path = "queue_stack_test.rs"]
 mod queue_stack_test;
 
 #[cfg(test)]
-#[path = "lista_operator_test.rs"]
-mod lista_operator_test;
+#[path = "list_operator_test.rs"]
+mod list_operator_test;
 
 #[cfg(test)]
 #[path = "convert_test.rs"]
@@ -1525,12 +1531,8 @@ mod decimal_constant_join_test;
 mod float_family_crossing_test;
 
 #[cfg(test)]
-#[path = "decimal_taxonomy_test.rs"]
-mod decimal_taxonomy_test;
-
-#[cfg(test)]
-#[path = "decimal_conversio_test.rs"]
-mod decimal_conversio_test;
+#[path = "decimal_conversion_test.rs"]
+mod decimal_conversion_test;
 
 #[cfg(test)]
 #[path = "gate_law_totality_test.rs"]
@@ -1609,14 +1611,6 @@ mod argmaxima_test;
 mod predicate_twins_test;
 
 #[cfg(test)]
-#[path = "list_extend_test.rs"]
-mod list_extend_test;
-
-#[cfg(test)]
-#[path = "literal_inference_test.rs"]
-mod literal_inference_test;
-
-#[cfg(test)]
 #[path = "infinity_literal_test.rs"]
 mod infinity_literal_test;
 
@@ -1654,62 +1648,54 @@ mod numeric_value_equality_test;
 mod true_division_test;
 
 #[cfg(test)]
-#[path = "octeti_endian_conversio_test.rs"]
-mod octeti_endian_conversio_test;
+#[path = "bytes_endian_conversion_test.rs"]
+mod bytes_endian_conversion_test;
 #[cfg(test)]
-#[path = "octeti_tensor_conversio_test.rs"]
-mod octeti_tensor_conversio_test;
+#[path = "bytes_tensor_conversion_test.rs"]
+mod bytes_tensor_conversion_test;
 #[cfg(test)]
-#[path = "register_conversio_test.rs"]
-mod register_conversio_test;
+#[path = "register_conversion_test.rs"]
+mod register_conversion_test;
 
 #[cfg(test)]
-#[path = "bounded_string_conversio_test.rs"]
-mod bounded_string_conversio_test;
+#[path = "bounded_string_conversion_test.rs"]
+mod bounded_string_conversion_test;
 
 #[cfg(test)]
-#[path = "bits_conversio_test.rs"]
-mod bits_conversio_test;
+#[path = "bits_conversion_test.rs"]
+mod bits_conversion_test;
 
 #[cfg(test)]
-#[path = "rounding_conversio_test.rs"]
-mod rounding_conversio_test;
+#[path = "rounding_conversion_test.rs"]
+mod rounding_conversion_test;
 
 #[cfg(test)]
 #[path = "bits_operator_test.rs"]
 mod bits_operator_test;
 
 #[cfg(test)]
-#[path = "bits_same_width_conversio_test.rs"]
-mod bits_same_width_conversio_test;
+#[path = "bits_same_width_conversion_test.rs"]
+mod bits_same_width_conversion_test;
 
 #[cfg(test)]
-#[path = "octeti_tensor_bytes_list_test.rs"]
-mod octeti_tensor_bytes_list_test;
+#[path = "bytes_tensor_bytes_list_test.rs"]
+mod bytes_tensor_bytes_list_test;
 
 #[cfg(test)]
-#[path = "ordo_conversio_test.rs"]
-mod ordo_conversio_test;
+#[path = "ordo_conversion_test.rs"]
+mod ordo_conversion_test;
 
 #[cfg(test)]
 #[path = "ordo_order_test.rs"]
 mod ordo_order_test;
 
 #[cfg(test)]
-#[path = "conversio_function_route_test.rs"]
-mod conversio_function_route_test;
+#[path = "conversion_function_route_test.rs"]
+mod conversion_function_route_test;
 
 #[cfg(test)]
-#[path = "bf16_conversio_test.rs"]
-mod bf16_conversio_test;
-
-#[cfg(test)]
-#[path = "octeti_lista_conversio_test.rs"]
-mod octeti_lista_conversio_test;
-
-#[cfg(test)]
-#[path = "octeti_index_test.rs"]
-mod octeti_index_test;
+#[path = "bytes_list_conversion_test.rs"]
+mod bytes_list_conversion_test;
 
 #[cfg(test)]
 #[path = "ordina_key_test.rs"]
@@ -1732,10 +1718,6 @@ mod builtin_unknown_method_test;
 mod scalar_order_test;
 
 #[cfg(test)]
-#[path = "tensor_bracket_test.rs"]
-mod tensor_bracket_test;
-
-#[cfg(test)]
 #[path = "tensor_index_test.rs"]
 mod tensor_index_test;
 
@@ -1754,10 +1736,6 @@ mod tensor_edge_policy_generic_test;
 #[cfg(test)]
 #[path = "tensor_index_width_test.rs"]
 mod tensor_index_width_test;
-
-#[cfg(test)]
-#[path = "index_param_value_test.rs"]
-mod index_param_value_test;
 
 #[cfg(test)]
 #[path = "z3_signature_lift_test.rs"]
@@ -1812,8 +1790,8 @@ mod vector_lift_test;
 mod tensor_type_directed_test;
 
 #[cfg(test)]
-#[path = "textus_cursor_test.rs"]
-mod textus_cursor_test;
+#[path = "text_cursor_test.rs"]
+mod text_cursor_test;
 
 #[cfg(test)]
 #[path = "type_hole_union_infer_test.rs"]
@@ -1832,8 +1810,8 @@ mod type_hole_union_warnings_test;
 mod union_commune_test;
 
 #[cfg(test)]
-#[path = "union_conversio_test.rs"]
-mod union_conversio_test;
+#[path = "union_conversion_test.rs"]
+mod union_conversion_test;
 
 #[cfg(test)]
 #[path = "union_construction_test.rs"]
@@ -1868,19 +1846,19 @@ mod named_type_defaults_test;
 mod format_test;
 
 #[cfg(test)]
-#[path = "failable_conversio_handler_test.rs"]
-mod failable_conversio_handler_test;
+#[path = "failable_conversion_handler_test.rs"]
+mod failable_conversion_handler_test;
 #[cfg(test)]
 #[cfg(test)]
-#[path = "regex_conversio_failable_test.rs"]
-mod regex_conversio_failable_test;
+#[path = "regex_conversion_failable_test.rs"]
+mod regex_conversion_failable_test;
 #[cfg(test)]
 #[path = "regex_literal_check_test.rs"]
 mod regex_literal_check_test;
 
 #[cfg(test)]
-#[path = "float_constant_conversio_bounds_test.rs"]
-mod float_constant_conversio_bounds_test;
+#[path = "float_constant_conversion_bounds_test.rs"]
+mod float_constant_conversion_bounds_test;
 
 #[cfg(test)]
 #[path = "inf_typing_test.rs"]
@@ -1891,8 +1869,8 @@ mod inf_typing_test;
 mod inf_widen_test;
 
 #[cfg(test)]
-#[path = "conversio_extra_width_argument_test.rs"]
-mod conversio_extra_width_argument_test;
+#[path = "conversion_extra_width_argument_test.rs"]
+mod conversion_extra_width_argument_test;
 
 #[cfg(test)]
 #[path = "sermo_route_typing_test.rs"]

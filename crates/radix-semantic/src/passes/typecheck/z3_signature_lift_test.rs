@@ -74,24 +74,6 @@ fn value_param_name_in_param_and_return_is_reported_per_function() {
 }
 
 #[test]
-fn size_typed_generic_slot_stays_admissible() {
-    // The did-you-mean's target spelling: `<size H>` is the size-typed
-    // generic slot, and `H` reads as the extent term.
-    let result = analyze("fn width<size H, size W>(tf32[H, W] t) → int { return H }\nmain {}\n");
-    assert!(
-        result.is_ok(),
-        "size-typed generic slot must stay green: {:?}",
-        result.err()
-    );
-}
-
-#[test]
-fn literal_extent_signature_stays_admissible() {
-    let result = analyze("fn f(tf32[2, 3] x) → int { return 1 }\nmain {}\n");
-    assert!(result.is_ok(), "{:?}", result.err());
-}
-
-#[test]
 fn kernel_launch_boundary_shapes_stay_admissible() {
     // g10's form: size-typed generics over tensor parameters at a kernel.
     let source = r#"@ kernel

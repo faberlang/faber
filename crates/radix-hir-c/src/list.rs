@@ -25,14 +25,14 @@
 
 use crate::Emitter;
 use crate::error::unsupported;
-use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
+use crate::expr::{AT_OUT_OF_RANGE, Narrow, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
-use radix_lexer::octeti_literal::decode_octeti_hex;
+use radix_lexer::octeti_literal::decode_hex_bytes;
 use radix_types::{BitsWidth, MirCollectionOp};
 use std::fmt::Write as _;
 
@@ -125,7 +125,7 @@ impl Emitter<'_> {
     pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
         let raw = self.names.resolve_symbol(symbol);
-        let bytes = decode_octeti_hex(raw).map_err(|err| CodegenError {
+        let bytes = decode_hex_bytes(raw).map_err(|err| CodegenError {
             message: format!("byte-buffer literal failed codegen validation: {err:?}"),
             args: Vec::new(),
         })?;
@@ -349,6 +349,8 @@ impl Emitter<'_> {
     /// The caller must provide a list of `elem` and an integer index; this function does not
     /// recheck those classes. Their text is not yet evaluated: `sequence` binds it when needed
     /// to preserve order. Returns the element's read form with both input effect flags carried.
+    /// Pure ordinary-integer reads may join narrow arithmetic; effectful inputs never do because
+    /// an arithmetic overflow fallback re-evaluates the expression.
     ///
     /// # Errors
     /// Propagates temporary-binding or element-family spelling errors.
@@ -376,7 +378,14 @@ impl Emitter<'_> {
         } else {
             text
         };
-        Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+        let mut operand = Operand::new(text.clone(), Value::from(elem.ty())).with_effect(effect);
+        // Constant-index integer reads can join exact arithmetic without putting
+        // dynamic list lookup into the checked native hot path. The lookup itself
+        // remains checked regardless of this arithmetic hint.
+        if elem == Elem::Int && !effect && position.constant.is_some() {
+            operand.narrow = Some(Narrow::leaf(&text));
+        }
+        Ok(operand)
     }
 
     /// Emit the list window `xs[start ‥ end]` / `xs[start … end]` with an
@@ -439,12 +448,43 @@ impl Emitter<'_> {
         let stride = operands.get(3).map(|operand| operand.text.clone());
         let slot = format!("faber_r{}", self.temps);
         self.temps += 1;
+        // The runner checks the window where the index is evaluated: negative
+        // bounds are the non-negative-index failure, and a window not fully
+        // inside `0‥len` traps with the runner's outside-window words. No
+        // clamp: `to` past the length ends the run instead of shrinking.
+        let bound_guard = |from_cell: &str, end_cell: &str, len_cell: &str| {
+            let guard_end = if inclusive {
+                format!("({end_cell}) + 1")
+            } else {
+                end_cell.to_owned()
+            };
+            format!(
+                "if ({from_cell} < 0 || {end_cell} < 0) {{ \
+                faber_trap(\"expected non-negative numerus index\"); }} \
+                if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
+                char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
+                \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \
+                {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} "
+            )
+        };
         let text = match stride {
             None => {
                 // The inclusive end address is one past the included index;
-                // the helper's own clamp keeps it inside the storage.
-                let upper = if inclusive { format!("({to}) + 1") } else { to };
-                format!("({c_type})faber_list_{suffix}_slice(faber_a, {list}, {from}, {upper})")
+                // the guard admits only the windows the runner admits.
+                let start_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let end_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let len_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let guard = bound_guard(&start_cell, &end_cell, &len_cell);
+                format!(
+                    "(__extension__ ({{ {prelude}\
+                    int64_t {start_cell} = (int64_t)({from}); \
+                    int64_t {end_cell} = (int64_t)({to}); int64_t {len_cell} = ({list})->len; \
+                    {guard}\
+                    ({c_type})faber_list_{suffix}_slice(faber_a, {list}, {start_cell}, {end_cell}); }}))"
+                )
             }
             Some(stride) => {
                 // The r-temp number stays reserved so the names after it do not shift.
@@ -457,11 +497,15 @@ impl Emitter<'_> {
                 self.temps += 1;
                 let to_cell = format!("faber_w{}", self.temps);
                 self.temps += 1;
+                let len_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
                 let comparison = if inclusive { "<=" } else { "<" };
+                let guard = bound_guard(&from_cell, &to_cell, &len_cell);
                 format!(
                     "(__extension__ ({{ {prelude}\
                     int64_t {from_cell} = (int64_t)({from}); int64_t {to_cell} = (int64_t)({to}); \
-                    int64_t {step_cell} = (int64_t)({stride}); \
+                    int64_t {step_cell} = (int64_t)({stride}); int64_t {len_cell} = ({list})->len; \
+                    {guard}\
                     faber_list_{suffix} *{slot} = faber_list_{suffix}_new(faber_a, 0); \
                     if ({step_cell} > 0) {{ \
                         for (int64_t {cursor} = {from_cell}; {cursor} {comparison} {to_cell}; {cursor} += {step_cell}) {{ \
@@ -726,6 +770,7 @@ impl Emitter<'_> {
         match entry.mir_kind {
             IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
+            | IntrinsicMirKind::HigherOrderFind
             | IntrinsicMirKind::HigherOrderFiltrata
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
@@ -789,8 +834,9 @@ impl Emitter<'_> {
     /// Semantic analysis must supply compatible parameter/result types: this checks counts and
     /// output classes, not full callback assignability. Missing required result classes reject.
     ///
-    /// The source list is held once. `all`/`any` short-circuit (empty results are true/false);
-    /// filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
+    /// The source list is held once. `all`/`any`/`find` short-circuit (empty results are
+    /// true/false/none); `find` preserves optional list elements instead of wrapping them again.
+    /// Filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
     /// an empty list; cumulate returns each updated accumulator, excluding the initial value.
     /// Reducer initialization is settled to the accumulator class before the loop. Callback results
     /// are assigned directly to C cells; this routine does not insert a per-call `element` store.
@@ -846,6 +892,43 @@ impl Emitter<'_> {
                      if ({negate}{call}) {{ faber_ho_r = {set}; break; }} }} faber_ho_r; }}))"
                 );
                 (Ty::Bool, text)
+            }
+            IntrinsicMirKind::HigherOrderFind => {
+                if params != 1 || args.len() != 1 {
+                    return Err(unsupported("predicate that does not take one argument"));
+                }
+                let result_inner = match call_result {
+                    Some(Ty::Opt(inner)) if elem == Elem::OptionalInt && inner == Inner::Int => {
+                        inner
+                    }
+                    Some(Ty::Opt(inner)) if Inner::from_ty(elem.ty()) == Some(inner) => inner,
+                    _ => {
+                        return Err(unsupported(
+                            "find result without the element's optional class",
+                        ));
+                    }
+                };
+                let result_class = Ty::Opt(result_inner);
+                let result_c_type = self.c_type(result_class)?;
+                self.need_class(result_class);
+                let initial = if elem == Elem::OptionalInt || result_inner.scalar_struct().is_some()
+                {
+                    format!("{result_c_type} faber_ho_result = {{0}};")
+                } else {
+                    format!("{result_c_type} faber_ho_result = NULL;")
+                };
+                let found = if elem == Elem::OptionalInt {
+                    "faber_ho_e".to_owned()
+                } else if let Some(optional_type) = result_inner.scalar_struct() {
+                    format!("(({optional_type}){{true, faber_ho_e}})")
+                } else {
+                    "faber_ho_e".to_owned()
+                };
+                let call = format!("{}({arena}faber_ho_e)", function.text);
+                let text = format!(
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
+                );
+                (result_class, text)
             }
             IntrinsicMirKind::HigherOrderFiltrata => {
                 if params != 1 {
@@ -1273,6 +1356,15 @@ impl Emitter<'_> {
                 self.list_operand(
                     format!("faber_list_{suffix}_take_last(faber_a, {}, {})", o(0), o(1)),
                     elem,
+                )
+            }
+            // The exact dyadic accumulator agrees with the runner and keeps an empty sum in the
+            // floating-point result class. Binary32 elements widen exactly before accumulation.
+            MirCollectionOp::Sum if matches!(elem, Elem::Float | Elem::Float32) => {
+                self.support.need(Helper::Float);
+                Operand::new(
+                    format!("faber_list_{}_sum({})", self.elem_suffix(elem)?, o(0)),
+                    Value::Float,
                 )
             }
             MirCollectionOp::Sum if elem == Elem::Int => {

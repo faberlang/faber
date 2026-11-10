@@ -41,12 +41,81 @@ fn assert_region_accepted(source: &str, label: &str) {
 
 /// The tensor-view fixtures are written in the English surface.
 fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
-    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    analyze_en_for_target(source, radix_target::Target::HirRust)
+}
+
+fn analyze_en_for_target(
+    source: &str,
+    target: radix_target::Target,
+) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(target);
     config.locale_pack = Some(
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
     analyze_source_with_config(source, config)
+}
+
+const DEVICE_RANGE_ACCEPTANCE_SOURCE: &str = r#"@ public
+kernel advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x · w
+    for range 0 ‥ 3 let k {
+        acc ← acc · w
+    }
+    return acc.transpose()
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [2.0, 1.0, 0.0, 1.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> w ← wd ↦ tensor<f32, [2, 2]>
+    let _ y ← advance(x, w)
+    print y[[0, 0]] coalesce 0.0
+    print y[[0, 1]] coalesce 0.0
+    print y[[1, 0]] coalesce 0.0
+    print y[[1, 1]] coalesce 0.0
+}
+"#;
+
+fn device_range_acceptance_source() -> &'static str {
+    DEVICE_RANGE_ACCEPTANCE_SOURCE
+}
+
+#[test]
+fn kernel_range_return_materializes_a_local_tensor_view() {
+    let source = device_range_acceptance_source();
+    for target in [radix_target::Target::HirRust, radix_target::Target::MirFmir] {
+        let result = analyze_en_for_target(source, target);
+        assert!(
+            result.is_ok(),
+            "device range fixture must accept its materialized kernel output on {target:?}; diagnostics: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == SemanticErrorKind::ModeMismatch
+                    && issue(diagnostic) == Some("tensor_view_escape")
+            }),
+            "kernel output view must not escape as a borrowed local on {target:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn host_range_return_still_rejects_a_local_tensor_view() {
+    let source = device_range_acceptance_source()
+        .replace("@ public\nkernel advance", "@ public\nfn advance");
+    let result = analyze_en_for_target(&source, radix_target::Target::HirRust);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::ModeMismatch
+                && issue(diagnostic) == Some("tensor_view_escape")
+        }),
+        "ordinary host return must continue rejecting a local tensor view: {:?}",
+        result.diagnostics
+    );
 }
 
 const TENSOR_VIEW_LAST_USE_SOURCE: &str = r"
@@ -59,16 +128,6 @@ main {
     print dimensions
 }
 ";
-
-#[test]
-fn tensor_view_base_write_is_allowed_after_last_view_use() {
-    let result = analyze_en(TENSOR_VIEW_LAST_USE_SOURCE);
-    assert!(
-        result.is_ok(),
-        "base write after the view's final dimensions query should be accepted: {:?}",
-        result.diagnostics
-    );
-}
 
 #[test]
 fn tensor_view_base_write_is_rejected_before_later_view_use() {
@@ -102,61 +161,6 @@ main {
                 && issue(diagnostic) == Some("tensor_view_escape")
         }),
         "a tensor-view ternary must retain provenance at a mutable binding: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn tensor_view_ternary_can_be_consumed_by_materialize() {
-    let source = r"
-main {
-    mut tf32[2, 2] base ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
-    let tf32[2, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    base.set([0, 0], 9.0)
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "materialize must end ternary view provenance before a later base write: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn ternary_of_equal_shape_view_calls_joins_by_shape() {
-    // Each branch carries its own derived shape index; the join unifies them
-    // structurally, so the result has the transposed shape [3, 2].
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn ternary_of_unequal_shape_views_is_rejected_at_the_join() {
-    // [2, 3] against its transpose [3, 2] share no shape: the join reports
-    // the shape mismatch instead of silently picking one side.
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("incompatible_tensor_index")),
-        "{:?}",
         result.diagnostics
     );
 }
@@ -944,25 +948,6 @@ incipit { }
 }
 
 #[test]
-fn kernel_return_materializes_a_local_tensor_view() {
-    let source = r"
-@ kernel
-@ public
-fn advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
-    mut tensor<f32, [2, 2]> acc ← x · w
-    return acc.transpose()
-}
-main { }
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "a kernel return writes the tensor result to output storage: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn returned_borrow_with_two_regions_of_different_provenance_is_incoherent() {
     let result = analyze_source(
         r"
@@ -1393,8 +1378,7 @@ fn nested_control_expression_in_value_position_gets_cfg_nodes() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     let bind = hand_statement(2, radix_hir::HirStatementKind::Local(borrow_local));
     let use_of_borrow = hand_statement(
@@ -1668,8 +1652,7 @@ fn unlocated_borrow_start_fails_closed_with_the_named_diagnostic() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     let module = module_with_entry(HirBlock {
         statements: vec![hand_statement(

@@ -263,6 +263,8 @@ pub enum BindingPattern {
     Ident(Ident),
     /// Discard a binding slot, retaining the underscore span.
     Wildcard(Span),
+    /// Discard a positional name slot written as `?`.
+    NameHole(Span),
     /// Positional destructuring; `elements` preserves slot order and `is_rest` is optional.
     Array {
         /// Positional patterns in source order; empty for no explicit slots.
@@ -1257,9 +1259,12 @@ pub struct CustodiClause {
 pub enum FacModifier {
     /// Plain `fac { … }`.
     None,
-    /// `fac omnia` (en `do all`): launches inside defer their faults to the
-    /// block's exit.
+    /// `fac omnia` (en `do all`): legacy spelling; launches inside defer their
+    /// faults to the block's exit.
     Omnia,
+    /// `fac gregatim` (en `do batch`): launches inside defer their faults to the
+    /// block's exit, retaining this distinct authored spelling.
+    Batch,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
     /// `fac idonea` (en `do eligible`): active device-eligibility permission.
@@ -1269,8 +1274,8 @@ pub enum FacModifier {
 /// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
 pub struct FacStmt {
-    /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`) or `idonea` (en `do eligible`).
+    /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
+    /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
@@ -1829,6 +1834,14 @@ pub enum Literal {
     BigInt(Symbol),
     /// Floating value stored only as the lexer's `f64` result.
     Float(f64),
+    /// A math constant glyph (`π`, `ℯ`) with its thirty-digit decimal text in the
+    /// interner; it lowers as a decimal literal, so each store rounds it once.
+    MathAtom {
+        /// The authored constant.
+        atom: radix_lexer::MathAtom,
+        /// [`radix_lexer::MathAtom::digits`], interned.
+        text: Symbol,
+    },
     /// Decimal literal retaining both the lexer's `f64` approximation (`value`)
     /// and exact cleaned digit text in the interner (`text`).
     FloatText {
@@ -2028,6 +2041,9 @@ pub enum UnOp {
     RadicalCbrt, // ∛ x
     /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
+    /// A prefix math word (`sin x`), carrying the canonical method key it
+    /// lowers to; one of `radix_lexer::MATH_PREFIX_KEYS`.
+    MathWord(&'static str), // sin x
 }
 
 /// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.

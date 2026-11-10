@@ -45,6 +45,7 @@ et = "และ"
 ex = "ออก"
 exitus = "ทางออก"
 fac = "ทำ"
+gregatim = "gregatim" # Canonical interim rendering; this locale has no pack row yet.
 factum = "ผลคูณ"
 false = "false"
 falsum = "เท็จ"

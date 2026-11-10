@@ -172,9 +172,9 @@ pub(super) fn plan_package_instances(
 /// The target's own module stays the owner of substitution and of the
 /// concrete-only gates: instances are cloned into its analysis by the
 /// semantic specialization pass, the gates are re-run there, and only then
-/// are identities recorded for the package link. Missing target nodes are silently
-/// ignored, relying on discovery to supply an existing provider. The provider arena
-/// and HIR may already be extended when a diagnostic is appended. Gate failures do
+/// are identities recorded for the package link. A target that disappeared
+/// after discovery yields `GAS001` rather than silently skipping the calls.
+/// The provider arena and HIR may already be extended when a diagnostic is appended. Gate failures do
 /// not prevent row registration here; the driver discards the failed preparation.
 fn plan_sibling_target_instances(
     target_path: &Path,
@@ -184,6 +184,10 @@ fn plan_sibling_target_instances(
     errors: &mut Vec<Diagnostic>,
 ) {
     let Some((_, target)) = package.node_by_path_mut(target_path) else {
+        errors.push(missing_instance_diagnostic(
+            target_path,
+            "generic_air_instance_provider_missing",
+        ));
         return;
     };
     let mut requests = Vec::with_capacity(calls.len());
@@ -374,8 +378,8 @@ struct LibraryInstancePlan {
 /// purity, and each materialized instance (plus its backward companion, when
 /// the template declares one) receives a package synthetic source identity
 /// the caller's calls are retargeted to. All calls must refer to the same library body;
-/// the first import selects the cached analysis. A missing import is a silent no-op.
-/// Semantic or cache errors stop registration for this provider, but prior cache/arena
+/// the first import selects the cached analysis. A missing import after discovery is an
+/// error. Semantic or cache errors stop registration for this provider, but prior cache/arena
 /// mutations remain. A missing companion can fail after instance rows were registered.
 fn plan_linked_library_instances(
     target_path: &Path,
@@ -386,6 +390,10 @@ fn plan_linked_library_instances(
     errors: &mut Vec<Diagnostic>,
 ) {
     let Some(import) = calls.first().and_then(|call| call.library.clone()) else {
+        errors.push(missing_instance_diagnostic(
+            target_path,
+            "generic_air_library_import_missing",
+        ));
         return;
     };
 

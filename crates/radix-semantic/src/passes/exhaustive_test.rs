@@ -8,6 +8,7 @@
 //! `omnia` alignment through the enum-shaped HIR they lower to — see the probe
 //! note in the union section below.
 
+use super::coverage::{Coverage, coverage};
 use super::exhaustive::{check, collect_enum_variants, discerne_definitely_covered};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
@@ -158,6 +159,24 @@ fn program_with_match(enum_def: DefId, match_expr: HirExpression) -> HirModule {
 }
 
 #[test]
+fn empty_or_pattern_is_unchecked_for_coverage() {
+    let mut types = TypeTable::new();
+    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bivalens));
+    let mut scrutinee = lit_expr(1);
+    scrutinee.ty = Some(bool_ty);
+    let arms = [HirCasuArm {
+        patterns: vec![HirPattern::Or(Vec::new())],
+        body: lit_expr(2),
+        span: test_span(),
+    }];
+
+    assert!(matches!(
+        coverage(&[scrutinee], &arms, &types, &FxHashMap::default()),
+        Coverage::Unchecked
+    ));
+}
+
+#[test]
 fn reports_non_exhaustive_match() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
@@ -236,6 +255,36 @@ fn counts_all_alternative_patterns_in_single_scrutinee_arm() {
 }
 
 #[test]
+fn reports_duplicate_literal_through_alias_patterns() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(crate::Primitive::Numerus);
+    let alias =
+        |def_id, inner| HirPattern::Alias(def_id, radix_lexer::Symbol(def_id.0), Box::new(inner));
+    let match_expr = match_expr(
+        number,
+        vec![
+            alias(DefId(10), HirPattern::Literal(HirLiteral::Int(1))),
+            alias(DefId(11), HirPattern::Literal(HirLiteral::Int(1))),
+        ],
+    );
+    let program = program_with_bare_match(match_expr);
+
+    let errors = check(
+        &program,
+        &types,
+        &FxHashMap::default(),
+        &FxHashSet::default(),
+        None,
+    )
+    .unwrap_err();
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::PatternDuplicate,
+        &[("issue", "duplicate_literal"), ("value", "1")],
+    );
+}
+
+#[test]
 fn reports_unreachable_after_wildcard() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
@@ -293,9 +342,9 @@ fn program_with_bare_match(match_expr: HirExpression) -> HirModule {
 #[test]
 fn warns_when_wildcard_absorbs_nullable_constituent() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
     let nihil = types.primitive(crate::Primitive::Nihil);
-    let nullable = types.intern(Type::Union(vec![numerus, nihil]));
+    let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr(nullable, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
 
@@ -321,8 +370,8 @@ fn warns_when_wildcard_absorbs_nullable_constituent() {
 #[test]
 fn warns_when_binding_absorbs_option_constituent() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let optional = types.option(numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let optional = types.option(number);
     let match_expr = match_expr(
         optional,
         vec![HirPattern::Binding(DefId(9), radix_lexer::Symbol(9))],
@@ -347,9 +396,9 @@ fn warns_when_binding_absorbs_option_constituent() {
 #[test]
 fn suppresses_warning_when_explicit_null_arm_present() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
     let nihil = types.primitive(crate::Primitive::Nihil);
-    let nullable = types.intern(Type::Union(vec![numerus, nihil]));
+    let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr_with_arms(
         nullable,
         vec![
@@ -379,8 +428,8 @@ fn suppresses_warning_when_explicit_null_arm_present() {
 #[test]
 fn no_warning_when_scrutinee_is_not_nullable() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = match_expr(numerus, vec![HirPattern::Wildcard]);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = match_expr(number, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
 
     let errors = check(
@@ -513,8 +562,8 @@ fn all_rejects_binding_catchall() {
 #[test]
 fn all_rejects_non_enum_scrutinee() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = all_match_expr(numerus, vec![HirPattern::Literal(HirLiteral::Int(1))]);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = all_match_expr(number, vec![HirPattern::Literal(HirLiteral::Int(1))]);
     // Non-enum scrutinee — use a bare match (no enum definition needed).
     let program = program_with_bare_match(match_expr);
 
@@ -536,8 +585,8 @@ fn all_rejects_non_enum_scrutinee() {
 #[test]
 fn all_rejects_multi_scrutinee() {
     let types = TypeTable::new();
-    let numerus = types.primitive(crate::Primitive::Numerus);
-    let match_expr = all_multi_scrutinee_match_expr(numerus);
+    let number = types.primitive(crate::Primitive::Numerus);
+    let match_expr = all_multi_scrutinee_match_expr(number);
     let program = program_with_bare_match(match_expr);
 
     let errors = check(

@@ -198,6 +198,20 @@ block; the parser rejects them there (`declaration_not_top_level`). Methods
 live in `genus` bodies. For a local function, bind a closure; for recursion,
 use a top-level function.
 
+### Type and name holes
+
+`_` fills a **type-level slot**; `?` fills a **name slot** (operator ruling
+2026-11-02). Neither is a substitute for the other. `_` remains the type hole
+in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
+`case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
+closure parameter, an array-pattern element, or a loop binder. A name hole binds nothing, cannot be read, may
+repeat in one scope, and raises no unused-binding warning. The explicit
+mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
+and `const ?` are refused by name. A `let` marker may be omitted from any
+`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
+`let _` loop binder and `_` array-pattern element are retired: omit a discarded
+loop binder, and write `[?, medius, ?]` for discarded array elements.
+
 ### Variables
 
 
@@ -865,20 +879,24 @@ scalars on the host; tensors and kernels follow the same store rule
 per element, with the device profile of ruling 18.
 
 **Exact values, checked stores.** Integer arithmetic computes the exact
-mathematical result; an expression is a number, not a container. Every
-intermediate of bounded operands must lie in one 64-bit range, [−2⁶³, 2⁶⁴ − 1]
-(it fits some 64-bit integer, signed or unsigned); outside it the operation
-traps. The only way past that cap is an operand typed `inf`, the opt-in
-unbounded integer (see The unbounded integer `inf`). Overflow is therefore
-observed only where a value **lands in a
-typed slot**, and every such store applies the slot's policy: declaration,
-assignment, `↑`/`↓`, field, argument, `redde`, `cede`, collection element, and
-the other store positions of the spec (a `print`, a `§` hole, a `¶`, a
-comparison or a condition has no slot and never traps for size). `x * 3 / 2`
-with `x: u8 = 100` computes 150 and fits; with 200 it computes 300, which traps
-at the store, not at the multiply. A check is omitted only where the compiler
-proves the value fits. A value known at compile time is checked at compile
-time.
+mathematical result; an expression is a number, not a container. For bounded
+operands, exact intermediates are subject to the carrier range
+[−2⁶³, 2⁶⁴ − 1] (the union of signed and unsigned 64-bit values). The exception
+is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `¬` that flows
+directly into a `wrapping<W>` slot: the store takes the exact result modulo
+2^W, and this chain does not trap at the carrier cap, no matter how large its
+exact intermediate becomes. A backend may instead compute each step modulo
+2^W, because the final bits are identical. The cap still applies wherever an
+intermediate is read exactly — by `print` (including a `§` hole or `¶` format),
+comparison, `/`, `%` or `⇒` — and where the result is stored into a
+plain/trapping or saturating slot. Outside the wrapping-store exception, an
+`inf` operand remains the opt-in way to do exact arithmetic beyond the cap
+(see The unbounded integer `inf`). Every store applies its slot's policy:
+declaration, assignment, `↑`/`↓`, field, argument, `redde`, `cede`, collection
+element, and the other store positions of the spec. `x * 3 / 2` with `x: u8 =
+100` computes 150 and fits; with 200 it computes 300, which traps at a plain
+store, not at the multiply. A check is omitted only where the compiler proves
+the value fits. A value known at compile time is checked at compile time.
 
 **Slot policies.** The policy lives in the type, read once at the declaration:
 
@@ -957,8 +975,9 @@ parser continues to accept the earlier tight spelling.
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
-  and a float, decimal or `inf` width are named `SEM008` refusals.
+  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
+  arbitrary expressions are not admitted as bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -1361,7 +1380,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the
@@ -1562,6 +1581,33 @@ suffix is consumed before the selection suffix. `⊤` remains unspent.
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
+**Math constants (`π` `ℯ`):** `π` and `ℯ` are literal atoms, the exact real
+numbers, not binary floats: each store rounds them once into the receiving
+width, like a decimal literal. `π` is `3.141592653589793` in an `f64`,
+`3.1415927` in an `f32` and `3.14159265` in a `d64`; `ℯ` is
+`2.718281828459045`, `2.7182817` and `2.71828183`. A store with no expected
+type is `f64`. The glyphs are always these atoms, never names: `ℯ` is claimed
+before identifier normalization, which would otherwise read it as `e`, so a
+binding named `e` is unaffected. There is no implicit multiplication:
+`2 * π * r`, never `2πr`. Faber re-emission keeps the glyph.
+
+**Prefix math words (`sin x`):** the twelve trigonometric functions read as
+prefix words that bind like the radicals, so `sin x * y` is `(sin x) * y` and
+`sin (x * y)` takes the parenthesized operand. A word is sugar for the method
+of the same name exactly where that method is legal: `sin x` is `x.sin()`,
+`atanh x` is `x.atanh()`. The set is closed: `sin cos tan`, the inverses
+`asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
+`asinh acosh atanh`. These are the standard math names, and the canonical
+catalog keys, so en and la spell them alike, as they do `matmul` and `norm`.
+Each word is the code locale's method name, so a pack that translates the
+method translates the word too. A word is
+a prefix only in a unary operand slot, when whitespace separates it from a
+token on the same line that can only start an operand: a non-keyword name, a
+number, `(`, a radical or a rounding opener. It is never reserved, so a
+binding named `sin` keeps working: `sin(x)` with no space is a call, and
+`sin -x` is `sin - x` (write `sin (-x)` for the math form). `atan2` takes two
+operands and stays the method `y.atan2(x)`.
+
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
 `.sqrt()` exactly where that method is legal (floats and float tensors; an
@@ -1576,7 +1622,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `et` / `aut` / `non` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `vel` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 sin cos tan` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sinus cosinus tangens`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `et` / `aut` / `non` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `vel` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
@@ -2377,11 +2423,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `fac { ... }` is the explicit `do` block and executes its body once.
 - `fac { ... } dum condition` is the post-test loop form; postfix `dum` attaches only to `fac`, not arbitrary preceding blocks.
 - `cape` is an attachment shared by several structured forms, not a semantic mode owned by `fac`. A plain `fac` is often used when an otherwise unattached block needs a local handler: `fac { ... } cape err { ... }`.
-- The modifier slot directly after `fac` holds at most one of `omnia` (en `do all`), `machina` (en `do device`), or `idonea` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- The modifier slot directly after `fac` holds at most one of `gregatim` (en `do batch`), legacy `omnia` (en `do all`), `machina` (en `do device`), or `idonea` (en `do eligible`). `gregatim` and `omnia` both defer recoverable kernel errors; the spelling is preserved, and legacy `omnia` remains accepted without a warning. Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `batch` remains an ordinary identifier elsewhere.
 - `fac idonea` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `fac` fault timing and restores surrounding permission on exit. In a trailing-`dum` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `fac idonea` activates permission when executed.
-- In runner/device execution, `fac omnia { ... } cape err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
-- With a `dum` tail, delivery occurs per iteration. Because the `cape` on `fac omnia { ... } cape ... dum condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `dum` loop can instead let the outer loop continue.
-- `fac machina { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `fac omnia` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `dum` / `itera ab` loops are unchanged. A `dum` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `in` scalar or genus is device state). The block's own `cape` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `dum` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `fac machina` (`fac_machina_nested`), a `redde` / `rumpe` / `perge` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `filum` loop or `reducta` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `dum` condition (`nucleum_region_device_read_not_built`), or a device-dependent `dum` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `fac omnia`, so every device route is unchanged.
+- In runner/device execution, `fac gregatim { ... } cape err { ... }` and legacy `fac omnia { ... } cape err { ... }` defer per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
+- With a `dum` tail on either deferred-fault spelling, delivery occurs per iteration. Because the `cape` on `fac gregatim` or `fac omnia` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `dum` loop can instead let the outer loop continue.
+- `fac machina { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `fac gregatim` or `fac omnia` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `dum` / `itera ab` loops are unchanged. A `dum` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `in` scalar or genus is device state). The block's own `cape` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `dum` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `fac machina` (`fac_machina_nested`), a `redde` / `rumpe` / `perge` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `filum` loop or `reducta` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `dum` condition (`nucleum_region_device_read_not_built`), or a device-dependent `dum` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `fac omnia`, so every device route is unchanged.
 
 ---
 

@@ -147,7 +147,7 @@ fn record_reprepare(statement: &Statement<'_>, before: i32) {
         .get_status(StatementStatus::RePrepare)
         .saturating_sub(before);
     if delta > 0 {
-        REPREPARE_CALLS.fetch_add(delta as usize, Ordering::SeqCst);
+        REPREPARE_CALLS.fetch_add(usize::try_from(delta).unwrap_or_default(), Ordering::SeqCst);
     }
 }
 

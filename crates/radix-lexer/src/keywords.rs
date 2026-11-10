@@ -193,7 +193,7 @@ pub enum KeywordOwner {
     /// (`sub` / `implet` / `omnia` / `sponte`).
     DeclarationMarker,
 
-    /// Modifier word directly after `fac` (`omnia` / `machina` / `idonea`).
+    /// Modifier word directly after `fac` (`omnia` / `gregatim` / `machina` / `idonea`).
     FacModifier,
 
     /// Route expression in expression or statement position (`ad`).
@@ -1244,6 +1244,12 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "omnia",
         token_kind: Some(TokenKind::Omnia),
         scope: KeywordScope::Contextual(DECLARATION_MARKER_OR_REDUCTION_OPERATOR),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "gregatim",
+        token_kind: Some(TokenKind::Gregatim),
+        scope: KeywordScope::Contextual(FAC_MODIFIER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {

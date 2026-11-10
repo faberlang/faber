@@ -673,8 +673,20 @@ main {
 
     let counters = |artifact: &serde_json::Value| {
         let runtime = &artifact["device"]["runtime"];
+        let cpu_launches = runtime["cpu_launch_count"]
+            .as_u64()
+            .expect("CPU launch count");
+        let gpu_launches = runtime["gpu_launch_count"]
+            .as_u64()
+            .expect("GPU launch count");
+        let launches = runtime["launch_count"]
+            .as_u64()
+            .expect("total launch count");
+        assert_eq!(launches, cpu_launches + gpu_launches);
         (
-            runtime["launch_count"].as_u64().expect("launch count"),
+            cpu_launches,
+            gpu_launches,
+            launches,
             runtime["command_submit_count"]
                 .as_u64()
                 .expect("submit count"),
@@ -682,13 +694,15 @@ main {
         )
     };
     let strict_counters = counters(&strict_artifact);
-    assert_eq!(strict_counters.0, 3, "three physical kernel launches");
+    assert_eq!(strict_counters.0, 0, "Metal has no CPU dispatches");
+    assert_eq!(strict_counters.1, 3, "three physical kernel launches");
+    assert_eq!(strict_counters.2, 3, "total launch count is CPU plus GPU");
     assert!(
-        strict_counters.1 > 0,
+        strict_counters.3 > 0,
         "at least one command buffer was submitted"
     );
     assert!(
-        strict_counters.2 > 0,
+        strict_counters.4 > 0,
         "the host read back after device work"
     );
     assert!(
@@ -698,8 +712,147 @@ main {
     );
     assert_eq!(strict_counters, counters(&file_artifact));
     assert_eq!(strict_counters, counters(&interpreted_artifact));
-    assert_eq!(strict_artifact["device"]["timed_launches"], 0);
-    assert_eq!(strict_artifact["device"]["untimed_launches"], 3);
+    let timed_launches = strict_artifact["device"]["timed_launches"]
+        .as_u64()
+        .expect("timed launch count");
+    let untimed_launches = strict_artifact["device"]["untimed_launches"]
+        .as_u64()
+        .expect("untimed launch count");
+    assert_eq!(
+        timed_launches + untimed_launches,
+        strict_counters.2,
+        "timing coverage classifies every physical GPU launch"
+    );
+}
+
+#[test]
+fn run_reports_engine_for_explicit_clif_and_reference_routes() {
+    let dir = temp_dir("engine-lines");
+    let entry = dir.join("main.fab");
+    std::fs::write(&entry, r#"main { print "route" }"#).expect("write source");
+
+    let clif = run_faber_binary(&entry, &["--target", "clif-jit"]);
+    assert!(
+        clif.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&clif.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "explicit JIT route line is unconditional: {}",
+        String::from_utf8_lossy(&clif.stderr)
+    );
+
+    let default_jit = run_faber_binary(&entry, &[]);
+    assert!(
+        default_jit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&default_jit.stderr)
+            .lines()
+            .any(|line| line == "engine: clif-jit"),
+        "default JIT handoff is named: {}",
+        String::from_utf8_lossy(&default_jit.stderr)
+    );
+
+    let runner = run_faber_binary(&entry, &["--device", "reference"]);
+    assert!(
+        runner.status.success(),
+        "{}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&runner.stderr)
+            .lines()
+            .any(|line| line == "engine: runner (explicit reference)"),
+        "reference route line is explicit: {}",
+        String::from_utf8_lossy(&runner.stderr)
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
+    let dir = temp_dir("kernel-engine-stats");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).expect("create source directory");
+    std::fs::write(
+        dir.join("faber.toml"),
+        r#"[package]
+name = "engine-stats"
+version = "0.1.0"
+edition = "2026"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        src.join("main.fab"),
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e { out[[i]] ← 1.0 }
+}
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> s ← tf32[4] {}
+    for range 0 ‥ 3 let n { fill(d, mut s) }
+    print s[[0]]
+}
+"#,
+    )
+    .expect("write kernel program");
+    let stats_file = dir.join("run-stats.json");
+    let stats_path = stats_file.to_str().expect("UTF-8 stats path");
+    let output = run_faber_binary(
+        &dir,
+        &[
+            "--device",
+            "cpu",
+            "--partitions",
+            "2",
+            "--stats",
+            "--stats-file",
+            stats_path,
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "engine: clif-jit"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line.starts_with("kernels: cpu,")),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = stdout
+        .lines()
+        .find(|line| line.starts_with("{\"kind\":\"faber-run-stats\","))
+        .expect("--stats JSON line");
+    let from_stdout: serde_json::Value = serde_json::from_str(json).expect("stdout JSON");
+    let from_file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stats_file).expect("read --stats-file artifact"))
+            .expect("stats-file JSON");
+    for artifact in [&from_stdout, &from_file] {
+        assert_eq!(artifact["host_engine"], "clif-jit");
+        assert_eq!(artifact["kernel_engine"], "cpu");
+        assert!(artifact["workers"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(artifact["partitions"], 2);
+    }
 }
 
 /// Drive the cargo-built `faber` binary (never PATH) for the process-level
@@ -1213,7 +1366,7 @@ fn device_mode_command_probe() {
     crate::commands::dispatch(cli.command.expect("probe command"));
 }
 
-#[cfg(feature = "mir-fmir")]
+#[cfg(all(feature = "device", feature = "mir-fmir"))]
 #[test]
 fn device_mode_source_commands_reject_required_helpers_before_execution() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1278,6 +1431,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
     // TestTempDir owns this scratch tree and removes it on every exit path.
 }
 
+#[cfg(feature = "device")]
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1352,6 +1506,37 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/type/sermo/sermo-channel.fab")
+            .canonicalize()
+            .expect("known Cranelift-declined corpus source");
+        let refused = run_faber_binary(&path, &[]);
+        assert_eq!(refused.status.code(), Some(69), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "the program never ran");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("ENGINE001"), "{stderr}");
+        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
+
+        let reason = HostFallback::JitDeclined("test decline detail".to_owned());
+        let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+        assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+        assert_eq!(diagnostic.issue(), Some("refused"));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "detail",
+            "clif-jit declined: test decline detail"
+        )));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "guidance",
+            "; use `--device reference` to run on the interpreter"
+        )));
+
+        let reference = run_faber_binary(&path, &["--device", "reference"]);
+        assert_eq!(reference.status.code(), Some(0), "{reference:?}");
+        assert_eq!(reference.stdout, b"salve\n1\nvale\n");
+    }
+
+    #[test]
     fn a_zip_archive_names_the_package_route() {
         let dir = temp_dir("archive");
         let archive = dir.join("pack.zip");
@@ -1363,6 +1548,7 @@ mod default_engine_fallback_tests {
         );
     }
 
+    #[cfg(feature = "hir-rust")]
     #[test]
     fn a_sibling_import_the_package_preparation_cannot_resolve_is_left_to_the_interpreter() {
         // The JIT prepares a lone file with sibling imports like the interpreter's package route;

@@ -410,6 +410,16 @@ impl Target {
         matches!(self, Self::MirMetal | Self::MirWgsl)
     }
 
+    /// Whether kernel lowering checks an unproved implicit integer store on device.
+    ///
+    /// Metal emits a run-time range guard and records a device fault on failure. The other
+    /// device targets do not lower that guard and must refuse such a kernel. This capability
+    /// does not establish that a particular store is in range or that the target is available.
+    #[must_use]
+    pub fn lowers_checked_implicit_store(self) -> bool {
+        matches!(self, Self::MirMetal)
+    }
+
     /// Whether kernel admission permits wide integer lanes and the 128-bit `d64` carrier.
     ///
     /// True only for Metal. The semantic kernel-requirement pass uses this flag for exact 64-bit
@@ -577,7 +587,10 @@ impl Target {
             | Target::HirTypeScript
             | Target::HirPython
             | Target::MirWasm
-            | Target::MirClif => true,
+            | Target::MirClif
+            | Target::MirSexp
+            | Target::HirSwift
+            | Target::HirC => true,
             Target::MirStepper
             | Target::HirHaskell
             | Target::HirPascal
@@ -596,15 +609,7 @@ impl Target {
             | Target::MirScena
             | Target::MirFmir
             | Target::MirFmirBinary => false,
-            // The s-expression target emits a runnable Racket entry around the
-            // MIR record/exit shapes its ordinary lowering already carries.
-            Target::MirSexp => true,
-            // The Swift target emits the hand-written argv surface around its
-            // ordinary module body, mirroring the TypeScript narrow slice.
-            Target::HirSwift => true,
-            // The C target emits its own record structs, argv parser, and
-            // dispatcher around the ordinary translation unit.
-            Target::HirC => true,
+            // These backends emit their own CLI argument/dispatch surface around module code.
         }
     }
 
@@ -635,7 +640,7 @@ impl Target {
                 Leaf::Clock,
                 Leaf::Entropy,
             ],
-            Target::MirWasm => &[Leaf::Stdio],
+            Target::MirWasm | Target::HirTypeScript => &[Leaf::Stdio],
             Target::MirClif => &[
                 Leaf::Fs,
                 Leaf::Stdio,
@@ -645,8 +650,7 @@ impl Target {
                 Leaf::Http,
                 Leaf::Websocket,
             ],
-            Target::HirTypeScript
-            | Target::HirSwift
+            Target::HirSwift
             | Target::HirPython
             | Target::HirHaskell
             | Target::HirPascal

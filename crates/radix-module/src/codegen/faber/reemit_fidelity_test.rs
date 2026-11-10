@@ -900,14 +900,14 @@ fn scalar_math_and_vector_lift_survive_reemission() {
     // operators keep their operand order and parentheses (`s - v` is not
     // `v - s`; `-(v * s)` is not `(-v) * s`).
     let code = assert_idempotent(
-        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.radix() - (v * x.sinus()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
+        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.radix() - (v * x.sin()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
     );
     assert!(
-        code.contains("x.radix()") && code.contains("x.sinus()"),
+        code.contains("x.radix()") && code.contains("x.sin()"),
         "scalar math methods must survive:\n{code}"
     );
     assert!(
-        code.contains("x.radix() - (v * x.sinus()) / x") || code.contains("x.radix() - v * x.sinus() / x"),
+        code.contains("x.radix() - (v * x.sin()) / x") || code.contains("x.radix() - v * x.sin() / x"),
         "vector lift operand order must survive:\n{code}"
     );
     assert!(code.contains("-(v + x)"), "negated sum keeps its parentheses:\n{code}");
@@ -1086,14 +1086,15 @@ fn unstable_availability_projects_through_en_pack() {
     assert!(code.contains("@ unstable {"), "nondum must surface-project under en:\n{code}");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn bare_annotation_markers_stay_bare() {
-    // Authored brace shape is carried: `@ futura` (bare) must not gain the
-    // empty braced record, while `@ futura { }` keeps its braces.
+    // Empty annotation braces canonicalize to the bare marker. Both the bare
+    // and empty-braced source forms re-emit as the same stable text.
     let bare = assert_idempotent("@ futura\nfunctio f() → vacuum { }\n");
     assert!(!bare.contains("@ futura { }"), "bare marker must stay bare:\n{bare}");
     let braced = assert_idempotent("@ futura { }\nfunctio f() → vacuum { }\n");
-    assert!(braced.contains("@ futura { }"), "authored braces must survive:\n{braced}");
+    assert!(!braced.contains("@ futura { }"), "empty braces canonicalize to bare:\n{braced}");
     let kernel = assert_idempotent("@ nucleum\n@ publica\nfunctio k() → vacuum { }\n");
     assert!(kernel.contains("@ nucleum\n"), "bare nucleum marker must stay bare:\n{kernel}");
 }
@@ -1677,7 +1678,7 @@ fn same_precedence_left_chain_re_emits_without_parens() {
 /// of the builtin `forma` genus, so the re-analysis must not inject that item
 /// (the meaning gate would refuse the file as `hir_meaning_diverged`).
 #[test]
-fn latin_forma_method_name_is_not_a_forma_genus_use() {
+fn latin_reshape_method_is_not_a_shape_type_use() {
     let source = "incipit {\n    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    sit tf32[2, 2] grid ← flat ↦ tf32[2, 2]\n    sit tensor<f32, [2, 2]> reshaped ← grid.forma([_, 2])\n    nota reshaped.magnitudines()\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("grid.forma([_, 2])"), "{emitted}");

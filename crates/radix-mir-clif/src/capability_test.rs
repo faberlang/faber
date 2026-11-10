@@ -8,7 +8,7 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
 use radix_types::Type;
 use radix_types::vocabulary::Lowerability;
-use radix_types::{InstansPrecision, Primitive, SemanticMutability, TypeTable};
+use radix_types::{InstansPrecision, NumericWidth, Primitive, SemanticMutability, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -265,6 +265,32 @@ fn list_type_is_capable_and_queue_type_names_gap() {
 }
 
 #[test]
+fn sparse_tensor_type_names_its_clif_policy_refusal() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let row = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let column = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row, column]));
+    let sparse = MirType::semantic(types.sparsa_with_shape(element, shape));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, sparse)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(verdict.gaps()[0].shape(), "sparse tensor");
+    assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+}
+
+#[test]
 fn unresolved_param_type_names_layout_gap() {
     let mut types = TypeTable::new();
     let param_ty = MirType::semantic(types.intern(Type::Param(Symbol(1))));
@@ -339,7 +365,7 @@ fn error_typed_function_is_capable() {
 }
 
 #[test]
-fn runtime_call_names_gap() {
+fn runtime_read_line_is_supported() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
     let (program, types) = minimal(FunctionShape {
@@ -365,8 +391,10 @@ fn runtime_call_names_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+    assert!(
+        verdict.is_capable(),
+        "stdin line reads are supported: {verdict:?}"
+    );
 }
 
 #[test]
@@ -408,7 +436,7 @@ fn provider_call_decline_names_the_package_route() {
 }
 
 #[test]
-fn provider_call_decline_names_the_kernel_route() {
+fn process_argv_provider_is_admitted_without_a_device_route() {
     let mut interner = Interner::new();
     let module = interner.intern("processus");
     let name = interner.intern("argv");
@@ -434,10 +462,93 @@ fn provider_call_decline_names_the_kernel_route() {
     });
 
     let verdict = classify_with_interner(&program, &types, &interner);
-    assert_eq!(verdict.gaps().len(), 1);
+    assert!(
+        verdict.is_capable(),
+        "the runtime serves the captured process arguments: {verdict:?}"
+    );
+}
+
+#[test]
+fn host_tensor_route_admits_construction_element_access_and_sum() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let float = MirType::semantic(float);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, float),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                float,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                float,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object_verdict = classify_with_types(&program, &types);
     assert_eq!(
-        verdict.gaps()[0].shape(),
-        "provider call kernel:processus:processus::argv"
+        object_verdict.gaps()[0].shape(),
+        "device value (tensor)",
+        "the primary object refusal should name the tensor family"
+    );
+
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "host tensor bridge shapes: {verdict:?}"
     );
 }
 
@@ -689,7 +800,7 @@ fn stepped_cursor_stream_names_gap() {
 
 #[test]
 fn unstepped_cursor_stream_is_capable() {
-    assert!(cursor_stream_gaps(false).is_empty());
+    assert_eq!(cursor_stream_gaps(false), [] as [String; 0]);
 }
 
 fn local_verdict(types: &TypeTable, local_ty: MirType) -> radix_types::vocabulary::Lowerability {
@@ -751,6 +862,34 @@ fn references_are_values_or_shared_handles() {
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 1, "{gaps:?}");
     assert_eq!(gaps[0].shape(), "reference value");
+}
+
+#[test]
+fn valor_to_struct_collection_extraction_is_admitted_for_native_lowering() {
+    let mut types = TypeTable::new();
+    let valor = ty(&types, Primitive::Valor);
+    let genus = MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(42))));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, valor)],
+        locals: vec![local(1, genus)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            explicit_conversion(valor, genus),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            genus,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "valor-to-genus collection extraction: {verdict:?}"
+    );
 }
 
 /// `sermo` is a builtin frame struct; the classifier recognizes a conversation
@@ -1036,30 +1175,66 @@ fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
 }
 
 #[test]
-fn b64_to_u64_is_a_compile_time_gap_even_for_a_small_pattern() {
+fn b64_u64_bitcasts_and_wide_consumers_are_capable() {
     let mut types = TypeTable::new();
     let bits = MirType::semantic(types.intern(Type::Bits(radix_types::BitsWidth::B64)));
     let unsigned = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Numerus,
         radix_types::NumericWidth::U64,
     )));
+    let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
-        temps: Vec::new(),
-        statements: vec![runtime_call(
-            explicit_conversion(bits, unsigned),
-            vec![MirOperand::Constant(MirConstant::UInt(1))],
-            unsigned,
-        )],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: unsigned,
+                span: sample_span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: bits,
+                span: sample_span(),
+            },
+        ],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(bits, unsigned),
+                        args: vec![MirOperand::Constant(MirConstant::UInt(1))],
+                        return_ty: unsigned,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(unsigned, bits),
+                        args: vec![MirOperand::Temp(MirTempId(0))],
+                        return_ty: bits,
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Temp(MirTempId(0))],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: unsigned,
         error_ty: None,
         is_async: false,
         is_generator: false,
     });
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps()[0].shape(), "b64 to u64 conversion");
+    assert!(verdict.gaps().is_empty(), "{:?}", verdict.gaps());
 }
 
 #[test]
@@ -1262,4 +1437,76 @@ fn i64_edge_loop_is_lowered() {
         &crate::StructMeta::default(),
     )
     .expect("the guarded i64-edge loop lowers natively");
+}
+
+#[test]
+fn host_decimal_tensor_route_admits_element_access() {
+    // A stored d64 cell is its i64 mantissa (the device transport's own
+    // identification), so a decimal-element tensor is a bridge tensor the
+    // same way the integer widths are; the store policy lives at the cell
+    // sites. The object route keeps refusing the tensor family itself.
+    let mut types = TypeTable::new();
+    let decimal = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let element = MirType::semantic(decimal);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object_verdict = classify_with_types(&program, &types);
+    assert_eq!(
+        object_verdict.gaps()[0].shape(),
+        "device value (tensor)",
+        "the primary object refusal should name the tensor family"
+    );
+
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "decimal tensor bridge shapes: {verdict:?}"
+    );
 }

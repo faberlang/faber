@@ -247,12 +247,13 @@ impl Parser {
         // time by `parse_itera_source`.
         let sort_scope = self.sort_body_barred_at;
         self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
-        let apud_flat = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()?
+        let apud_result = if self.eat_keyword_ident(TokenKind::Apud) {
+            self.parse_apud_clause()
         } else {
-            Vec::new()
+            Ok(Vec::new())
         };
         self.sort_body_barred_at = sort_scope;
+        let apud_flat = apud_result?;
         let apud = if clauses.len() <= 1 {
             vec![apud_flat]
         } else if apud_flat.len() == clauses.len() {
@@ -276,7 +277,18 @@ impl Parser {
         };
 
         let mutability_span = self.current_span();
-        let mutability = self.parse_binder_mutability()?;
+        let has_mutability_word = matches!(
+            self.peek().kind,
+            TokenKind::Ident(_) | TokenKind::Fixum | TokenKind::De
+        ) && (self.check_keyword_ident(TokenKind::Sit)
+            || self.check_keyword_ident(TokenKind::Varia)
+            || self.check_keyword_ident(TokenKind::Fixum)
+            || self.check_keyword_ident(TokenKind::De));
+        let mutability = if has_mutability_word {
+            self.parse_binder_mutability()?
+        } else {
+            AstMutability::Immutable
+        };
         // English spells the mutable form as `let mut`; consume the second
         // particle only on this itera head so other binder constructs retain
         // their established grammar.
@@ -308,6 +320,14 @@ impl Parser {
             }
         }
         let bindings = binder_groups;
+        if mutability == AstMutability::Mutable
+            && let Some(span) = bindings.iter().flatten().find_map(|binding| match binding {
+                BindingPattern::NameHole(span) => Some(*span),
+                _ => None,
+            })
+        {
+            return Err(Self::expected_issue_error("expected_identifier", span));
+        }
 
         for clause in &clauses {
             for source in &clause.sources {
@@ -650,7 +670,7 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// fac-stmt := `fac` [`omnia` | `machina`] block [`cape` ident block] [`dum` expr]
+    /// fac-stmt := `fac` [`omnia` | `gregatim` | `machina` | `idonea`] block [`cape` ident block] [`dum` expr]
     /// ```
     ///
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
@@ -675,6 +695,8 @@ impl Parser {
 
         let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
             FacModifier::Omnia
+        } else if self.eat_keyword_ident(TokenKind::Gregatim) {
+            FacModifier::Batch
         } else if self.eat_keyword_ident(TokenKind::Machina) {
             FacModifier::Machina
         } else if self.eat_keyword_ident(TokenKind::Idonea) {
@@ -684,6 +706,7 @@ impl Parser {
         };
         if modifier != FacModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
+                || self.check_keyword_ident(TokenKind::Gregatim)
                 || self.check_keyword_ident(TokenKind::Machina)
                 || self.check_keyword_ident(TokenKind::Idonea))
         {

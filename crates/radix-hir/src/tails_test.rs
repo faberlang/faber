@@ -50,7 +50,7 @@ fn block_yields_its_tail_only() {
     let with_tail = expr(1, HirExpressionKind::Block(block(Some(lit(2)))));
     assert_eq!(ids(&branch_tails(&with_tail)), vec![2]);
     let without_tail = expr(3, HirExpressionKind::Block(block(None)));
-    assert!(branch_tails(&without_tail).is_empty());
+    assert_eq!(branch_tails(&without_tail), Vec::<&HirExpression>::new());
 }
 
 #[test]
@@ -97,5 +97,5 @@ fn nesting_is_one_level_deep() {
 
 #[test]
 fn non_branching_expressions_yield_nothing() {
-    assert!(branch_tails(&lit(1)).is_empty());
+    assert_eq!(branch_tails(&lit(1)), Vec::<&HirExpression>::new());
 }

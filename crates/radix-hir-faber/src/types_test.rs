@@ -209,14 +209,14 @@ fn type_to_faber_emits_fn_type_param_modes() {
 
     let text = types.primitive(Primitive::Textus);
     let vacuum = types.primitive(Primitive::Vacuum);
-    let ref_textus = types.reference(SemanticMutability::Immutable, text);
+    let ref_text = types.reference(SemanticMutability::Immutable, text);
 
     // A type-position `de text` param carries the marker on the type, so
     // the underlying `Type::Ref` prints it and no separate prefix is added.
     let sig = FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: ref_textus,
+            ty: ref_text,
             mode: SemanticParamMode::Ref,
             optional: false,
             sponte: false,
@@ -436,8 +436,7 @@ fn vacua_emit_uses_canonical_when_surface_spelling_is_bound() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: span(),
             }],
@@ -989,8 +988,7 @@ fn fac_loop_detection_long_body() {
                     }),
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                     is_await: false,
                 }),
                 span: span(),
@@ -1154,7 +1152,7 @@ fn record_type_renders_the_surface_record_spelling_in_en() {
 }
 
 #[test]
-fn record_construction_emits_sorted_ratio_form_and_reparses() {
+fn record_construction_preserves_ratio_field_order_and_reparses() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let g = interner.intern("g");
@@ -1213,8 +1211,7 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: span(),
             }],
@@ -1229,7 +1226,7 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert!(
         code.contains("ratio<g: f32, w: numerus> r ← ratio<g: f32, w: numerus> {"),
-        "ratio construction must emit the sorted typed constructor, got:\n{code}"
+        "ratio construction must emit the typed constructor, got:\n{code}"
     );
     assert!(
         code.contains("g = 1.0") && code.contains("w = 2"),
@@ -1238,8 +1235,8 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
     let g_at = code.find("g = 1.0").expect("g field");
     let w_at = code.find("w = 2").expect("w field");
     assert!(
-        g_at < w_at,
-        "construction fields must be sorted by label, got:\n{code}"
+        w_at < g_at,
+        "construction fields must preserve HIR/source order, got:\n{code}"
     );
 
     let parsed = radix_parser::parse(radix_lexer::lex(&code));
@@ -2354,8 +2351,7 @@ fn cape_handler_keeps_leading_author_local() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: span(),
                 },
@@ -2693,8 +2689,8 @@ fn bounded_types_print_via_the_surface() {
         (types.bounded_octeti(four), "list<b8, magnitudo 4>"),
     ];
     let latin_bounded_array = types.bounded_array(number, four);
-    let latin_bounded_textus = types.bounded_textus(four);
-    let latin_bounded_octeti = types.bounded_octeti(four);
+    let latin_bounded_text = types.bounded_textus(four);
+    let latin_bounded_bytes = types.bounded_octeti(four);
     let codegen = FaberCodegen::new(&types, &interner);
     for (type_id, expected) in cases {
         assert_eq!(
@@ -2709,11 +2705,11 @@ fn bounded_types_print_via_the_surface() {
         "lista<numerus, magnitudo 4>"
     );
     assert_eq!(
-        codegen.type_to_faber(latin_bounded_textus, &names, &LatinSurface),
+        codegen.type_to_faber(latin_bounded_text, &names, &LatinSurface),
         "textus<magnitudo 4>"
     );
     assert_eq!(
-        codegen.type_to_faber(latin_bounded_octeti, &names, &LatinSurface),
+        codegen.type_to_faber(latin_bounded_bytes, &names, &LatinSurface),
         "lista<b8, magnitudo 4>"
     );
 }

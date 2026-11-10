@@ -271,7 +271,7 @@ fn function_type_arrow_is_greedy_over_union_tail() {
 }
 
 #[test]
-fn parses_tensor_with_literal_and_infer_figura() {
+fn parses_tensor_with_literal_and_infer_shape() {
     let result = parse_ok_la("functio f(tensor<f32, [2, 3]> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -435,7 +435,7 @@ fn parses_qualified_type_path() {
 }
 
 #[test]
-fn parses_tensor_with_infer_figura_hole() {
+fn parses_tensor_with_infer_shape_hole() {
     let result = parse_ok_la("functio f(tensor<f32, _> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -448,7 +448,7 @@ fn parses_tensor_with_infer_figura_hole() {
 }
 
 #[test]
-fn rejects_tensor_without_figura() {
+fn rejects_tensor_without_shape() {
     parse_errors_include_issue(
         "functio f(tensor<f32> value) → vacuum {}",
         ParseErrorKind::Expected,
@@ -457,13 +457,13 @@ fn rejects_tensor_without_figura() {
 }
 
 #[test]
-fn tensor_without_figura_preserves_precise_message() {
+fn tensor_without_shape_preserves_precise_message() {
     let source = "functio f(tensor<f32> value) → vacuum {}";
     expect_expected_issue(source, "tensor_figura_after_element");
 }
 
 #[test]
-fn sparsa_without_figura_emits_structured_expected_issue() {
+fn sparsa_without_shape_emits_structured_expected_issue() {
     let source = "functio f(sparsa<f32> value) → vacuum {}";
     expect_expected_issue(source, "sparsa_figura_after_element");
 }
@@ -475,7 +475,7 @@ fn vector_without_width_emits_structured_expected_issue() {
 }
 
 #[test]
-fn matrix_without_figura_emits_structured_expected_issue() {
+fn matrix_without_shape_emits_structured_expected_issue() {
     let source = "functio f(matrix<f32> value) → vacuum {}";
     expect_expected_issue(source, "matrix_figura_after_element");
 }
@@ -497,7 +497,7 @@ fn generic_applied_arg_preserves_literal_as_source_value() {
 }
 
 #[test]
-fn parses_tensor_sugar_with_infer_figura() {
+fn parses_tensor_sugar_with_infer_shape() {
     let result = parse_ok_la("functio f(tf32 value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -514,7 +514,7 @@ fn parses_tensor_sugar_with_infer_figura() {
 }
 
 #[test]
-fn parses_tensor_sugar_with_bracket_figura() {
+fn parses_tensor_sugar_with_bracket_shape() {
     let result = parse_ok_la("functio f(ti64[2, 3] value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -645,7 +645,7 @@ fn parses_tensor_sugar_rank_zero_brackets() {
 }
 
 #[test]
-fn parses_sparsa_sugar_with_infer_figura() {
+fn parses_sparsa_sugar_with_infer_shape() {
     let result = parse_ok_la("functio f(sf32 value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -662,7 +662,7 @@ fn parses_sparsa_sugar_with_infer_figura() {
 }
 
 #[test]
-fn parses_sparsa_sugar_with_bracket_figura() {
+fn parses_sparsa_sugar_with_bracket_shape() {
     let result = parse_ok_la("functio f(si64[N] value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -860,7 +860,7 @@ fn rejects_list_sugar_bracket_suffix() {
 }
 
 #[test]
-fn parses_sparsa_with_literal_figura() {
+fn parses_sparsa_with_literal_shape() {
     let result = parse_ok_la("functio f(sparsa<f32, [2, 3]> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -882,7 +882,7 @@ fn parses_sparsa_with_literal_figura() {
 }
 
 #[test]
-fn parses_sparsa_with_infer_figura_hole() {
+fn parses_sparsa_with_infer_shape_hole() {
     let result = parse_ok_la("functio f(sparsa<f32, _> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {

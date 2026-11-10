@@ -50,28 +50,16 @@ struct PackageMirPreparation<'a> {
     analysis_library_cache: Option<LibraryInterfaceCache>,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Force a fresh library cache on this thread so tests can compare preparation with and
-    /// without reuse of analysis results. `false` permits the normal compatibility check.
-    pub(super) static FRESH_LIBRARY_CACHE_PER_STAGE: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
 /// Reuse analysis results only when `analyzes_like` accepts their target, device mode, and
-/// locale-loader callback as equivalent to a freshly constructed cache. `None`, incompatible
-/// policy, or the test override selects the fresh cache; construction through the seam occurs even
-/// on reuse, so the product supplies the comparison policy rather than this module guessing it.
+/// locale-loader callback as equivalent to a freshly constructed cache. `None` or incompatible
+/// policy selects the fresh cache; construction through the seam occurs even on reuse, so the
+/// product supplies the comparison policy rather than this module guessing it.
 fn library_cache_for_preparation(
     config: &Config,
     seams: &MirSeams,
     analysis_cache: Option<LibraryInterfaceCache>,
 ) -> LibraryInterfaceCache {
     let fresh = (seams.library_cache_for_config)(config);
-    #[cfg(test)]
-    if FRESH_LIBRARY_CACHE_PER_STAGE.with(std::cell::Cell::get) {
-        return fresh;
-    }
     match analysis_cache {
         Some(cache) if cache.analyzes_like(&fresh) => cache,
         _ => fresh,

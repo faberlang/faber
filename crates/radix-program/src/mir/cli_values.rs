@@ -201,7 +201,7 @@ pub(super) fn cli_operand_record_fields(
         } else if let Some(value) = argumenta.get(index) {
             index += 1;
             if matches!(operand.operand.ty, CliType::Octeti) {
-                cli_octeti_operand_value(unit, value)
+                cli_bytes_operand_value(unit, value)
             } else {
                 MirRuntimeRecordValue::Operand(cli_operand_value(
                     unit,
@@ -344,7 +344,7 @@ pub(super) fn cli_operand_value(
 /// The array uses the unit's list-of-bytes semantic type. Unsigned integer constants carry each byte
 /// pattern; the aggregate type supplies the element interpretation. Empty text yields an empty
 /// list.
-fn cli_octeti_operand_value(unit: &mut AnalyzedProgramNode, value: &str) -> MirRuntimeRecordValue {
+fn cli_bytes_operand_value(unit: &mut AnalyzedProgramNode, value: &str) -> MirRuntimeRecordValue {
     let ty = unit.analysis.types.octeti_list();
     let items = value
         .bytes()
@@ -487,7 +487,7 @@ pub(super) fn cli_option_value(
                 return None;
             }
         }
-        CliType::Octeti => return Some(cli_octeti_operand_value(unit, value)),
+        CliType::Octeti => return Some(cli_bytes_operand_value(unit, value)),
         CliType::ListaTextus | CliType::ListaNumerus => return None,
     };
     Some(MirRuntimeRecordValue::Operand(MirOperand::Constant(

@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+# GF15 probe: a kernel whose parameters are all mut tensors (no read-only
+# input) has no native CPU plan -- "kernel ABI synthesis failed: indexed
+# view kernel requires at least one input" (E_DEVICE_NONE_ADMITTED) -- and
+# the same refusal inside a host fn is masked as a "shader function"
+# decline. The reference device runs it. Run on both devices to compare.
+@ public
+kernel k<size R, size C>(mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]> open_y) → void {
+    for from open_x at [i, j] thread lane let old {
+        open_x[[i, j]] ← 1.0
+        open_y[[i, j]] ← 1.0
+    }
+}
+
+main {
+    let size R ← 4
+    let size C ← 4
+    mut tensor<f64, [R, C]> ox ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> oy ← tensor<f64, [R, C]> {}
+    do device {
+        k(mut ox, mut oy)
+    }
+    catch err {
+        print "probe,fail"
+    }
+    print "probe,§"(ox.flatten()[0] + oy.flatten()[3])
+}

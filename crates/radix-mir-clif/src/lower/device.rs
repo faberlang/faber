@@ -1,11 +1,18 @@
-//! Device and tensor lowering: tensor root frames, empty tensor construction, and
-//! device fault barriers. Device calls live in `calls.rs`; tensor collections in
-//! `collections.rs`.
-
 use super::{
     Block, Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirFunction, MirPlace, Rep, TensorRoots, abi, types,
+    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, TensorRoots, abi,
+    types,
 };
+
+impl ModuleState<'_> {
+    /// Whether `function` is a device dispatch target: never emitted, always routed
+    /// through the bridge's device-call symbol. No device route means no targets.
+    pub(super) fn device_target(&self, function: MirFunctionId) -> bool {
+        self.input
+            .device
+            .is_some_and(|device| device.dispatch_targets.contains(&function))
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Give a function that declares tensor slots a root frame (see [`TensorRoots`]).

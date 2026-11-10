@@ -44,7 +44,10 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(then_id);
+        let floors = self.guard_floors.len();
+        self.record_guard_floors(cond);
         self.visit_block(then_block);
+        self.guard_floors.truncate(floors);
         let then_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
 
         let else_reaches = if let Some(block) = else_block {

@@ -101,6 +101,8 @@ axis = "軸"
 lege = "讀取"
 lineam = "行"
 omnia = "全部"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "批量"
 machina = "裝置"
 idonea = "合格"
 scriptum = "格式文字"
@@ -363,10 +365,6 @@ help = "請將註解放在完整陳述式或左大括號之後；不要放在尚
 [diagnostics.CODEGEN001]
 message = "無法重新產生原始碼"
 help = "請先修復重新產生問題，再進行格式化或轉換"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format 和 convert 尚不能保留已接受的行尾註解"
-help = "在支援保留註解的重新產生之前，請保持原始碼不變"
 
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"
@@ -817,8 +815,8 @@ message = "在 '{fac}' 迴圈中，'{cape}' 必須位於 '{dum}' 之前"
 help = "將處理器寫在條件之前：{fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' 區塊只接受一個修飾詞，不能同時使用 '{omnia}' 和 '{machina}'"
-help = "'{machina}' 已在區塊結束時統一交付所有故障；去掉 '{omnia}'"
+message = "'{fac}' 區塊只能有一個修飾詞；'{gregatim}' 和舊式 '{omnia}' 佔用同一個位置"
+help = "只使用一個修飾詞：'{gregatim}' 是批量修飾詞的標準寫法，舊式 '{omnia}' 仍可在同一位置使用"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "逗號不再用於分隔 '{discerne}' 的主體"
@@ -1677,8 +1675,8 @@ message = "f64 不受 nucleum 核心支援"
 help = "浮點核心值請使用 f32"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "寬度為 {width} 的儲存可能在 nucleum 核心中觸發陷阱"
-help = "證明儲存範圍有效，或使用環繞或飽和儲存格"
+message = "寬度為 {width} 的儲存在 nucleum 核心中無法容納：它產生的任何值都放不下"
+help = "此儲存每次執行都會觸發陷阱；請修改該值，或改用更寬、環繞或飽和儲存格"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' 區域不能包含另一個 '{fac} {machina}'"
@@ -3922,9 +3920,19 @@ radix_cubica = "立方根"
 exponentia = "指數"
 logarithmus = "自然對數"
 logarithmus_decimalis = "常用對數"
-sinus = "正弦"
-cosinus = "餘弦"
-tangens = "正切"
+sin = "正弦"
+cos = "餘弦"
+tan = "正切"
+asin = "反正弦"
+acos = "反餘弦"
+atan = "反正切"
+sinh = "雙曲正弦"
+cosh = "雙曲餘弦"
+tanh = "雙曲正切"
+asinh = "反雙曲正弦"
+acosh = "反雙曲餘弦"
+atanh = "反雙曲正切"
+atan2 = "象限反正切"
 activatio_relu = "ReLU"
 crux_entropia = "交叉熵"
 activatio_softmax = "Softmax"

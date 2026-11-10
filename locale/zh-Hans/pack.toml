@@ -101,6 +101,8 @@ axis = "轴"
 lege = "读取"
 lineam = "行"
 omnia = "全部"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "批量"
 machina = "设备"
 idonea = "合格"
 scriptum = "格式化"
@@ -363,10 +365,6 @@ help = "请将注释放在完整语句或左花括号之后；不要放在尚未
 [diagnostics.CODEGEN001]
 message = "无法重新生成源代码"
 help = "请先修复重新生成问题，再进行格式化或转换"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format 和 convert 尚不能保留已接受的行尾注释"
-help = "在支持保留注释的重新生成之前，请保持源文件不变"
 
 [diagnostics.PARSE000]
 message = "解析时发生 lexer 错误"
@@ -817,8 +815,8 @@ message = "在 '{fac}' 循环中，'{cape}' 必须位于 '{dum}' 之前"
 help = "将处理器写在条件之前：{fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' 块只接受一个修饰词，不能同时使用 '{omnia}' 和 '{machina}'"
-help = "'{machina}' 已在块结束时统一交付所有故障；去掉 '{omnia}'"
+message = "'{fac}' 块只能有一个修饰词；'{gregatim}' 和旧式 '{omnia}' 占用同一个位置"
+help = "只使用一个修饰词：'{gregatim}' 是批量修饰词的规范写法，旧式 '{omnia}' 仍可在同一位置使用"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "逗号不再用于分隔 '{discerne}' 的主体"
@@ -1223,6 +1221,10 @@ help = "检查导入路径"
 [diagnostics.SEM006.issues.kernel_unknown_module]
 message = "未知 faber kernel module '{module}'；参见 faber host manifest"
 help = "检查导入路径"
+
+[diagnostics.SEM006.issues.import_unknown_template]
+message = "未知的导入模板"
+help = "使用已声明的导入模板"
 
 [diagnostics.SEM007]
 message = "循环依赖"
@@ -1681,8 +1683,8 @@ message = "nucleum kernel 中不支持 f64"
 help = "浮点 kernel 值请使用 f32"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "宽度为 {width} 的 store 在 nucleum kernel 中可能 trap"
-help = "证明 store 在范围内，或改用 wrapping 或 saturating cell"
+message = "宽度为 {width} 的 store 在 nucleum kernel 中无法容纳：它产生的任何值都放不下"
+help = "这个 store 每次执行都会 trap；请修改该值，或改用更宽的、wrapping 或 saturating cell"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' 区域不能包含另一个 '{fac} {machina}'"
@@ -3926,9 +3928,19 @@ radix_cubica = "立方根"
 exponentia = "指数"
 logarithmus = "自然对数"
 logarithmus_decimalis = "常用对数"
-sinus = "正弦"
-cosinus = "余弦"
-tangens = "正切"
+sin = "正弦"
+cos = "余弦"
+tan = "正切"
+asin = "反正弦"
+acos = "反余弦"
+atan = "反正切"
+sinh = "双曲正弦"
+cosh = "双曲余弦"
+tanh = "双曲正切"
+asinh = "反双曲正弦"
+acosh = "反双曲余弦"
+atanh = "反双曲正切"
+atan2 = "象限反正切"
 activatio_relu = "ReLU"
 crux_entropia = "交叉熵"
 activatio_softmax = "Softmax"

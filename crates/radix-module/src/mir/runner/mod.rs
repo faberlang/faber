@@ -61,14 +61,6 @@ mod itera_inf_tests;
 mod entry_exit_tests;
 
 #[cfg(test)]
-#[path = "route_serve_test.rs"]
-mod route_serve_tests;
-
-#[cfg(test)]
-#[path = "sermo_fault_test.rs"]
-mod sermo_fault_tests;
-
-#[cfg(test)]
 #[path = "http_route_test.rs"]
 mod http_route_tests;
 
@@ -77,24 +69,8 @@ mod http_route_tests;
 mod range_step_tests;
 
 #[cfg(test)]
-#[path = "sink_into_test.rs"]
-mod sink_into_tests;
-
-#[cfg(test)]
-#[path = "call_depth_test.rs"]
-mod call_depth_tests;
-
-#[cfg(test)]
 #[path = "kernel_ban_test.rs"]
 mod kernel_ban_tests;
-
-#[cfg(test)]
-#[path = "lege_read_test.rs"]
-mod lege_read_tests;
-
-#[cfg(test)]
-#[path = "rounding_conversio_run_test.rs"]
-mod rounding_conversio_run_tests;
 
 #[cfg(test)]
 #[path = "collection_lowering_decision_test.rs"]

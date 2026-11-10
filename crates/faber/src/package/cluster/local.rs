@@ -168,10 +168,13 @@ impl LocalClient {
                     last,
                 } if !finished
                     && returned == handle
-                    && at == offset + result.len() as u64
+                    && offset.checked_add(result.len() as u64) == Some(at)
                     && actual.0 == version =>
                 {
-                    if result.len() as u64 + data.len() as u64 > bytes {
+                    let received = (result.len() as u64)
+                        .checked_add(data.len() as u64)
+                        .ok_or("local read length overflow")?;
+                    if received > bytes {
                         return Err("local read exceeded its requested extent".to_owned());
                     }
                     result.extend(data);
@@ -276,6 +279,11 @@ impl LocalClient {
         Ok(())
     }
 
+    /// Discard unobserved local transfer receipts when their halo group is abandoned.
+    pub fn abandon_transfers(&mut self) {
+        self.transfers.clear();
+    }
+
     /// Sum `elements` little-endian i32 cells at a byte offset into an i64 worker partial.
     ///
     /// The worker checks the version and producer dependency (`after == 0` means ready). The
@@ -344,11 +352,11 @@ impl LocalClient {
     /// Return the first local worker statistics receipt without aggregating it.
     ///
     /// # Errors
-    /// Returns worker failures or an absent/non-statistics first response.
+    /// Returns worker failures or a response that is not exactly one statistics receipt.
     pub fn inspect(&mut self) -> Result<wire::WorkerStats, String> {
         let response = self.worker.request(Message::Inspect)?;
-        match response.into_iter().next() {
-            Some(Message::Stats(stats)) => Ok(stats),
+        match response.as_slice() {
+            [Message::Stats(stats)] => Ok(stats.clone()),
             _ => Err("local inspection was incomplete".to_owned()),
         }
     }

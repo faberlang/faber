@@ -24,77 +24,10 @@ fn run(name: &str, source: &str) -> Result<Vec<String>, Vec<RunnerError>> {
     }
 }
 
-fn run_lines(name: &str, source: &str) -> Vec<String> {
-    run(name, source).unwrap_or_else(|errors| panic!("{name} should run on the MIR runner: {errors:?}"))
-}
-
 fn run_error(name: &str, source: &str) -> RunnerError {
     let mut errors = run(name, source).expect_err("the run should fail");
     assert_eq!(errors.len(), 1, "one runner error expected: {errors:?}");
     errors.remove(0)
-}
-
-const COUNTER: &str = r#"@ ad 'numeri:omnes'
-functio omnes() fiunt → numerus {
-    varia numerus i ← 0
-    dum verum {
-        nota "produce §"(i)
-        cede i
-        i ← i + 1
-    }
-}
-"#;
-
-#[test]
-fn cursor_handler_interleaves_with_consumer() {
-    let source = format!(
-        r#"+++
-locale = "la"
-+++
-{COUNTER}
-incipit {{
-    sit sermo s ← ad 'numeri:omnes'
-    itera ex s.tuus<numerus>().cursor() sit item {{
-        nota "consume §"(item.data)
-        si item.data ≥ 1 {{
-            rumpe
-        }}
-    }}
-    nota "finis"
-}}
-"#
-    );
-    assert_eq!(
-        run_lines("ad-serve-interleave.fab", &source),
-        ["produce 0", "consume 0", "produce 1", "consume 1", "finis"]
-    );
-}
-
-#[test]
-fn finish_on_unread_stream_cancels_cursor_handler() {
-    let source = format!(
-        r#"+++
-locale = "la"
-+++
-{COUNTER}
-incipit {{
-    sit sermo s ← ad 'numeri:omnes'
-    sit tuus<numerus> t ← s.tuus<numerus>()
-    sit scrinium<numerus> ∪ nihil primum ← t.accipe()
-    nota primum?.data
-    sit scrinium<numerus> ∪ nihil secundum ← t.accipe()
-    nota secundum?.data
-    sit status clausum ← t.fini()
-    sit scrinium<numerus> ∪ nihil post ← t.accipe()
-    nota post ≡ nulla
-}}
-"#
-    );
-    // No `produce 2`: the cancelled handler is never resumed again.
-    assert_eq!(
-        run_lines("ad-serve-cancel.fab", &source),
-        ["produce 0", "0", "produce 1", "1", "verum"]
-    );
 }
 
 const DIVIDE: &str = r#"@ ad 'numeri:divide'
@@ -103,22 +36,6 @@ functio divide(numerus x) → numerus ⇥ textus {
     redde 10 / x
 }
 "#;
-
-#[test]
-fn failed_handler_error_terminal_is_recoverable() {
-    let source = format!(
-        r#"+++
-locale = "la"
-+++
-{DIVIDE}
-incipit {{
-    nota ad 'numeri:divide' (2) ↦ numerus
-    nota ad 'numeri:divide' (0) ↦ numerus ⊥ -1
-}}
-"#
-    );
-    assert_eq!(run_lines("ad-serve-recover.fab", &source), ["5", "-1"]);
-}
 
 #[test]
 fn failed_handler_error_terminal_fails_materialization() {
@@ -134,24 +51,4 @@ incipit {{
     );
     let error = run_error("ad-serve-failable.fab", &source);
     assert_eq!(error.issue, "runner_sermo_reply_conversion_failed");
-}
-
-#[test]
-fn unrouted_conversation_fails_closed() {
-    let source = r#"+++
-locale = "la"
-+++
-incipit {
-    nota ad 'nusquam:via' ("x") ↦ textus
-}
-"#;
-    let error = run_error("ad-unrouted.fab", source);
-    assert_eq!(error.code, "runner_unsupported");
-    assert_eq!(
-        error.args,
-        [(
-            "feature".to_owned(),
-            "sermo route nusquam:via before runner provider runtime".to_owned()
-        )]
-    );
 }

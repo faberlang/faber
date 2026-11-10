@@ -246,6 +246,16 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        let source_precision = source
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let target_precision = crate::ty::instans_precision(self.types, target);
+        if source_precision.is_some() && target_precision.is_none() {
+            return Err(unsupported("time instant type"));
+        }
+        if let Some(precision) = target_precision {
+            return self.instans_conversion(source, precision, source_precision, recovery);
+        }
         let source_is_tensor = source
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
@@ -395,6 +405,53 @@ impl Emitter<'_> {
             _ => operand,
         };
         Ok(operand.with_effect(effect))
+    }
+
+    /// Convert a text wire to the C instant carrier at its declared precision.
+    ///
+    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid wires
+    /// and values outside its signed nanosecond range trap in the header helper. Recovery is
+    /// deliberately rejected until the C runtime exposes a recoverable instant parser.
+    fn instans_conversion(
+        &mut self,
+        source: &HirExpression,
+        precision: u8,
+        source_precision: Option<u8>,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        if recovery.is_some() {
+            return Err(unsupported("time instant type"));
+        }
+        let value = self.expr(source)?;
+        if let Some(_source_precision) = source_precision {
+            if value.value != Value::Int {
+                return Err(unsupported("instant conversion from a non-instant carrier"));
+            }
+            self.support.need_ints();
+            return Ok(Operand::new(
+                format!("faber_instans_truncate({}, {precision})", value.text),
+                Value::Int,
+            )
+            .with_effect(value.effect));
+        }
+        if value.value == Value::Valor {
+            self.support.need(Helper::Valor);
+            self.support.need_ints();
+            return Ok(Operand::new(
+                format!("faber_instans_from_valor({}, {precision})", value.text),
+                Value::Int,
+            )
+            .with_effect(value.effect));
+        }
+        if value.value != Value::Text && value.value != Value::Valor {
+            return Err(unsupported("time instant type"));
+        }
+        self.support.need_ints();
+        Ok(Operand::new(
+            format!("faber_instans_from_text({}, {precision})", value.text),
+            Value::Int,
+        )
+        .with_effect(value.effect))
     }
 
     /// Emit a same-width scalar bit-pattern view, or delegate a non-view pair.

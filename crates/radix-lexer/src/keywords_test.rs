@@ -409,6 +409,25 @@ fn retired_predicate_sic_and_prae_words_are_not_registry_rows() {
 }
 
 #[test]
+fn gregatim_is_a_distinct_fac_modifier_only_keyword_identity() {
+    let spec = lookup_keyword_spec("gregatim").expect("gregatim registry row");
+    assert_eq!(spec.token_kind, Some(TokenKind::Gregatim));
+    assert_eq!(keyword_token_kind("gregatim"), Some(TokenKind::Gregatim));
+    assert_eq!(
+        keyword_spelling_for_token(&TokenKind::Gregatim),
+        Some("gregatim")
+    );
+    assert_ne!(spec.token_kind, Some(TokenKind::Omnia));
+    let KeywordScope::Contextual(owners) = spec.scope else {
+        panic!("gregatim must be contextual");
+    };
+    assert_eq!(owners, &[KeywordOwner::FacModifier]);
+    let lexed = crate::lex("gregatim");
+    assert!(lexed.success());
+    assert!(matches!(lexed.tokens[0].kind, TokenKind::Ident(_)));
+}
+
+#[test]
 fn annotation_family_keywords_have_identities() {
     let futura = lookup_keyword_spec("futura").expect("futura metadata should be registered");
     assert_eq!(futura.scope, KeywordScope::Annotation);

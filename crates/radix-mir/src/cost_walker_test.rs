@@ -266,13 +266,13 @@ fn walker_emits_one_site_per_basis_family() {
     assert_eq!(bytes.family, CostFamily::OctetiWindowUnpack);
     assert_eq!(bytes.tag, CostTag::Class(CostClass::C0));
 
-    let textus_numerus = by_span(&sites, 300);
-    assert_eq!(textus_numerus.family, CostFamily::TextusToNumerus);
-    assert_eq!(textus_numerus.tag, CostTag::Class(CostClass::C1));
+    let text_number = by_span(&sites, 300);
+    assert_eq!(text_number.family, CostFamily::TextusToNumerus);
+    assert_eq!(text_number.tag, CostTag::Class(CostClass::C1));
 
-    let numerus_textus = by_span(&sites, 400);
-    assert_eq!(numerus_textus.family, CostFamily::NumerusToTextus);
-    assert_eq!(numerus_textus.tag, CostTag::Class(CostClass::C1));
+    let number_text = by_span(&sites, 400);
+    assert_eq!(number_text.family, CostFamily::NumerusToTextus);
+    assert_eq!(number_text.tag, CostTag::Class(CostClass::C1));
 
     let genus = by_span(&sites, 500);
     assert_eq!(genus.family, CostFamily::GenusRecordExtraction);
@@ -287,9 +287,9 @@ fn walker_emits_one_site_per_basis_family() {
     assert_eq!(regex.family, CostFamily::TextusToRegex);
     assert_eq!(regex.tag, CostTag::Class(CostClass::C2));
 
-    let valor_json = by_span(&sites, 800);
-    assert_eq!(valor_json.family, CostFamily::ValorJson);
-    assert_eq!(valor_json.tag, CostTag::Class(CostClass::C3));
+    let value_json = by_span(&sites, 800);
+    assert_eq!(value_json.family, CostFamily::ValorJson);
+    assert_eq!(value_json.tag, CostTag::Class(CostClass::C3));
 
     let foldable = by_span(&sites, 900);
     assert_eq!(foldable.family, CostFamily::TextusToNumerus);

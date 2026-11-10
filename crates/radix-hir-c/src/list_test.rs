@@ -74,6 +74,21 @@ fn copies_and_ordering_allocate_in_the_arena() {
 }
 
 #[test]
+fn float_lists_sum_as_float() {
+    let code = emitted(
+        "main {\n    let list<float> empty ← empty\n    print empty.sum()\n    let list<float> xs ← [1.5, 2.5]\n    let float total ← xs.sum()\n    print total\n}",
+    );
+    assert!(code.contains("faber_list_f64_sum(l_empty)"), "{code}");
+    assert!(code.contains("faber_list_f64_sum(l_xs)"), "{code}");
+}
+
+#[test]
+fn binary32_lists_sum_through_the_exact_float_accumulator() {
+    let code = emitted("main {\n    let list<f32> xs ← [1.5, 2.5]\n    print xs.sum()\n}");
+    assert!(code.contains("faber_list_f32_sum(l_xs)"), "{code}");
+}
+
+#[test]
 fn integer_lists_sum_exactly() {
     let code = emitted("main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.sum()\n}");
     assert!(code.contains("faber_list_i64_sum(l_xs)"), "{code}");
@@ -163,6 +178,22 @@ fn membership_is_the_list_family_contains() {
 }
 
 #[test]
+fn find_returns_the_first_matching_element_as_an_optional() {
+    let code = emitted(
+        "main {\n    let list<int> xs ← [3, 12, 7, 15]\n    print xs.find(int x ∴ x ≻ 10)\n    print xs.find(int x ∴ x ≻ 100)\n}",
+    );
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
+        "{code}"
+    );
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
+        "{code}"
+    );
+}
+
+#[test]
 fn a_higher_order_method_is_an_inlined_loop_over_a_closure() {
     let code = emitted(
         "main {\n    let list<int> xs ← [1, 2, 3] ∷ list<int>\n    print xs.filter(int x ∴ x % 2 ≡ 0)\n}",
@@ -171,6 +202,34 @@ fn a_higher_order_method_is_an_inlined_loop_over_a_closure() {
     assert!(code.contains("faber_list_i64_new(faber_a, 0)"), "{code}");
     assert!(
         code.contains("faber_list_i64_push(faber_a, faber_ho_out"),
+        "{code}"
+    );
+}
+
+#[test]
+fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optional() {
+    let code = emitted(
+        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    print xs.find((int ∪ none x) → bool ∴ x ≢ null)\n}",
+    );
+    assert!(code.contains("faber_opt_i64 p_x"), "{code}");
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(
+        code.contains("faber_ho_result = faber_ho_e; break;"),
+        "{code}"
+    );
+    assert!(code.contains("faber_ho_src = l_xs"), "{code}");
+}
+
+#[test]
+fn find_on_nonoptional_elements_wraps_the_match_in_noneable_result_storage() {
+    let code =
+        emitted("main {\n    let list<int> xs ← [1, 2]\n    print xs.find(int x ∴ x ≻ 1)\n}");
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_result = {0};"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_ho_result = ((faber_opt_i64){true, faber_ho_e}); break;"),
         "{code}"
     );
 }
@@ -187,5 +246,46 @@ fn reduce_carries_the_accumulator_and_cumulate_collects_the_runs() {
     assert!(
         code.contains("faber_list_i64_push(faber_a, faber_ho_out, faber_ho_acc)"),
         "{code}"
+    );
+}
+
+#[test]
+fn constant_integer_list_reads_join_the_checked_narrow_arithmetic_path() {
+    let code = emitted(
+        "main {\n    let list<int> xs ← [2, 3]\n    let int total ← xs[0] + xs[1]\n    print total\n}",
+    );
+    assert!(
+        code.contains("faber_add_o(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_o ? faber_store_i64(faber_add(faber_list_i64_at(l_xs, INT64_C(0))"),
+        "{code}"
+    );
+
+    let dynamic = emitted(
+        "main {\n    let list<int> xs ← [2, 3]\n    mut int i ← 0\n    let int total ← xs[i] + xs[i + 1]\n    print total\n}",
+    );
+    assert!(
+        !dynamic.contains("faber_add_o(faber_list_i64_at"),
+        "{dynamic}"
+    );
+}
+
+#[test]
+fn effectful_and_modular_list_reads_stay_exact() {
+    let effectful = emitted(
+        "fn source() → list<int> {\n    print \"source\"\n    return [2, 3]\n}\nmain {\n    mut int i ← 0\n    let int total ← source()[i] + 1\n    print total\n}",
+    );
+    assert!(!effectful.contains("faber_add_o"), "{effectful}");
+    assert!(effectful.contains("faber_add("), "{effectful}");
+
+    let modular = emitted(
+        "main {\n    let list<wrapping<u8>> xs ← [255]\n    let wrapping<u8> total ← xs[0] + 2\n    print total\n}",
+    );
+    assert!(!modular.contains("faber_add_o"), "{modular}");
+    assert!(
+        modular.contains("faber_store_wrapping_u8(faber_add_wide(faber_list_u8_at"),
+        "{modular}"
     );
 }

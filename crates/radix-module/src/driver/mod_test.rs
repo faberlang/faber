@@ -117,17 +117,16 @@ pub(crate) fn faber_emit(name: &str, source: &str) -> crate::driver::FaberReemit
 
 #[cfg(feature = "hir-faber")]
 #[test]
-fn reemit_refuses_inline_comments_it_cannot_preserve() {
+fn reemit_preserves_inline_comments_on_their_syntax_boundaries() {
     let source = "functio f() → vacuum {\n  sit numerus x ← 1 # trailing\n}\n";
     let result = faber_emit("inline-comment.fab", source);
-    assert!(result.output.is_none(), "inline comment must not be dropped");
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("inline_comment_not_preserved"))
-        .unwrap_or_else(|| panic!("named comment-preservation refusal; diagnostics: {:?}", result.diagnostics));
-    assert_eq!(diagnostic.code, Some("CODEGEN001"));
-    assert_eq!(diagnostic.phase, crate::diagnostics::DiagnosticPhase::Codegen);
+    assert!(
+        result.success(),
+        "comment-preserving re-emission failed: {:?}",
+        result.diagnostics
+    );
+    let emitted = result.output.expect("emitted source").code;
+    assert!(emitted.contains("x ← 1 # trailing"), "comment moved or dropped:\n{emitted}");
 }
 
 pub(crate) fn compile_rust_source_with_rustc(code: &str, label: &str) -> std::path::PathBuf {
@@ -576,7 +575,7 @@ fn compile_rust_success_emits_output() {
     assert!(result.success());
     let output = rust_output(result);
     assert!(output.code.contains("fn main()"));
-    assert!(output.code.contains("println!"));
+    assert!(output.code.contains("format_args!(\"{}\", 42)"));
 }
 
 #[cfg(feature = "hir-rust")]

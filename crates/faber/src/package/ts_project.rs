@@ -104,7 +104,7 @@ pub(crate) fn generate_ts_project_files(
         let Some(unit) = package.nodes.get(&id) else {
             continue;
         };
-        let is_entry = unit.path == entry.path;
+        let is_entry = package.entry.as_ref() == Some(&id);
         let stem = unit
             .path
             .file_stem()

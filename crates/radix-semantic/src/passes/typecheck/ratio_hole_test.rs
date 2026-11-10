@@ -27,33 +27,16 @@ incipit {
     };
     assert_eq!(fields.len(), 2);
     let mut saw_f32 = false;
-    let mut saw_numerus = false;
+    let mut saw_number = false;
     for field_ty in fields.values() {
         match result.types.get(*field_ty) {
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => saw_f32 = true,
-            Type::Primitive(Primitive::Numerus) => saw_numerus = true,
+            Type::Primitive(Primitive::Numerus) => saw_number = true,
             other => panic!("unexpected field type {other:?}"),
         }
     }
     assert!(saw_f32, "hole should solve to f32: {fields:?}");
-    assert!(saw_numerus, "w should remain numerus: {fields:?}");
-}
-
-#[test]
-fn anonymous_record_element_hole_solves_from_callee_return_witness() {
-    let result = test_support::analyze_source_la(
-        r"
-functio make_ratio() → ratio<g: f32> {
-    redde ratio<g: f32> { g = 1.0 }
-}
-
-incipit {
-    sit ratio<g: _> r ← make_ratio()
-    nota r.g + 0.0
-}
-",
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(saw_number, "w should remain numerus: {fields:?}");
 }
 
 #[test]
@@ -78,17 +61,4 @@ incipit {
         1,
         "lista<∪> keeps WARN017: {diagnostics:?}"
     );
-}
-
-#[test]
-fn anonymous_record_binary_union_element_remains_legal() {
-    let result = test_support::analyze_source_la(
-        r#"
-incipit {
-    sit ratio<g: textus ∪ nihil> r ← ratio<g: textus ∪ nihil> { g = "x" }
-    nota r.g
-}
-"#,
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }

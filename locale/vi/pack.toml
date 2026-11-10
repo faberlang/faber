@@ -101,6 +101,8 @@ axis = "trục"
 lege = "đọc"
 lineam = "dòng"
 omnia = "tất_cả"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "theo_lô"
 machina = "thiết_bị"
 idonea = "đủ_điều_kiện"
 scriptum = "văn_bản_hóa"
@@ -391,10 +393,6 @@ help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn
 [diagnostics.CODEGEN001]
 message = "không thể tái phát sinh mã nguồn"
 help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format và convert chưa thể giữ comment cuối dòng được chấp nhận"
-help = "giữ nguyên mã nguồn cho đến khi hỗ trợ tái phát sinh bảo toàn comment"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -801,8 +799,8 @@ message = "'{cape}' phải đứng trước '{dum}' trong vòng lặp '{fac}'"
 help = "viết trình xử lý trước điều kiện: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "khối '{fac}' chỉ nhận một từ bổ nghĩa, không dùng '{omnia}' cùng '{machina}'"
-help = "'{machina}' đã giao mọi lỗi một lần ở cuối khối; bỏ '{omnia}'"
+message = "khối '{fac}' chỉ nhận một từ bổ nghĩa; '{gregatim}' và '{omnia}' kiểu cũ dùng cùng một vị trí"
+help = "chỉ dùng một từ bổ nghĩa: '{gregatim}' là từ bổ nghĩa theo lô chuẩn; '{omnia}' kiểu cũ vẫn được chấp nhận ở cùng vị trí"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "dấu phẩy không còn ngăn cách các đối tượng của '{discerne}'"
@@ -1665,8 +1663,8 @@ message = "f64 không được hỗ trợ trong kernel nucleum"
 help = "dùng f32 cho các giá trị kernel dấu phẩy động"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "việc ghi với độ rộng {width} có thể gây lỗi trong kernel nucleum"
-help = "chứng minh việc ghi nằm trong phạm vi hoặc dùng cell bao hoặc bão hòa"
+message = "việc ghi với độ rộng {width} không thể vừa trong kernel nucleum: không giá trị nào nó tạo ra là vừa"
+help = "mọi lần thực thi việc ghi này đều gây lỗi; hãy đổi giá trị, hoặc ghi vào cell rộng hơn, cell bao hoặc bão hòa"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "vùng '{fac} {machina}' không được chứa vùng '{fac} {machina}' khác"
@@ -4174,9 +4172,19 @@ radix_cubica = "căn_bậc_ba"
 exponentia = "hàm_mũ"
 logarithmus = "lôgarit_tự_nhiên"
 logarithmus_decimalis = "lôgarit_thập_phân"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "kích_hoạt_relu"
 crux_entropia = "entropy_chéo"
 activatio_softmax = "kích_hoạt_softmax"

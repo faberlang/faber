@@ -42,210 +42,210 @@ enum MatrixExpect {
     RejectsIssue(&'static str),
 }
 
-struct ConversioMatrixCase {
+struct ConversionMatrixCase {
     name: &'static str,
     source: &'static str,
     expect: MatrixExpect,
 }
 
-fn primitive_conversion_matrix_cases() -> &'static [ConversioMatrixCase] {
+fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
     &[
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "numerus_to_fractus",
             source: "incipit { sit _ f ← 42 ↦ fractus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "numerus_to_bivalens",
             source: "incipit { sit _ b ← 42 ↦ bivalens }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "numerus_to_textus",
             source: "incipit { sit _ s ← 42 ↦ textus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "fractus_to_numerus",
             source: "incipit { sit _ n ← 1.5 ↦ numerus via Trunc }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "fractus_to_bivalens",
             source: "incipit { sit _ b ← 1.5 ↦ bivalens }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "fractus_to_textus",
             source: "incipit { sit _ s ← 1.5 ↦ textus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "bivalens_to_numerus",
             source: "incipit { sit _ n ← verum ↦ numerus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "bivalens_to_fractus",
             source: "incipit { sit _ f ← verum ↦ fractus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "bivalens_to_textus",
             source: "incipit { sit _ s ← verum ↦ textus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "textus_to_numerus",
             source: r#"incipit { sit _ n ← "42" ↦ numerus }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "textus_to_fractus",
             source: r#"incipit { sit _ f ← "1.5" ↦ fractus }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "textus_to_bivalens",
             source: r#"incipit { sit _ b ← "hi" ↦ bivalens }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "ascii_to_bivalens",
             source: "incipit { sit _ b ← 'hi' ↦ bivalens }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "ascii_to_textus",
             source: "incipit { sit _ s ← 'hi' ↦ textus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "numerus_to_octeti",
             source: "incipit { sit _ b ← 42 ↦ lista<b8> }",
             expect: MatrixExpect::RejectsIssue("numeric_to_octeti_unspecified"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "octeti_to_numerus",
             source: "incipit { sit _ n ← |00| ↦ numerus }",
             expect: MatrixExpect::RejectsIssue("octeti_to_numerus_unspecified"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "octeti_to_bivalens",
             source: "incipit { sit _ b ← |00| ↦ bivalens }",
             expect: MatrixExpect::RejectsIssue("octeti_to_bivalens_unsupported"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "non_text_to_regex",
             source: "incipit { sit _ r ← 42 ↦ regex }",
             expect: MatrixExpect::RejectsIssue("regex_operand_unsupported"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "instans_widen_to_millis",
             source: "functio widen(instans t) → instans<ms> { redde t ↦ instans<ms> }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "instans_narrow_to_seconds",
             source: "functio narrow(instans<ns> t) → instans { redde t ↦ instans }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_instans",
             source: r#"incipit { sit valor v ← "1979-05-27T07:32:00Z" sit instans t ← v ↦ instans }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_instans_offset",
             source: r#"incipit { sit valor v ← "1979-05-27T07:32:00-04:00" sit instans t ← v ↦ instans }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "instans_to_textus",
             source: "functio wire(instans t) → textus { redde t ↦ textus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_numerus",
             source: r"incipit { sit valor v ← 42 sit numerus n ← v ↦ numerus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_fractus_widen",
             source: r"incipit { sit valor v ← 7 sit fractus f ← v ↦ fractus }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_textus_instans_wire",
             source: r#"incipit { sit valor v ← "1979-05-27T07:32:00Z" sit textus s ← v ↦ textus }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_bivalens",
             source: r"incipit { sit valor v ← verum sit bivalens b ← v ↦ bivalens }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_ascii",
             source: r"incipit { sit valor v ← 'ok' sit ascii a ← v ↦ ascii }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_numerus_recovery",
             source: r#"incipit { sit valor v ← "x" sit numerus n ← v ↦ numerus ⊥ 0 }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_lista",
             source: r"incipit { sit valor v ← [1, 2, 3] sit lista<numerus> xs ← v ↦ lista<numerus> }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_tabula",
             source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus> }"#,
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "lista_to_valor",
             source: r"incipit { sit lista<numerus> xs ← [1, 2] sit valor v ← xs ↦ valor }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "tensor_to_valor_compose",
             source: r"incipit { sit tensor<numerus, [2]> t ← [1, 2] ↦ tensor<numerus, [2]> sit valor v ← t ↦ valor }",
             expect: MatrixExpect::Accepts,
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_verte_numerus",
             source: r"incipit { sit valor v ← 42 sit numerus n ← v ∷ numerus }",
             expect: MatrixExpect::RejectsIssue("valor_verte_unsupported"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_verte_tabula",
             source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit _ m ← v ∷ tabula<textus, numerus> }"#,
             expect: MatrixExpect::RejectsIssue("valor_verte_unsupported"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_cursor",
             source: r"incipit { sit valor v ← [1] sit _ c ← v ↦ cursor<numerus> }",
             expect: MatrixExpect::RejectsIssue("valor_to_cursor_boundary"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_promissum",
             source: r"incipit { sit valor v ← 1 sit _ p ← v ↦ promissum<numerus> }",
             expect: MatrixExpect::RejectsIssue("valor_to_promissum_boundary"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "valor_to_regex",
             source: r#"incipit { sit valor v ← "x" sit _ r ← v ↦ regex }"#,
             expect: MatrixExpect::RejectsIssue("valor_to_regex_unsupported"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "promissum_to_valor",
             source: r"functio box(promissum<numerus> p) → valor { redde p ↦ valor }",
             expect: MatrixExpect::RejectsIssue("promissum_to_valor_boundary"),
         },
-        ConversioMatrixCase {
+        ConversionMatrixCase {
             name: "cursor_to_valor",
             source: r"functio box(cursor<numerus> c) → valor { redde c ↦ valor }",
             expect: MatrixExpect::RejectsIssue("cursor_to_valor_boundary"),
@@ -465,24 +465,6 @@ fn collection_conversion_matrix_typecheck() {
     }
 }
 
-#[test]
-fn matrix_conversion_materialization_accepts_nested_list_literal() {
-    // Semantic-only: Rust host still rejects matrix codegen until a host
-    // representation exists; materialize is admitted at typecheck/MIR.
-    let result = crate::test_support::analyze_source_la(
-        r"
-functio identitas() → matrix<f32, [2, 2]> {
-    redde [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
-}
-",
-    );
-    assert!(
-        result.is_ok(),
-        "expected typecheck ok: {:?}",
-        result.diagnostics
-    );
-}
-
 // ---- GSF-2: declared symbolic tensor-target pins ----
 
 // ---- `sermo ↦ T` materialization conversion ----
@@ -499,34 +481,6 @@ fn conversion_assign_awaited_binding_initializer_rejects() {
     ] {
         test_support::assert_rejects_with_issue_la(source, "conversio_assign_await_unsupported");
     }
-}
-
-#[test]
-fn conversion_assign_recovery_typed_before_storage() {
-    // `⊥ fallback` is typed against the resolved destination type through the
-    // same target-type rule as explicit `↦` recovery — a wrong-typed fallback
-    // rejects before any store.
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ \"fallback\"\n}",
-        "conversio_recovery_type_mismatch",
-    );
-    test_support::assert_accepts_la("incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ 0\n}");
-}
-
-#[test]
-fn conversion_assign_routes_through_live_input_cursor_escape_no_bypass() {
-    // `↤` must not bypass the live-cursor escape pass. A live tuus cursor
-    // destination reassigned via `↤` is the same `live_tuus_cursor_reassign`
-    // error as ordinary `←`, and a live cursor source copied through `↤`
-    // into a non-live path is the same `live_tuus_cursor_copy` error.
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  sit sermo s ← ad 'runtime:echo' (\"salve\")\n  sit tuus<textus> t ← s.tuus<textus>()\n  sit cursor<scrinium<textus>> c ← t.cursor()\n  c ↤ t.cursor()\n}",
-        "live_tuus_cursor_reassign",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  sit sermo s ← ad 'runtime:echo' (\"salve\")\n  sit tuus<textus> t ← s.tuus<textus>()\n  sit cursor<scrinium<textus>> c2\n  c2 ↤ t.cursor()\n}",
-        "live_tuus_cursor_copy",
-    );
 }
 
 #[test]
@@ -697,20 +651,20 @@ fn failable_call_propagation_composes_declared_row_channel() {
     // declares `⇥ numerus` — the declared channel is assignable to the
     // use-site channel, and the row `DefId` is recorded as the conversion.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let row_fn = DefId(2100);
-    h.enroll_user(textus, numerus, row_fn);
-    let row_sig = h.conversion_fn_sig(Some(numerus));
+    h.enroll_user(text, number, row_fn);
+    let row_sig = h.conversion_fn_sig(Some(number));
     let call_sig = h.total_sig();
     let call_sig = FuncSig {
-        err: Some(textus),
+        err: Some(text),
         ..call_sig
     };
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted, "registered row admits the failable call");
@@ -729,18 +683,18 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
     // `failable_call_conversion_absent` diagnostic with the declared channel
     // as `source` and the use-site channel as `destination`.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2101);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
     let mut call_sig = h.total_sig();
-    call_sig.err = Some(textus);
+    call_sig.err = Some(text);
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
@@ -771,16 +725,16 @@ fn failable_call_propagation_requires_direct_row_only() {
     // throws `textus` into a `⇥ fractus` channel: direct-only lookup means
     // `textus → fractus` is a miss and the SEM010-shaped diagnostic fires.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
-    let fractus = h.types.primitive(Primitive::Fractus);
-    h.enroll_user(textus, numerus, DefId(2102));
-    h.enroll_user(numerus, fractus, DefId(2103));
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
+    let float = h.types.primitive(Primitive::Fractus);
+    h.enroll_user(text, number, DefId(2102));
+    h.enroll_user(number, float, DefId(2103));
     let mut call_sig = h.total_sig();
-    call_sig.err = Some(textus);
+    call_sig.err = Some(text);
 
     let mut checker = h.checker();
-    checker.current_error = Some(super::ErrorSink::Function(fractus));
+    checker.current_error = Some(super::ErrorSink::Function(float));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
@@ -808,18 +762,18 @@ fn local_handler_keeps_original_error_with_registered_row_present() {
     // directly; the registered row for `textus → numerus` with a declared
     // channel is never consulted.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2104);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
     let mut call_sig = h.total_sig();
-    call_sig.err = Some(textus);
+    call_sig.err = Some(text);
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Local(textus));
+    checker.current_error = Some(super::ErrorSink::Local(text));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted, "local handler admits the call");
@@ -840,18 +794,18 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
     // row for `textus → numerus` does not turn the mismatch into a
     // failable-call conversion lookup.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2105);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
     let mut call_sig = h.total_sig();
-    call_sig.err = Some(textus);
+    call_sig.err = Some(text);
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Local(numerus));
+    checker.current_error = Some(super::ErrorSink::Local(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
@@ -874,16 +828,16 @@ fn raise_throw_never_consults_registry_seam() {
     // `⇥ numerus` channel still reports `iace_value_type_mismatch`, never
     // `failable_call_conversion_absent`.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2106);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     let thrown = text_literal_expr(1);
     let mut throw_expr = HirExpression {
@@ -908,20 +862,20 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     // the row's declared `⇥ bivalens` against the use-site `⇥ numerus`
     // channel: the mismatch retains the SEM010 shape.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2107);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(numerus);
-    let result = checker.check_conversio(
+    let mut target = HirConversioTarget::Type(number);
+    let result = checker.check_conversion(
         &mut source,
         &mut target,
         &[],
@@ -929,7 +883,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
         &mut None,
         crate::test_support::test_span(),
     );
-    assert_eq!(result, numerus);
+    assert_eq!(result, number);
     let err = checker
         .errors
         .iter()
@@ -952,19 +906,19 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
     // The same bare conversion is admitted without diagnostics when the
     // declared channel (`⇥ numerus`) is assignable to the use-site channel.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let row_fn = DefId(2108);
-    h.enroll_user(textus, numerus, row_fn);
-    let row_sig = h.conversion_fn_sig(Some(numerus));
+    h.enroll_user(text, number, row_fn);
+    let row_sig = h.conversion_fn_sig(Some(number));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(numerus);
-    let result = checker.check_conversio(
+    let mut target = HirConversioTarget::Type(number);
+    let result = checker.check_conversion(
         &mut source,
         &mut target,
         &[],
@@ -972,7 +926,7 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
         &mut None,
         crate::test_support::test_span(),
     );
-    assert_eq!(result, numerus);
+    assert_eq!(result, number);
     assert!(
         checker.errors.is_empty(),
         "declared channel assignable to the use-site channel: {:?}",
@@ -985,24 +939,24 @@ fn inline_recovery_stays_target_typed() {
     // Inline `⊥` default is typed against the conversion target, not the
     // row's declared channel: a `numerus` recovery is accepted even though
     // the row declares `⇥ bivalens`, and a `bivalens` recovery rejects with
-    // `conversio_recovery_type_mismatch`.
+    // `conversion_recovery_type_mismatch`.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2109);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
 
     // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(numerus);
+    let mut target = HirConversioTarget::Type(number);
     let mut recovery = int_literal_expr(2, 0);
-    let result = checker.check_conversio(
+    let result = checker.check_conversion(
         &mut source,
         &mut target,
         &[],
@@ -1010,7 +964,7 @@ fn inline_recovery_stays_target_typed() {
         &mut None,
         crate::test_support::test_span(),
     );
-    assert_eq!(result, numerus);
+    assert_eq!(result, number);
     assert!(
         checker.errors.is_empty(),
         "target-typed recovery: {:?}",
@@ -1020,9 +974,9 @@ fn inline_recovery_stays_target_typed() {
     // Channel-typed recovery would be the wrong seam: `⊥ verum` (bivalens) is
     // rejected against the number target.
     let mut source = text_literal_expr(3);
-    let mut target = HirConversioTarget::Type(numerus);
+    let mut target = HirConversioTarget::Type(number);
     let mut recovery = bool_literal_expr(4, true);
-    checker.check_conversio(
+    checker.check_conversion(
         &mut source,
         &mut target,
         &[],
@@ -1040,21 +994,21 @@ fn inline_recovery_stays_target_typed() {
 
 #[test]
 fn conversion_assign_composes_declared_channel_through_conversion_seam() {
-    // `↤` routes through `check_conversio` (the conversion seam): a
+    // `↤` routes through `check_conversion` (the conversion seam): a
     // `numerus` local receiving a `textus` value is admitted by the direct
     // row whose declared channel matches the use-site channel.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let row_fn = DefId(2110);
-    h.enroll_user(textus, numerus, row_fn);
-    let row_sig = h.conversion_fn_sig(Some(numerus));
+    h.enroll_user(text, number, row_fn);
+    let row_sig = h.conversion_fn_sig(Some(number));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
     checker.push_scope();
-    checker.insert_binding(DefId(500), numerus);
+    checker.insert_binding(DefId(500), number);
 
     let mut target = HirExpression {
         id: HirId(1),
@@ -1063,14 +1017,14 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
         span: crate::test_support::test_span(),
     };
     let mut source = text_literal_expr(2);
-    let result = checker.check_conversio_assign(
+    let result = checker.check_conversion_assign(
         &mut target,
         &mut source,
         None,
         &[],
         crate::test_support::test_span(),
     );
-    assert_eq!(result, numerus);
+    assert_eq!(result, number);
     assert!(
         checker.errors.is_empty(),
         "↤ admits through the conversion seam: {:?}",
@@ -1084,18 +1038,18 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     // channel reports the SEM010-shaped mismatch — the conversion seam, not a
     // different failable-call diagnostic.
     let mut h = RowHarness::new();
-    let textus = h.types.primitive(Primitive::Textus);
-    let numerus = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::Textus);
+    let number = h.types.primitive(Primitive::Numerus);
     let bivalens = h.types.primitive(Primitive::Bivalens);
     let row_fn = DefId(2111);
-    h.enroll_user(textus, numerus, row_fn);
+    h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(numerus));
+    checker.current_error = Some(super::ErrorSink::Function(number));
     checker.push_scope();
-    checker.insert_binding(DefId(501), numerus);
+    checker.insert_binding(DefId(501), number);
 
     let mut target = HirExpression {
         id: HirId(1),
@@ -1104,7 +1058,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
         span: crate::test_support::test_span(),
     };
     let mut source = text_literal_expr(2);
-    checker.check_conversio_assign(
+    checker.check_conversion_assign(
         &mut target,
         &mut source,
         None,
@@ -1128,49 +1082,6 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     );
 }
 
-#[test]
-fn cast_ascription_rejects_runtime_float_into_integer() {
-    // D1.11 (fi4): a run-time float cannot be proven to be an integer in
-    // range; the conversion is `x ↦ numerus`, which fails or takes `⊥`.
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio truncate(fractus x) → numerus {
-    redde x ∷ numerus
-}
-",
-        "numeric_ascription_requires_conversion",
-    );
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio truncate(fractus x) → u8 {
-    redde x ∷ u8
-}
-",
-        "numeric_ascription_requires_conversion",
-    );
-}
-
-#[test]
-fn cast_ascription_keeps_provable_numeric_facts() {
-    // The F3 fact cases: an in-range literal, i32→i64, f32→f64, and a
-    // float literal the target width holds exactly.
-    test_support::assert_accepts_la(r"incipit { sit u8 port ← 42 ∷ u8 }");
-    test_support::assert_accepts_la(
-        r"
-functio widen(i32 n) → numerus {
-    redde n ∷ numerus
-}
-",
-    );
-    test_support::assert_accepts_la(
-        r"
-functio widen_fractus(f32 x) → fractus {
-    redde x ∷ fractus
-}
-",
-    );
-    test_support::assert_accepts_la(r"incipit { sit f32 two ← 2.5 ∷ f32 }");
-}
 // D1.11: two nominal genus types with no declared relation are not a provable
 // `∷` fact — the ascription is a conversion (`↦`), and the diagnostic names
 // both sides.

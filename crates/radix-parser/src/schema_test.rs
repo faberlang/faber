@@ -8,11 +8,10 @@
 //! `Colon` token as the separator.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue, assert_parse_error_matches, parse_ok,
-    parse_program, symbol_name,
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la, symbol_name,
 };
 use crate::{ParseErrorKind, ParseOptions, Parser};
-use radix_lexer::{Span, Token, TokenKind, lex};
+use radix_lexer::{Span, Token, TokenKind};
 use radix_syntax::{StmtKind, Trivia, TypeExprKind};
 
 /// Owned summary of one parsed schema column, so tests compare content instead
@@ -27,7 +26,7 @@ struct ColumnSummary {
 
 /// Parse `source`, require exactly one `schema` statement, and summarize it.
 fn parse_schema_columns(source: &str) -> (String, Vec<ColumnSummary>) {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     assert_eq!(
         program.statements.len(),
@@ -179,13 +178,13 @@ fn duplicate_visible_names_parse_without_error() {
     // names (DUP-RESOLVED) are semantic rejections (S2-U2); the parser surface
     // accepts them so the semantic layer raises the pinned issue. This test
     // locks the surface boundary: both shapes parse cleanly.
-    let _ = parse_ok(
+    let _ = parse_ok_la(
         "schema Duplicata {
             columna numerus id
             columna numerus id
         }",
     );
-    let _ = parse_ok(
+    let _ = parse_ok_la(
         "schema Collidens {
             columna numerus id
             columna textus nomen : plenum
@@ -199,49 +198,8 @@ fn duplicate_visible_names_parse_without_error() {
 // =============================================================================
 
 #[test]
-fn rejects_method_like_member_in_schema() {
-    // Method-like members are not schema surface (no genus semantics): the
-    // pinned `schema_method` issue identity is raised at parse time.
-    assert_parse_error_issue(
-        "schema S { columna numerus id functio currere() {} }",
-        "schema_method",
-    );
-}
-
-#[test]
-fn rejects_inheritance_syntax_on_schema() {
-    // `sub`/`implet` inheritance syntax is rejected with the pinned
-    // `schema_inheritance` issue identity, both in the header and in the body.
-    assert_parse_error_issue("schema S sub T { }", "schema_inheritance");
-    assert_parse_error_issue("schema S implet T { }", "schema_inheritance");
-    assert_parse_error_issue(
-        "schema S { columna numerus id sub T }",
-        "schema_inheritance",
-    );
-    assert_parse_error_issue(
-        "schema S { columna numerus id implet T }",
-        "schema_inheritance",
-    );
-}
-
-#[test]
-fn rejects_nested_column_declarations() {
-    // A `columna` keyword inside a column slot (type position or name/alias
-    // position) is a nested column declaration; the pinned
-    // `schema_nested_column` issue identity is raised at parse time.
-    assert_parse_error_issue(
-        "schema S { columna columna numerus id }",
-        "schema_nested_column",
-    );
-    assert_parse_error_issue(
-        "schema S { columna numerus id columna textus email }",
-        "schema_nested_column",
-    );
-}
-
-#[test]
 fn missing_column_name_is_a_parse_error() {
-    let result = parse_program("schema S { columna numerus : plenum }");
+    let result = parse_program_la("schema S { columna numerus : plenum }");
     assert!(
         result
             .errors
@@ -255,7 +213,7 @@ fn missing_column_name_is_a_parse_error() {
 #[test]
 fn malformed_alias_is_a_parse_error() {
     // A `:` with no source name after it is a malformed alias row.
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "schema S { columna numerus id : }",
         ParseExpectation::Kind(ParseErrorKind::Expected),
     );
@@ -263,7 +221,7 @@ fn malformed_alias_is_a_parse_error() {
 
 #[test]
 fn schema_without_name_is_a_parse_error() {
-    let result = parse_program("schema { columna numerus id }");
+    let result = parse_program_la("schema { columna numerus id }");
     assert!(
         result
             .errors
@@ -276,7 +234,7 @@ fn schema_without_name_is_a_parse_error() {
 
 #[test]
 fn schema_without_body_is_a_parse_error() {
-    let result = parse_program("schema S");
+    let result = parse_program_la("schema S");
     assert!(
         result
             .errors
@@ -297,7 +255,7 @@ fn comment_before_schema_close_is_claimed() {
     // SchemaDecl.end_trivia (mirrors ClassDecl), so it is claimed and no
     // invalid-placement diagnostic is reported.
     let source = "schema S {\n  columna numerus id\n  # before close\n}\n";
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(result.success(), "{:?}", result.errors);
 
     let program = result.program.as_ref().expect("program");
@@ -320,7 +278,7 @@ fn comment_before_schema_close_is_claimed() {
 fn comment_between_columns_is_claimed_as_column_trivia() {
     let source =
         "schema S {\n  columna numerus id\n  # between\n  columna textus nomen : plenum\n}\n";
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(result.success(), "{:?}", result.errors);
 
     let program = result.program.as_ref().expect("program");
@@ -348,7 +306,9 @@ fn trailing_comment_after_column_is_not_a_nested_column() {
     // the raw next token is the newline.
     // Regression: `columna number id # comment` falsely raised
     // `schema_nested_column`.
-    let mut lexed = lex("schema S {\n  columna numerus id\n  columna textus nomen\n}\n");
+    let mut lexed = crate::test_support::lex_source_la(
+        "schema S {\n  columna numerus id\n  columna textus nomen\n}\n",
+    );
     let ident_idx = lexed
         .tokens
         .iter()

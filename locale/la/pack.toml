@@ -94,6 +94,7 @@ axis = "axis"
 lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
+gregatim = "gregatim"
 machina = "machina"
 idonea = "idonea"
 praefixum = "praefixum"
@@ -404,10 +405,6 @@ help = "Commentarium pone post sententiam perfectam vel post aperturam corporis;
 [diagnostics.CODEGEN001]
 message = "codicis iterata scriptio defecit"
 help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format et convert commentaria lineae fines accepta nondum servare possunt"
-help = "fontem immutatum relinque donec iterata scriptio commentaria servet"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
@@ -946,8 +943,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem ad summum capit"
-help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
+message = "blocus '{fac}' unum modificatorem tantum capit; '{gregatim}' et vetus '{omnia}' eundem locum occupant"
+help = "unum modificatorem tantum retine: '{gregatim}' est modificator gregatim canonicus, et vetus '{omnia}' in eodem loco adhuc accipitur"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
@@ -1044,6 +1041,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
+
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
 
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
@@ -1885,8 +1886,8 @@ message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "conditio latitudinis {width} in nucleo deficere potest"
-help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+message = "conditio latitudinis {width} in nucleo capi non potest: nullus valor quem gignit capitur"
+help = "omnis conditio huius deficeret; muta valorem, aut cella latiore, volvente (`modulus`) vel saturata (`saturatus`) utere"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"

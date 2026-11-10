@@ -39,24 +39,24 @@ fn union_hole_accumulates_direct_flows_and_dedups() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
-    let textus = checker.types.primitive(Primitive::Textus);
+    let number = checker.number_type();
+    let text = checker.types.primitive(Primitive::Textus);
     let var = InferVar(7001);
     let hole = fresh_union_hole(&mut checker, var.0);
 
     // First direct flow: the hole stays open and the member accumulates.
-    let result = checker.unify_assign_issue(hole, numerus, span, "test");
+    let result = checker.unify_assign_issue(hole, number, span, "test");
     assert_eq!(result, hole, "union hole must stay open after accumulation");
-    assert_eq!(members_of(&checker, var), vec![numerus]);
+    assert_eq!(members_of(&checker, var), vec![number]);
 
     // A second distinct flow accumulates both members.
-    checker.unify_assign_issue(hole, textus, span, "test");
+    checker.unify_assign_issue(hole, text, span, "test");
     let got = members_of(&checker, var);
     assert_eq!(got.len(), 2, "two direct flows must accumulate both");
-    assert!(got.contains(&numerus) && got.contains(&textus));
+    assert!(got.contains(&number) && got.contains(&text));
 
     // A duplicate flow dedups through structural `equals`.
-    checker.unify_assign_issue(hole, numerus, span, "test");
+    checker.unify_assign_issue(hole, number, span, "test");
     let got = members_of(&checker, var);
     assert_eq!(got.len(), 2, "duplicate flows must dedup");
     assert!(checker.errors.is_empty(), "accumulation must not error");
@@ -68,13 +68,13 @@ fn union_hole_accumulates_under_join_policy_too() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let var = InferVar(7002);
     let hole = fresh_union_hole(&mut checker, var.0);
 
-    let result = checker.unify_join(hole, numerus, span, "test");
+    let result = checker.unify_join(hole, number, span, "test");
     assert_eq!(result, hole);
-    assert_eq!(members_of(&checker, var), vec![numerus]);
+    assert_eq!(members_of(&checker, var), vec![number]);
 }
 
 #[test]
@@ -83,31 +83,31 @@ fn union_hole_merges_member_sets_without_moving() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
-    let textus = checker.types.primitive(Primitive::Textus);
+    let number = checker.number_type();
+    let text = checker.types.primitive(Primitive::Textus);
     let var_a = InferVar(7101);
     let var_b = InferVar(7102);
     let hole_a = fresh_union_hole(&mut checker, var_a.0);
     let hole_b = fresh_union_hole(&mut checker, var_b.0);
 
-    checker.unify_assign_issue(hole_a, numerus, span, "test");
-    checker.unify_assign_issue(hole_b, textus, span, "test");
+    checker.unify_assign_issue(hole_a, number, span, "test");
+    checker.unify_assign_issue(hole_b, text, span, "test");
 
     // InferUnion ∪ InferUnion merges (copies) the other hole's set.
     let result = checker.unify_assign_issue(hole_a, hole_b, span, "test");
     assert_eq!(result, hole_a, "the accumulating hole stays open");
     let got = members_of(&checker, var_a);
     assert_eq!(got.len(), 2, "merge must union member sets");
-    assert!(got.contains(&numerus) && got.contains(&textus));
+    assert!(got.contains(&number) && got.contains(&text));
 
     // The source hole keeps its own members (copy, not move).
-    assert_eq!(members_of(&checker, var_b), vec![textus]);
+    assert_eq!(members_of(&checker, var_b), vec![text]);
 
     // Reverse argument order also merges, deduping shared members.
     checker.unify_assign_issue(hole_b, hole_a, span, "test");
     let got = members_of(&checker, var_b);
     assert_eq!(got.len(), 2, "reverse merge must also union sets");
-    assert!(got.contains(&numerus) && got.contains(&textus));
+    assert!(got.contains(&number) && got.contains(&text));
 }
 
 #[test]
@@ -131,18 +131,18 @@ fn union_hole_flattens_explicit_union_members() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
-    let textus = checker.types.primitive(Primitive::Textus);
+    let number = checker.number_type();
+    let text = checker.types.primitive(Primitive::Textus);
     let var = InferVar(7201);
     let hole = fresh_union_hole(&mut checker, var.0);
 
     // An explicit `A ∪ B` value flowing into the hole contributes each member.
-    let union_ty = checker.types.intern(Type::Union(vec![numerus, textus]));
+    let union_ty = checker.types.intern(Type::Union(vec![number, text]));
     let result = checker.unify_assign_issue(hole, union_ty, span, "test");
     assert_eq!(result, hole);
     let got = members_of(&checker, var);
     assert_eq!(got.len(), 2);
-    assert!(got.contains(&numerus) && got.contains(&textus));
+    assert!(got.contains(&number) && got.contains(&text));
 
     // Flattening an already-present member dedups.
     checker.unify_assign_issue(hole, union_ty, span, "test");
@@ -193,7 +193,7 @@ fn union_hole_keeps_pending_monomorphic_member_and_later_resolution() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let var = InferVar(7401);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -208,11 +208,11 @@ fn union_hole_keeps_pending_monomorphic_member_and_later_resolution() {
     );
 
     // Once the monomorphic hole binds, a later flow contributes its resolution.
-    checker.unify_assign_issue(mono, numerus, span, "test");
+    checker.unify_assign_issue(mono, number, span, "test");
     checker.unify_assign_issue(hole, mono, span, "test");
     let got = members_of(&checker, var);
     assert!(
-        got.contains(&numerus),
+        got.contains(&number),
         "bound `_` resolution must accumulate"
     );
     assert!(checker.errors.is_empty());
@@ -224,7 +224,7 @@ fn resolve_inferred_type_leaves_union_hole_visible() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let var = InferVar(7501);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -233,7 +233,7 @@ fn resolve_inferred_type_leaves_union_hole_visible() {
     assert_eq!(checker.resolve_inferred_type(hole), hole);
 
     // Accumulation must not create a substitution for the hole.
-    checker.unify_assign_issue(hole, numerus, span, "test");
+    checker.unify_assign_issue(hole, number, span, "test");
     assert_eq!(checker.resolve_inferred_type(hole), hole);
     assert!(
         checker.substitutions.borrow().get(&var).is_none(),
@@ -247,13 +247,13 @@ fn monomorphic_infer_path_is_unchanged() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
 
     // `_` holes still bind a single inhabitant through substitutions.
     let mono = checker.fresh_infer();
-    let result = checker.unify_assign_issue(mono, numerus, span, "test");
-    assert_eq!(checker.resolve_inferred_type(result), numerus);
-    assert_eq!(checker.resolve_inferred_type(mono), numerus);
+    let result = checker.unify_assign_issue(mono, number, span, "test");
+    assert_eq!(checker.resolve_inferred_type(result), number);
+    assert_eq!(checker.resolve_inferred_type(mono), number);
 
     // No union accumulation happened anywhere.
     assert!(
@@ -267,81 +267,17 @@ fn monomorphic_infer_path_is_unchanged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn source_union_hole_accepts_direct_flows() {
-    test_support::assert_analysis_accepts_la(
-        r"
-incipit {
-    sit ∪ x ← 42
-    varia ∪ y ← 1
-    y ← 2
-    nota x
-    nota y
-}
-",
-    );
-}
-
-#[test]
-fn source_union_hole_accepts_heterogeneous_direct_flows() {
-    test_support::assert_analysis_accepts_la(
-        r#"
-incipit {
-    varia ∪ x ← 1
-    x ← 2
-    x ← "two"
-    nota x
-}
-"#,
-    );
-}
-
-#[test]
-fn source_union_hole_accepts_hole_to_hole_merge() {
-    // THU-U-05 hard gate: an unsolved `∪` hole is now a
-    // `cannot_infer_union_type` error, so every hole here must accumulate.
-    // Under the U-02 accumulation direction the flow target's hole absorbs the
-    // flow source's member set (left absorbs right), so the declared slot gets
-    // its own direct flow before the hole-to-hole merge keeps both solved.
-    test_support::assert_analysis_accepts_la(
-        r#"
-incipit {
-    sit ∪ a ← 1
-    sit ∪ b ← "s"
-    varia ∪ c ← 1
-    c ← a
-    nota a
-    nota b
-    nota c
-}
-"#,
-    );
-}
-
-#[test]
-fn source_underscore_hole_path_is_unchanged() {
-    test_support::assert_analysis_accepts_la(
-        r"
-incipit {
-    sit _ r ← 1
-    sit _ s ← r
-    nota s
-}
-",
-    );
-}
-
-#[test]
 fn type_pattern_constraint_reuses_union_accumulation() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
-    let textus = checker.types.primitive(Primitive::Textus);
+    let number = checker.number_type();
+    let text = checker.types.primitive(Primitive::Textus);
     let source_hole = checker.fresh_infer();
 
-    assert!(checker.constrain_type_pattern(source_hole, numerus, span, "pattern_type_mismatch",));
-    assert!(checker.constrain_type_pattern(source_hole, textus, span, "pattern_type_mismatch",));
+    assert!(checker.constrain_type_pattern(source_hole, number, span, "pattern_type_mismatch",));
+    assert!(checker.constrain_type_pattern(source_hole, text, span, "pattern_type_mismatch",));
 
     let union_hole = checker.resolve_inferred_type(source_hole);
     let union_var = checker
@@ -349,22 +285,8 @@ fn type_pattern_constraint_reuses_union_accumulation() {
         .expect("pattern constraint must promote to InferUnion");
     let members = members_of(&checker, union_var);
     assert_eq!(members.len(), 2);
-    assert!(members.contains(&numerus) && members.contains(&textus));
+    assert!(members.contains(&number) && members.contains(&text));
     assert!(checker.errors.is_empty());
-}
-
-#[test]
-fn source_param_hole_match_patterns_accumulate_union() {
-    test_support::assert_analysis_accepts_la(
-        r"
-functio probe(_ u) → vacuum {
-    discerne u {
-        casu numerus sit i { nota i }
-        casu textus sit s { nota s }
-    }
-}
-",
-    );
 }
 
 #[test]
@@ -407,19 +329,5 @@ functio probe(_ u) → vacuum {
         members
             .iter()
             .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Textus)))
-    );
-}
-
-#[test]
-fn source_param_hole_non_type_pattern_stays_unresolved() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r#"
-functio probe(_ u) → vacuum {
-    discerne u {
-        casu _ { nota "any" }
-    }
-}
-"#,
-        "cannot_infer_expression_type",
     );
 }

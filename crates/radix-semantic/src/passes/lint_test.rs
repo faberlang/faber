@@ -6,6 +6,7 @@
 
 use super::lint::lint;
 use super::{Resolver, SemanticErrorKind, TypeTable, WarningKind};
+use crate::test_support::analyze_source_la;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
 use crate::{Primitive, SemanticError, TypeId};
@@ -58,6 +59,26 @@ fn expect_structured_error<'a>(
 }
 
 #[test]
+fn positional_name_holes_are_not_bindings_or_unused_warnings() {
+    let result = analyze_source_la(
+        "functio ignore(numerus ?) → numerus { redde 1 }\nfunctio main() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
+    );
+    assert!(
+        result.success(),
+        "name-hole program should analyze: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().all(|diagnostic| {
+            !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable)
+                && diagnostic.issue() == Some("unused_variable"))
+        }),
+        "name holes must not warn as unused: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn warns_on_unused_local() {
     let program = HirModule {
         items: Vec::new(),
@@ -73,8 +94,7 @@ fn warns_on_unused_local() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -119,8 +139,7 @@ fn does_not_warn_on_used_local() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -172,8 +191,7 @@ fn warns_on_mutable_local_never_mutated() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -222,8 +240,7 @@ fn does_not_warn_on_unused_mutable_local() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -273,8 +290,7 @@ fn does_not_warn_on_mutable_local_reassigned() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -346,8 +362,7 @@ fn mutable_local_warns_after_method_call(
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -449,8 +464,7 @@ fn unused_local_warning_uses_declaration_span() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: declaration_span,
             }],
@@ -621,8 +635,7 @@ fn warns_on_shadowed_variable() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -637,8 +650,7 @@ fn warns_on_shadowed_variable() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -884,8 +896,7 @@ fn warns_on_explicit_unknown_annotation() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -925,8 +936,7 @@ fn warnings_only_findings_are_non_fatal() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -1408,16 +1418,16 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
     // operand, and its text folds into the Unicode template suggestion.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ascii = types.primitive(Primitive::Ascii);
     let chain = add_expr(
         add_expr(
-            string_literal(&mut interner, "a", Some(textus)),
+            string_literal(&mut interner, "a", Some(text)),
             ascii_literal(&mut interner, "b", Some(ascii)),
-            Some(textus),
+            Some(text),
         ),
-        path_typed(radix_hir::DefId(1), Some(textus)),
-        Some(textus),
+        path_typed(radix_hir::DefId(1), Some(text)),
+        Some(text),
     );
     let errors = lint(
         &chain_program(chain),

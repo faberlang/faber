@@ -571,7 +571,7 @@ fn bound_resource_reflection_round_trips_and_is_omitted_when_empty() {
         Vec::new(),
     )
     .expect("fragment entry");
-    assert!(reflection.bound_resources.is_empty());
+    assert_eq!(reflection.bound_resources.len(), 0);
 
     // Empty: the key is absent, so the JSON is byte-identical to the shape
     // that predates the field.

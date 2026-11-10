@@ -101,7 +101,7 @@ pub(super) fn default_recipe_in(
         "clif" => match checkout {
             Some(checkout) => Ok(Some(clif_recipe(
                 checkout.join("runtime/clif"),
-                checkout.join("scripta/clif-link"),
+                &checkout.join("scripta/clif-link"),
             ))),
             None => Err(format!(
                 "standard target {target} needs the build checkout (scripta/clif-link and \
@@ -133,6 +133,7 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         package_run: Vec::new(),
         product: false,
         release: false,
+        interpreter_requirement: None,
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
@@ -258,7 +259,7 @@ fn c_recipe(runtime: PathBuf) -> SuiteTarget {
 /// clif: prepare builds the runtime archive once (release, its own target
 /// directory under the lane workspace), each case links against it with the
 /// checkout's `scripta/clif-link` and runs the program.
-fn clif_recipe(runtime: PathBuf, clif_link: PathBuf) -> SuiteTarget {
+fn clif_recipe(runtime: PathBuf, clif_link: &Path) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("clif".to_owned());
     recipe.extension = Some("o".to_owned());
@@ -287,7 +288,11 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
-    recipe.run = args(&["python3", "{source}"]);
+    recipe.interpreter_requirement =
+        faber_cli::package::target_recipe::interpreter_requirement("python");
+    if let Some(requirement) = recipe.interpreter_requirement {
+        recipe.run = args(&[requirement.program, "{source}"]);
+    }
     recipe
 }
 

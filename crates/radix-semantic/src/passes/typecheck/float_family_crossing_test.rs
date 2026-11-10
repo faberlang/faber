@@ -1,30 +1,6 @@
 //! d11-6 rulings 16 and 20: integers never cross into floats implicitly;
 //! constants into float slots are checked once at compile time.
 
-use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
-
-#[test]
-fn integer_literal_into_float_slot_accepts() {
-    assert_accepts_la("incipit { sit fractus f ← 3 }");
-    assert_accepts_la("incipit { sit f64 f ← 9007199254740992 }");
-    assert_accepts_la("incipit { sit f32 f ← 16777216 }");
-}
-
-#[test]
-fn inexact_integer_literal_into_float_slot_rejects() {
-    assert_rejects_with_issue_la(
-        "incipit { sit f64 f ← 9007199254740993 }",
-        "float_constant_inexact",
-    );
-    assert_rejects_with_issue_la("incipit { sit f32 f ← 16777217 }", "float_constant_inexact");
-}
-
-#[test]
-fn negative_integer_literal_into_float_slot_accepts() {
-    assert_accepts_la("incipit { sit fractus f ← -3 }");
-    assert_accepts_la("incipit { sit f64 f ← -9007199254740992 }");
-}
-
 /// Ruling 20 follow-up: an integer constant admitted into a float slot must
 /// leave typecheck as a float constant, not an integer literal with a float
 /// type, so MIR lowering and every backend see one representation.

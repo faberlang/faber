@@ -905,13 +905,23 @@ pub(crate) struct AdmittedDeviceSession {
     /// Owned runtime session; dropped when the dispatcher's ownership is released.
     session: radix_device_core::session::DeviceSession,
     /// Backend selected from admitted class and partition count, not the original request.
-    backend: super::device::DeviceImageBackend,
+    pub(crate) backend: super::device::DeviceImageBackend,
     /// Formatted discovery line without a newline; printing is controlled by the admission route.
     pub(crate) receipt: String,
     /// Time spent opening and admitting the session, in nanoseconds.
     pub(crate) admit_ns: u64,
     /// Whether to capture kernel calls instead of applying successful entry exit handling.
     pub(crate) trace_kernels: bool,
+}
+
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+impl AdmittedDeviceSession {
+    /// Ask the driver to time every launch on the GPU, as the interpreted device route does when
+    /// run statistics were requested. Takes effect for launches encoded after the call; a driver
+    /// without timestamp support ignores it.
+    pub(crate) fn arm_gpu_timing(&mut self, enabled: bool) {
+        self.session.set_gpu_timing(enabled);
+    }
 }
 
 /// Open the selected device and print its discovery receipt before package preparation.

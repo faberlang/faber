@@ -93,7 +93,12 @@ fn sorted_map_basic_runs() {
     let probe = dir.join("sorted-map-all.fab");
     fs::write(&probe, SORTED_MAP_PROBE).expect("write sorted_map probe");
 
-    let (stdout, stderr, ok) = run_faber(&["run", probe.to_str().expect("utf8 probe path")]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "run",
+        "--device",
+        "reference",
+        probe.to_str().expect("utf8 probe path"),
+    ]);
 
     assert!(ok, "norma:sorted_map probe should run:\n{stderr}");
     assert_eq!(

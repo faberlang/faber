@@ -48,8 +48,8 @@ use radix_lexer::{Span, Symbol};
 use radix_syntax::{
     AstMutability, AstParamMode, BindingPattern, CallablePosture, ClassDecl, ClassMember,
     ClassMemberKind, EnumDecl, EnumValue, FuncDecl, ImportDecl, ImportKind, InterfaceDecl,
-    InterfaceMethod, Param, SchemaDecl, Stmt, TypeAliasDecl, TypeParam, UnionDecl, VarDecl,
-    Variant,
+    InterfaceMethod, Param, SchemaDecl, SizeDecl, Stmt, TypeAliasDecl, TypeParam, UnionDecl,
+    VarDecl, Variant,
 };
 
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
@@ -98,6 +98,35 @@ fn callable_posture_label(posture: CallablePosture) -> &'static str {
 }
 
 impl Lowerer<'_> {
+    /// Lower a module-scope static size into an ordinary compile-time constant item.
+    /// It is not an executable implicit-entry local; its value is pre-scanned for
+    /// signature type lowering, including signatures written before the declaration.
+    pub(super) fn lower_module_size(&mut self, stmt: &Stmt, decl: &SizeDecl) -> Option<HirItem> {
+        if !decl.is_static {
+            return None;
+        }
+        let def_id = self.def_id_for(decl.name.name);
+        let ty = self.types.primitive(Primitive::Numerus);
+        let value = self.lower_compile_time_initializer(&decl.init);
+        Some(HirItem {
+            annotations: Vec::new(),
+            id: self.next_hir_id(),
+            def_id,
+            kind: HirItemKind::Constant(HirConst {
+                name: decl.name.name,
+                ty: Some(ty),
+                value,
+                mutable: false,
+                is_await: false,
+                statica: Some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: true,
+                }),
+            }),
+            span: stmt.span,
+        })
+    }
+
     // CALLABLE POSTURE
 
     /// Combine written posture with `futura`/`cursor` markers without hiding disagreement.
@@ -382,8 +411,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -507,8 +535,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -584,7 +611,10 @@ impl Lowerer<'_> {
                 value,
                 mutable: decl.mutability == AstMutability::Mutable,
                 is_await: decl.is_await(),
-                statica: is_constant.then_some(radix_hir::HirStatic { authored: None }),
+                statica: is_constant.then_some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: false,
+                }),
             }),
             span: stmt.span,
         })
@@ -647,7 +677,9 @@ impl Lowerer<'_> {
                 true,
                 Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
             );
-            self.bind_local(lowered.name, lowered.def_id);
+            if self.interner.resolve(lowered.name) != "?" {
+                self.bind_local(lowered.name, lowered.def_id);
+            }
             self.parameter_ordinals
                 .insert(lowered.def_id, u32::try_from(ordinal).unwrap_or(u32::MAX));
             params.push(lowered);
@@ -681,6 +713,9 @@ impl Lowerer<'_> {
             )
         });
         self.signature_type_nesting -= 1;
+        if let Some(ret_ty) = ret_ty {
+            self.destructure_callable_returns.insert(def_id, ret_ty);
+        }
         let modifier_locals = self.bind_modifier_locals(&decl.modifiers);
 
         let is_vertex = stmt
@@ -729,7 +764,7 @@ impl Lowerer<'_> {
             .find(|annotation| matches!(annotation.kind, radix_syntax::AnnotationKind::Conversio))
             .map(|annotation| annotation.span)
         {
-            self.enroll_conversio_function(
+            self.enroll_conversion_function(
                 decl,
                 def_id,
                 &params,
@@ -776,7 +811,7 @@ impl Lowerer<'_> {
     /// diagnoses and returns without adding a row. Duplicate and builtin-shadow conflicts
     /// retain both spans. Enrollment uses the resolver's current scope and does not remove or
     /// rewrite the ordinary callable, whether it succeeds or fails.
-    fn enroll_conversio_function(
+    fn enroll_conversion_function(
         &mut self,
         decl: &FuncDecl,
         fn_def_id: radix_hir::DefId,
@@ -797,7 +832,7 @@ impl Lowerer<'_> {
             self.error_with_args_at(vec![issue("conversio_signature")], marker_span);
             return;
         };
-        if let Some(span) = body.and_then(check_conversio_purity) {
+        if let Some(span) = body.and_then(check_conversion_purity) {
             self.error_with_args_at(vec![issue("conversio_impure_body")], span);
             return;
         }
@@ -934,6 +969,23 @@ impl Lowerer<'_> {
             implements,
         };
 
+        self.destructure_struct_shapes.insert(
+            def_id,
+            super::DestructureStructShape {
+                fields: struct_item
+                    .fields
+                    .iter()
+                    .filter(|field| !field.is_static())
+                    .map(|field| (field.name, field.ty))
+                    .collect(),
+                type_params: struct_item
+                    .type_params
+                    .iter()
+                    .map(|param| (param.name, param.kind))
+                    .collect(),
+            },
+        );
+
         Some(HirItem {
             annotations,
             id: self.next_hir_id(),
@@ -986,7 +1038,9 @@ impl Lowerer<'_> {
         // order so earlier parameters can appear in later dependent signature positions.
         self.push_scope();
         for param in &params {
-            self.bind_local(param.name, param.def_id);
+            if self.interner.resolve(param.name) != "?" {
+                self.bind_local(param.name, param.def_id);
+            }
         }
         let prev_ego = self.current_ego_struct;
         self.current_ego_struct = Some(struct_def_id);
@@ -1669,20 +1723,20 @@ pub(crate) fn conversion_pair_is_orphan(
 /// conversion-directed assignments fail wherever the shared visitor reaches them. `None`
 /// means none of those shapes was found, not proof of effect-free calls or runtime purity.
 /// The tree is read-only and no diagnostics are emitted until the enrollment caller reports it.
-fn check_conversio_purity(block: &HirBlock) -> Option<Span> {
-    let mut gate = ConversioPurityGate { impure: None };
+fn check_conversion_purity(block: &HirBlock) -> Option<Span> {
+    let mut gate = ConversionPurityGate { impure: None };
     gate.visit_block(block);
     gate.impure
 }
 
 /// Reuse shared HIR walkers so nested control flow and expression children get the same check.
 /// Retaining only the first span makes the reported failure independent of later mutations.
-struct ConversioPurityGate {
+struct ConversionPurityGate {
     /// First rejected node; `None` until traversal encounters a syntactic mutation.
     impure: Option<Span>,
 }
 
-impl HirVisitor for ConversioPurityGate {
+impl HirVisitor for ConversionPurityGate {
     /// Stop after the first rejection; otherwise inspect statement-only mutation shapes before
     /// delegating to the shared walker for initializers and nested expression children.
     fn visit_stmt(&mut self, stmt: &HirStatement) {

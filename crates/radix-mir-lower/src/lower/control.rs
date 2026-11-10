@@ -307,6 +307,9 @@ struct RangeProductAxis {
     /// the axis unguarded (the plain add).
     guard: Option<RangeGuardParts>,
     kind: HirRangeKind,
+    /// The axis is proven to ascend with a positive stride, so it walks one
+    /// direction only: no per-iteration sign test, no descending arm.
+    ascending: bool,
     /// Shared counter/bound/step carrier selected from analyzed uses or bound types.
     index_ty: MirType,
 }
@@ -315,8 +318,9 @@ struct RangeProductAxis {
 /// by `FunctionBuilder::lower_range_guard_parts`. Every back edge reads the settled
 /// stride's sign and the carrier brink rather than recomputing them.
 struct RangeGuardParts {
-    /// Whether the settled stride is positive (`bivalens`).
-    sign: MirOperand,
+    /// Whether the settled stride is positive (`bivalens`); `None` when the
+    /// walk is proven ascending, so only the top edge is guarded.
+    sign: Option<MirOperand>,
     /// The carrier brink (`index_ty` mutable local): `max` when the stride is
     /// positive, `min` when negative, then minus the stride — an in-carrier
     /// value under either sign, unlike either edge reduced blind.

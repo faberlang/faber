@@ -18,15 +18,15 @@ use crate::{
 };
 use radix_types::{IndexExpr, Primitive, Type, TypeTable};
 
-fn bounded_octeti(types: &mut TypeTable, capacity: IndexExpr) -> radix_types::TypeId {
+fn bounded_bytes(types: &mut TypeTable, capacity: IndexExpr) -> radix_types::TypeId {
     let capacity = types.intern_index(capacity);
     types.intern(Type::BoundedOcteti { capacity })
 }
 
 #[test]
-fn bounded_octeti_resolves_rank1_u8_device_view_with_static_length() {
+fn bounded_bytes_resolves_rank1_u8_device_view_with_static_length() {
     let mut types = TypeTable::new();
-    let octeti8 = bounded_octeti(&mut types, IndexExpr::Literal(8));
+    let octeti8 = bounded_bytes(&mut types, IndexExpr::Literal(8));
     let table = MirLayoutTable::from_types(&types);
 
     let layout = table
@@ -51,19 +51,19 @@ fn bounded_octeti_resolves_rank1_u8_device_view_with_static_length() {
 }
 
 #[test]
-fn bounded_octeti_with_non_literal_capacity_stays_opaque() {
+fn bounded_bytes_with_non_literal_capacity_stays_opaque() {
     let mut types = TypeTable::new();
-    let octeti_dyn = bounded_octeti(&mut types, IndexExpr::Unspecified);
+    let bytes_dyn = bounded_bytes(&mut types, IndexExpr::Unspecified);
     let table = MirLayoutTable::from_types(&types);
 
     let layout = table
-        .layout_for_type(MirType::semantic(octeti_dyn))
+        .layout_for_type(MirType::semantic(bytes_dyn))
         .expect("octeti layout fact");
     assert_eq!(layout.kind, MirLayoutKind::OpaqueHandle);
 }
 
 #[test]
-fn unbounded_octeti_primitive_stays_opaque() {
+fn unbounded_bytes_primitive_stays_opaque() {
     let types = TypeTable::new();
     let bytes = types.primitive(Primitive::Octeti);
     let table = MirLayoutTable::from_types(&types);
@@ -451,7 +451,7 @@ fn alias_is_transparent_and_not_a_census_row() {
 fn layout_rows_carry_size_and_align_for_scalars_and_none_for_unsized() {
     let mut types = TypeTable::new();
     let int64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let octeti8 = bounded_octeti(&mut types, IndexExpr::Literal(8));
+    let octeti8 = bounded_bytes(&mut types, IndexExpr::Literal(8));
     let table = MirLayoutTable::from_types(&types);
 
     let scalar = table
@@ -568,12 +568,12 @@ fn every_sized_numeric_width_matches_its_sub_table_row() {
         let number = types.sized_numeric(Primitive::Numerus, width);
         let float = types.sized_numeric(Primitive::Fractus, width);
         let table = MirLayoutTable::from_types(&types);
-        let (numerus_outcome, fractus_outcome) = width_sub_table(width);
-        let numerus_marker = width.faber_marker();
+        let (number_outcome, float_outcome) = width_sub_table(width);
+        let number_marker = width.faber_marker();
         assert_eq!(
             resolve_outcome(&table, number),
-            numerus_outcome,
-            "numerus<{numerus_marker}>"
+            number_outcome,
+            "numerus<{number_marker}>"
         );
         if width == NumericWidth::D64 {
             assert_eq!(
@@ -586,8 +586,8 @@ fn every_sized_numeric_width_matches_its_sub_table_row() {
         }
         assert_eq!(
             resolve_outcome(&table, float),
-            fractus_outcome,
-            "fractus<{numerus_marker}>"
+            float_outcome,
+            "fractus<{number_marker}>"
         );
     }
 }
@@ -674,10 +674,10 @@ fn bounded_array_with_non_scalar_element_keeps_physical_row_without_element_fact
 }
 
 #[test]
-fn bounded_ascii_and_textus_resolve_physical_byte_aggregates_with_length_member() {
+fn bounded_ascii_and_text_resolve_physical_byte_aggregates_with_length_member() {
     let mut types = TypeTable::new();
     let cap = types.intern_index(IndexExpr::Literal(16));
-    let textus_ty = types.intern(Type::BoundedTextus { capacity: cap });
+    let text_ty = types.intern(Type::BoundedTextus { capacity: cap });
     let ascii_ty = types.intern(Type::BoundedAscii { capacity: cap });
     let table = MirLayoutTable::from_types(&types);
 
@@ -689,11 +689,11 @@ fn bounded_ascii_and_textus_resolve_physical_byte_aggregates_with_length_member(
             capacity: Some(16),
         })
     };
-    let textus_layout = table
-        .layout_for_type(MirType::semantic(textus_ty))
+    let text_layout = table
+        .layout_for_type(MirType::semantic(text_ty))
         .expect("textus<magnitudo 16> layout fact");
     assert_eq!(
-        textus_layout.kind,
+        text_layout.kind,
         expected(MirAggregateFamily::BoundedTextus)
     );
     let ascii_layout = table
@@ -771,7 +771,6 @@ fn bounded_families_with_non_literal_capacity_stay_opaque() {
     let mut types = TypeTable::new();
     let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let dynamic_cap = types.intern_index(IndexExpr::Unspecified);
-    let interval_step = types.intern_index(IndexExpr::Literal(1));
     let bounded = [
         types.intern(Type::BoundedArray {
             element: number,
@@ -801,7 +800,7 @@ fn bounded_families_with_non_literal_capacity_stay_opaque() {
 // bf16-U3: `float<bf16>` resolves to its own named scalar layout — never
 // MissingFact and never a silent f32 row.
 #[test]
-fn fractus_bf16_resolves_to_named_bf16_scalar_layout() {
+fn float_bf16_resolves_to_named_bf16_scalar_layout() {
     let mut types = TypeTable::new();
     let bf16 = types.intern(Type::SizedNumeric(
         Primitive::Fractus,

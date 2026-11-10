@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+term = "itera-filum-return-thread-with-value-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A lane return carries a value; store lane results and use a reduction instead."
+no_expected = "rejects"
+diagnostics = ["SEM010:return_thread_with_value"]
+
+[case.expect]
+check_only = true
+stderr_contains = "return_thread_with_value"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A lane return carries a value; store lane results and use a reduction instead.
+@ nucleum
+functio kernel(de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value { redde filum value }
+}
+incipit {}

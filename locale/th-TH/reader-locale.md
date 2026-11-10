@@ -75,14 +75,11 @@ the proposed column of the findings carries the NFKC form a pack value has to
 store, so where the two differ they differ only in the encoding of สระอำ. There is
 no case to fold and no bidi ordering,
 so Thai escapes the two ambiguities that dominated the Arabic and Vietnamese
-reviews. On the separator question: only two rows carry an underscore,
-`primus_quem` (line 91) and `erratur` (line 116). For `primus_quem` the underscore
-is part of the Latin key itself and the row is a Latin identity row, so it must
-stay. For `erratur` as `คาดหวัง_ล้มเหลว` the underscore is the wrong device: Thai
+reviews. On the separator question: `erratur` (line 116) carries an underscore, which is
+the wrong device: Thai
 has no inter-word boundary to mark, so a compound is simply written together, and
 the underscore adds a Latin typographic habit to a script that does not need it.
-It is tolerated only where a Latin identity requires the exact Latin key, and
-`คาดล้มเหลว` is proposed for `erratur`.
+`คาดล้มเหลว` writes the compound together.
 
 **(d) One key spelled in two sections.** Two rows may share a stem when they name
 the same concept in two roles, and must not share a stem when they name different
@@ -105,15 +102,13 @@ defect, exists once today: `varia` and `in` both read `แก้ไขได้`
 
 **(e) Keeping Latin, and how it is declared.** A row may keep its Latin spelling
 in three cases: the word is an international standard name; the word is the
-identity of a compiler-owned annotation family that the grammar spells; or the
-row is a Latin identity row that every pack keeps (`primus_quem`). A pack
-declares that decision simply by copying the Latin key as the row value, which is
-what the identity rows do; there is no separate marker. The rows whose value
+identity of a compiler-owned annotation family that the grammar spells. A pack
+declares that decision simply by copying the Latin key as the row value; there is
+no separate marker. The rows whose value
 equals the Latin key today are `ascii` (171), `cli` (133), `json` (191),
-`primus_quem` (90), `radix` (148), `ratio` (217), `regex` (190) and `ubi` (91).
-Ruling on each: `ascii`, `json`, `regex`, `cli` and `primus_quem` keep the Latin
-form as standard or identity names; `ubi` takes `ซึ่ง` because the row introduces
-the where predicate and the Latin word tells a Thai reader nothing; `ratio` takes
+`radix` (148), `ratio` (217) and `regex` (190).
+Ruling on each: `ascii`, `json`, `regex` and `cli` keep the Latin
+form as standard names; `ratio` takes
 `เรกคอร์ด` because the concept is a relational record and the Latin `ratio` does
 not state it; `radix` keeps the Latin form, for the reason in the next paragraph.
 `nonnumerus` (line 64) is not a Latin identity row but is byte equal to the `en`
@@ -236,8 +231,6 @@ covers multi-word names only.
 - row: reddet - section: keywords - current: รอคืน - proposed: รอคืน - confidence: medium - equals-latin-key: no - reason: รอคืน marks await then return and shares คืน with the redde statement
 - row: tacebit - section: keywords - current: รอทิ้ง - proposed: รอทิ้ง - confidence: medium - equals-latin-key: no - reason: รอทิ้ง marks await then discard, which is what the await row without a binding does
 - row: vacua - section: keywords - current: เซตว่าง - proposed: ว่าง - confidence: medium - equals-latin-key: no - reason: เซตว่าง commits the marker to the set type that copia also spells ชุด, while the marker covers any collection
-- row: primus_quem - section: keywords - current: primus_quem - proposed: primus_quem - confidence: high - equals-latin-key: yes - reason: the selection head is a Latin identity row that en and la keep, and Thai has no standard phrase for it
-- row: ubi - section: keywords - current: ubi - proposed: ซึ่ง - confidence: medium - equals-latin-key: no - reason: the row introduces the where predicate and the Latin identity gives a Thai reader nothing
 - row: summa - section: keywords - current: ผลรวม - proposed: ผลรวม - confidence: high - equals-latin-key: no - reason: ผลรวม is the Thai noun for a sum reduction
 - row: filum - section: keywords - current: เส้นใย - proposed: เธรด - confidence: medium - equals-latin-key: no - reason: เส้นใย is a textile fibre, not the execution thread the row names
 - row: maxima - section: keywords - current: สูงสุด - proposed: สูงสุด - confidence: high - equals-latin-key: no - reason: สูงสุด is the Thai maximum
@@ -251,6 +244,7 @@ covers multi-word names only.
 - row: lege - section: keywords - current: อ่าน - proposed: อ่าน - confidence: high - equals-latin-key: no - reason: อ่าน is the imperative read
 - row: lineam - section: keywords - current: บรรทัด - proposed: บรรทัด - confidence: high - equals-latin-key: no - reason: บรรทัด is the Thai noun for a line
 - row: omnia - section: keywords - current: ทั้งหมด - proposed: ทั้งหมด - confidence: high - equals-latin-key: no - reason: ทั้งหมด is the Thai all of a wildcard import
+- row: gregatim - section: keywords - current: เป็นชุด - proposed: เป็นชุด - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: จารึก - proposed: จัดรูปแบบ - confidence: medium - equals-latin-key: no - reason: จารึก is the archaic noun inscription, not the format operation
 - row: sparge - section: keywords - current: กระจาย - proposed: กระจาย - confidence: high - equals-latin-key: no - reason: กระจาย is the imperative spread of a destructuring
 - row: ut - section: keywords - current: ในชื่อ - proposed: ในนาม - confidence: medium - equals-latin-key: no - reason: ในชื่อ means in the name field and does not state the aliasing relation

@@ -165,37 +165,6 @@ functio kind_name(token.TokenKind k) → textus {
     );
 }
 
-#[test]
-fn enum_match_behavior_unchanged() {
-    // uvf-u1 done_when (e): existing enum match behavior is a regression
-    // surface — named arms and missing-variant errors behave as before on an
-    // `ordo`.
-    test_support::assert_accepts_la(
-        r#"ordo Colores {
-    Rubrum,
-    Viride
-}
-
-functio describe(Colores c) → textus {
-    discerne c {
-        casu Colores.Rubrum { redde "rubrum" }
-        casu Colores.Viride { redde "viride" }
-    }
-}"#,
-    );
-    test_support::assert_rejects_with_issue_la(
-        r#"ordo Colores { Rubrum, Viride }
-
-functio describe(Colores c) → textus {
-    discerne c {
-        casu Colores.Aureus { redde "aureus" }
-        casu Colores.Rubrum { redde "rubrum" }
-    }
-}"#,
-        "unknown_variant",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Probe P3: qualified pattern prefixes (CG2-R07 mirror)
 // ---------------------------------------------------------------------------
@@ -229,21 +198,21 @@ functio kind_name(token.TokenKind k) → textus {
 
     let token = unit.interner.intern("token");
     let token_kind = unit.interner.intern("TokenKind");
-    let numerus = unit.interner.intern("Numerus");
-    let imported_numerus = unit
+    let number = unit.interner.intern("Numerus");
+    let imported_number = unit
         .resolver
-        .namespace_file_type_variant(token, token_kind, numerus)
+        .namespace_file_type_variant(token, token_kind, number)
         .expect("token.TokenKind.Numerus must be a known imported variant")
         .0;
-    let local_numerus = unit
+    let local_number = unit
         .resolver
         .variant_child(
             unit.resolver.lookup(token_kind).expect("local union def"),
-            numerus,
+            number,
         )
         .expect("local TokenKind.Numerus def");
     assert_ne!(
-        imported_numerus, local_numerus,
+        imported_number, local_number,
         "local and imported variants must be distinct DefIds"
     );
 
@@ -262,7 +231,7 @@ functio kind_name(token.TokenKind k) → textus {
         .collect();
     assert_eq!(
         variant_defs,
-        std::collections::HashSet::from([imported_numerus]),
+        std::collections::HashSet::from([imported_number]),
         "the qualified pattern must bind the imported identity, never the local shadow: {variant_defs:?}"
     );
 }

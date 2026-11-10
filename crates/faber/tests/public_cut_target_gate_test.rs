@@ -1,4 +1,4 @@
-//! Public-cut target gate: run with `cargo test -p faber --no-default-features --features hir-faber,hir-fhir,mir-fmir,runner --test public_cut_target_gate_test`.
+//! Public-cut target gate: run with `cargo test -p faber --no-default-features --features hir-faber,hir-fhir,mir-fmir,runner --test integration public_cut_target_gate_test::`.
 #![cfg(all(
     not(feature = "hir-rust"),
     not(feature = "hir-ts"),

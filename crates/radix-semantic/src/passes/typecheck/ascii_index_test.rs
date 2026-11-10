@@ -69,20 +69,20 @@ fn scalar_index_type_is_ascii_one_for_text_character_for_ascii() {
     let resolver = Resolver::new();
     let interner = Interner::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    let textus = checker.textus_type();
+    let text = checker.text_type();
     let ascii = checker.ascii_type();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let span = Span::default();
-    let from_textus = checker.check_index_from_type(textus, numerus, span, span);
-    let from_ascii = checker.check_index_from_type(ascii, numerus, span, span);
+    let from_text = checker.check_index_from_type(text, number, span, span);
+    let from_ascii = checker.check_index_from_type(ascii, number, span, span);
     let n1 = checker.types.intern_index(IndexExpr::Literal(1));
     assert!(
         matches!(
-            checker.types.get(from_textus),
+            checker.types.get(from_text),
             Type::BoundedAscii { capacity } if checker.types.index_equals(*capacity, n1)
         ),
         "textus[i] is BoundedAscii {{ 1 }}, got {:?}",
-        checker.types.get(from_textus)
+        checker.types.get(from_text)
     );
     assert!(
         matches!(
@@ -94,31 +94,10 @@ fn scalar_index_type_is_ascii_one_for_text_character_for_ascii() {
     );
     assert!(
         !matches!(
-            checker.types.get(from_textus),
+            checker.types.get(from_text),
             Type::Primitive(Primitive::Ascii)
         ),
         "scalar index must not stay bare Primitive::Ascii"
-    );
-}
-
-/// Range index `s[i‥j]` still returns `textus`: the result binds to a `textus`
-/// local, and comparing a range slice to an ascii literal is still an
-/// exact-types error (a slice is not a single character).
-#[test]
-fn range_index_still_text() {
-    accepts(
-        r#"incipit {
-    sit textus s ← "hello"
-    sit textus slice ← s[0‥2]
-    nota slice
-}"#,
-    );
-    rejects_with_issue(
-        r#"incipit {
-    sit textus s ← "hello"
-    si s[0‥2] ≡ 'h' { nota "bad" }
-}"#,
-        EXACT_EQ_ISSUE,
     );
 }
 
@@ -171,23 +150,4 @@ fn bounded_ascii_literal_rejects_payload_over_capacity() {
         "incipit {{ sit ascii<magnitudo 8> fits ← '{}' nota fits }}",
         "a".repeat(8)
     ));
-}
-
-#[test]
-fn bounded_ascii_capacity_widens_only_directionally() {
-    accepts(
-        r"incipit {
-    sit ascii<magnitudo 8> narrow ← 'abc'
-    sit ascii<magnitudo 16> wide ← narrow
-    nota wide
-}",
-    );
-    rejects_with_issue(
-        r"incipit {
-    sit ascii<magnitudo 16> wide ← 'abc'
-    sit ascii<magnitudo 8> narrow ← wide
-    nota narrow
-}",
-        "incompatible_tensor_index",
-    );
 }

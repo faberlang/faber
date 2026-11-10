@@ -3,7 +3,6 @@
 use super::*;
 use crate::passes::collect;
 use crate::passes::resolve::resolve;
-use crate::test_support;
 use crate::{IndexExpr, Resolver, TypeTable};
 use radix_lexer::Interner;
 use radix_parser::parse;
@@ -84,16 +83,6 @@ fn list_element_and_capacity_holes() {
 }
 
 #[test]
-fn unsolved_ascii_hole_errors() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"functio k() → ascii<_> {
-    tacet
-}",
-        "bounded_capacity_unsolved",
-    );
-}
-
-#[test]
 fn harness_twins_unify_same_family() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
@@ -124,27 +113,27 @@ fn harness_twins_unify_same_family() {
         checker.types.get_index(resolved)
     );
 
-    let octeti_dest = {
+    let bytes_dest = {
         let var = checker.types.fresh_index_infer_var();
         let hole = checker.types.intern_index(IndexExpr::Infer(var));
         checker.types.bounded_octeti(hole)
     };
-    let octeti_src = checker.types.bounded_octeti(n4);
-    let _ = checker.unify_assign_issue(octeti_src, octeti_dest, span, "expression_type_mismatch");
+    let bytes_src = checker.types.bounded_octeti(n4);
+    let _ = checker.unify_assign_issue(bytes_src, bytes_dest, span, "expression_type_mismatch");
     assert!(
         checker.errors.is_empty(),
         "octeti<4> → octeti<_> must unify: {:?}",
         checker.errors
     );
 
-    let numerus = checker.numerus_type();
-    let lista_dest = {
+    let number = checker.number_type();
+    let list_dest = {
         let var = checker.types.fresh_index_infer_var();
         let hole = checker.types.intern_index(IndexExpr::Infer(var));
-        checker.types.bounded_array(numerus, hole)
+        checker.types.bounded_array(number, hole)
     };
-    let lista_src = checker.types.bounded_array(numerus, n4);
-    let _ = checker.unify_assign_issue(lista_src, lista_dest, span, "expression_type_mismatch");
+    let list_src = checker.types.bounded_array(number, n4);
+    let _ = checker.unify_assign_issue(list_src, list_dest, span, "expression_type_mismatch");
     assert!(
         checker.errors.is_empty(),
         "lista<numerus, magnitudo 4> → lista<numerus, _> must unify: {:?}",

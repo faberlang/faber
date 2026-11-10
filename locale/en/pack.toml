@@ -106,6 +106,7 @@ axis = "axis"
 lege = "read"
 lineam = "line"
 omnia = "all"
+gregatim = "batch"
 machina = "device"
 idonea = "eligible"
 scriptum = "format"
@@ -425,9 +426,19 @@ radix_cubica = "cbrt"
 exponentia = "exp"
 logarithmus = "ln"
 logarithmus_decimalis = "log10"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "relu"
 crux_entropia = "cross_entropy"
 activatio_softmax = "softmax"
@@ -638,10 +649,6 @@ help = "Place the comment after a complete statement or opening brace; do not pu
 [diagnostics.CODEGEN001]
 message = "source re-emission failed"
 help = "repair the source re-emission issue before formatting or conversion"
-
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "faber format and convert cannot preserve accepted end-of-line comments yet"
-help = "leave the source unchanged until comment-preserving re-emission is available"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
@@ -1180,8 +1187,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "a '{fac}' block accepts at most one modifier"
-help = "keep one modifier; compose permissions and fault delivery through nested blocks"
+message = "a '{fac}' block accepts only one modifier; '{gregatim}' and legacy '{omnia}' occupy the same slot"
+help = "use one modifier only: '{gregatim}' is the canonical batch modifier, and legacy '{omnia}' remains accepted in that same slot"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "a comma no longer separates '{discerne}' subjects"
@@ -1278,6 +1285,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
+
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
 
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
@@ -2507,8 +2518,8 @@ message = "f64 is not supported in a nucleum kernel"
 help = "use f32 for floating-point kernel values"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "store of width {width} may trap in a nucleum kernel"
-help = "prove the store is in range or use a wrapping or saturating cell"
+message = "store of width {width} cannot fit in a nucleum kernel: no value it can produce fits"
+help = "every execution of this store would trap; change the value, or store into a wider, wrapping or saturating cell"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} exceeds the integer intermediate range"
@@ -6466,14 +6477,14 @@ help = "Use tensor sources with the same known rank and a proved equal extent on
 # `faber run` engine is the Cranelift JIT. Every run that lands on a slower
 # route says so once, with the cause in `detail`. `ENGINE001` is the host half
 # on the MIR interpreter; `ENGINE002` is one device kernel on the interpreted
-# CPU lane engine (`kernel` is its name). The `refused` issue is the same fact
-# as an error when strict engine mode (`--strict-engine`, `[run] strict-engine`)
-# forbids the fallback.
+# CPU lane engine (`kernel` is its name). Host JIT declines are default refusals;
+# other host reasons are notes unless strict engine mode is enabled. The
+# `refused` issue supplies the matching strict-mode context or default guidance.
 [diagnostics.ENGINE001]
 message = "running on the MIR interpreter (slow): {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter (strict engine mode): {detail}"
+message = "refusing to run on the MIR interpreter{mode}: {detail}{guidance}"
 
 [diagnostics.ENGINE002]
 message = "kernel `{kernel}` runs on the interpreted lane engine (slow): {detail}"

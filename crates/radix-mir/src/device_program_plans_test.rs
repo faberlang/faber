@@ -28,7 +28,7 @@ use crate::{
     MirValidationContext, MirValue, MirValueId, MirValueKind,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{IndexExpr, NumericWidth, Primitive, RuntimeExtentId, Type, TypeTable};
 
 fn test_span() -> Span {
     Span::default()
@@ -2434,8 +2434,8 @@ fn transformer_subchain_signature_binds_operand_and_output() {
         "sum over axis 1 of [4,4] yields 4 elements"
     );
     assert_eq!(signature.output.binding, 1);
-    assert!(signature.extra_inputs.is_empty());
-    assert!(signature.extra_outputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
+    assert_eq!(signature.extra_outputs.len(), 0);
     // The transformer-shaped signature carries the recipe's counts, so the
     // shared plan pass resolves the same plan from it.
     let plan = CollectionKernelPlan::from_transformer_op(
@@ -2547,6 +2547,94 @@ fn layer_norm_affine_emission_signature_binds_the_affine_peers() {
         "the output binds after both affine peers"
     );
     assert_eq!(signature.output.source_local, Some(MirLocalId(3)));
+}
+
+#[test]
+fn runtime_layer_norm_affine_resources_follow_all_data_bindings() {
+    let mut types = TypeTable::new();
+    let mut function = layer_norm_affine_function(&mut types);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let rows = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 0,
+    }));
+    let columns = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 1,
+    }));
+    let input_shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
+    let input = MirType::semantic(types.intern(Type::Tensor(f32_ty, input_shape)));
+    let affine_shape =
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 1,
+        }));
+    let affine = MirType::semantic(types.intern(Type::Tensor(f32_ty, affine_shape)));
+
+    for param in &mut function.params {
+        param.ty = if param.local == MirLocalId(0) {
+            input
+        } else {
+            affine
+        };
+    }
+    for local in &mut function.locals {
+        local.ty = if local.id == MirLocalId(0) || local.id == MirLocalId(3) {
+            input
+        } else {
+            affine
+        };
+    }
+    function.return_ty = input;
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("layer-norm fixture begins with its runtime call");
+    };
+    call.return_ty = input;
+
+    let validation = MirValidationContext::new(&types);
+    let signature = transformer_subchain_signature_for_emission(
+        &function,
+        MirCollectionOp::TensorLayerNorm,
+        &validation,
+        &[MirLocalId(3)],
+    )
+    .expect("runtime affine layer-norm signature resolves");
+    let mut bindings = vec![signature.input.binding, signature.output.binding];
+    bindings.extend(
+        signature
+            .extra_inputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
+    bindings.extend(
+        signature
+            .extra_outputs
+            .iter()
+            .map(|resource| resource.binding),
+    );
+    let binding_count = bindings.len();
+    bindings.sort_unstable();
+    bindings.dedup();
+    assert_eq!(
+        bindings.len(),
+        binding_count,
+        "resource bindings must be unique"
+    );
+    let extent_bindings: Vec<_> = signature
+        .extra_inputs
+        .iter()
+        .filter(|resource| {
+            matches!(
+                resource.kind,
+                MirKernelResourceKind::TensorAxisExtent { .. }
+            )
+        })
+        .map(|resource| resource.binding)
+        .collect();
+    assert_eq!(extent_bindings, [4, 5]);
+    assert_eq!(signature.output.binding, 3);
 }
 
 #[test]
@@ -3313,7 +3401,7 @@ fn subchain_additional_outputs_resolve_in_emission_signature() {
     let single =
         subchain_signature_for_emission(&synthetic, &contract, &validation, &[MirLocalId(2)])
             .expect("a single-output subchain keeps the existing shape");
-    assert!(single.extra_outputs.is_empty());
+    assert_eq!(single.extra_outputs.len(), 0);
     assert_eq!(single.output.binding, 2);
 }
 
@@ -4934,7 +5022,7 @@ fn speculative_verification_version_skew_fails_closed() {
 // Declared distributed sum (SFR-5: `summa ex … filum …` plan entry).
 // -----------------------------------------------------------------------
 
-fn filum_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
+fn thread_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
     crate::MirFilumReduceOp {
         op: crate::MirReduceOp::Sum,
         form: crate::MirFilumForm::Declared,
@@ -4954,7 +5042,7 @@ fn filum_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
     }
 }
 
-fn filum_function(types: &mut TypeTable) -> MirFunction {
+fn thread_function(types: &mut TypeTable) -> MirFunction {
     let tensor = tensor_ty(types, 1024);
     let scalar = f32_ty(types);
     MirFunction {
@@ -4982,7 +5070,7 @@ fn filum_function(types: &mut TypeTable) -> MirFunction {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(filum_declaration(32)),
+                        intrinsic: MirIntrinsic::FilumReduce(thread_declaration(32)),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: scalar,
                     },
@@ -5009,7 +5097,7 @@ fn filum_function(types: &mut TypeTable) -> MirFunction {
 #[test]
 fn kernel_plan_for_function_derives_distributed_sum_plan() {
     let mut types = TypeTable::new();
-    let function = filum_function(&mut types);
+    let function = thread_function(&mut types);
     let signature = reduction_signature(1024, 32, 32);
     let validation = MirValidationContext::new(&types);
     let derived = kernel_plan_for_function(&function, &signature, &validation)
@@ -5028,13 +5116,13 @@ fn kernel_plan_for_function_derives_distributed_sum_plan() {
 }
 
 #[test]
-fn kernel_plan_for_function_reads_declared_filum_source_through_a_parameter_copy() {
+fn kernel_plan_for_function_reads_declared_thread_source_through_a_parameter_copy() {
     // Composition binds a callee's tensor parameter by a whole copy of the
     // caller's, so a declared thread inlined from a kernel helper reads the
     // copy. The copy is the parameter's storage: the plan must resolve to the
     // kernel's source buffer exactly as for the direct read.
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
+    let mut function = thread_function(&mut types);
     let tensor = function.locals[0].ty;
     function.locals.push(MirLocal {
         id: MirLocalId(5),
@@ -5075,13 +5163,13 @@ fn kernel_plan_for_function_reads_declared_filum_source_through_a_parameter_copy
 }
 
 #[test]
-fn nested_filum_form_is_never_a_declared_sum_plan() {
+fn nested_thread_form_is_never_a_declared_sum_plan() {
     // gpu-reset rule 14.5 vocabulary: the nested lane-body form validates
     // like Grid but must never be taken for a Declared plan.
     assert_eq!(crate::MirFilumForm::Nested.name(), "nested");
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
-    let mut nested = filum_declaration(32);
+    let mut function = thread_function(&mut types);
+    let mut nested = thread_declaration(32);
     nested.form = crate::MirFilumForm::Nested;
     let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
     else {
@@ -5105,8 +5193,8 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
     let types = TypeTable::new();
     let signature = reduction_signature(1024, 32, 32);
     let validation = MirValidationContext::new(&types);
-    let filum = filum_declaration(32);
-    let declared = CollectionKernelPlan::from_filum_summa(&filum, 1024)
+    let thread = thread_declaration(32);
+    let declared = CollectionKernelPlan::from_filum_summa(&thread, 1024)
         .expect("declaration facts resolve a plan");
     let recognized = CollectionKernelPlan::from_contract(
         &signature,
@@ -5147,7 +5235,7 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
 #[test]
 fn distributed_sum_second_recipe_fails_closed() {
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
+    let mut function = thread_function(&mut types);
     // A second, recognized recipe op in the same body must not silently
     // merge with the declared distributed sum.
     function.blocks[0].statements.push(MirStatement {
@@ -5167,13 +5255,13 @@ fn distributed_sum_second_recipe_fails_closed() {
 }
 
 #[test]
-fn from_filum_summa_rejects_degenerate_declarations() {
-    let filum = filum_declaration(0);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 1024).is_none());
-    let filum = filum_declaration(24);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 1024).is_none());
-    let filum = filum_declaration(32);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 0).is_none());
+fn from_thread_sum_rejects_degenerate_declarations() {
+    let thread = thread_declaration(0);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 1024).is_none());
+    let thread = thread_declaration(24);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 1024).is_none());
+    let thread = thread_declaration(32);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 0).is_none());
 }
 
 #[test]
@@ -5304,6 +5392,7 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
 
     let mut types = TypeTable::new();
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Err(1)]);
+    let extent_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
     let mut function = matmul_function_over(runtime, runtime, runtime);
     // The matmul destination local (2) must be declared for the output local
     // type resolution, exactly as a decomposed subchain declares it.
@@ -5325,21 +5414,45 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
         elementwise_subchain_signature_for_emission(&function, &validation, &[MirLocalId(2)])
             .expect("runtime-shaped elementwise subchain resolves");
 
-    // Params bind in declaration order: a at binding 0, bias at binding 1.
+    // The primary and secondary data inputs bind in declaration order.
     assert_eq!(signature.input.binding, 0);
     assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
     assert_eq!(signature.input.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
-    assert_eq!(signature.extra_inputs.len(), 1);
     assert_eq!(signature.extra_inputs[0].binding, 1);
     assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
     assert_eq!(
         signature.extra_inputs[0].element_count,
         RUNTIME_SHAPED_ELEMENT_COUNT
     );
-    // The primary output binds at the next binding (2).
     assert_eq!(signature.output.binding, 2);
     assert_eq!(signature.output.source_local, Some(MirLocalId(2)));
     assert_eq!(signature.output.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
+    let extent_resources = signature
+        .resources_by_binding()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::RuntimeExtent => Some((resource.binding, None)),
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((resource.binding, Some((tensor_binding, axis)))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(extent_resources.len(), 7);
+    assert_eq!(extent_resources[0], (3, None));
+    assert_eq!(
+        extent_resources[1..]
+            .iter()
+            .map(|(_, axis)| axis.expect("tensor-axis extent resource"))
+            .collect::<Vec<_>>(),
+        vec![(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]
+    );
+    assert!(extent_resources.iter().all(|(binding, _)| {
+        signature
+            .resources_by_binding()
+            .find(|resource| resource.binding == *binding)
+            .is_some_and(|resource| resource.element_ty == extent_ty && resource.element_count == 1)
+    }));
     // The launch geometry of a runtime-shaped kernel is a per-call fact.
     assert_eq!(signature.workgroup, MirWorkgroupSize { x: 1, y: 1, z: 1 });
     assert_eq!(

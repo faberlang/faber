@@ -351,14 +351,7 @@ impl TypeChecker<'_> {
         // twin is the operator node itself, a bare in-place twin is the
         // `Assign`, and an effect-hoisted one is the wrapping `Block`. All
         // are recorded so Faber re-emission restores the authored spelling.
-        if !in_place
-            || matches!(
-                expr.kind,
-                HirExpressionKind::Assign(..) | HirExpressionKind::Block(..)
-            )
-        {
-            self.numeric_twin_ids.push(expr.id);
-        }
+        self.numeric_twin_ids.push(expr.id);
         in_place
     }
 
@@ -456,8 +449,7 @@ impl TypeChecker<'_> {
                 mutable,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
                 is_await: false,
             }),
             span,
@@ -517,14 +509,14 @@ impl TypeChecker<'_> {
         // Bitwise twins on floats and in-place twins on immutable bindings or
         // ref views keep the intrinsic checker's own diagnostics.
         if matches!(twin, Twin::Binary(op) | Twin::InPlaceBinary(op) if is_bitwise(op))
-            && self.is_fractus(receiver_ty)
+            && self.is_float(receiver_ty)
         {
             return None;
         }
         if matches!(
             twin,
             Twin::Unary(HirUnOp::BitNot) | Twin::InPlaceUnary(HirUnOp::BitNot)
-        ) && self.is_fractus(receiver_ty)
+        ) && self.is_float(receiver_ty)
         {
             return None;
         }

@@ -1,9 +1,12 @@
 [package]
 name = "faber"
-version = "1.18.1"
+version = "1.19.1"
 edition = "2024"
 description = "Faber project and package tool"
 license = "MIT OR Apache-2.0"
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the compiler is linked once for all of them.
+autotests = false
 
 [lib]
 name = "faber_cli"
@@ -12,6 +15,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "faber"
 path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.

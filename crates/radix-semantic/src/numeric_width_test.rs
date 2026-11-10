@@ -102,10 +102,10 @@ fn bare_integer_equals_i64_sized_form() {
 #[test]
 fn tensor_element_rejects_text() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    assert!(!super::is_tensor_element_type(&types, textus));
-    let fractus = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    assert!(super::is_tensor_element_type(&types, fractus));
+    let text = types.primitive(Primitive::Textus);
+    assert!(!super::is_tensor_element_type(&types, text));
+    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    assert!(super::is_tensor_element_type(&types, float));
 }
 
 #[test]

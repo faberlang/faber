@@ -235,7 +235,7 @@ fn sparse_count_nonzero_is_promoted_to_distinct_mir_operation() {
 }
 
 #[test]
-fn tensor_activatio_relu_is_registered_as_mir_tensor_relu() {
+fn tensor_activation_relu_is_registered_as_mir_tensor_relu() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let shape = types.unspecified_shape();

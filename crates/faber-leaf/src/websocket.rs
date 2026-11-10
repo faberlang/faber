@@ -352,10 +352,10 @@ fn connect_finish(args: &[Arg]) -> Result<Reply, LeafError> {
 
 /// Read through CRLF-CRLF and retain any coalesced frame bytes separately from the headers.
 /// Parsing permits at most 64 header entries and decodes values lossily. The 64 KiB guard applies
-/// only while a terminator has not been found; a terminating read bypasses that size guard.
-/// Premature EOF is `Closed`, transport errors keep their I/O classification, and incomplete or
-/// invalid HTTP parsing is `InvalidArgument`. The first response must be the 101 response; this
-/// reader does not skip informational responses before the upgrade.
+/// to the header block even when its terminator arrives in the same read. Premature EOF is
+/// `Closed`, transport errors keep their I/O classification, and incomplete or invalid HTTP
+/// parsing is `InvalidArgument`. The first response must be the 101 response; this reader does not
+/// skip informational responses before the upgrade.
 fn read_response_head(stream: &mut HttpStream) -> Result<ResponseHead, LeafError> {
     const ROUTE: &str = "websocket:connect_finish";
     let mut buf = Vec::new();
@@ -369,7 +369,11 @@ fn read_response_head(stream: &mut HttpStream) -> Result<ResponseHead, LeafError
         }
         buf.extend_from_slice(&scratch[..count]);
         if let Some(index) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
-            break index + 4;
+            let header_end = index + 4;
+            if header_end > 64 * 1024 {
+                return Err(LeafError::invalid_argument(ROUTE, "headers too large"));
+            }
+            break header_end;
         }
         if buf.len() > 64 * 1024 {
             return Err(LeafError::invalid_argument(ROUTE, "headers too large"));
