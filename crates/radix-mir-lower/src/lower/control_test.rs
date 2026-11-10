@@ -598,6 +598,27 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
         })
         .collect();
     assert_eq!(calls, [start_call, end_call, step_call, identity_call]);
+
+    let identity_block = builder
+        .blocks
+        .iter()
+        .position(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. }
+                        if *source == identity_call
+                )
+            })
+        })
+        .expect("identity has a materialized call");
+    let (advance, _, _) = advance_block(&builder);
+    assert!(reaches(&builder, 0, identity_block), "source setup reaches the identity");
+    assert!(reaches(&builder, identity_block, advance), "identity precedes the range walk");
+    assert!(
+        !reaches(&builder, advance, identity_block),
+        "no back edge re-evaluates the identity"
+    );
 }
 
 #[test]
