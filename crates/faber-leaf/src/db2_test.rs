@@ -1,7 +1,7 @@
 //! DB2 persistent transaction and prepared-statement contracts.
 
 use super::*;
-use crate::test_support::handle_table_guard;
+use crate::test_support::{handle_table_guard, reserve_temp_file};
 use crate::value::{Arg, Reply};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 fn database(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("faber-db2-{label}-{}.sqlite", std::process::id()))
+    reserve_temp_file("faber-db2", label, "sqlite")
 }
 
 fn invoke(route: &str, args: &[Arg]) -> Result<Reply, LeafError> {

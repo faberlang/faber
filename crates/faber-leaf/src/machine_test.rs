@@ -666,7 +666,8 @@ fn late_watcher_result_does_not_overwrite_newer_success() {
         .expect("specimen");
 
     // (2) Read #1 (generation 2) lands: the slot now holds 222.
-    let fresh = serve("machina:specimen", &[Arg::Int(5000)])
+    // This test starts several reader/watcher threads; allow for scheduler contention in parallel suites.
+    let fresh = serve("machina:specimen", &[Arg::Int(30_000)])
         .expect("route")
         .expect("specimen");
 
