@@ -1865,6 +1865,7 @@ impl Emitter<'_> {
                         ("%s", self.vector_show(&value, element, width)?)
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Record(_) => return Err(unsupported("printing a structural record")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (
                         "%s",

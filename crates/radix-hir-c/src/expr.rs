@@ -104,6 +104,8 @@ pub(crate) enum Value {
     Decimal,
     /// An optional: a pointer that may be `NULL`, or a presence-flag struct.
     Opt(Inner),
+    /// A structural record stored by value, identified by its table-local type ID.
+    Record(u32),
     /// A bare `none` placeholder, initially `(0)`, printed as the locale's none word.
     /// This is not an absent payload inside `Opt`; binding can replace its dummy text.
     None,
@@ -134,6 +136,7 @@ impl From<Ty> for Value {
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
+            Ty::Record(id) => Value::Record(id),
             Ty::Float => Value::Float,
             Ty::Float32 => Value::Float32,
             Ty::Decimal => Value::Decimal,
@@ -567,6 +570,7 @@ impl Emitter<'_> {
                 ..
             } => match classify(self.types, *target)? {
                 Ty::Genus(def_id) => self.construct_entries(def_id, entries),
+                Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
                 _ => Err(unsupported("object literal that is not a genus")),
             },
@@ -1666,6 +1670,7 @@ impl Emitter<'_> {
                 Err(error) => return Err(error),
             },
             Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
+            Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
             // `Void` also represents call-argument addresses, not a C value to declare.
             // Function carriers are left inline; this path has no function declarator.
             Value::Void | Value::Func(_) => return Ok(String::new()),
