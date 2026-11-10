@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # immutata — Marks a function as non-mutating
@@ -44,3 +43,5 @@ check_only = true
 fn inspecta() → int {
     return 0
 }
+
++++ text stdout

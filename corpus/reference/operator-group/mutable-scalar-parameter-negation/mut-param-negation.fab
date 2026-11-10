@@ -9,11 +9,6 @@ syntax = "fn negate(mut float p) { p ← -p }"
 related = ["mut", "float", "int", "d64"]
 locale = "en"
 
-+++ text stdout
--2.5
--5
--2.5
-
 +++ faber
 # Negation of mutable scalar parameters
 #
@@ -43,3 +38,8 @@ main {
     negate_decimal(mut d)
     print d
 }
+
++++ text stdout
+-2.5
+-5
+-2.5

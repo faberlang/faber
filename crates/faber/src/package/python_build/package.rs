@@ -54,6 +54,7 @@ use crate::package_diagnostic_error;
 pub(crate) fn generate_package_python_emission(
     package: &AnalyzedProgram,
     input: &Path,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
 ) -> PackageModuleEmission {
     let mut diagnostics = package.diagnostics.clone();
 
@@ -66,6 +67,16 @@ pub(crate) fn generate_package_python_emission(
         );
         return failure(diagnostics);
     };
+
+    if !package.nodes.contains_key(&entry_id) {
+        diagnostics.push(
+            package_diagnostic_error("package entry unit is absent from the analyzed nodes")
+                .with_file(input.display().to_string())
+                .with_arg("issue", "package_python_entry_missing")
+                .with_arg("target", "python"),
+        );
+        return failure(diagnostics);
+    }
 
     let collisions = python_module_file_collisions(package, &entry_id);
     if !collisions.is_empty() {
@@ -104,6 +115,11 @@ pub(crate) fn generate_package_python_emission(
         let (code, used_shared_error) = match generate_python_unit(
             unit,
             shared_error.as_ref().map(|(module, _)| module.as_str()),
+            if *id == entry_id {
+                host_worker_count
+            } else {
+                None
+            },
         ) {
             Ok(output) => output,
             Err(error) => {
@@ -290,6 +306,7 @@ fn preflight_python_unit(
 fn generate_python_unit(
     unit: &AnalyzedProgramNode,
     shared_error_module: Option<&str>,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
 ) -> Result<(String, bool), radix_codegen_shared::CodegenError> {
     let analysis: &AnalyzedModule = &unit.analysis;
     let hir = analysis
@@ -301,6 +318,9 @@ fn generate_python_unit(
     r#gen.set_failable_facts(&failable_facts(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies.ordo_order.comparisons);
     r#gen.set_package_import_modules(sibling_import_modules(analysis));
+    if let Some(count) = host_worker_count {
+        r#gen.set_host_worker_count(count);
+    }
     if let Some(module) = shared_error_module {
         r#gen.set_shared_error_module(Some(module.to_owned()));
     }

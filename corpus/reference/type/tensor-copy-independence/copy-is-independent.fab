@@ -8,9 +8,6 @@ summary = "A copied tensor gets independent storage, so writing through the copy
 related = ["tensor", "copy", "bracket-access"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0]
-
 +++ faber
 # tensor copy independence — `copy` duplicates backing storage.
 #
@@ -23,3 +20,6 @@ main {
     copied[0] ← 9.0
     print original
 }
+
++++ text stdout
+[1.0, 2.0]

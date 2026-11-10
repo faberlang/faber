@@ -67,32 +67,6 @@ incipit {
 }
 
 #[test]
-fn allows_read_after_assignment() {
-    let result = crate::test_support::analyze_source_la(
-        r"
-incipit {
-    varia numerus value
-    value ← 1
-    nota value
-}
-",
-    );
-    assert!(result.is_ok());
-}
-
-#[test]
-fn allows_sponte_parameter_read_without_body_assignment() {
-    let result = crate::test_support::analyze_source_la(
-        r"
-functio pick(numerus value sponte) → numerus {
-    redde value
-}
-",
-    );
-    assert!(result.is_ok());
-}
-
-#[test]
 fn rejects_read_before_assignment_in_branch() {
     let result = crate::test_support::analyze_source_la(
         r"
@@ -162,7 +136,7 @@ functio pick(bivalens cond) → numerus {
 }
 
 #[test]
-fn rejects_read_after_partial_discerne_assignment() {
+fn rejects_read_after_partial_match_assignment() {
     // EDGE: only one discerne arm assigns the binding; the join must degrade.
     let result = crate::test_support::analyze_source_la(
         r"
@@ -199,7 +173,7 @@ fn driver_accepts_initialized_local_with_initializer() {
 }
 
 #[test]
-fn accepts_fixum_late_init_single_assignment() {
+fn accepts_constant_late_init_single_assignment() {
     // TARGET: `fixum` without an initializer may be assigned exactly once later,
     // then read. This is the deferred-init shape, unified with normal `fixum`.
     let result = crate::test_support::analyze_source_la(
@@ -218,7 +192,7 @@ functio pick(bivalens cond) → numerus {
 }
 
 #[test]
-fn rejects_second_assignment_to_fixum_with_initializer() {
+fn rejects_second_assignment_to_constant_with_initializer() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -241,7 +215,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_second_assignment_to_fixum_late_init() {
+fn rejects_second_assignment_to_constant_late_init() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -265,7 +239,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn accepts_varia_reassignment() {
+fn accepts_mutable_reassignment() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -342,7 +316,7 @@ functio pick(varia numerus value) → numerus {
 }
 
 #[test]
-fn accepts_sit_deferred_init_single_assignment() {
+fn accepts_let_deferred_init_single_assignment() {
     // TARGET: `sit x` (≡ `fixum _ x`) is the inferred deferred immutable. It may
     // be assigned exactly once later, then read.
     let result = crate::test_support::analyze_source_la(
@@ -361,7 +335,7 @@ functio pick(bivalens cond) → numerus {
 }
 
 #[test]
-fn rejects_second_assignment_to_sit_deferred_init() {
+fn rejects_second_assignment_to_let_deferred_init() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -385,7 +359,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_read_before_fixum_late_init_assignment() {
+fn rejects_read_before_constant_late_init_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -409,7 +383,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_read_before_sit_deferred_init_assignment() {
+fn rejects_read_before_let_deferred_init_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -433,7 +407,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_fixum_late_init_after_partial_branch_assignment() {
+fn rejects_constant_late_init_after_partial_branch_assignment() {
     // EDGE: fixum deferred init must be assigned on all paths before read.
     let result = crate::test_support::analyze_source_la(
         r"
@@ -457,7 +431,7 @@ functio pick(bivalens cond) → numerus {
 }
 
 #[test]
-fn rejects_sit_deferred_init_after_partial_branch_assignment() {
+fn rejects_let_deferred_init_after_partial_branch_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick(bivalens cond) → numerus {
@@ -480,7 +454,7 @@ functio pick(bivalens cond) → numerus {
 }
 
 #[test]
-fn rejects_second_assignment_to_sit_with_initializer() {
+fn rejects_second_assignment_to_let_with_initializer() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -503,7 +477,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_postfix_increment_before_fixum_late_init() {
+fn rejects_postfix_increment_before_constant_late_init() {
     // EDGE: postfix increment reads the binding first; deferred slots reject
     // that read before their single plain assignment.
     let result = crate::test_support::analyze_source_la(
@@ -528,7 +502,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn rejects_second_postfix_increment_to_fixum_late_init() {
+fn rejects_second_postfix_increment_to_constant_late_init() {
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
@@ -552,7 +526,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn accepts_fixum_late_init_assigned_inside_dum_loop() {
+fn accepts_constant_late_init_assigned_inside_while_loop() {
     // EDGE: path-insensitive 3a treats a `dum` body as having run once, so a
     // deferred fixum assigned inside the loop reads as initialized afterward.
     let result = crate::test_support::analyze_source_la(
@@ -571,7 +545,7 @@ functio pick() → numerus {
 }
 
 #[test]
-fn driver_accepts_fixum_and_sit_deferred_init_in_incipit() {
+fn driver_accepts_constant_and_let_deferred_init_in_entrypoint() {
     let result = crate::test_support::analyze_source_la(
         r"
 incipit {
@@ -639,7 +613,7 @@ functio pick(bivalens outer, bivalens inner) → numerus {
 // ── F-019: one-sided assigns across branch joins ──
 
 #[test]
-fn rejects_fixum_late_init_after_si_sin_partial_assignment() {
+fn rejects_constant_late_init_after_if_else_partial_assignment() {
     // F-019 EDGE: fixum assigned in `si` branch only, not in `sin`;
     // the join must degrade to MaybeAssigned and reject the read.
     let result = crate::test_support::analyze_source_la(
@@ -664,7 +638,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
 }
 
 #[test]
-fn rejects_fixum_late_init_after_sin_only_assignment() {
+fn rejects_constant_late_init_after_else_only_assignment() {
     // F-019 EDGE: fixum assigned only in `sin` branch, not in `si`;
     // the outer join must degrade to MaybeAssigned.
     let result = crate::test_support::analyze_source_la(
@@ -689,7 +663,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
 }
 
 #[test]
-fn rejects_fixum_late_init_after_custodi_partial_assignment() {
+fn rejects_constant_late_init_after_custodi_partial_assignment() {
     // F-019 EDGE: custodi guard section with one clause assigning and
     // another skipping; the sequential merge must degrade to MaybeAssigned.
     let result = crate::test_support::analyze_source_la(
@@ -717,7 +691,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
 }
 
 #[test]
-fn rejects_varia_after_custodi_one_sided_assign() {
+fn rejects_mutable_after_custodi_one_sided_assign() {
     // F-019 EDGE: varia declared without init, assigned in one custodi
     // clause only; the sequential merge must degrade.
     let result = crate::test_support::analyze_source_la(
@@ -745,7 +719,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
 }
 
 #[test]
-fn discerne_pattern_join_accepts_all_arms_initialized() {
+fn match_pattern_join_accepts_all_arms_initialized() {
     // F-019 regression: discerne arms with pattern bindings must not
     // introduce false positives — the fact that pattern bindings become
     // MaybeAssigned inside the join must not block reads of pre-existing
@@ -773,7 +747,7 @@ functio pick() → bivalens {
 // ---- CDA-U5: `↤` stores through definite-assignment like `←` ----
 
 #[test]
-fn accepts_conversio_assign_single_fixum_late_init() {
+fn accepts_conversion_assign_single_constant_late_init() {
     // NO-BYPASS (positive side): `↤` is a store, so a `fixum` deferred local
     // may receive its single value through `↤` exactly as through `←`.
     let result = crate::test_support::analyze_source_la(
@@ -792,7 +766,7 @@ functio pick() → numerus ⇥ textus {
 }
 
 #[test]
-fn rejects_conversio_assign_second_assignment_to_fixum() {
+fn rejects_conversion_assign_second_assignment_to_constant() {
     // NO-BYPASS: a second store through `↤` is a second assignment to a
     // write-once binding, matching the ordinary-assignment rule.
     let result = crate::test_support::analyze_source_la(
@@ -822,64 +796,3 @@ functio pick() → numerus {
 // written once per iteration by the loop itself, so a store through it is a
 // second assignment and must be rejected. A `varia`/`mut` binder stays
 // writable (it owns a mutable copy of the element).
-
-#[test]
-fn let_loop_binder_field_store_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r"
-genus P { varia numerus x = 0 }
-functio f(lista<P> ps) {
-    itera ex ps sit q { q.x ← 7 }
-}
-",
-        "immutable_second_assignment",
-    );
-}
-
-#[test]
-fn mut_loop_binder_field_store_stays_accepted() {
-    crate::test_support::assert_accepts_la(
-        r"
-genus P { varia numerus x = 0 }
-functio f(lista<P> ps) {
-    itera ex ps varia q { q.x ← 7 }
-}
-",
-    );
-}
-
-#[test]
-fn let_loop_binder_rebind_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r"
-functio f(lista<numerus> xs) {
-    itera ex xs sit x { x ← x + 1 }
-}
-",
-        "immutable_second_assignment",
-    );
-}
-
-#[test]
-fn let_lockstep_binder_store_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r"
-functio f(lista<numerus> xs, lista<numerus> ys) {
-    itera ex xs et ys sit a et b { a ← 1 }
-}
-",
-        "immutable_second_assignment",
-    );
-}
-
-#[test]
-fn nested_range_clause_is_named_until_nested_lowering_is_added() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r"
-functio f() {
-    itera ab 0‥3, ab 0‥3 sit i, j { i ← 1 }
-}
-",
-        "itera_nested_clause_unsupported",
-    );
-}

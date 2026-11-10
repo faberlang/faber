@@ -9,8 +9,9 @@ syntax = "rows[i].append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
-+++ text stdout
-before
+[case.expect]
+exit = 70
+stderr_contains = "bounded collection push at capacity"
 
 +++ faber
 # A projection does not remove the bounded list's push check.
@@ -20,3 +21,6 @@ main {
     rows[0].append(2)
     print "after"
 }
+
++++ text stdout
+before

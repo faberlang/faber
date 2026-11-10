@@ -10,9 +10,6 @@ syntax = "in <type> <name>"
 related = ["de", "ex"]
 locale = "en"
 
-+++ text stdout
-6
-
 +++ faber
 # =============================================================================
 # in — Marks a mutable borrowed parameter
@@ -48,3 +45,6 @@ main {
     mut list<int> xs ← [1, 2, 3]
     print summa(mut xs)
 }
+
++++ text stdout
+6

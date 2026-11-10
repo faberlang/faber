@@ -136,7 +136,7 @@ impl MirKernelReflection {
             + super::unproven_vector_indexes(function, validation).len()
             + super::grid_reduce_helper_tensors(function, validation).len()
             + super::grid_reduce_node(function)
-                .and_then(|(filum, _)| filum.group.as_ref())
+                .and_then(|(thread, _)| thread.group.as_ref())
                 .map_or(0, |group| group.keys.len());
         let throws = super::throw_sites(function, &validation.types).unwrap_or_default();
         let d64 = usize::from(super::d64_fault_site(function, validation));

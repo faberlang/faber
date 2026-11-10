@@ -385,9 +385,10 @@ pub(super) fn fmir_package_image_from_lowered(
 /// them, which would compact IDs. Validation uses `ValidatedMir::new`, not a device-role-aware
 /// constructor; `device_function_metadata` is not reapplied as a role-validation gate.
 ///
-/// A normal integer entry result requests host exit after truncation to `i32`. Otherwise a
-/// successful run applies `image.exit_code` when present; `None` returns normally. No execution
-/// limits or dispatcher are installed here. Host exit/abort can terminate or panic, uncaught.
+/// A normal integer entry result requests host exit after the runner accepts it as an exit code
+/// in `0..=255`; other successful results apply `image.exit_code` when present. `None` returns
+/// normally. No execution limits or dispatcher are installed here. Host exit/abort can terminate or
+/// panic, uncaught.
 ///
 /// # Errors
 /// Returns unknown-runtime-requirement, type-snapshot, CLI-binding, validation, or runner
@@ -451,9 +452,11 @@ pub(super) fn run_fmir_package_image<H: Host + ?Sized>(
 /// `run_fmir_package_image`. Once the runner starts, `PackageRunStats::result` retains runtime
 /// diagnostics beside the summary instead of returning them as the outer error.
 ///
-/// On a successful run an integer return requests host exit, truncated to `i32`; other return
-/// values use the stored exit code if present. Failed runs do neither. Host nonreturning calls
-/// and panics still propagate, so not every started execution returns statistics to its caller.
+/// On a successful run an integer return value is truncated to `i32` for host exit; unlike the
+/// unmetered runner path, this statistics path does not enforce the runner's `0..=255` exit-code
+/// range. Other return values use the stored exit code if present. Failed runs do neither. Host
+/// nonreturning calls and panics still propagate, so not every started execution returns
+/// statistics to its caller.
 ///
 /// # Errors
 /// Returns requirement, type, CLI, validation, or runner-setup diagnostics without a summary.

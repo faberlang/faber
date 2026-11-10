@@ -9,12 +9,6 @@ syntax = "let d64 x ← top + 0.00000001"
 related = ["numerus", "d64"]
 locale = "en"
 
-+++ text stdout
-92233720368.54775807
-92233720368.54775807
-92233720368.54775807
-92233720368.54775806
-
 +++ faber
 # d64 — exact arithmetic, one rounding point, and a trapping store.
 # The intermediate expression is exact: adding and then subtracting the
@@ -32,3 +26,9 @@ main {
     print top - 0.00000001
     let d64 over ← top + 0.00000001
 }
+
++++ text stdout
+92233720368.54775807
+92233720368.54775807
+92233720368.54775807
+92233720368.54775806

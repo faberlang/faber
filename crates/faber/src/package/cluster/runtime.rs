@@ -478,6 +478,7 @@ impl DeviceRuntime for ClusterRuntime {
         if let Err(error) = result {
             return Err(self.mark_failed(error));
         }
+        self.stats.cpu_launch_count += 1;
         self.stats.launch_count += 1;
         Ok(LaunchId::new(id))
     }

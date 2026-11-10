@@ -9,7 +9,6 @@
 # - octetos/uuid use crypto.getRandomValues (secure)
 # - semina seeds the RNG for reproducible tests
 
-
 # =========================================================================
 # BASIC GENERATION
 # =========================================================================

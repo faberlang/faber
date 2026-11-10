@@ -1,4 +1,4 @@
-//! Coverage for nucleum-fragment MIR composition.
+//! Coverage for kernel-fragment MIR composition.
 
 use super::{
     ExpansionBudget, FragmentCompositionError, ISSUE_CYCLE, ISSUE_EXPANSION, compose_with_metadata,
@@ -2112,7 +2112,7 @@ fn unmatched_type_args_do_not_fall_back_to_a_same_source_function() {
 /// behind would point the reduction at whatever the caller declares at those
 /// ids (here the caller's own total and the bound tensor copy).
 #[test]
-fn kernel_helper_filum_declaration_follows_the_alpha_rename() {
+fn kernel_helper_thread_declaration_follows_the_alpha_rename() {
     use radix_mir::{
         MirFilumCoordinate, MirFilumForm, MirFilumReduceOp, MirIntrinsic, MirPlaceBase, MirReduceOp, MirRuntimeCall,
         MirTemp,
@@ -2136,7 +2136,7 @@ fn kernel_helper_filum_declaration_follows_the_alpha_rename() {
         span: DEF_SPAN(),
     };
 
-    // helper(a): total = filum sum over a, coordinate i (1), element binder v
+    // helper(a): total = thread sum over a, coordinate i (1), element binder v
     // (2), term result (3), total (4); the term body routes v through temp 0.
     let term_body = vec![
         assign(

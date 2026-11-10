@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "incipit"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "block_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
@@ -12,7 +12,8 @@ diagnostic = "SEM008:top_level_statement_beside_entry"
 
 [case.expect]
 check_only = true
-+++
+
++++ faber
 # A top-level executable statement is ignored beside main; put it in main.
 1
 main {}

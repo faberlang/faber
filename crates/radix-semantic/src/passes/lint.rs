@@ -905,7 +905,7 @@ fn add_chain_operands<'x>(expr: &'x HirExpression, operands: &mut Vec<&'x HirExp
     }
 }
 
-/// Whether a raw textus payload contains a `\"` escape. A backslash consumes
+/// Whether a raw text payload contains a `\"` escape. A backslash consumes
 /// the character that follows it, so `\\` stays a bare backslash and the quote
 /// after it is unescaped.
 fn has_escaped_quote(raw: &str) -> bool {

@@ -55,32 +55,32 @@ fn assert_omits_declarations(target: Target) {
 }
 
 #[test]
-fn rust_omits_a_bodiless_nondum_function() {
+fn rust_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirRust);
 }
 
 #[test]
-fn typescript_omits_a_bodiless_nondum_function() {
+fn typescript_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirTypeScript);
 }
 
 #[test]
-fn go_omits_a_bodiless_nondum_function() {
+fn go_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirGo);
 }
 
 #[test]
-fn swift_omits_a_bodiless_nondum_function() {
+fn swift_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirSwift);
 }
 
 #[test]
-fn python_omits_a_bodiless_nondum_function() {
+fn python_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirPython);
 }
 
 #[test]
-fn haskell_omits_a_bodiless_nondum_function() {
+fn haskell_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirHaskell);
 }
 
@@ -97,7 +97,7 @@ fn faber_re_emission_keeps_the_declaration() {
 }
 
 #[test]
-fn mir_lowering_skips_a_bodiless_nondum_function() {
+fn mir_lowering_skips_a_bodiless_unstable_function() {
     let session = Session::new(
         Config::default()
             .with_target(Target::HirTypeScript)
@@ -133,7 +133,7 @@ incipit {
 }
 "#;
 
-fn emit_genus(target: Target) -> String {
+fn emit_class(target: Target) -> String {
     let result = compile(target, GENUS_SOURCE);
     assert!(result.success(), "{target} compilation failed: {:?}", result.diagnostics);
     match result.output.expect("output") {
@@ -149,7 +149,7 @@ fn emit_genus(target: Target) -> String {
 }
 
 fn assert_omits_method_declaration(target: Target) {
-    let code = emit_genus(target);
+    let code = emit_class(target);
     assert!(
         !code.to_lowercase().contains("mitte_postea") && !code.contains("MittePostea"),
         "{target} must not emit a declaration-only method:\n{code}"
@@ -161,44 +161,44 @@ fn assert_omits_method_declaration(target: Target) {
 }
 
 #[test]
-fn rust_omits_a_bodiless_nondum_method() {
+fn rust_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirRust);
 }
 
 #[test]
-fn typescript_omits_a_bodiless_nondum_method() {
+fn typescript_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirTypeScript);
 }
 
 #[test]
-fn go_omits_a_bodiless_nondum_method() {
+fn go_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirGo);
 }
 
 #[test]
-fn swift_omits_a_bodiless_nondum_method() {
+fn swift_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirSwift);
 }
 
 #[test]
-fn python_omits_a_bodiless_nondum_method() {
+fn python_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirPython);
 }
 
 #[test]
-fn haskell_omits_a_bodiless_nondum_method() {
+fn haskell_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirHaskell);
 }
 
 #[test]
 fn faber_re_emission_keeps_the_method_declaration() {
-    let code = emit_genus(Target::HirFaber);
+    let code = emit_class(Target::HirFaber);
     assert!(code.contains("mitte_postea("), "re-emission keeps the method:\n{code}");
     assert!(code.contains("pending host dispatch"), "{code}");
 }
 
 #[test]
-fn mir_lowering_skips_a_bodiless_nondum_method() {
+fn mir_lowering_skips_a_bodiless_unstable_method() {
     let session = Session::new(
         Config::default()
             .with_target(Target::HirTypeScript)

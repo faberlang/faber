@@ -1,12 +1,10 @@
 //! Workspace census guard for inline regex literals (ruling d381ae56).
 //!
 //! The lexer now opens a raw `/.../` body after the regex type word or `_`.
-//! This test proves the new rule is a no-op on existing source: every `.fab`
-//! file under the corpus roots, except frozen acceptance receipt snapshots,
-//! must lex without `RegexString` tokens or
-//! `unterminated_regex_literal` / `empty_regex_literal` issues. The failure
-//! message lists each offending file and line so a real collision is fixed at
-//! the source instead of by weakening this guard.
+//! No source outside the dedicated regex-literal behavior fixtures and named
+//! reference/simulation exemplars may contain those tokens. The failure message
+//! lists each offending file and line so a real collision is fixed at the
+//! source instead of by weakening this guard.
 //!
 //! A genuine existing division whose left operand is a `regex` binding (or
 //! `_`) is listed in [`ALLOWED_DIVISIONS`] with a comment naming the file and
@@ -24,11 +22,14 @@ use std::path::{Path, PathBuf};
 /// arithmetic.
 const ALLOWED_DIVISIONS: &[(&str, u32)] = &[];
 
-/// Exemplars that deliberately exercise the inline regex literal ruled by
-/// d381ae56-7. Their `RegexString` tokens are expected; their regex issues
-/// (`unterminated_regex_literal` / `empty_regex_literal`) are not, and are
-/// still reported by this census.
-const LITERAL_EXEMPLARS: &[&str] = &["corpus/reference/literal/literal/literal.fab"];
+/// Existing sources whose regex literals are intentional grammar or feature examples.
+/// The behavior directory is a dedicated set of regex-literal regressions; the
+/// simulation source exercises the syntax in a real library implementation.
+const LITERAL_EXEMPLARS: &[&str] = &[
+    "corpus/reference/literal/literal/literal.fab",
+    "corpus/simulations/fusion-containment/src/aeqdsk.fab",
+];
+const LITERAL_EXEMPLAR_DIRECTORIES: &[&str] = &["corpus/behavior/regex-literal-check/"];
 
 /// Issue facts this census treats as a regex-literal regression.
 const REGEX_ISSUES: &[&str] = &["unterminated_regex_literal", "empty_regex_literal"];
@@ -38,7 +39,10 @@ const MIN_FILES_VISITED: usize = 500;
 
 #[test]
 fn no_existing_fab_file_lexes_an_inline_regex_literal() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("canonicalize repository root");
     let mut files = Vec::new();
     for dir in ["corpus", "lib", "acceptance", "examples", "corpus/product"] {
         collect_fab_files(&root, &root.join(dir), &mut files);
@@ -116,8 +120,10 @@ fn collect_fab_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
 /// Whether `path` is inside a frozen `acceptance/**/receipts/**` snapshot.
 fn is_frozen_acceptance_receipt(root: &Path, path: &Path) -> bool {
     let relative = relative_path(root, path);
-    let mut components = relative.split('/');
-    components.next() == Some("acceptance") && components.any(|component| component == "receipts")
+    let components: Vec<&str> = relative.split('/').collect();
+    let acceptance_root = components.starts_with(&["acceptance"])
+        || components.starts_with(&["corpus", "acceptance"]);
+    acceptance_root && components.contains(&"receipts")
 }
 
 /// One-based source line containing the byte `offset`.
@@ -138,10 +144,13 @@ fn allowed(root: &Path, path: &Path, line: u32) -> bool {
         .any(|(allowed_path, allowed_line)| *allowed_path == relative && *allowed_line == line)
 }
 
-/// Whether this path is the inline-regex-literal exemplar added by d381ae56-7.
+/// Whether this path is an explicitly named inline-regex-literal example.
 fn is_literal_exemplar(root: &Path, path: &Path) -> bool {
     let relative = relative_path(root, path);
     LITERAL_EXEMPLARS.contains(&relative.as_str())
+        || LITERAL_EXEMPLAR_DIRECTORIES
+            .iter()
+            .any(|directory| relative.starts_with(directory))
 }
 
 /// Repo-relative, slash-separated path for comparing against census lists.

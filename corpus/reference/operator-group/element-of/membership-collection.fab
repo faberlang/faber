@@ -10,11 +10,6 @@ syntax = "<expression> ∈ <collection>"
 related = ["‥", "…"]
 locale = "en"
 
-+++ text stdout
-condicio valida
-aetas insignis
-exempla ∈
-
 +++ faber
 # =============================================================================
 # ∈ — Checks whether a value appears in a collection
@@ -55,3 +50,8 @@ main {
     }
     print "exempla ∈"
 }
+
++++ text stdout
+condicio valida
+aetas insignis
+exempla ∈

@@ -14,10 +14,6 @@ related = ["fiunt", "fiet", "cede"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-1
-2
-
 +++ faber
 # =============================================================================
 # fient — Asynchronous stream callable posture
@@ -50,3 +46,7 @@ incipiet {
         nota n
     }
 }
+
++++ text stdout
+1
+2

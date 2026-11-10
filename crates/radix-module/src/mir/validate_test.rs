@@ -571,7 +571,7 @@ fn rejects_return_error_without_alternate_exit_type() {
 }
 
 #[test]
-fn rejects_non_bivalens_branch_condition() {
+fn rejects_non_boolean_branch_condition() {
     let types = TypeTable::new();
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = MirProgram {
@@ -1015,7 +1015,7 @@ fn rejects_runtime_call_destination_type_mismatch() {
 }
 
 #[test]
-fn rejects_sparsa_nonnihil_with_non_sparse_receiver() {
+fn rejects_sparse_count_nonzero_with_non_sparse_receiver() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
     let text = ty(&types, Primitive::Textus);
@@ -1469,7 +1469,7 @@ fn rejects_runtime_intrinsic_argument_mismatch() {
 }
 
 #[test]
-fn rejects_lista_to_tensor_runtime_convert() {
+fn rejects_list_to_tensor_runtime_convert() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let lista_numerus = types.array(numerus);
@@ -1533,7 +1533,7 @@ fn rejects_lista_to_tensor_runtime_convert() {
 
 #[test]
 #[ignore = "standalone stepper capability-gap (octeti/unify.fab); runner_unsupported_mir_lowering_method_call_before_runtime_provider_mir_lowering"]
-fn octeti_unify_exemplum_mir_validates() {
+fn bytes_unify_example_mir_validates() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/list-b8/unify.fab");
     let source = std::fs::read_to_string(path).expect("read octeti unify exemplum");
     let unit = analyze(&source);
@@ -1542,7 +1542,7 @@ fn octeti_unify_exemplum_mir_validates() {
 }
 
 #[test]
-fn validates_valor_array_carrier_aggregate() {
+fn validates_value_array_carrier_aggregate() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../corpus/reference/conversio/valor/valor-tensor.fab"
@@ -1694,7 +1694,7 @@ fn rejects_duplicate_function_ids() {
 fn rejects_no_value_return_in_value_returning_function() {
     let types = TypeTable::new();
     let mut program = valid_number_program(&types);
-    // Return a None terminator (no value) in a function with Numerus return type.
+    // Return a None terminator (no value) in a function with Number return type.
     program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
 
     expect_validation_error(&program, &types, "mir_validation_no_value_return_in_value_returning_function");
@@ -1796,7 +1796,7 @@ fn rejects_block_that_does_not_reach_terminator() {
 }
 
 #[test]
-fn rejects_call_where_non_vacuum_result_has_no_destination() {
+fn rejects_call_where_non_void_result_has_no_destination() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
     let vacuum = ty(&types, Primitive::Vacuum);

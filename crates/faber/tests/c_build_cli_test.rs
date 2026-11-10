@@ -126,7 +126,7 @@ fn two_file_c_build_output_matches_the_runner() {
         String::from_utf8_lossy(&built.stderr)
     );
 
-    let (run_stdout, run_stderr, run_status) = run_faber(&["run", &entry]);
+    let (run_stdout, run_stderr, run_status) = run_faber(&["run", "--device", "reference", &entry]);
     assert!(run_status == Some(0), "faber run failed:\n{run_stderr}");
     assert_eq!(
         String::from_utf8_lossy(&built.stdout),
@@ -150,7 +150,7 @@ fn targets_reports_c_package_capability() {
 #[test]
 fn single_file_emit_keeps_the_c_import_refusal() {
     let dir = temp_dir("emit-preservation");
-    let entry = write_two_file_package(&dir);
+    write_two_file_package(&dir);
     let lone_import = dir.join("lone.fab");
     // The import alone, no manifest: the shape the build-only routing widens.
     fs::write(
@@ -160,6 +160,35 @@ fn single_file_emit_keeps_the_c_import_refusal() {
     .expect("write lone.fab");
     let lone = lone_import.display().to_string();
 
+    let result = radix::services::compile_cli_input(
+        std::slice::from_ref(&lone),
+        false,
+        radix::module::codegen::Target::HirC,
+    );
+    assert!(
+        result.output.is_none(),
+        "the C import refusal emits no output"
+    );
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .expect("the refusal is a code-generation diagnostic");
+    assert_eq!(diagnostic.issue(), Some("c_target_unsupported"));
+    for (name, value) in [
+        ("issue", "c_target_unsupported"),
+        ("construct", "import (library modules)"),
+        ("target", "c"),
+    ] {
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == name && arg.value == value),
+            "missing structured argument {name}={value}: {diagnostic:#?}"
+        );
+    }
+
     let (stdout, stderr, status) = run_faber(&["emit", "-t", "c", &lone]);
     assert_ne!(
         status,
@@ -167,14 +196,10 @@ fn single_file_emit_keeps_the_c_import_refusal() {
         "the import refusal must fail emit: {stdout}"
     );
     assert!(
-        stderr.contains("unsupported on target c: import (library modules)"),
-        "the single-file refusal must survive: {stdout}{stderr}"
+        stdout.is_empty(),
+        "a refused emit writes no output to stdout"
     );
-    assert!(
-        // ALLOW_DIAGNOSTIC_RENDER_TEXT: asserts the PKG001 code is absent, not message text.
-        !stderr.contains("PKG001") && !stdout.contains("PKG001"),
-        "emit must not enter the package lane: {stdout}{stderr}"
-    );
+    assert!(!stderr.is_empty(), "the refusal is reported on stderr");
 
     // A file without imports still emits C through the single-file route.
     let plain = dir.join("plain.fab");

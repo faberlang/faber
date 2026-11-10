@@ -738,7 +738,7 @@ pub(super) fn region_facts(
     interner: &Interner,
     body: &RegionBody<'_>,
 ) -> RegionFacts {
-    let mut scan = FactsScan {
+    let mut facts_scan = FactsScan {
         resolver,
         outer,
         declared: FxHashSet::default(),
@@ -749,33 +749,30 @@ pub(super) fn region_facts(
         guards: 0,
         facts: RegionFacts::default(),
     };
-    scan_facts(&mut scan, body);
-    scan.facts.captured = scan
+    scan(&mut facts_scan, body);
+    facts_scan.facts.captured = facts_scan
         .order
         .iter()
-        .filter_map(|def_id| scan.captured.get(def_id).map(|ty| (*def_id, *ty)))
+        .filter_map(|def_id| facts_scan.captured.get(def_id).map(|ty| (*def_id, *ty)))
         .collect();
-    for def_id in scan.order {
-        let (Some(name), Some(ty)) = (outer.get(&def_id), scan.captured.get(&def_id).copied())
-        else {
+    for def_id in facts_scan.order {
+        let (Some(name), Some(ty)) = (
+            outer.get(&def_id),
+            facts_scan.captured.get(&def_id).copied(),
+        ) else {
             continue;
         };
         let binding = RegionBinding {
             name: interner.resolve(*name).to_owned(),
             ty: describe_type(ty, types, interner, outer, resolver),
         };
-        if scan.written.contains(&def_id) {
-            scan.facts.in_outs.push(binding);
+        if facts_scan.written.contains(&def_id) {
+            facts_scan.facts.in_outs.push(binding);
         } else {
-            scan.facts.inputs.push(binding);
+            facts_scan.facts.inputs.push(binding);
         }
     }
-    scan.facts
-}
-
-/// Route reporting through the same body-only view as legality checking.
-fn scan_facts(scan: &mut FactsScan<'_>, body: &RegionBody<'_>) {
-    scan.scan_body(body);
+    facts_scan.facts
 }
 
 /// Reporting-only walk: definitions distinguish internal names, `order` makes output deterministic,
@@ -801,11 +798,6 @@ struct FactsScan<'a> {
 }
 
 impl FactsScan<'_> {
-    /// Reuse ordinary HIR traversal for statements and the optional tail, including nested bodies.
-    fn scan_body(&mut self, body: &RegionBody<'_>) {
-        scan(self, body);
-    }
-
     /// Record only the first typed use of an outer, nonlocal definition. Missing types do not
     /// reserve an order slot, so a later typed use can still supply the capture.
     fn capture(&mut self, def_id: DefId, ty: Option<TypeId>) {

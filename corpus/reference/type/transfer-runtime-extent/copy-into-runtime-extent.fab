@@ -8,9 +8,6 @@ summary = "A ⇇ whose extents are run-time values is a failable statement; a mi
 related = ["⇇", "tensor", "magnitudo", "fac"]
 locale = "en"
 
-+++ text stdout
-shape mismatch
-
 +++ faber
 # =============================================================================
 # ⇇ — run-time extents make copy-into failable (EBNF row [158] transfer).
@@ -49,3 +46,6 @@ main {
         print "shape mismatch"
     }
 }
+
++++ text stdout
+shape mismatch

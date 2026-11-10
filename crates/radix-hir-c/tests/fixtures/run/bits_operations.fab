@@ -1,22 +1,23 @@
 +++ toml
 locale = "en"
+
 +++ faber
 main {
-    let b8 a ← 0xf3
-    let b8 mask ← 0x0f
+    let b8 a ← 243
+    let b8 mask ← 15
     print a ∧ mask
     print a ∨ mask
     print a ⊻ mask
     print ¬ a
     print a ⇐ 4
     print a ⇒ 4
-    let b8 cleared ← (a ⇐ 4) ⇒ 4
+    let b8 cleared ← a ⇐ 4 ⇒ 4
     print cleared
     print a ⇐ 8
     print a ⇒ 8
 
-    let b64 wide ← 0xf0f0f0f0f0f0f0f0
-    let b64 low ← 0x00000000ffffffff
+    let b64 wide ← 17361641481138401520
+    let b64 low ← 4294967295
     print wide ∧ low
     print wide ∨ low
     print wide ⊻ low

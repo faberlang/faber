@@ -49,9 +49,11 @@ fn case(dir: &Path) -> Case {
         id: "nullable-list-type-test".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: dir.to_owned(),
         input: dir.join("main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: Some(Expected {
             exit: 0,
@@ -64,6 +66,8 @@ fn case(dir: &Path) -> Case {
         }),
         target: toml::from_str("outcome = 'pass'\nphase = 'run'\n").expect("passing run pin"),
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 

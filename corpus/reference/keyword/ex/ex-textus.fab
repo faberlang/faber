@@ -9,20 +9,6 @@ syntax = "for from <textus> let <c> { }"
 related = ["itera", "textus", "ascii", "littera"]
 locale = "en"
 
-+++ text stdout
-r
-o
-m
-a
-2
-G
-r
-ü
-ß
-e
-👍
-6
-
 +++ faber
 # =============================================================================
 # ex over textus — iterate the characters of a string.
@@ -66,3 +52,17 @@ main {
     }
     print litterae
 }
+
++++ text stdout
+r
+o
+m
+a
+2
+G
+r
+ü
+ß
+e
+👍
+6

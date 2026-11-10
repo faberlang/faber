@@ -9,9 +9,6 @@ syntax = "@ public const <type> <name> = <expression>"
 related = ["praefixum", "importa"]
 locale = "en"
 
-+++ text stdout
-5
-
 +++ faber
 # =============================================================================
 # praefixum — Sibling module for cross-module comptime folding
@@ -26,7 +23,7 @@ locale = "en"
 
 # praefixum numeri — sibling module for praefixum/cross-module.fab
 #
-# `BASE` is exported with `@ public`; `septem` with `@ public { }`. The importer
+# `BASE` is exported with `@ public`; `septem` with `@ public`. The importer
 # folds `numeri.BASE + 1` and `numeri.septem()` at build time.
 #
 # EXPECTED OUTPUT:
@@ -35,7 +32,7 @@ locale = "en"
 @ public
 const int BASE = 5
 
-@ public { }
+@ public
 fn septem() → int {
     return 7
 }
@@ -43,3 +40,6 @@ fn septem() → int {
 main {
     print BASE
 }
+
++++ text stdout
+5

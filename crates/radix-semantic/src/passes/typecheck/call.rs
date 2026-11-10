@@ -26,8 +26,7 @@
 //! the HIR call, and scopes that conversion slot across nested expressions. Argument checking
 //! temporarily supplies `current_shape_argument`; generic instantiation supplies the original
 //! declared parameters needed for concrete `copy` checks. Method symbols may be rewritten to
-//! canonical names for later consumers. No files are read or written, no tools are launched, and
-//! no program calls execute here.
+//! canonical names for later consumers.
 //!
 //! `generic.rs` owns call-site instantiation and result inference, `lookup.rs` and `access.rs` own
 //! member lookup/projection, `store.rs` owns store coercions, and `intrinsics.rs` owns ordinary
@@ -110,7 +109,7 @@ const ISSUE_INFERRED_CALLEE_TYPE_ARGS: &str = "inferred_callee_type_args";
 /// An unresolved concrete method cannot bind explicit type arguments.
 const ISSUE_METHOD_CALL_TYPE_ARGS: &str = "method_call_type_args";
 /// A byte-buffer literal cannot serve as a template callee.
-const ISSUE_OCTETI_LITERAL_TEMPLATE_APPLICATION: &str = "octeti_literal_template_application";
+const ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION: &str = "octeti_literal_template_application";
 /// Literal template applications do not accept explicit type arguments.
 const ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS: &str = "template_application_type_args";
 /// At least one union constituent lacks the requested declared method.
@@ -1809,7 +1808,7 @@ impl TypeChecker<'_> {
             ) {
                 ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION
             } else {
-                ISSUE_OCTETI_LITERAL_TEMPLATE_APPLICATION
+                ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION
             };
             self.invalid_operand_types(issue, callee.span);
             self.typecheck_call_arg_exprs(args);

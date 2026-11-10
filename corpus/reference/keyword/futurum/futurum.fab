@@ -14,7 +14,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # futurum — Marks a test case as pending future work with a reason
@@ -45,3 +44,5 @@ check_only = true
 test "async file operations" todo "needs async support" {
     assert true
 }
+
++++ text stdout

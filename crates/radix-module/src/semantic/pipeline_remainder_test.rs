@@ -6,7 +6,7 @@ use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn lege_corpus_still_checks() {
+fn read_corpus_still_checks() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/lege/lege.fab");
     let source = std::fs::read_to_string(&path).expect("lege corpus fixture");
     let config = Config::default().with_latin_locale();
@@ -81,7 +81,7 @@ incipit {
 }
 
 #[test]
-fn top_level_const_vacua_rejects_as_top_level_binding() {
+fn top_level_const_empty_rejects_as_top_level_binding() {
     // Used to prove: a top-level const `vacua` with a declared element type
     // must not emit a static slice, and instead fails closed with CODEGEN001.
     // D5.7 retired top-level `fixum`/`varia` outright (SEM062), which now

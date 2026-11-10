@@ -90,7 +90,7 @@ fn assert_wrong_locale_annotation(source: &str, expected: &str) {
 }
 
 #[test]
-fn en_annotation_spelling_is_sealed_in_both_nucleum_forms() {
+fn en_annotation_spelling_is_sealed_in_both_kernel_forms() {
     assert!(parse_en("@ kernel\nfn probe() { }\n").success());
     assert!(parse_en("@ kernel { fragment = true }\nfn probe() { }\n").success());
     assert_wrong_locale_annotation("@ nucleum\nfn probe() { }\n", "kernel");

@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 # MB-U1 seed fixture — bug 5 family control (tela U5: qualified TYPE refs
 # under an import alias fail while value calls work).
 #

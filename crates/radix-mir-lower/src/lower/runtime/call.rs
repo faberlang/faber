@@ -1,0 +1,594 @@
+//! Call lowering below the `lower_call` dispatcher: argument lists, method targets,
+//! definition and failable calls, async and generator facts, and error propagation.
+
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+impl FunctionBuilder<'_> {
+    /// Build ABI-order operands from known defaults and omitted-optional metadata for `callee`.
+    ///
+    /// Analysis must arrange positions and check arity; names are not resolved here. A sole spread
+    /// expands only for multiple required known parameters. Local metadata wins; imported metadata
+    /// applies only if it covers all actual arguments. Otherwise lower as given. Missing required
+    /// arguments diagnose; empty input may synthesize defaults. Child failure returns `None`.
+    pub(in crate::lower) fn lower_direct_call_args(
+        &mut self,
+        callee: DefId,
+        args: &[HirCallArg],
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        if args.len() == 1
+            && args[0].spread
+            && let Some(params) = self.context.function_params.get(&callee)
+            && params.len() > 1
+            && params.iter().all(|param| !param.optional)
+        {
+            return self.lower_spread_call_args(&args[0].expr, params.len(), span);
+        }
+
+        if let Some(params) = self.context.callable_param_lower_meta(callee) {
+            let mut lowered = Vec::with_capacity(params.len());
+            for (index, param) in params.iter().enumerate() {
+                if let Some(arg) = args.get(index) {
+                    lowered.push(self.lower_call_arg_value(&arg.expr)?);
+                } else if let Some(default) = param.default {
+                    lowered.push(self.lower_call_arg_value(default)?);
+                } else if param.optional {
+                    lowered.push(self.omitted_optional_operand(param.ty, span));
+                } else {
+                    self.errors.push(MirError::unsupported(
+                        span,
+                        "call missing required argument before MIR lowering completed",
+                    ));
+                    return None;
+                }
+            }
+            return Some(lowered);
+        }
+
+        // Short imported metadata must not silently drop trailing actual arguments.
+        if let Some(params) = self.context.imported_function_params.get(&callee).cloned()
+            && params.len() >= args.len()
+        {
+            let mut lowered = Vec::with_capacity(params.len());
+            for (index, param) in params.iter().enumerate() {
+                if let Some(arg) = args.get(index) {
+                    lowered.push(self.lower_call_arg_value(&arg.expr)?);
+                } else if let Some(default) = &param.default {
+                    lowered.push(self.lower_call_arg_value(default)?);
+                } else if param.optional {
+                    lowered.push(self.omitted_optional_operand(None, span));
+                } else {
+                    self.errors.push(MirError::unsupported(
+                        span,
+                        "call missing required argument before MIR lowering completed",
+                    ));
+                    return None;
+                }
+            }
+            return Some(lowered);
+        }
+
+        let mut lowered = Vec::with_capacity(args.len());
+        for arg in args {
+            lowered.push(self.lower_call_arg_value(&arg.expr)?);
+        }
+        Some(lowered)
+    }
+
+    /// Evaluate a spread once into storage, then project the fixed number of positional arguments.
+    ///
+    /// Semantic analysis must have proved the collection has this arity; no length check is
+    /// emitted.
+    pub(super) fn lower_spread_call_args(
+        &mut self,
+        spread: &HirExpression,
+        arity: usize,
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        let collection = self.lower_expr_value(spread)?;
+        let collection_ty = self.expr_ty(spread)?;
+        let temp = self.push_temp(collection_ty, span);
+        self.assign(MirPlace::temp(temp), collection, collection_ty, span);
+        let mut args = Vec::with_capacity(arity);
+        for index in 0..arity {
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "call arity is bounded by source program size, far below i64::MAX"
+            )]
+            let index_operand = MirOperand::Constant(MirConstant::Int(index as i64));
+            args.push(MirOperand::Place(MirPlace {
+                base: radix_mir::MirPlaceBase::Temp(temp),
+                projections: vec![MirProjection::Index(index_operand)],
+            }));
+        }
+        Some(args)
+    }
+
+    /// Find the contract method for an access-peeled receiver type parameter's enclosing bound.
+    ///
+    /// `None` means no such bound, parameter type, or receiver type is available.
+    pub(super) fn bound_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<DefId> {
+        let receiver_ty = receiver.ty?;
+        let (_, payload) = self.types.peel_access_marker(receiver_ty);
+        let Type::Param(param) = self.types.get(payload) else {
+            return None;
+        };
+        self.bound_methods.get(&(*param, method)).copied()
+    }
+
+    /// Find a concrete struct method by resolved receiver definition and canonical method symbol.
+    pub(super) fn genus_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<MethodTarget> {
+        let receiver_ty = receiver.ty?;
+        let def_id = self.method_receiver_struct_def(receiver_ty)?;
+        self.context.method_targets.get(&(def_id, method)).copied()
+    }
+
+    /// Lower an argument while preserving a contextual integer/decimal/word/range constant type.
+    ///
+    /// A bare MIR integer has no sized slot identity, so admitted scalar constants are materialized
+    /// in a HIR-typed temp. Other operands and untyped constants pass through. Infinite-width
+    /// integers are not fixed scalar slots. Child failure returns `None`; names/spread/access
+    /// markers are outside this contract.
+    pub(in crate::lower) fn lower_call_arg_value(&mut self, arg: &HirExpression) -> Option<MirOperand> {
+        let value = self.lower_expr_value(arg)?;
+        if !matches!(value, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_))) {
+            return Some(value);
+        }
+        let Some(ty) = arg.ty else {
+            return Some(value);
+        };
+        let sized = match self.normalized_type(self.types.peel_access_marker(ty).1) {
+            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),
+            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => true,
+            _ => false,
+        };
+        Some(if sized {
+            self.assign_temp(MirValueKind::Operand(value), MirType::semantic(ty), arg.span)
+        } else {
+            value
+        })
+    }
+
+    /// Lower positional expressions in order with contextual constant typing.
+    ///
+    /// No defaults, spread expansion, or name handling. Empty input yields an empty vector; failed
+    /// children return `None`, retaining prior emission.
+    pub(in crate::lower) fn lower_positional_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
+        let mut lowered = Vec::with_capacity(args.len());
+        for arg in args {
+            lowered.push(self.lower_call_arg_value(&arg.expr)?);
+        }
+        Some(lowered)
+    }
+
+    /// Apply an optional registered error conversion before returning through the declared channel.
+    ///
+    /// No row leaves the operand unchanged. A failable row uses `TryCall` and returns its own error
+    /// on failure; semantic analysis must have checked that error against the enclosing channel.
+    pub(super) fn lower_propagated_error(
+        &mut self,
+        error_temp: MirTempId,
+        destination_ty: MirType,
+        conversion: Option<DefId>,
+        span: Span,
+    ) -> MirOperand {
+        let Some(arm) = conversion else {
+            return MirOperand::Temp(error_temp);
+        };
+        let converted = self.push_temp(destination_ty, span);
+        // A conversion row can itself fail. Its error must use a terminator, not an ordinary Call.
+        let Some(row_err_ty) = self.context.function_errors.get(&arm).copied() else {
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(converted)),
+                    callee: MirCallee::definition(arm),
+                    args: vec![MirOperand::Temp(error_temp)],
+                },
+                span,
+            });
+            return MirOperand::Temp(converted);
+        };
+        let ok_block = self.fresh_block(span);
+        let error_block = self.fresh_block(span);
+        let row_error_temp = self.push_temp(row_err_ty, span);
+        self.terminate_current(
+            MirTerminatorKind::TryCall {
+                destination: Some(MirPlace::temp(converted)),
+                callee: MirCallee::definition(arm),
+                args: vec![MirOperand::Temp(error_temp)],
+                ok_block,
+                error_place: MirPlace::temp(row_error_temp),
+                error_block,
+            },
+            span,
+        );
+        self.switch_to(error_block);
+        self.terminate_current(MirTerminatorKind::ReturnError(MirOperand::Temp(row_error_temp)), span);
+        self.switch_to(ok_block);
+        MirOperand::Temp(converted)
+    }
+
+    /// Choose a call-site error row, or recover an exact registered source/destination pair.
+    ///
+    /// Assignable errors need no inferred row. `None` leaves the raw error for final MIR validation
+    /// to accept or reject; no transitive conversion search is attempted.
+    pub(super) fn declared_error_conversion(
+        &self,
+        source_ty: MirType,
+        destination_ty: MirType,
+        call_site: Option<DefId>,
+    ) -> Option<DefId> {
+        if call_site.is_some()
+            || self
+                .types
+                .is_assignable(source_ty.semantic_id(), destination_ty.semantic_id())
+        {
+            return call_site;
+        }
+        self.context
+            .conversion_rows
+            .get(&ConversionPair::new(source_ty.semantic_id(), destination_ty.semantic_id()))
+            .copied()
+    }
+
+    /// Find a registered `valor`-to-declared-error row for a conversation materialization failure.
+    ///
+    /// `None` means no matching conversation identity, declared error channel, or enrolled row.
+    pub(super) fn sermo_failure_row(&self, source_ty: TypeId) -> Option<DefId> {
+        let sermo_def = self.context.sermo_def?;
+        match self.normalized_type(source_ty) {
+            Type::Struct(def_id) if *def_id == sermo_def => {}
+            Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(def_id) if *def_id == sermo_def) => {
+            }
+            _ => return None,
+        }
+        let destination = self.error_ty?;
+        let value_ty = self.types.primitive(Primitive::Valor);
+        self.context
+            .conversion_rows
+            .get(&ConversionPair::new(value_ty, destination.semantic_id()))
+            .copied()
+    }
+
+    /// Emit a resolved definition call after checking its recorded shape obligations.
+    ///
+    /// Arguments must already be evaluated in ABI order; the offset accounts for an implicit
+    /// receiver. Explicit types belong to this type arena. Generator facts select cursor
+    /// construction before error-channel routing; async results unwrap their payload. `conversion`
+    /// is used only when propagating an error through the declared channel. Returns temp/unit, or
+    /// `None` on failed shape/type lookup. This does not verify the completed callee signature.
+    pub(in crate::lower) fn lower_definition_call(
+        &mut self,
+        def_id: DefId,
+        explicit_type_args: Vec<MirType>,
+        lowered_args: Vec<MirOperand>,
+        conversion: Option<DefId>,
+        callee_parameter_offset: u32,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.emit_call_shape_check(expr.id, &lowered_args, callee_parameter_offset, expr.span)?;
+        let ty = self.expr_ty(expr)?;
+        let ty = if self.definition_call_is_async(def_id, expr) {
+            self.async_payload_ty(ty)
+        } else {
+            ty
+        };
+        let callee = MirCallee::definition_with_type_args(def_id, explicit_type_args);
+
+        if self
+            .context
+            .function_generator
+            .get(&def_id)
+            .copied()
+            .unwrap_or(false)
+        {
+            return Some(self.runtime_call_value(
+                MirIntrinsic::CursorStream(radix_mir::MirCursorStream { callee: def_id, stepped: false }),
+                lowered_args,
+                ty,
+                expr.span,
+            ));
+        }
+
+        if let Some(err_ty) = self.context.function_errors.get(&def_id).copied() {
+            return Some(self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span));
+        }
+
+        if self.is_vacuum(ty) {
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::Call { destination: None, callee: callee.clone(), args: lowered_args },
+                span: expr.span,
+            });
+            return Some(MirOperand::Constant(MirConstant::Unit));
+        }
+
+        let destination = self.push_temp(ty, expr.span);
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::Call { destination: Some(MirPlace::temp(destination)), callee, args: lowered_args },
+            span: expr.span,
+        });
+        Some(MirOperand::Temp(destination))
+    }
+
+    /// Read a function signature's explicit error type through aliases.
+    ///
+    /// `None` covers missing/non-function types and signatures without `err`; it does not inspect
+    /// an async return wrapper (see `callable_async_error_ty`).
+    pub(in crate::lower) fn callable_error_ty(&self, callee: &HirExpression) -> Option<MirType> {
+        fn error_ty(types: &TypeTable, ty: TypeId) -> Option<MirType> {
+            match types.get(ty) {
+                Type::Func(signature) => signature.err.map(MirType::semantic),
+                Type::Alias(_, inner) => error_ty(types, *inner),
+                _ => None,
+            }
+        }
+        callee.ty.and_then(|ty| error_ty(self.types, ty))
+    }
+
+    /// Recover the error nested in an async signature's `PromissumFailable` return through aliases.
+    ///
+    /// Linked interfaces can move `err` into this wrapper. Non-async functions returning promises
+    /// are deliberately not classified as failable by this fallback.
+    pub(super) fn callable_async_error_ty(&self, callee: &HirExpression) -> Option<MirType> {
+        fn async_error(types: &TypeTable, ty: TypeId) -> Option<MirType> {
+            match types.get(ty) {
+                Type::Func(signature) if signature.is_async => match types.get(signature.ret) {
+                    Type::PromissumFailable(_, err) => Some(MirType::semantic(*err)),
+                    _ => None,
+                },
+                Type::Alias(_, inner) => async_error(types, *inner),
+                _ => None,
+            }
+        }
+        callee.ty.and_then(|ty| async_error(self.types, ty))
+    }
+
+    /// Read the generator bit through aliases; missing/non-function types return false.
+    pub(in crate::lower) fn callable_is_generator(&self, callee: &HirExpression) -> bool {
+        fn is_generator(types: &TypeTable, ty: TypeId) -> bool {
+            match types.get(ty) {
+                Type::Func(signature) => signature.is_generator,
+                Type::Alias(_, inner) => is_generator(types, *inner),
+                _ => false,
+            }
+        }
+        callee.ty.is_some_and(|ty| is_generator(self.types, ty))
+    }
+
+    /// Read the async bit through aliases; a promise return alone does not make a callee async.
+    pub(in crate::lower) fn callable_is_async(&self, callee: &HirExpression) -> bool {
+        fn is_async(types: &TypeTable, ty: TypeId) -> bool {
+            match types.get(ty) {
+                Type::Func(signature) => signature.is_async,
+                Type::Alias(_, inner) => is_async(types, *inner),
+                _ => false,
+            }
+        }
+        callee.ty.is_some_and(|ty| is_async(self.types, ty))
+    }
+
+    /// Unwrap a promise success payload after alias normalization; preserve other result types.
+    pub(super) fn async_payload_ty(&self, ty: MirType) -> MirType {
+        match self.normalized_type(ty.semantic_id()) {
+            Type::Promissum(inner) | Type::PromissumFailable(inner, _) => MirType::semantic(*inner),
+            _ => ty,
+        }
+    }
+
+    /// Combine definition facts with the HIR callee signature when this expression is a direct
+    /// call.
+    pub(super) fn definition_call_is_async(&self, def_id: DefId, expr: &HirExpression) -> bool {
+        self.context
+            .function_async
+            .get(&def_id)
+            .copied()
+            .unwrap_or(false)
+            || match &expr.kind {
+                HirExpressionKind::Call(callee, ..) => self.callable_is_async(callee),
+                _ => false,
+            }
+    }
+
+    /// Split an already evaluated call into `TryCall` success and error continuations.
+    ///
+    /// The deepest active trap/handler captures first. Otherwise the declared error channel
+    /// receives the error (using `conversion` if supplied or recoverable from the registry), or
+    /// failure panics. The caller supplies compatible success/error types and arguments; this does
+    /// not validate them. Selects the new success block and returns its temp, or unit for `vacuum`.
+    /// The current paths always return `Some`; builder construction errors remain in the shared
+    /// error accumulator.
+    pub(in crate::lower) fn lower_failable_call(
+        &mut self,
+        callee: MirCallee,
+        lowered_args: Vec<MirOperand>,
+        ty: MirType,
+        err_ty: MirType,
+        conversion: Option<DefId>,
+        span: Span,
+    ) -> MirOperand {
+        // Depth decides between traps and handlers; captured errors must not reach ReturnError.
+        if let Some(trap) = self.take_innermost_trap() {
+            let ok_block = self.fresh_block(span);
+            let error_block = self.fresh_block(span);
+            let error_temp = self.push_temp(err_ty, span);
+            let error_place = MirPlace::temp(error_temp);
+            if self.is_vacuum(ty) {
+                self.terminate_current(
+                    MirTerminatorKind::TryCall {
+                        destination: None,
+                        callee,
+                        args: lowered_args,
+                        ok_block,
+                        error_place,
+                        error_block,
+                    },
+                    span,
+                );
+                self.switch_to(error_block);
+                self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
+                self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
+                self.switch_to(ok_block);
+                return MirOperand::Constant(MirConstant::Unit);
+            }
+
+            let destination = self.push_temp(ty, span);
+            self.terminate_current(
+                MirTerminatorKind::TryCall {
+                    destination: Some(MirPlace::temp(destination)),
+                    callee,
+                    args: lowered_args,
+                    ok_block,
+                    error_place,
+                    error_block,
+                },
+                span,
+            );
+            self.switch_to(error_block);
+            self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
+            self.switch_to(ok_block);
+            return MirOperand::Temp(destination);
+        }
+
+        if let Some(handler) = self.handlers.last().cloned() {
+            let ok_block = self.fresh_block(span);
+            if self.is_vacuum(ty) {
+                self.terminate_current(
+                    MirTerminatorKind::TryCall {
+                        destination: None,
+                        callee,
+                        args: lowered_args,
+                        ok_block,
+                        error_place: handler.error_place,
+                        error_block: handler.error_block,
+                    },
+                    span,
+                );
+                self.switch_to(ok_block);
+                return MirOperand::Constant(MirConstant::Unit);
+            }
+
+            let destination = self.push_temp(ty, span);
+            self.terminate_current(
+                MirTerminatorKind::TryCall {
+                    destination: Some(MirPlace::temp(destination)),
+                    callee,
+                    args: lowered_args,
+                    ok_block,
+                    error_place: handler.error_place,
+                    error_block: handler.error_block,
+                },
+                span,
+            );
+            self.switch_to(ok_block);
+            return MirOperand::Temp(destination);
+        }
+
+        self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span)
+    }
+
+    /// Send an uncaptured error through the declared channel, applying its conversion row if
+    /// needed.
+    ///
+    /// Without a declared channel, use the unhandled-panic path. Leaves the success block selected.
+    pub(super) fn lower_failable_call_declared(
+        &mut self,
+        callee: MirCallee,
+        lowered_args: Vec<MirOperand>,
+        ty: MirType,
+        err_ty: MirType,
+        conversion: Option<DefId>,
+        span: Span,
+    ) -> MirOperand {
+        let Some(destination_ty) = self.error_ty else {
+            return self.lower_unhandled_call_panic(callee, lowered_args, ty, err_ty, span);
+        };
+        let conversion = self.declared_error_conversion(err_ty, destination_ty, conversion);
+
+        let ok_block = self.fresh_block(span);
+        let error_block = self.fresh_block(span);
+        let error_temp = self.push_temp(err_ty, span);
+        if self.is_vacuum(ty) {
+            self.terminate_current(
+                MirTerminatorKind::TryCall {
+                    destination: None,
+                    callee,
+                    args: lowered_args,
+                    ok_block,
+                    error_place: MirPlace::temp(error_temp),
+                    error_block,
+                },
+                span,
+            );
+            self.switch_to(error_block);
+            let propagated = self.lower_propagated_error(error_temp, destination_ty, conversion, span);
+            self.terminate_current(MirTerminatorKind::ReturnError(propagated), span);
+            self.switch_to(ok_block);
+            return MirOperand::Constant(MirConstant::Unit);
+        }
+
+        let destination = self.push_temp(ty, span);
+        self.terminate_current(
+            MirTerminatorKind::TryCall {
+                destination: Some(MirPlace::temp(destination)),
+                callee,
+                args: lowered_args,
+                ok_block,
+                error_place: MirPlace::temp(error_temp),
+                error_block,
+            },
+            span,
+        );
+        self.switch_to(error_block);
+        let propagated = self.lower_propagated_error(error_temp, destination_ty, conversion, span);
+        self.terminate_current(MirTerminatorKind::ReturnError(propagated), span);
+        self.switch_to(ok_block);
+        MirOperand::Temp(destination)
+    }
+
+    /// Use the error payload as a panic argument when no capture or declared error channel exists.
+    ///
+    /// Source legality is an upstream responsibility; this helper only constructs the split and
+    /// leaves the normal continuation selected.
+    pub(super) fn lower_unhandled_call_panic(
+        &mut self,
+        callee: MirCallee,
+        lowered_args: Vec<MirOperand>,
+        ty: MirType,
+        err_ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        let ok_block = self.fresh_block(span);
+        let error_block = self.fresh_block(span);
+        let error_temp = self.push_temp(err_ty, span);
+        let destination = (!self.is_vacuum(ty)).then(|| self.push_temp(ty, span));
+        self.terminate_current(
+            MirTerminatorKind::TryCall {
+                destination: destination.map(MirPlace::temp),
+                callee,
+                args: lowered_args,
+                ok_block,
+                error_place: MirPlace::temp(error_temp),
+                error_block,
+            },
+            span,
+        );
+        self.switch_to(error_block);
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Temp(error_temp)],
+                    return_ty: numquam,
+                },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.switch_to(ok_block);
+        destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp)
+    }
+}

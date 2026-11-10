@@ -9,16 +9,6 @@ syntax = "sit bivalens clausa ← s.close()"
 related = ["ad", "sermo", "tuus", "fac", "cape"]
 locale = "la"
 
-+++ text stdout
-0
-2
-4
-6
-10
-0
-defecit 7
-verum
-
 +++ faber
 # =============================================================================
 # sermo — a conversation closes itself when it completes; `close()` is early.
@@ -109,3 +99,13 @@ incipit {
         nota err
     }
 }
+
++++ text stdout
+0
+2
+4
+6
+10
+0
+defecit 7
+verum

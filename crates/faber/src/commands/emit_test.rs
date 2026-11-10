@@ -50,6 +50,107 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
     }
 }
 
+#[cfg(all(
+    feature = "hir-rust",
+    feature = "hir-fhir",
+    feature = "mir-metal",
+    feature = "mir-wasm",
+    feature = "mir-llvm"
+))]
+#[test]
+fn single_file_emit_outputs_are_pinned_for_direct_targets() {
+    use std::process::Command;
+
+    const SCALE: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nkernel scale(f32 value) → f32 {\n    return value * 2.0\n}\n\nmain {\n    print 7\n}\n";
+    const INCREMENT: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nkernel increment(f32 value) → f32 {\n    return value + 1.0\n}\n\nmain {\n    print 9\n}\n";
+    let fixtures = [
+        (
+            "scale.fab",
+            SCALE,
+            [
+                (
+                    "rust",
+                    "d5e1b023daa3ef87bffd21b65dc185dd802ddf3dfbd86cc9192d9573fd6fc796",
+                ),
+                (
+                    "fhir",
+                    "6bc43baf8dbb20bd467f09ba4981cd43cce25e1aace6463c316e4175e7b38b83",
+                ),
+                (
+                    "metal-text",
+                    "9050f57fcde6163bd8c8825e76249bd29a9333c764c3978dbfc74ff2257a7b70",
+                ),
+                (
+                    "wasm-text",
+                    "2956878dd4c5b69e85cd59af03ba924e955ac3780d9116375504bf27dd367117",
+                ),
+                (
+                    "llvm-host",
+                    "553ffb3c6d6320961154789d46c13fff3ffe7d500e49b7244182bf444264610f",
+                ),
+            ],
+        ),
+        (
+            "increment.fab",
+            INCREMENT,
+            [
+                (
+                    "rust",
+                    "92d389f08a4e8ca46f216c4abe72bd02e68272f1b87651ed35fd19f2c2f565f4",
+                ),
+                (
+                    "fhir",
+                    "bd10562fa60577e15f76270cf16b44a513cdd83e6443ac015fbafe1571ecb5d4",
+                ),
+                (
+                    "metal-text",
+                    "9e822dff8bf84a325c57df2d149de088e6bf0bc5e8b4884679822372fdcb2ba0",
+                ),
+                (
+                    "wasm-text",
+                    "df6d4b618a9775a4535f9fe6c923fb225d8456b3580b6980fc10f07a52f79c32",
+                ),
+                (
+                    "llvm-host",
+                    "b33e51d64abf808c7acc798fe63f0a031eb9f552ae01b41e49c755596845e483",
+                ),
+            ],
+        ),
+    ];
+    let dir = tempfile::tempdir().expect("temporary source directory");
+    let binary = super::format_test::faber_binary();
+
+    for (filename, source, goldens) in fixtures {
+        let input = dir.path().join(filename);
+        std::fs::write(&input, source).expect("write source fixture");
+        for (target, expected_digest) in goldens {
+            let output_path = dir.path().join(format!(
+                "{}-{target}.out",
+                input.file_stem().unwrap().to_string_lossy()
+            ));
+            let output = Command::new(&binary)
+                .args(["emit", "--target", target, "--output"])
+                .arg(&output_path)
+                .arg(&input)
+                .output()
+                .expect("run faber emit");
+            assert!(
+                output.status.success(),
+                "faber emit --target {target} failed for {}: {}",
+                input.display(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let bytes = std::fs::read(&output_path).expect("read emitted artifact");
+            assert_eq!(
+                handroll::sha256_hex(&bytes),
+                expected_digest,
+                "single-file faber emit output drifted for {target} on {}",
+                input.display()
+            );
+        }
+    }
+}
+
 /// The reader pack `cmd_emit_with_locale` would resolve for the command.
 fn code_pack(command: &EmitCommand) -> Option<LocalePack> {
     faber_cli::package::locale_pack_for_emit_with_diagnostic(

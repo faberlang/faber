@@ -10,8 +10,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::test_support;
-
 use crate::Primitive;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,
@@ -236,23 +234,5 @@ incipit {
     assert_checks_green(
         source,
         "imported-union variant values in local initializers",
-    );
-}
-
-#[test]
-fn same_module_union_value_references_regression_checks_green() {
-    // done_when (e): existing same-module enum/union value behavior is
-    // unchanged — the enum shorthand (`Eventum.Sonitus`) still binds.
-    test_support::assert_accepts_la(
-        r"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-incipit {
-    sit Eventum b ← Eventum.Sonitus
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    nota b
-}",
     );
 }

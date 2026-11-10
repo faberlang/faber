@@ -9,14 +9,6 @@ syntax = "fn <name>(<params>) generator → <type> ⇥ <error-type> <block>  |  
 related = ["functio", "⇥", "fac", "cape", "iace", "cede"]
 locale = "en"
 
-+++ text stdout
-0
-1
-caught two
-0
-1
-caught two
-
 +++ faber
 # =============================================================================
 # generator — A failable generator and its async sibling
@@ -83,3 +75,11 @@ async_main {
         print "caught §"(e)
     }
 }
+
++++ text stdout
+0
+1
+caught two
+0
+1
+caught two

@@ -37,7 +37,7 @@ const RECORD: &str = "class Rec {
 ";
 
 #[test]
-fn genus_fields_quote_by_static_type() {
+fn class_fields_quote_by_static_type() {
     let out = run_en(&format!(
         "{RECORD}
 main {{

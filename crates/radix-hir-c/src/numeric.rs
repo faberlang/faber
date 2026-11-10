@@ -7,10 +7,9 @@
 //! catalog lookup. This module returns exact-form C operands and records nonallocating
 //! integer-helper support. Narrowing belongs to a later store, not the receiver's declared width.
 //!
-//! `runtime/c/faber.h` computes these operations in `faber_i128` within the exact representation
-//! window `[-2^63, 2^64 - 1]`: absolute value of `i64::MIN` can therefore produce `2^63`.
-//! Power uses checked repeated squaring; negative exponents abort and overflow traps in the
-//! generated program. Unsupported methods, argument forms, or noninteger operands return
+//! `runtime/c/faber.h` computes these operations with the runner's integer method behavior: the
+//! `i64::MIN` absolute-value result remains in the signed `int` cell. Power uses checked repeated
+//! squaring; negative exponents abort and overflow traps in the generated program. Unsupported methods, argument forms, or noninteger operands return
 //! `CodegenError` during emission. Helper requests and temporary claims are pass-local and are not
 //! rolled back after a later error. This module performs no constant folding, file I/O, or tool
 //! execution. `lib.rs` assembles the returned expressions with the selected runtime header.

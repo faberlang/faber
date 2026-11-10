@@ -247,12 +247,13 @@ impl Parser {
         // time by `parse_itera_source`.
         let sort_scope = self.sort_body_barred_at;
         self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
-        let apud_flat = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()?
+        let apud_result = if self.eat_keyword_ident(TokenKind::Apud) {
+            self.parse_apud_clause()
         } else {
-            Vec::new()
+            Ok(Vec::new())
         };
         self.sort_body_barred_at = sort_scope;
+        let apud_flat = apud_result?;
         let apud = if clauses.len() <= 1 {
             vec![apud_flat]
         } else if apud_flat.len() == clauses.len() {
@@ -265,7 +266,7 @@ impl Parser {
             groups
         };
         // Lane identity remains locale-aware; semantic lowering owns its meaning.
-        let filum = if matches!(
+        let thread = if matches!(
             self.peek().kind,
             TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
         ) {
@@ -325,7 +326,7 @@ impl Parser {
             clauses,
             bindings,
             apud,
-            filum,
+            filum: thread,
             mutability,
             body,
             catch,
@@ -650,7 +651,7 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// fac-stmt := `fac` [`omnia` | `machina`] block [`cape` ident block] [`dum` expr]
+    /// fac-stmt := `fac` [`omnia` | `gregatim` | `machina` | `idonea`] block [`cape` ident block] [`dum` expr]
     /// ```
     ///
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
@@ -675,6 +676,8 @@ impl Parser {
 
         let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
             FacModifier::Omnia
+        } else if self.eat_keyword_ident(TokenKind::Gregatim) {
+            FacModifier::Batch
         } else if self.eat_keyword_ident(TokenKind::Machina) {
             FacModifier::Machina
         } else if self.eat_keyword_ident(TokenKind::Idonea) {
@@ -684,6 +687,7 @@ impl Parser {
         };
         if modifier != FacModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
+                || self.check_keyword_ident(TokenKind::Gregatim)
                 || self.check_keyword_ident(TokenKind::Machina)
                 || self.check_keyword_ident(TokenKind::Idonea))
         {
@@ -729,13 +733,13 @@ impl Parser {
 
     // TRANSFER STATEMENTS
 
-    /// Parse `redde` or `redde filum`.
+    /// Parse `redde` or `redde thread`.
     ///
     /// Grammar (canonical spellings):
     ///
     /// ```text
     /// redde-stmt := `redde` [`expr`]
-    /// redde-filum-stmt := `redde` `filum` [`expr`]
+    /// redde-thread-stmt := `redde` `thread` [`expr`]
     /// ```
     ///
     /// The value must start on the statement's line. A newline ends a bare
@@ -873,10 +877,12 @@ impl Parser {
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                trailing_comment: None,
             };
             let body = BlockStmt {
                 statements: vec![inner_stmt],
                 end_trivia: Vec::new(),
+                opener_comment: None,
                 span: inner_span,
             };
             Ok(StmtKind::Si(SiStmt {
@@ -927,10 +933,12 @@ impl Parser {
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                trailing_comment: None,
             };
             let body = BlockStmt {
                 statements: vec![inner_stmt],
                 end_trivia: Vec::new(),
+                opener_comment: None,
                 span: inner_span,
             };
             Ok(StmtKind::Si(SiStmt {

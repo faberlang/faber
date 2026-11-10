@@ -617,7 +617,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             }
             // Iteration bodies below are checked once. Their resulting state is not joined with
             // a skipped iteration, so this is not a proof of initialization after a zero-trip loop.
-            // These overrides register value binders, not the coordinate/filum IDs that the shared
+            // These overrides register value binders, not the coordinate/thread IDs that the shared
             // walker would report through visit_def; those IDs remain untracked by read_binding.
             HirExpressionKind::Itera {
                 binding,

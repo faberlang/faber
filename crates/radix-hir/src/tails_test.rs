@@ -29,7 +29,7 @@ fn block(tail: Option<HirExpression>) -> HirBlock {
     HirBlock::simple(Vec::new(), tail.map(Box::new), Span::default())
 }
 
-fn si(id: u32, then_tail: u32, else_tail: Option<u32>) -> HirExpression {
+fn if_expression(id: u32, then_tail: u32, else_tail: Option<u32>) -> HirExpression {
     expr(
         id,
         HirExpressionKind::Si {
@@ -50,21 +50,24 @@ fn block_yields_its_tail_only() {
     let with_tail = expr(1, HirExpressionKind::Block(block(Some(lit(2)))));
     assert_eq!(ids(&branch_tails(&with_tail)), vec![2]);
     let without_tail = expr(3, HirExpressionKind::Block(block(None)));
-    assert!(branch_tails(&without_tail).is_empty());
+    assert_eq!(branch_tails(&without_tail), Vec::<&HirExpression>::new());
 }
 
 #[test]
-fn si_yields_then_and_else_tails() {
-    assert_eq!(ids(&branch_tails(&si(1, 2, Some(3)))), vec![2, 3]);
+fn if_expression_yields_then_and_else_tails() {
+    assert_eq!(
+        ids(&branch_tails(&if_expression(1, 2, Some(3)))),
+        vec![2, 3]
+    );
 }
 
 #[test]
-fn si_without_else_yields_only_the_then_tail() {
-    assert_eq!(ids(&branch_tails(&si(1, 2, None))), vec![2]);
+fn if_expression_without_else_yields_only_the_then_tail() {
+    assert_eq!(ids(&branch_tails(&if_expression(1, 2, None))), vec![2]);
 }
 
 #[test]
-fn discerne_yields_every_arm_body() {
+fn match_expression_yields_every_arm_body() {
     let arm = |id: u32| HirCasuArm {
         patterns: vec![HirPattern::Wildcard],
         body: lit(id),
@@ -83,7 +86,10 @@ fn discerne_yields_every_arm_body() {
 
 #[test]
 fn nesting_is_one_level_deep() {
-    let nested = expr(1, HirExpressionKind::Block(block(Some(si(2, 3, Some(4))))));
+    let nested = expr(
+        1,
+        HirExpressionKind::Block(block(Some(if_expression(2, 3, Some(4))))),
+    );
     let outer = branch_tails(&nested);
     assert_eq!(ids(&outer), vec![2]);
     assert_eq!(ids(&branch_tails(outer[0])), vec![3, 4]);
@@ -91,5 +97,5 @@ fn nesting_is_one_level_deep() {
 
 #[test]
 fn non_branching_expressions_yield_nothing() {
-    assert!(branch_tails(&lit(1)).is_empty());
+    assert_eq!(branch_tails(&lit(1)), Vec::<&HirExpression>::new());
 }

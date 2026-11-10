@@ -101,6 +101,8 @@ axis = "محور"
 lege = "اقرأ"
 lineam = "سطرا"
 omnia = "الكل"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "دفعة"
 machina = "جهاز"
 idonea = "مؤهل"
 scriptum = "حرر"
@@ -354,12 +356,15 @@ message = "تعليق كتلة بنمط C غير مغلق؛ Faber يستخدم #
 help = "استخدم # لبدء التعليقات بدلا من // أو /* */"
 
 [diagnostics.LEX007]
-message = "التعليقات المضمنة غير مقبولة"
-help = "ضع تعليق # على سطره الخاص فوق الكود الذي يوثقه"
+message = "يجوز أن تأتي تعليقات # في نهاية سطر يُنهي جملة أو يفتح كتلة فقط"
+help = "ضع التعليق بعد جملة مكتملة أو قوس فتح الكتلة؛ لا تضعه داخل تعبير غير مكتمل."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "تعليقات # يجب أن تبدأ سطرا؛ انقل هذا التعليق فوق الكود"
-help = "ضع تعليق # على سطره الخاص فوق الكود الذي يوثقه"
+message = "يجوز أن ينهي تعليق # سطرا ينهي تعليمة أو يفتح كتلة"
+help = "ضع التعليق بعد تعليمة مكتملة أو قوس فتح كتلة؛ ولا تضعه داخل تعبير غير مكتمل."
+[diagnostics.CODEGEN001]
+message = "تعذرت إعادة إصدار المصدر"
+help = "أصلح مشكلة إعادة الإصدار قبل التنسيق أو التحويل"
 
 [diagnostics.PARSE000]
 message = "خطأ في المحلل المعجمي أثناء التحليل"
@@ -595,7 +600,19 @@ help = "اكتب `{keyword} T {name} ← {marker} value`؛ و`{name} ← {marker
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "تم إلغاء تصريح `{keyword}` وقت التشغيل؛ `{name}` اسم وقت تشغيل"
-help = "اكتب `{sit} T {name} ← …` (أو `{sit} _ {name} ← …` لاستنتاج النوع)؛ `{fixum}` يعبّر عن حقيقة وقت الترجمة ويأتي مع `=`"
+help = "اكتب `{sit} T {name} ← …` (أو `{sit} {magnitudo} N ← value` لشاهد حجم وقت التشغيل)؛ `{fixum}`، بما في ذلك `{fixum} {magnitudo}`، لوقت الترجمة فقط ويستخدم `=`؛ والتهيئة المنتظرة تستخدم `{sit}` لا `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "تقبل `let size {name}` الصيغة `←` مع قيمة فقط؛ صيغة `=` الثابتة هي `const size`"
+help = "اكتب `const size {name} = <natural-number literal>` لحجم ثابت، أو `let size {name} ← <value>` لشاهد وقت التشغيل"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "لا يعرّف `ref size` شاهدًا للحجم"
+help = "اكتب `let size N ← value` لشاهد وقت التشغيل، أو `const size N = literal` لحجم ثابت"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "يحتاج شاهد الحجم وقت التشغيل إلى قيمة ابتدائية بعد `let size {name}`"
+help = "اكتب `let size {name} ← value` لربط بُعد وقت التشغيل"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "يجب أن يكتب تصريح `{keyword}` خانة النوع؛ لا نوع للاسم `{name}`"
@@ -754,8 +771,8 @@ message = "يجب أن يأتي '{cape}' قبل '{dum}' في حلقة '{fac}'"
 help = "اكتب المعالج قبل الشرط: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "تقبل كتلة '{fac}' كلمة تعديل واحدة، لا '{omnia}' و'{machina}' معا"
-help = "'{machina}' يسلّم كل الأخطاء مرة واحدة عند نهاية الكتلة؛ احذف '{omnia}'"
+message = "يقبل بلوك '{fac}' مُعدِّلًا واحدًا فقط؛ يشغل '{gregatim}' و'{omnia}' القديم الخانة نفسها"
+help = "استخدم مُعدِّلًا واحدًا فقط: '{gregatim}' هو مُعدِّل الدفعة المعتمد، ويظل '{omnia}' القديم مقبولًا في الخانة نفسها"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "لم تعد الفاصلة تفصل بين موضوعات '{discerne}'"
@@ -1912,6 +1929,10 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 [diagnostics.SEM010.issues.main_exit_requires_integer]
 message = "يجب أن يكون تعبير رمز خروج main من نوع عدد صحيح"
 help = "استخدم تعبيرا من نوع عدد صحيح لرمز خروج main"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'يجب أن يكون رمز خروج main بين 0 و255، شاملًا'
+help = 'اختر قيمة رمز خروج main ضمن مجال حالات العمليات في POSIX'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "لا يمكن تخزين قيمة أجنبية من نوع غير معروف ({found}) في خلية من النوع {expected}"
@@ -4003,9 +4024,19 @@ radix_cubica = "الجذر_التكعيبي"
 exponentia = "الأسي"
 logarithmus = "اللوغاريتم_الطبيعي"
 logarithmus_decimalis = "اللوغاريتم_العشري"
-sinus = "جيب"
-cosinus = "جيب_التمام"
-tangens = "الظل"
+sin = "جيب"
+cos = "جيب_التمام"
+tan = "الظل"
+asin = "قوس_الجيب"
+acos = "قوس_جيب_التمام"
+atan = "قوس_الظل"
+sinh = "الجيب_الزائدي"
+cosh = "جيب_التمام_الزائدي"
+tanh = "الظل_الزائدي"
+asinh = "معكوس_الجيب_الزائدي"
+acosh = "معكوس_جيب_التمام_الزائدي"
+atanh = "معكوس_الظل_الزائدي"
+atan2 = "قوس_الظل_الربعي"
 activatio_relu = "تنشيط_ريلو"
 crux_entropia = "إنتروبيا_متقاطعة"
 activatio_softmax = "تنشيط_سوفتماكس"
@@ -4260,6 +4291,7 @@ help = "أغلق قائمة الإحداثيات بـ `]` بعد أسمائها.
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "مطلوب '{keyword}'"
+help = "أضف '{keyword}' هنا"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "مطلوب مصدر الاختزال بعد معامل الاختزال"
@@ -4729,3 +4761,85 @@ help = "استخدم عبارة نطاق {ab} أو مصادر قابلة للت�
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "لا يمكن لعبارة النطاق {ab} وصل المصادر باستخدام {et}"
 help = "اكتب كل نطاق في عبارة مستقلة بعد فاصلة"
+
+[diagnostics.ENGINE001]
+message = 'يعمل على مفسّر MIR (بطيء): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'رفض التشغيل على مفسّر MIR (وضع المحرّك الصارم): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'تعمل النواة `{kernel}` على محرّك المسارات المفسّر (بطيء): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'رفض تشغيل النواة `{kernel}` على محرّك المسارات المفسّر (وضع المحرّك الصارم): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'توقّع `{mori}` قبل رسالة {adfirma}'
+
+help = 'اكتب {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` عامل عضوية متقاعد؛ تُكتب العضوية بالرمز `{glyph}`"
+help = "اكتب `{glyph}` (أو `∉` للنفي) بين العنصر والمجموعة أو النطاق"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "الملف غير موجود"
+help = "تحقق من وجود المسار وإمكانية الوصول إليه."
+
+[diagnostics.ERR002]
+message = "ليس لديك إذن لتنفيذ العملية"
+help = "تحقق من الأذونات المطلوبة وسياسة الوصول."
+
+[diagnostics.ERR003]
+message = "المسار ليس مجلدًا"
+help = "استخدم مسار مجلد لهذه العملية."
+
+[diagnostics.ERR004]
+message = "المسار مجلد وليس ملفًا"
+help = "استخدم مسار ملف بدلًا من مجلد."
+
+[diagnostics.ERR005]
+message = "وسيطة غير صالحة"
+help = "قدّم وسيطة تقبلها العملية."
+
+[diagnostics.ERR006]
+message = "العنصر موجود بالفعل"
+help = "اختر اسمًا جديدًا أو اسمح بالاستبدال."
+
+[diagnostics.ERR007]
+message = "انتهت مهلة العملية"
+help = "أعد المحاولة أو زد المهلة الزمنية."
+
+[diagnostics.ERR008]
+message = "رُفض الاتصال"
+help = "تحقق من أن الخدمة تعمل وتقبل الاتصالات."
+
+[diagnostics.ERR009]
+message = "أُعيد ضبط الاتصال"
+help = "أعد الاتصال؛ ربما أغلقه الطرف الآخر أو الشبكة."
+
+[diagnostics.ERR010]
+message = "العنوان مستخدم بالفعل"
+help = "اختر عنوانًا آخر أو حرر هذا العنوان."
+
+[diagnostics.ERR011]
+message = "حدث خطأ في الإدخال أو الإخراج"
+help = "تحقق من الجهاز أو التدفق أو نظام الملفات."
+
+[diagnostics.ERR012]
+message = "أُغلق المورد"
+help = "افتح المورد أو أنشئه قبل استخدامه."
+
+[diagnostics.ERR013]
+message = "لم تُحدَّد القيمة"
+help = "عيّن القيمة المطلوبة قبل قراءتها."
+
+[diagnostics.ERR014]
+message = "المورد غير متاح"
+help = "تحقق من توفر المورد على هذا النظام."
+
+[diagnostics.ERR015]
+message = "أُلغيت العملية"
+help = "لا تُعِد المحاولة إلا إذا كان تكرار العملية آمنًا."

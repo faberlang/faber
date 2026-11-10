@@ -502,7 +502,7 @@ fn package_mir_passes_captured_entry_closure_to_linked_library_function() {
 }
 
 // CG2-R08: a failable method on a linked nominal (`ok.reciproca()` where the
-// library method is `→ numerus ⇥ textus`) must keep its try-call edge through
+// library method returns a number or text error`) must keep its try-call edge through
 // the LibraryMethodCallRewriter synthetic-path rewrite. Pre-fix the synthetic
 // callee carried `ty: None` (outside the namespace-call recovery map), so the
 // MIR lowerer lowered it as a plain call and the cape handler's blocks
@@ -716,7 +716,7 @@ fn package_mir_const_data_member_path_initializer_module_private_target_transpla
 }
 
 // The gradus tensor.fab shadowed-alias shape (GPU last link, hand-1 21e12fb0):
-// a function param named `forma: lista<numerus>` shadows the import binding
+// a function parameter with a list-of-numbers type shadows the import binding
 // `forma` (`importa ex "gradus:shape" forma`). The semantic namespace
 // reference `forma.quantitas(forma)` / `forma.causa(err)` then carries the
 // param's synthetic HIR def instead of the import item's def, and both

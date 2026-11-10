@@ -9,14 +9,6 @@ syntax = "<map type> <name> ← _ { \"<key>\": <value>, … }"
 related = ["genus", "tabula"]
 locale = "en"
 
-+++ text stdout
-95
-87
-7
-9
-7
-5
-
 +++ faber
 # =============================================================================
 # genus — the inferred constructor `_ { … }` with entries
@@ -51,3 +43,11 @@ main {
     vacuum["k"] ← 5
     print vacuum["k"]
 }
+
++++ text stdout
+95
+87
+7
+9
+7
+5

@@ -10,9 +10,6 @@ syntax = "lege lineam"
 related = ["lege"]
 locale = "en"
 
-+++ text stdout
-lineam exemplum — stdin read deferred in harness
-
 +++ faber
 # =============================================================================
 # lineam — Reads one line of input.
@@ -42,3 +39,6 @@ lineam exemplum — stdin read deferred in harness
 main {
     print "lineam exemplum — stdin read deferred in harness"
 }
+
++++ text stdout
+lineam exemplum — stdin read deferred in harness

@@ -30,7 +30,7 @@
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
-use crate::passes::filum_independence::is_inlinable_kernel;
+use crate::passes::thread_independence::is_inlinable_kernel;
 
 /// A struct contract with no fields, methods, or member-visibility overrides.
 /// Builtin nominal receivers start from this; a builtin with field contracts
@@ -382,26 +382,26 @@ impl TypeChecker<'_> {
             return;
         };
         let span = radix_lexer::Span::default();
-        let textus = self.types.primitive(Primitive::Textus);
+        let text = self.types.primitive(Primitive::Textus);
         let ascii = self.types.primitive(Primitive::Ascii);
-        let valor = self.types.primitive(Primitive::Valor);
-        let numerus = self.types.primitive(Primitive::Numerus);
+        let value = self.types.primitive(Primitive::Valor);
+        let number = self.types.primitive(Primitive::Numerus);
         let status_ty = crate::builtins::frame_types::status_type_id(self.types, self.resolver)
             .unwrap_or_else(|| self.vacuum_type());
         let nihil = self.types.primitive(Primitive::Nihil);
-        let textus_nihil = self.types.intern(Type::Union(vec![textus, nihil]));
-        let valor_nihil = self.types.intern(Type::Union(vec![valor, nihil]));
+        let text_nihil = self.types.intern(Type::Union(vec![text, nihil]));
+        let value_nihil = self.types.intern(Type::Union(vec![value, nihil]));
 
         let mut fields = FxHashMap::default();
         let field_tys = [
-            textus,
-            textus_nihil,
+            text,
+            text_nihil,
             ascii,
             status_ty,
-            valor,
-            numerus,
-            textus_nihil,
-            valor_nihil,
+            value,
+            number,
+            text_nihil,
+            value_nihil,
         ];
         let field_names = [
             "id",
@@ -496,9 +496,9 @@ impl TypeChecker<'_> {
             return;
         };
 
-        let textus = self.types.primitive(Primitive::Textus);
-        let valor = self.types.primitive(Primitive::Valor);
-        let params_ty = self.types.array(valor);
+        let text = self.types.primitive(Primitive::Textus);
+        let value = self.types.primitive(Primitive::Valor);
+        let params_ty = self.types.array(value);
         let span = radix_lexer::Span::default();
 
         let mut fields = FxHashMap::default();
@@ -509,7 +509,7 @@ impl TypeChecker<'_> {
             fields.insert(
                 template,
                 StructFieldInfo {
-                    ty: textus,
+                    ty: text,
                     optional: false,
                     required: true,
                     span,

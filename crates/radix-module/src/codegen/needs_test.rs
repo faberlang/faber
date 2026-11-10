@@ -49,7 +49,7 @@ incipit {
 
 #[test]
 #[cfg(feature = "hir-rust")]
-fn rust_needs_faber_runtime_from_valor_type() {
+fn rust_needs_faber_runtime_from_value_type() {
     let (hir, types) = analyze_hir(
         r"
 incipit {
@@ -143,7 +143,7 @@ incipit {
 ",
     );
     let needs = collect_rust_needs(&hir, &types, BTreeSet::new(), None);
-    assert!(needs.needs_magnus_helper);
+    assert!(needs.needs_big_integer_helper);
     assert!(needs.needs_faber_runtime, "inf arithmetic requires the faber runtime crate");
 }
 
@@ -163,7 +163,7 @@ incipit {
     let needs = collect_rust_needs(&hir, &types, BTreeSet::new(), None);
     assert!(!needs.needs_exact_int_helper);
     assert!(!needs.needs_decimal_helper);
-    assert!(!needs.needs_magnus_helper);
+    assert!(!needs.needs_big_integer_helper);
     assert!(needs.needs_faber_runtime, "¶ requires the faber runtime crate");
 }
 

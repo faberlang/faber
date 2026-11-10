@@ -734,7 +734,7 @@ fn the_ts_order_and_dup_rows_spell_as_namespace_members() {
 }
 
 #[test]
-fn the_go_sermo_rows_spell_as_the_flat_rt_names() {
+fn the_go_conversation_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&SERMO_SERMO, "rt.SermoSermo"),
         (&SERMO_MEUS, "rt.SermoMeus"),
@@ -1152,7 +1152,7 @@ fn modulus_rows_cover_every_ring_operation_and_width_for_typescript() {
 }
 
 #[test]
-fn typescript_json_valor_variant_tuple_atomic_rows_are_registered_and_reserved() {
+fn typescript_json_value_variant_tuple_atomic_rows_are_registered_and_reserved() {
     for (row, expected) in [
         (&JSON_VALUE, "json.Value"),
         (&JSON_PARSE, "json.parse"),

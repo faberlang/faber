@@ -41,7 +41,7 @@ fn rank2_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32, shape)))
 }
 
-/// The `lista<numerus>` shape-list type `magnitudines()` returns.
+/// The `list<number>` shape-list type `magnitudines()` returns.
 fn shape_lista_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.array(types.primitive(Primitive::Numerus)))
 }

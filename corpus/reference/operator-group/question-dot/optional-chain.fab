@@ -10,14 +10,6 @@ syntax = "<expression>?.<name> | <expression>?[<expression>] | <expression>?(<ar
 related = ["?.", "?[", "?(", "vel", "sponte"]
 locale = "en"
 
-+++ text stdout
-Roma
-Italia
-none
-none
-a
-none
-
 +++ faber
 # =============================================================================
 # ?. — Null-safe member, index, and call access.
@@ -66,3 +58,11 @@ main {
     print litterae?[0]
     print litterae?[10]
 }
+
++++ text stdout
+Roma
+Italia
+none
+none
+a
+none

@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-entropy-ok
-
 +++ faber
 # Seed, integer, UUID and OS-byte routes execute through the native leaf seam.
 
@@ -18,3 +15,6 @@ main {
     assert id.length() ≡ 36
     print "entropy-ok"
 }
+
++++ text stdout
+entropy-ok

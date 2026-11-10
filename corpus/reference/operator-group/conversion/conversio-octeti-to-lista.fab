@@ -8,9 +8,6 @@ syntax = "list<b8, size N> ↦ list<u8>"
 related = ["↦", "list<b8>", "lista", "u8"]
 locale = "en"
 
-+++ text stdout
-[97, 98]
-
 +++ faber
 # =============================================================================
 # bounded list<b8, size N> to list<u8> — compile-admitted byte-list bridge
@@ -29,3 +26,6 @@ main {
     let list<u8> out ← raw ↦ list<u8>
     print out
 }
+
++++ text stdout
+[97, 98]

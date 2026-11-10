@@ -9,9 +9,6 @@ syntax = "ad 'runtime:echo' (payload) ↦ int ⊥ fallback()"
 related = ["ad", "conversio", "sermo"]
 locale = "en"
 
-+++ text stdout
-37
-
 +++ faber
 # A call-containing `⊥` recovery is detached into a lazy MIR region. The
 # failed typed extraction must run that region rather than read its temp early.
@@ -25,3 +22,6 @@ main {
     assert recovered ≡ 37
     print recovered
 }
+
++++ text stdout
+37

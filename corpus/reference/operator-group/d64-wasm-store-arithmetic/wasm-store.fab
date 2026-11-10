@@ -9,11 +9,6 @@ syntax = "d64 product ← a * b"
 related = ["d64", "wasm", "scaled integer", "half-even"]
 locale = "en"
 
-+++ text stdout
-true
-true
-true
-
 +++ faber
 # d64 — the WASM scaled-integer carrier
 #
@@ -32,3 +27,8 @@ main {
     # 1.5 × 10^-8 is a half-way value; half-even stores 2 × 10^-8.
     print product ≅ 0.00000002
 }
+
++++ text stdout
+true
+true
+true

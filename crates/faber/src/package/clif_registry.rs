@@ -29,6 +29,9 @@ pub(super) type Tensor = Rc<RefCell<TensorValue>>;
 /// Registrations that must pass between collections, however few tensors are live.
 const COLLECT_FLOOR: usize = 64;
 
+/// Highest generation whose signed high word stays nonnegative and can be decoded by `unpack`.
+const MAX_HANDLE_GENERATION: u32 = i32::MAX as u32;
+
 /// Words on the root stack: eight megabytes of address space, committed only as frames use it.
 const ROOT_WORDS: usize = 1 << 20;
 
@@ -163,8 +166,14 @@ impl TensorRegistry {
             }
             self.handles.remove(&(Rc::as_ptr(tensor) as usize));
             entry.tensor = None;
-            entry.generation = entry.generation.checked_add(1).unwrap_or(1);
-            self.free.push(index);
+            if let Some(generation) = entry
+                .generation
+                .checked_add(1)
+                .filter(|generation| *generation <= MAX_HANDLE_GENERATION)
+            {
+                entry.generation = generation;
+                self.free.push(index);
+            }
             self.stats.freed += 1;
             self.stats.live -= 1;
         }
@@ -204,6 +213,7 @@ fn unpack(handle: i64) -> Option<(usize, u32)> {
 pub(super) struct RootStack {
     base: *mut i64,
     top: usize,
+    frames: Vec<usize>,
 }
 
 impl RootStack {
@@ -212,6 +222,7 @@ impl RootStack {
         Self {
             base: Box::into_raw(words).cast::<i64>(),
             top: 0,
+            frames: Vec::new(),
         }
     }
 
@@ -223,23 +234,34 @@ impl RootStack {
             .checked_add(count)
             .filter(|end| *end <= ROOT_WORDS)?;
         // SAFETY: `top..end` is inside the allocation, checked above.
+        let frame_start = self.top;
         let frame = unsafe {
-            let frame = self.base.add(self.top);
+            let frame = self.base.add(frame_start);
             ptr::write_bytes(frame, 0, count);
             frame
         };
         self.top = end;
+        self.frames.push(frame_start);
         Some(frame)
     }
 
-    /// Close the frame at `base` and every frame above it. An address outside the open frames
-    /// closes nothing.
+    /// Close the frame returned at `base` and every frame above it. An address that is not an
+    /// open frame base closes nothing.
     pub(super) fn leave(&mut self, base: *mut i64) {
         let start = self.base as usize;
         let address = base as usize;
-        if address >= start && address <= start + self.top * size_of::<i64>() {
-            self.top = (address - start) / size_of::<i64>();
-        }
+        let Some(offset) = address
+            .checked_sub(start)
+            .filter(|offset| offset % size_of::<i64>() == 0)
+            .map(|offset| offset / size_of::<i64>())
+        else {
+            return;
+        };
+        let Some(frame) = self.frames.iter().rposition(|&frame| frame == offset) else {
+            return;
+        };
+        self.top = offset;
+        self.frames.truncate(frame);
     }
 
     /// Every published word.

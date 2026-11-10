@@ -15,7 +15,7 @@ fn analyze_base(source: &str) -> crate::semantic::SemanticResult {
 }
 
 #[test]
-fn mode_assign_to_de_rejects_on_base_analysis() {
+fn mode_assign_to_ref_rejects_on_base_analysis() {
     let source = r"
 genus Punctum { varia numerus x }
 functio mutate(de Punctum p) → vacuum {
@@ -41,7 +41,7 @@ incipit { }
 }
 
 #[test]
-fn mode_assign_to_de_rejects_for_ts_go_targets() {
+fn mode_assign_to_ref_rejects_for_ts_go_targets() {
     let source = r"
 genus Punctum { varia numerus x }
 functio mutate(de Punctum p) → vacuum {
@@ -75,7 +75,7 @@ incipit { }
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_access_plain_lista_traps_not_silent_default() {
+fn rust_access_plain_list_traps_not_silent_default() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -114,7 +114,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_access_plain_tabula_traps_missing_key() {
+fn rust_access_plain_map_traps_missing_key() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -148,7 +148,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_regex_conversio_compiles_through_the_runtime_constructor() {
+fn rust_regex_conversion_compiles_through_the_runtime_constructor() {
     // RD-1/RD-9: the conversion is the one compile point and it is failable;
     // the emitted program calls `faber::Regex::new` (never the engine crate
     // directly, never a `MustCompile`-style wrapper) and consumes its `Result`.

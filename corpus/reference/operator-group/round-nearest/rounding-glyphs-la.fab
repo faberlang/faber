@@ -9,15 +9,6 @@ syntax = "⌊x⌋ pavimentum | ⌈x⌉ tectum | ⌊x⌉ proximum (paria ad parem
 related = ["⌊x⌋", "⌈x⌉", "⌊x⌉"]
 locale = "la"
 
-+++ text stdout
-2
-3
-2
-4
--2
-2
-3
-
 +++ faber
 # =============================================================================
 # ⌊x⌉ — Rounding glyphs in the Latin surface.
@@ -42,3 +33,12 @@ incipit {
     nota ⌊2.4⌉
     nota ⌊2.6⌉
 }
+
++++ text stdout
+2
+3
+2
+4
+-2
+2
+3

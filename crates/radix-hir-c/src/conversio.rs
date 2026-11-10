@@ -246,6 +246,16 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        let source_precision = source
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let target_precision = crate::ty::instans_precision(self.types, target);
+        if source_precision.is_some() && target_precision.is_none() {
+            return Err(unsupported("time instant type"));
+        }
+        if let Some(precision) = target_precision {
+            return self.instans_conversion(source, precision, source_precision, recovery);
+        }
         let source_is_tensor = source
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
@@ -390,6 +400,53 @@ impl Emitter<'_> {
             _ => operand,
         };
         Ok(operand.with_effect(effect))
+    }
+
+    /// Convert a text wire to the C instant carrier at its declared precision.
+    ///
+    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid wires
+    /// and values outside its signed nanosecond range trap in the header helper. Recovery is
+    /// deliberately rejected until the C runtime exposes a recoverable instant parser.
+    fn instans_conversion(
+        &mut self,
+        source: &HirExpression,
+        precision: u8,
+        source_precision: Option<u8>,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        if recovery.is_some() {
+            return Err(unsupported("time instant type"));
+        }
+        let value = self.expr(source)?;
+        if let Some(_source_precision) = source_precision {
+            if value.value != Value::Int {
+                return Err(unsupported("instant conversion from a non-instant carrier"));
+            }
+            self.support.need_ints();
+            return Ok(Operand::new(
+                format!("faber_instans_truncate({}, {precision})", value.text),
+                Value::Int,
+            )
+            .with_effect(value.effect));
+        }
+        if value.value == Value::Valor {
+            self.support.need(Helper::Valor);
+            self.support.need_ints();
+            return Ok(Operand::new(
+                format!("faber_instans_from_valor({}, {precision})", value.text),
+                Value::Int,
+            )
+            .with_effect(value.effect));
+        }
+        if value.value != Value::Text && value.value != Value::Valor {
+            return Err(unsupported("time instant type"));
+        }
+        self.support.need_ints();
+        Ok(Operand::new(
+            format!("faber_instans_from_text({}, {precision})", value.text),
+            Value::Int,
+        )
+        .with_effect(value.effect))
     }
 
     /// Emit a same-width scalar bit-pattern view, or delegate a non-view pair.
@@ -609,16 +666,18 @@ impl Emitter<'_> {
             ));
         }
         self.support.need(Helper::Trap);
-        Ok(format!("faber_trap({DECIMAL_STORE_OUT_OF_RANGE:?});"))
+        Ok(crate::trap::c_trap_lit(
+            DECIMAL_STORE_OUT_OF_RANGE,
+            radix_runtime_contract::trap::TrapKind::Conversion,
+        ) + ";")
     }
 
     /// Emit decimal and modular/saturating-word conversions, or delegate other pairs.
     ///
     /// Integer-to-decimal and decimal-to-decimal paths use the checked decimal store and its
-    /// recovery/channel handling. Text and binary64 inputs instead call `faber_dec_parse` at
-    /// scale eight directly; decimal-to-integer uses rounding plus a trapping width store.
-    /// Those direct paths do not consume `recovery`. Modular and saturating integer conversions
-    /// are total reductions/clamps via `store_word`. Classification and helper errors propagate.
+    /// recovery/channel handling. Binary64 input is parsed and then checked at the same store
+    /// boundary; text input still calls `faber_dec_parse` directly. Decimal-to-integer uses
+    /// rounding plus a checked width store. Modular and saturating conversions are total.
     fn decimal_word_conversion(
         &mut self,
         value: Operand,
@@ -658,13 +717,14 @@ impl Emitter<'_> {
             (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
+                let parsed = Operand::new(
                     format!(
                         "faber_dec_parse(faber_f64_text({}, (char[FABER_F64_TEXT]){{0}}), 8)",
                         value.text
                     ),
                     Value::Decimal,
-                )
+                );
+                self.decimal_store(parsed, recovery)?
             }
             (Value::Text, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
@@ -1041,7 +1101,11 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ faber_trap(\"ascii to bounded ascii conversion failed\"); }} {v};"
+                "if (!{s}) {{ {}; }} {v};",
+                crate::trap::c_trap_lit(
+                    "ascii to bounded ascii conversion failed",
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
             ),
         };
         let text = format!(
@@ -1162,7 +1226,11 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ faber_trap(\"lista to bounded lista conversion failed\"); }} {v};"
+                "if (!{s}) {{ {}; }} {v};",
+                crate::trap::c_trap_lit(
+                    "lista to bounded lista conversion failed",
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
             ),
         };
         let text =
@@ -1361,6 +1429,30 @@ impl Emitter<'_> {
         Ok(radix)
     }
 
+    /// Select a recoverable conversion failure's destination, mirroring decimal-store failures.
+    ///
+    /// An active local handler takes precedence over the function's alternate error channel;
+    /// with neither, the conversion keeps the runtime's terminal trap behavior.
+    fn conversion_failure(&mut self, kind: Kind, status: &str) -> String {
+        let payload = format!("faber_conv_reason({}, {status})", kind.constant());
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            return format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \\\n                 goto {channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        format!("faber_conv_fail({}, {status});", kind.constant())
+    }
+
     /// Emit a checked integer result using a status temporary and target-specific range bounds.
     ///
     /// `kind` must match the source representation; `TextFloat` is refused. `mode` supplies the
@@ -1431,10 +1523,10 @@ impl Emitter<'_> {
                 };
                 format!("{s} == 0 ? {converted} : {fallback_text};")
             }
-            None => format!(
-                "if ({s} != 0) {{ faber_conv_fail({}, {s}); }} {converted};",
-                kind.constant()
-            ),
+            None => {
+                let failure = self.conversion_failure(kind, &s);
+                format!("if ({s} != 0) {{ {failure} }} {converted};")
+            }
         };
         let text = format!("(__extension__ ({{ faber_i128 {v}; int {s} = {attempt}; {tail} }}))");
         let mut operand = Operand::new(text, form).with_effect(effect);

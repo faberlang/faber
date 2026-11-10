@@ -1,12 +1,5 @@
-//! FHIR builder PKG001 issue naming (need, item 2).
-//!
-//! `build_package_fhir` had four failure arms that built issue-less `PKG001`
-//! diagnostics, so they rendered `error[PKG001]: <path>` with no variant
-//! identity. Each arm now carries a stable issue slug
-//! (`fhir_artifact_dir_failed`, `fhir_artifact_write_failed`, …) so the
-//! failure is machine-identifiable.
-//!
-//! These tests assert the issue code only — never rendered message text.
+//! FHIR artifact-write diagnostics must expose stable machine-readable issue names.
+//! These tests assert issue codes, not rendered message text.
 
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::Config;

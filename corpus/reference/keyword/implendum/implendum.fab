@@ -11,10 +11,6 @@ aliases = ["interface"]
 related = ["genus", "implet"]
 locale = "en"
 
-+++ text stdout
-circulus radius: 25
-quadratum latus: 15
-
 +++ faber
 # =============================================================================
 # implendum — Declares a behavioral contract with method signatures
@@ -69,3 +65,7 @@ main {
     circulus.depinge()
     quadratum.depinge()
 }
+
++++ text stdout
+circulus radius: 25
+quadratum latus: 15

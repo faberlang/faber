@@ -11,10 +11,6 @@ aliases = ["string"]
 related = ["string", "scriptum", "↦"]
 locale = "en"
 
-+++ text stdout
-Ave  AVE ROMA   ave roma 
-Ave Roma ["Ave", "Roma"] Ave Munde
-
 +++ faber
 # =============================================================================
 # textus — Primitive string/text type
@@ -57,3 +53,7 @@ main {
     print secta, magna, parva
     print rasa, partes, mutata
 }
+
++++ text stdout
+Ave  AVE ROMA   ave roma 
+Ave Roma ["Ave", "Roma"] Ave Munde

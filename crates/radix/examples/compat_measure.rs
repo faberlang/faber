@@ -1,5 +1,5 @@
 //! Measure the public columns of the grammar × target compatibility matrices.
-//!
+//!//!
 //! ```text
 //! cargo run -q -p radix --example compat_measure -- faber runner
 //! ```
@@ -25,9 +25,10 @@
 use radix::module::codegen::coverage::{HirCoverageTarget, classify_hir_coverage};
 use radix::module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use radix::module::mir::{
-    CapabilityGap, Lowerability, MirCoverageTarget, MirDeviceContext, classify_mir_coverage,
-    device_roles_from_hir, lower_analyzed_unit,
+    CapabilityGap, Lowerability, MirDeviceContext, device_roles_from_hir, lower_analyzed_unit,
 };
+#[cfg(feature = "mir-coverage")]
+use radix::module::mir::{MirCoverageTarget, classify_mir_coverage};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -50,7 +51,13 @@ fn main() -> ExitCode {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let corpus = corpus.canonicalize().unwrap_or(corpus);
     let mut files = Vec::new();
-    collect_exempla(&corpus, &mut files);
+    if let Err(error) = collect_exempla(&corpus, &mut files) {
+        eprintln!(
+            "compat_measure: cannot read corpus {}: {error}",
+            corpus.display()
+        );
+        return ExitCode::FAILURE;
+    }
     files.sort();
 
     let session = Session::new(Config::default());
@@ -78,18 +85,17 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn collect_exempla(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_exempla(&path, out);
+fn collect_exempla(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let file_type = std::fs::metadata(&path)?.file_type();
+        if file_type.is_dir() {
+            collect_exempla(&path, out)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("fab") {
             out.push(path);
         }
     }
+    Ok(())
 }
 
 /// HIR lane: one frontend pass, then the Faber source emitter's classifier.
@@ -112,7 +118,13 @@ fn faber_cell(session: &Session, file: &Path) -> String {
     }
 }
 
+#[cfg(not(feature = "mir-coverage"))]
+fn runner_cell(_session: &Session, _file: &Path) -> Result<String, String> {
+    Ok("n/a".to_owned())
+}
+
 /// MIR lane: analyze and lower the program, then run its entry in the runner.
+#[cfg(feature = "mir-coverage")]
 fn runner_cell(session: &Session, file: &Path) -> Result<String, String> {
     let Ok(source) = std::fs::read_to_string(file) else {
         return Ok("n/a".to_owned());

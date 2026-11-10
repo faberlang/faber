@@ -3,7 +3,8 @@
 //! docs/operator/convert-command.md.
 
 use super::super::format_test::{
-    HOOK_SOURCE, code_only, exempla, faber_binary, run_faber_capture, run_faber_format_stdout,
+    HOOK_SOURCE, assert_invalid_frontmatter_diagnostic, code_only, example_path, faber_binary,
+    run_faber_capture, run_faber_format_stdout,
     run_faber_format_stdout_with_args as run_faber_convert_stdout_with_args,
 };
 use std::fs;
@@ -80,6 +81,126 @@ fn convert_imported_mutable_output_from_latin_to_english() {
 
 /// Package-directory conversion must retain imported mutable parameter modes
 /// while processing its source files, then produce a package that checks.
+#[test]
+fn convert_preserves_batch_and_legacy_all_identity_between_english_and_latin() {
+    let root = tempfile::tempdir().expect("create conversion fixture root");
+    let english_path = root.path().join("fac-modifiers-en.fab");
+    fs::write(
+        &english_path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write English source");
+
+    let latin = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "en",
+        "--to",
+        "la",
+        "--stdout",
+        "--no-diagnostics",
+        english_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let latin_code = code_only(&latin);
+    assert!(
+        latin_code.contains("fac gregatim {"),
+        "batch identity changed:\n{latin}"
+    );
+    assert!(
+        latin_code.contains("fac omnia {"),
+        "legacy identity changed:\n{latin}"
+    );
+
+    let latin_path = root.path().join("fac-modifiers-la.fab");
+    fs::write(&latin_path, latin).expect("write converted Latin source");
+    let english = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "la",
+        "--to",
+        "en",
+        "--stdout",
+        "--no-diagnostics",
+        latin_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let english_code = code_only(&english);
+    assert!(
+        english_code.contains("do batch {"),
+        "batch identity changed:\n{english}"
+    );
+    assert!(
+        english_code.contains("do all {"),
+        "legacy identity changed:\n{english}"
+    );
+}
+
+#[test]
+fn convert_preserves_batch_and_legacy_all_identity_between_english_and_vietnamese() {
+    let root = tempfile::tempdir().expect("create conversion fixture root");
+    let english_path = root.path().join("fac-modifiers-en.fab");
+    fs::write(
+        &english_path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write English source");
+
+    let vietnamese = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "en",
+        "--to",
+        "vi",
+        "--stdout",
+        "--no-diagnostics",
+        english_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let vietnamese_code = code_only(&vietnamese);
+    assert!(
+        vietnamese_code.contains("làm theo_lô {"),
+        "batch identity should use the Vietnamese spelling:\n{vietnamese}"
+    );
+    assert!(
+        vietnamese_code.contains("làm tất_cả {"),
+        "legacy all identity should use the Vietnamese spelling:\n{vietnamese}"
+    );
+
+    let vietnamese_path = root.path().join("fac-modifiers-vi.fab");
+    fs::write(&vietnamese_path, vietnamese).expect("write converted Vietnamese source");
+    let english = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "vi",
+        "--to",
+        "en",
+        "--stdout",
+        "--no-diagnostics",
+        vietnamese_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let english_code = code_only(&english);
+    assert!(
+        english_code.contains("do batch {"),
+        "batch identity changed on return conversion:\n{english}"
+    );
+    assert!(
+        english_code.contains("do all {"),
+        "legacy all identity changed on return conversion:\n{english}"
+    );
+}
+
 #[test]
 fn convert_multi_file_kernel_package_then_check_converted_package() {
     let root = tempfile::tempdir().expect("create two-file package root");
@@ -204,13 +325,13 @@ main {
 }
 
 #[test]
-fn convert_intervallum_print_revalidates_stepped_value_in_latin() {
+fn convert_interval_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
     assert!(converted.contains("intervallum<numerus, 3> stepped"));
 }
 
 #[test]
-fn convert_intervallum_stepped_value_revalidates_in_latin() {
+fn convert_interval_stepped_value_revalidates_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/intervallum/stepped-value.fab");
     assert!(converted.contains("intervallum<numerus, 2> evens"));
 }
@@ -245,7 +366,7 @@ fn convert_corpus_fixture_to_latin(relative: &str) -> String {
 
 #[test]
 fn convert_resolves_imports_in_corpus_fixture() {
-    let fixture = exempla("reference/keyword/importa/default-minimal.fab");
+    let fixture = example_path("reference/keyword/importa/default-minimal.fab");
     let mut child = Command::new(faber_binary())
         .args(["convert", "--to", "la", "--stdout"])
         .arg(&fixture)
@@ -347,7 +468,7 @@ fn convert_thai_localizes_surface() {
 
 #[test]
 fn convert_la_emits_latin_surface() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
 
     let locale_output = run_faber_convert_stdout_with_args(&[
         "convert",
@@ -926,8 +1047,8 @@ fn convert_localizes() {
 }
 
 #[test]
-fn convert_check_passes_on_braced_futura_exempla() {
-    let path = exempla("reference/annotation/futura/futura-braced.fab");
+fn convert_check_passes_on_braced_future_annotation_example() {
+    let path = example_path("reference/annotation/futura/futura-braced.fab");
     let mut child = Command::new(faber_binary())
         .args([
             "convert",
@@ -1148,76 +1269,87 @@ fn run_round_trip_check(binary: &std::path::Path, package: &std::path::Path) -> 
         .collect()
 }
 
-/// FD-1: the refusal names the lost construct by code, issue and args.
+/// Conversion retains suite hooks in the target locale rather than treating them as lost HIR.
 #[test]
-fn convert_construct_loss_diagnostic_carries_code_issue_and_construct() {
-    let path = Path::new("lossy.fab");
+fn convert_preserves_suite_hooks() {
+    let path = Path::new("hooks.fab");
     let session = super::super::format::format_session(path, None, HOOK_SOURCE)
         .expect("hook fixture must resolve a session");
     let emit_pack = faber_cli::package::embedded_conversion_locale_pack("la").expect("la pack");
     let result =
-        radix::module::driver::reemit_faber(&session, &emit_pack, "lossy.fab", HOOK_SOURCE);
-    assert!(result.output.is_none(), "a lossy conversion writes nothing");
-    let refusal = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("ast_construct_dropped"))
-        .expect("the refusal must carry the ast_construct_dropped issue");
-    assert_eq!(
-        refusal.lookup_key().as_deref(),
-        Some("CODEGEN006:ast_construct_dropped")
-    );
-    let construct = refusal
-        .args
-        .iter()
-        .find(|arg| arg.name == "construct")
-        .map(|arg| arg.value.as_str());
+        radix::module::driver::reemit_faber(&session, &emit_pack, "hooks.fab", HOOK_SOURCE);
     assert!(
-        construct.is_some_and(|value| value.starts_with("hook:Praepara")),
-        "the construct arg must name the dropped hook: {construct:?}"
+        result.success(),
+        "hook conversion succeeds: {:?}",
+        result.diagnostics
     );
+    let converted = result.output.expect("converted hook source").code;
+    for construct in [
+        "probandum \"hooks\"",
+        "praepara {",
+        "proba \"sample\"",
+        "adfirma verum",
+    ] {
+        assert!(
+            converted.contains(construct),
+            "missing {construct}:\n{converted}"
+        );
+    }
 }
 
-/// FD-1: `convert` refuses rather than deleting a construct HIR cannot carry.
+/// The CLI's report, stdout, and write routes all preserve the suite hook.
 #[test]
-fn convert_refuses_construct_loss() {
+fn convert_preserves_suite_hooks_in_each_output_mode() {
     let dir = tempfile::tempdir().expect("create scratch");
-    let path = dir.path().join("lossy.fab");
+    let path = dir.path().join("hooks.fab");
     let path_arg = path.to_str().expect("utf8 path");
     fs::write(&path, HOOK_SOURCE).expect("write fixture");
 
-    for args in [
-        vec!["convert", "--to", "la", path_arg],
-        vec!["convert", "--to", "la", "--write", path_arg],
-        vec!["convert", "--to", "la", "--stdout", path_arg],
-    ] {
-        let output = run_faber_capture(&args, None);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
+    let report = run_faber_capture(&["convert", "--to", "la", path_arg], None);
+    assert_eq!(
+        report.status.code(),
+        Some(1),
+        "report mode measures conversion drift"
+    );
+    assert!(String::from_utf8_lossy(&report.stdout).contains("would convert"));
+    assert!(report.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let stdout = run_faber_capture(&["convert", "--to", "la", "--stdout", path_arg], None);
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    let converted = String::from_utf8_lossy(&stdout.stdout);
+    for construct in ["praepara {", "proba \"sample\"", "adfirma verum"] {
         assert!(
-            !output.status.success(),
-            "{args:?} must exit non-zero:\n{stderr}"
+            converted.contains(construct),
+            "missing {construct}:\n{converted}"
         );
-        assert!(
-            !stderr.is_empty(),
-            "{args:?} must report the refusal on stderr"
-        );
-        if args.contains(&"--stdout") {
-            assert!(stdout.is_empty(), "{args:?} must print nothing to stdout");
-        } else {
-            // The summary is the only stdout line: no file was converted.
-            assert_eq!(stdout.lines().count(), 1, "{args:?}: {stdout}");
-            assert!(
-                stdout.contains("1 refused (nothing written)"),
-                "{args:?}: {stdout}"
-            );
-        }
     }
     assert_eq!(
-        fs::read_to_string(&path).expect("read back"),
-        HOOK_SOURCE,
-        "the file must stay byte-identical"
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
     );
+
+    let write = run_faber_capture(&["convert", "--to", "la", "--write", path_arg], None);
+    assert!(
+        write.status.success(),
+        "{}",
+        String::from_utf8_lossy(&write.stderr)
+    );
+    let written = fs::read_to_string(&path).expect("read converted file");
+    for construct in ["praepara {", "proba \"sample\"", "adfirma verum"] {
+        assert!(
+            written.contains(construct),
+            "missing {construct}:\n{written}"
+        );
+    }
+    assert_ne!(written, HOOK_SOURCE);
 }
 
 /// Source whose reader locale is `la` (frontmatter), so `--to en` drifts.
@@ -1340,9 +1472,12 @@ fn convert_write_changes_only_files_that_drift() {
 
 #[test]
 fn convert_counts_refused_files_and_never_writes_them() {
+    const INVALID_HEADER: &str = "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n";
+
     let dir = tempfile::tempdir().expect("create scratch");
-    let lossy = dir.path().join("lossy.fab");
-    fs::write(&lossy, HOOK_SOURCE).expect("write lossy fixture");
+    let refused = dir.path().join("invalid-header.fab");
+    fs::write(&refused, INVALID_HEADER).expect("write invalid header");
+    assert_invalid_frontmatter_diagnostic(&refused, INVALID_HEADER);
     let drift = dir.path().join("drift.fab");
     fs::write(&drift, LATIN_DRIFT).expect("write fixture");
     let root = dir.path().to_str().expect("utf8 path");
@@ -1351,6 +1486,10 @@ fn convert_counts_refused_files_and_never_writes_them() {
     let report_out = String::from_utf8_lossy(&report.stdout);
     assert_eq!(report.status.code(), Some(65), "{report_out}");
     assert!(
+        !report.stderr.is_empty(),
+        "refusal diagnostics reach stderr"
+    );
+    assert!(
         report_out
             .lines()
             .last()
@@ -1358,17 +1497,92 @@ fn convert_counts_refused_files_and_never_writes_them() {
         "{report_out}"
     );
     assert_eq!(fs::read_to_string(&drift).expect("read drift"), LATIN_DRIFT);
+    assert_eq!(
+        fs::read_to_string(&refused).expect("read refused"),
+        INVALID_HEADER
+    );
 
     let write = run_convert(&["--to", "en", "--write", root]);
     let write_out = String::from_utf8_lossy(&write.stdout);
     assert_eq!(write.status.code(), Some(65), "{write_out}");
+    assert!(!write.stderr.is_empty(), "refusal diagnostics reach stderr");
     assert_eq!(
         write_out.lines().last(),
         Some("converted 1 of 2 files, 1 refused (nothing written)")
     );
     assert_eq!(
-        fs::read_to_string(&lossy).expect("read lossy"),
-        HOOK_SOURCE,
+        fs::read_to_string(&refused).expect("read refused"),
+        INVALID_HEADER,
         "a refused file is never written"
     );
+    assert_ne!(
+        fs::read_to_string(&drift).expect("read converted drift"),
+        LATIN_DRIFT,
+        "the valid file is still converted"
+    );
+}
+
+#[test]
+fn convert_en_to_la_to_en_preserves_inline_comments() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let latin_output = run_convert(&[
+        "--from",
+        "en",
+        "--to",
+        "la",
+        "--stdout",
+        path.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        latin_output.status.success(),
+        "en-to-la conversion failed: {}",
+        String::from_utf8_lossy(&latin_output.stderr)
+    );
+    let latin = String::from_utf8(latin_output.stdout).expect("Latin output is UTF-8");
+    for comment in [
+        "# class opener",
+        "# class field",
+        "# body opener",
+        "# let comment",
+        "# return comment",
+        "# function end",
+    ] {
+        assert!(
+            latin.contains(comment),
+            "Latin output lost {comment}:\n{latin}"
+        );
+    }
+    fs::write(&path, &latin).expect("write Latin fixture");
+
+    let english_output = run_convert(&[
+        "--from",
+        "la",
+        "--to",
+        "en",
+        "--stdout",
+        path.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        english_output.status.success(),
+        "la-to-en conversion failed: {}",
+        String::from_utf8_lossy(&english_output.stderr)
+    );
+    let english = String::from_utf8(english_output.stdout).expect("English output is UTF-8");
+    for comment in [
+        "# class opener",
+        "# class field",
+        "# body opener",
+        "# let comment",
+        "# return comment",
+        "# function end",
+    ] {
+        assert!(
+            english.contains(comment),
+            "English output lost {comment}:\n{english}"
+        );
+    }
 }

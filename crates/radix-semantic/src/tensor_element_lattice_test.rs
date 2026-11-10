@@ -4,7 +4,7 @@
 //! are stable, symmetrical, and reject invalid family-width combinations.
 
 use super::TypeTable;
-use super::tensor_element_lattice::{SPECS, conversio_allowed, lattice_pair_counts};
+use super::tensor_element_lattice::{SPECS, conversion_allowed, lattice_pair_counts};
 
 #[test]
 fn tensor_element_lattice_pair_counts_are_stable() {
@@ -29,6 +29,6 @@ fn tensor_element_lattice_rejects_cross_family_unsigned_to_signed() {
         .iter()
         .find(|spec| spec.label == "numerus_i8")
         .expect("i8 spec");
-    assert!(!conversio_allowed(&mut types, u8, i8));
-    assert!(!conversio_allowed(&mut types, i8, u8));
+    assert!(!conversion_allowed(&mut types, u8, i8));
+    assert!(!conversion_allowed(&mut types, i8, u8));
 }

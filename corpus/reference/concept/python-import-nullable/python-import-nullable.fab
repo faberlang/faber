@@ -10,9 +10,6 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 [case]
 args = ["bbb"]
 
-+++ text stdout
-none
-
 +++ faber
 # The nullable bridge: a foreign none crosses into `string ∪ none` with no
 # str()/int() boundary conversion — the cell accepts none, so the store
@@ -23,3 +20,6 @@ main {
     let string ∪ none hit ← re.match("a+", "bbb")
     print hit
 }
+
++++ text stdout
+none

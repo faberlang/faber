@@ -9,9 +9,6 @@ syntax = "nota <textus-literal>"
 related = ["incipit", "nota"]
 locale = "en"
 
-+++ text stdout
-Salve, Munde!
-
 +++ faber
 main {
     # =============================================================================
@@ -43,3 +40,6 @@ main {
 
     print "Salve, Munde!"
 }
+
++++ text stdout
+Salve, Munde!

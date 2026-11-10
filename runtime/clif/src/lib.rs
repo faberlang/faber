@@ -39,7 +39,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
 use std::hash::{Hash, Hasher};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -193,6 +193,24 @@ pub unsafe extern "C" fn __faber_clif_v1_main(
     incipit: Incipit,
 ) -> i32 {
     unsafe { run_program(capture_arguments(argument_count, argument_values), incipit) }
+}
+
+/// Build an arena-owned list of text cells from the arguments captured for this run.
+fn entry_argument_list(arena: *const Arena, values: &[String]) -> *mut List {
+    let items: Vec<_> = values
+        .iter()
+        .map(|value| (TAG_TEXT, text_new(arena, value.as_bytes()) as i64))
+        .collect();
+    list_new_from(arena, &items)
+}
+
+/// Return the program's captured arguments as a fresh list of text cells.
+///
+/// The list excludes the host executable name; each call returns a new list whose contents and
+/// text handles are owned by the current run arena.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_entry_args(arena: *const Arena) -> *mut List {
+    entry_argument_list(arena, arguments())
 }
 
 /// Install the program's output tokens: true, false, none, tuple.
@@ -373,6 +391,13 @@ fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
     arena.put_text(bytes)
 }
 
+/// Allocate a text value with the ABI's `[length][UTF-8 bytes]` representation.
+/// Embedders that synthesize typed Faber error values use this instead of treating a diagnostic
+/// string as a raw pointer.
+pub fn text_from_utf8(arena: &Arena, bytes: &[u8]) -> *const u8 {
+    text_new(arena, bytes)
+}
+
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(bytes)
 }
@@ -482,10 +507,20 @@ fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
 }
 
 /// Display one element; text elements are quoted as the runner quotes them.
-#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
 fn element_text(tag: i32, bits: i64) -> String {
+    element_text_in(tag, bits, false)
+}
+
+/// Display one element. In the typed display text is quoted; in the dynamic
+/// (`valor`/`json`) display it is bare and maps sort their keys, all the way down,
+/// as the runner's dynamic display does.
+#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
+fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
     let float = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
     match tag {
+        TAG_TEXT | TAG_CHAR if dynamic => {
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        }
         TAG_FLOAT => display_fractus(float),
         TAG_FLOAT32 => display_fractus(float as f32),
         TAG_BOOL => display_bivalens(bits != 0, tokens()).to_owned(),
@@ -502,23 +537,28 @@ fn element_text(tag: i32, bits: i64) -> String {
         TAG_INS => unsafe { ins::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
-        TAG_LIST => list_text(unsafe { list_ref(bits as *const List) }),
+        TAG_LIST => list_text_in(unsafe { list_ref(bits as *const List) }, dynamic),
         TAG_STRUCT => record_text(unsafe { &*(bits as *const Record) }),
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
-            Some(present) => element_text(present.tag, present.bits),
+            Some(present) => element_text_in(present.tag, present.bits, dynamic),
             None => tokens().none.clone(),
         },
-        TAG_MAP => map_text(unsafe { &*(bits as *const Map) }),
+        TAG_MAP => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
         tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
         _ => bits.to_string(),
     }
 }
 
+#[cfg(test)]
 fn list_text(list: &List) -> String {
+    list_text_in(list, false)
+}
+
+fn list_text_in(list: &List, dynamic: bool) -> String {
     let parts: Vec<String> = list
         .items
         .iter()
-        .map(|&(tag, bits)| element_text(tag, bits))
+        .map(|&(tag, bits)| element_text_in(tag, bits, dynamic))
         .collect();
     format!("[{}]", parts.join(", "))
 }
@@ -615,32 +655,41 @@ pub unsafe extern "C" fn __faber_clif_v1_duplicate(
     duplicate(arena, tag, bits)
 }
 
-fn map_text(map: &Map) -> String {
+/// A map's rows as `{"key": value, ...}`: text keys quoted, each value shown as a
+/// list element is. In the dynamic display the rows sort by key (text keys by their
+/// bytes), as the runner orders a `valor`/`json` object.
+fn map_text_in(map: &Map, dynamic: bool) -> String {
     if map.set {
         let parts: Vec<String> = map
             .entries
             .iter()
-            .map(|&(tag, bits, _, _)| element_text(tag, bits))
+            .map(|&(tag, bits, _, _)| element_text_in(tag, bits, dynamic))
             .collect();
         return format!("[{}]", parts.join(", "));
     }
-    let parts: Vec<String> = map
+    // Each row keeps its bare key for ordering beside its rendered form.
+    let mut rows: Vec<(String, String)> = map
         .entries
         .iter()
         .map(|&(kt, kb, vt, vb)| {
-            let key = if kt == TAG_TEXT {
-                format!("\"{}\"", text_str(unsafe { text_bytes(kb as *const u8) }))
+            let (key, shown) = if kt == TAG_TEXT {
+                let key = text_str(unsafe { text_bytes(kb as *const u8) }).into_owned();
+                let shown = format!("\"{key}\"");
+                (key, shown)
             } else {
-                element_text(kt, kb)
+                let key = element_text_in(kt, kb, dynamic);
+                (key.clone(), key)
             };
-            let value = if vt == TAG_TEXT {
-                text_str(unsafe { text_bytes(vb as *const u8) }).into_owned()
-            } else {
-                element_text(vt, vb)
-            };
-            format!("{key}: {value}")
+            (
+                key,
+                format!("{shown}: {}", element_text_in(vt, vb, dynamic)),
+            )
         })
         .collect();
+    if dynamic {
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    }
+    let parts: Vec<String> = rows.into_iter().map(|(_, row)| row).collect();
     format!("{{{}}}", parts.join(", "))
 }
 
@@ -955,8 +1004,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
     _arena: *const Arena,
     stream: i32,
     map: *const Map,
+    dynamic: i32,
 ) {
-    emit(stream, &map_text(unsafe { &*map }));
+    emit(stream, &map_text_in(unsafe { &*map }, dynamic != 0));
 }
 
 /// Render a map or set as text.
@@ -968,8 +1018,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_map(
     arena: *const Arena,
     map: *const Map,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, map_text(unsafe { &*map }).as_bytes())
+    text_new(
+        arena,
+        map_text_in(unsafe { &*map }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Box a present optional payload.
@@ -1031,13 +1085,13 @@ pub unsafe extern "C" fn __faber_clif_v1_opt_eq(
     }
 }
 
-fn opt_top_text(handle: *const Present) -> String {
+fn opt_top_text(handle: *const Present, dynamic: bool) -> String {
     match unsafe { handle.as_ref() } {
         None => tokens().none.clone(),
         Some(present) if present.tag == TAG_TEXT || present.tag == TAG_CHAR => {
             text_str(unsafe { text_bytes(present.bits as *const u8) }).into_owned()
         }
-        Some(present) => element_text(present.tag, present.bits),
+        Some(present) => element_text_in(present.tag, present.bits, dynamic),
     }
 }
 
@@ -1051,8 +1105,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
     _arena: *const Arena,
     stream: i32,
     handle: *const Present,
+    dynamic: i32,
 ) {
-    emit(stream, &opt_top_text(handle));
+    emit(stream, &opt_top_text(handle, dynamic != 0));
 }
 
 /// Render an optional as text.
@@ -1064,8 +1119,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
     arena: *const Arena,
     handle: *const Present,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, opt_top_text(handle).as_bytes())
+    text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
 }
 
 /// New empty record.
@@ -1265,6 +1321,81 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get(
         Some((_, bits)) => bits,
         None => index_out_of_bounds(index),
     }
+}
+
+/// Address the payload of one `f64` cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_FLOAT {
+        exact_trap("list element is not f64");
+    }
+    bits
+}
+
+/// Address the payload of one signed `i64` cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_INT {
+        exact_trap("list element is not i64");
+    }
+    bits
+}
+
+/// Address the payload of one bool cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_bool_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_BOOL {
+        exact_trap("list element is not bool");
+    }
+    bits
 }
 
 /// Read the element's tag at `index`; an index out of range ends the run.
@@ -1505,8 +1636,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     _arena: *const Arena,
     stream: i32,
     list: *const List,
+    dynamic: i32,
 ) {
-    emit(stream, &list_text(unsafe { list_ref(list) }));
+    emit(
+        stream,
+        &list_text_in(unsafe { list_ref(list) }, dynamic != 0),
+    );
 }
 
 /// Render a list as text.
@@ -1518,8 +1653,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_list(
     arena: *const Arena,
     list: *const List,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, list_text(unsafe { list_ref(list) }).as_bytes())
+    text_new(
+        arena,
+        list_text_in(unsafe { list_ref(list) }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Print one text line (stream 0 stdout, 1 stderr).
@@ -1534,6 +1673,37 @@ pub unsafe extern "C" fn __faber_clif_v1_print_text(
     handle: *const u8,
 ) {
     emit(stream, &text_str(unsafe { text_bytes(handle) }));
+}
+
+/// Read one stdin line, preserving a blank line and distinguishing it from EOF.
+///
+/// The runner removes trailing CR/LF terminators, and this host runtime mirrors that behavior.
+fn read_line_from(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    while line.ends_with('\n') || line.ends_with('\r') {
+        line.pop();
+    }
+    Ok(Some(line))
+}
+
+/// Read one line from standard input as an optional text value; EOF before any bytes is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Present {
+    let line = read_line_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
+        exit_trap(
+            &format!("stdin read failed: {error}"),
+            TrapKind::ProgramLogic,
+        )
+    });
+    line.map_or(std::ptr::null(), |line| {
+        arena.put(Present {
+            tag: TAG_TEXT,
+            bits: text_new(arena, line.as_bytes()) as i64,
+        })
+    })
 }
 
 /// Concatenate two texts into a new text.
@@ -1819,7 +1989,13 @@ pub unsafe extern "C" fn __faber_clif_v1_text_cmp(
 /// `handle` addresses a well-formed text.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_text_len(_arena: *const Arena, handle: *const u8) -> i64 {
-    let count = text_str(unsafe { text_bytes(handle) }).chars().count();
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII bytes pass lossy conversion through unchanged and one byte is one
+    // scalar, so the byte length is the character count without decoding.
+    if bytes.is_ascii() {
+        return i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+    }
+    let count = text_str(bytes).chars().count();
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
@@ -1860,7 +2036,20 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index(
     handle: *const u8,
     index: i64,
 ) -> *const u8 {
-    let text = text_str(unsafe { text_bytes(handle) });
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
+    // the identity, so no character scan is needed.
+    if bytes.is_ascii() {
+        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
+        return match found {
+            Some(&byte) => {
+                let mut buffer = [0_u8; 4];
+                text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes())
+            }
+            None => index_trap(index, trap_text::TEXT_INDEX_OUT_OF_BOUNDS),
+        };
+    }
+    let text = text_str(bytes);
     match usize::try_from(index)
         .ok()
         .and_then(|at| text.chars().nth(at))
@@ -1884,7 +2073,24 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index_opt(
     handle: *const u8,
     index: i64,
 ) -> *const Present {
-    let text = text_str(unsafe { text_bytes(handle) });
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
+    // the identity, so no character scan is needed.
+    if bytes.is_ascii() {
+        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
+        return match found {
+            Some(&byte) => {
+                let mut buffer = [0_u8; 4];
+                let character = text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes());
+                arena.put(Present {
+                    tag: TAG_CHAR,
+                    bits: character as i64,
+                })
+            }
+            None => std::ptr::null(),
+        };
+    }
+    let text = text_str(bytes);
     match usize::try_from(index)
         .ok()
         .and_then(|at| text.chars().nth(at))
@@ -1945,6 +2151,39 @@ fn clamp_range(start: i64, end: i64, length: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// Copy the zero-based, half-open Unicode scalar interval `start..end` from
+/// `bytes`, clamping both bounds as the list slice clamps them.
+///
+/// WHY: per-call slicing must not collect every character of the text. ASCII
+/// bytes pass lossy conversion through unchanged and one byte is one scalar, so
+/// the character window is the byte window; other text scans scalar boundaries
+/// directly (the MIR runner's `slice_text_by_characters` semantics), keeping
+/// temporary space constant regardless of input length.
+fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
+    if bytes.is_ascii() {
+        let (start, end) = clamp_range(start, end, bytes.len());
+        return String::from_utf8_lossy(&bytes[start..end]).into_owned();
+    }
+    let text = text_str(bytes);
+    let start = usize::try_from(start.min(end)).unwrap_or(0);
+    let end = usize::try_from(end).unwrap_or(0);
+    // End-of-input is both a valid UTF-8 boundary and the clamp for an
+    // unreached scalar offset. Equal or inverted bounds select no bytes: the
+    // start capture happens first only because the end capture breaks the scan.
+    let mut start_byte = text.len();
+    let mut end_byte = text.len();
+    for (character_index, (byte_index, _)) in text.char_indices().enumerate() {
+        if character_index == start {
+            start_byte = byte_index;
+        }
+        if character_index == end {
+            end_byte = byte_index;
+            break;
+        }
+    }
+    text[start_byte.min(end_byte)..end_byte].to_owned()
+}
+
 /// A new list of the clamped range `start..end`.
 ///
 /// # Safety
@@ -1974,10 +2213,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     start: i64,
     end: i64,
 ) -> *const u8 {
-    let text = text_str(unsafe { text_bytes(handle) });
-    let chars: Vec<char> = text.chars().collect();
-    let (start, end) = clamp_range(start, end, chars.len());
-    let sliced: String = chars[start..end].iter().collect();
+    let sliced = slice_text_characters(unsafe { text_bytes(handle) }, start, end);
     text_new(arena, sliced.as_bytes())
 }
 
@@ -2466,7 +2702,8 @@ pub unsafe extern "C" fn __faber_clif_v1_set_subset(
 }
 
 /// Scalar math the instruction set lacks: 0 exp, 1 ln, 2 log10, 3 sin,
-/// 4 cos, 5 tan, 6 cbrt (the same libm calls the runner makes).
+/// 4 cos, 5 tan, 6 cbrt, 7 asin, 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh,
+/// 13 asinh, 14 acosh, 15 atanh (the same libm calls the runner makes).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value: f64) -> f64 {
     match op {
@@ -2476,8 +2713,23 @@ pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value:
         3 => value.sin(),
         4 => value.cos(),
         6 => value.cbrt(),
+        7 => value.asin(),
+        8 => value.acos(),
+        9 => value.atan(),
+        10 => value.sinh(),
+        11 => value.cosh(),
+        12 => value.tanh(),
+        13 => value.asinh(),
+        14 => value.acosh(),
+        15 => value.atanh(),
         _ => value.tan(),
     }
+}
+
+/// `atan2(y, x)`: the quadrant-aware arctangent (the runner's libm call).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_atan2(_arena: *const Arena, y: f64, x: f64) -> f64 {
+    y.atan2(x)
 }
 
 /// `a % b` on floats: `fmod`, the sign of the dividend.
@@ -2677,6 +2929,43 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
             .map(|byte| (TAG_BITS, i64::from(byte)))
             .collect::<Vec<(i32, i64)>>(),
     )
+}
+
+/// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
+///
+/// # Safety
+///
+/// `list` is a live runtime list.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)] // each scalar crosses as its raw bit pattern
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
+    arena: *const Arena,
+    list: *const List,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    let width = usize::try_from(width).unwrap_or(0).min(8);
+    let mut out: Vec<(i32, i64)> = Vec::new();
+    for &(_, bits) in &unsafe { list_ref(list) }.items {
+        let pattern = if flags & 4 != 0 && width == 4 {
+            u64::from((f64::from_bits(bits as u64) as f32).to_bits())
+        } else {
+            bits as u64
+        };
+        let bytes = if flags & 1 != 0 {
+            pattern.to_be_bytes()[8 - width..].to_vec()
+        } else {
+            pattern.to_le_bytes()[..width].to_vec()
+        };
+        for byte in bytes {
+            out.push((TAG_BITS, i64::from(byte)));
+        }
+    }
+    list_new_from(arena, &out)
 }
 
 /// The `(start, end, inclusive)` of an integer interval.
@@ -3091,21 +3380,17 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         },
         TAG_LIST => {
             let list = unsafe { list_ref(bits as *const List) };
-            // EDGE: a whole byte list keeps its payload. The leaf opener
-            // reads a `lista<b8>` box back as one byte argument (the runner's
-            // whole-opener rule), and display renders `b8` patterns inside a
-            // list either way, so re-boxing each byte would only lose the
-            // byte shape the opener needs.
-            if list.items.iter().all(|&(tag, _)| tag == TAG_BITS) {
-                (TAG_LIST, bits)
-            } else {
-                let items: Vec<(i32, i64)> = list
-                    .items
-                    .iter()
-                    .map(|&(tag, bits)| box_open_element(arena, tag, bits))
-                    .collect();
-                (TAG_LIST, list_new_from(arena, &items) as i64)
-            }
+            let items: Vec<(i32, i64)> = list
+                .items
+                .iter()
+                .map(|&(tag, bits)| {
+                    // A typed `lista<b8>` boxes each byte as a numerus, like the runner.
+                    // Keep scalar bits boxing unchanged; only list elements use this rule.
+                    let tag = if tag == TAG_BITS { TAG_INT } else { tag };
+                    box_open_element(arena, tag, bits)
+                })
+                .collect();
+            (TAG_LIST, list_new_from(arena, &items) as i64)
         }
         TAG_MAP => {
             let map = unsafe { &*(bits as *const Map) };

@@ -96,7 +96,7 @@ impl Fixture {
 }
 
 #[test]
-fn optional_template_return_formats_as_textus_before_wrapping_and_validates() {
+fn optional_template_return_formats_as_text_before_wrapping_and_validates() {
     let fixture = Fixture::new();
 
     // This is the exact validator failure previously surfaced as

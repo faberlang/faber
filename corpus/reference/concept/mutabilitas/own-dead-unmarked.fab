@@ -8,9 +8,6 @@ syntax = "let list<int> b ← own unmarked_a"
 related = ["own"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # mutabilitas — unmarked dead into own (MU-3)
@@ -21,3 +18,6 @@ main {
     let list<int> b ← own a
     print b.length()
 }
+
++++ text stdout
+3

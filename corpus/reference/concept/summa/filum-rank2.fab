@@ -30,7 +30,7 @@ check_only = true
 # This is a declaration-only kernel reference. Device kernels have no host
 # entry for the in-process runner; the semantic check proves this cell.
 
-@ publica { }
+@ publica
 nucleum rank2(tensor<f32, [4, 8]> a, varia tensor<f32, [1]> out) → vacuum {
     sit f32 total ← reducta via summa ex a apud [i, j] filum f sit s {
         redde s

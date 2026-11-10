@@ -11,11 +11,6 @@ aliases = ["if"]
 related = ["sin", "secus", "ergo"]
 locale = "en"
 
-+++ text stdout
-x maior quam 5
-Adult
-Can vote
-
 +++ faber
 test "si runs its body on a verum condition" {
     let int x ← 10
@@ -88,3 +83,8 @@ main {
         print "Can vote"
     }
 }
+
++++ text stdout
+x maior quam 5
+Adult
+Can vote

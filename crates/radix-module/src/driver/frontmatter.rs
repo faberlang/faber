@@ -4,8 +4,9 @@
 //! an optional `+++ toml` header (line 1 only), the `+++ faber` program, the `+++ faber test`
 //! tests, and stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
 //! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
-//! marker opens a section that runs to the next marker or the end of the file; each section, and
-//! each stream, appears at most once, in any order. The legacy bare `+++` pair on line 1 reads
+//! marker opens a section that runs to the next marker or the end of the file; the one empty line
+//! immediately before a marker is a separator and is not part of the section, while any earlier
+//! empty lines remain in the section. Each section, and each stream, appears at most once, in any order. The legacy bare `+++` pair on line 1 reads
 //! exactly as `+++ toml` … `+++ faber`; it is still accepted while files migrate, and
 //! `faber format` rewrites it to the labelled form.
 //!
@@ -44,7 +45,8 @@ pub struct StreamSection<'a> {
     pub format: SectionFormat,
     /// Which stream the section describes.
     pub stream: SectionStream,
-    /// Exact bytes after its marker line and before the next marker, original line endings kept.
+    /// Exact bytes after its marker line, excluding the one empty-line separator before the next
+    /// marker; original line endings and any further trailing empty lines are kept.
     pub content: &'a str,
     /// Byte offset at which `content` begins in the original file.
     pub byte_offset: u32,
@@ -57,7 +59,8 @@ pub struct StreamSection<'a> {
 /// file never compile it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSection<'a> {
-    /// Exact Faber test source after the marker line and before the next marker.
+    /// Exact Faber test source after the marker line, excluding the one empty-line separator before
+    /// the next marker; further trailing empty lines remain content.
     pub content: &'a str,
     /// Byte offset at which `content` begins in the original file.
     pub byte_offset: u32,
@@ -183,8 +186,8 @@ impl std::fmt::Display for SectionWarning {
 /// Borrowed slices and original-text offsets from [`split_frontmatter`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitFrontmatter<'a> {
-    /// Unparsed TOML from the legacy pair or the `+++ toml` section, original endings included.
-    /// `None` means no header; `Some("")` is an explicitly empty header.
+    /// Unparsed TOML from the legacy pair or the `+++ toml` section, excluding the one separator
+    /// line before the next marker; `None` means no header and `Some("")` is explicitly empty.
     pub frontmatter_text: Option<&'a str>,
     /// Program-only slice. Sections may follow it, so it is not necessarily the source suffix.
     /// Empty for a test-only file, whose only Faber section is the test.
@@ -529,12 +532,14 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
     } else {
         if !source[..first.start].trim().is_empty() {
             // EDGE: code before the first marker is the program; a later `+++ faber` duplicates it.
-            split.program = Some((0, first.start, 1));
+            split.program = Some((0, content_end(source, 0, first.start)));
         }
         &markers[..]
     };
     for (index, marker) in rest.iter().copied().enumerate() {
-        let end = rest.get(index + 1).map_or(source.len(), |next| next.start);
+        let end = rest
+            .get(index + 1)
+            .map_or(source.len(), |next| content_end(source, marker.after_line, next.start));
         split.section(marker, end, first.kind == MarkerKind::Toml)?;
     }
     split.finish()
@@ -544,8 +549,8 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
 struct SectionCollector<'a> {
     source: &'a str,
     frontmatter_text: Option<&'a str>,
-    /// Program start, end, and the one-based line its marker sits on (1 for code-first).
-    program: Option<(usize, usize, usize)>,
+    /// Program start and end; the program may precede other sections.
+    program: Option<(usize, usize)>,
     test: Option<TestSection<'a>>,
     sections: Vec<StreamSection<'a>>,
     warnings: Vec<SectionWarning>,
@@ -567,13 +572,17 @@ impl<'a> SectionCollector<'a> {
         if close.kind != MarkerKind::Bare {
             return Err(FrontmatterError::MarkerInsideLegacyHeader { line: close.line });
         }
-        self.frontmatter_text = Some(&self.source[opener.after_line..close.start]);
-        let end = after.first().map_or(self.source.len(), |next| next.start);
+        let header_end = content_end(self.source, opener.after_line, close.start);
+        self.frontmatter_text = Some(&self.source[opener.after_line..header_end]);
+        let end = after
+            .first()
+            .map_or(self.source.len(), |next| content_end(self.source, close.after_line, next.start));
         self.set_program(*close, end)?;
         Ok(after)
     }
 
-    /// Record one labelled section running from `marker` to `end`.
+    /// Record one labelled section running from `marker` to `end`, where `end` already excludes
+    /// a preceding separator line when one was present.
     fn section(&mut self, marker: Marker<'a>, end: usize, opened_with_toml: bool) -> Result<(), FrontmatterError> {
         match marker.kind {
             MarkerKind::Bare if opened_with_toml && self.program.is_none() => {
@@ -597,7 +606,7 @@ impl<'a> SectionCollector<'a> {
         if self.source[marker.after_line..end].trim().is_empty() {
             return Err(FrontmatterError::EmptyProgram { line: marker.line });
         }
-        self.program = Some((marker.after_line, end, marker.line));
+        self.program = Some((marker.after_line, end));
         Ok(())
     }
 
@@ -658,7 +667,7 @@ impl<'a> SectionCollector<'a> {
         // Markers require at least one Faber section, program or test: a test-only file
         // (its first line is the `+++ faber test` marker) is a complete file.
         let (body, body_byte_offset) = match self.program {
-            Some((start, end, _)) => {
+            Some((start, end)) => {
                 let offset = u32::try_from(start).map_err(|_| FrontmatterError::SourceTooLarge)?;
                 (&self.source[start..end], offset)
             }
@@ -676,6 +685,24 @@ impl<'a> SectionCollector<'a> {
             warnings: self.warnings,
         })
     }
+}
+
+fn content_end(source: &str, start: usize, end: usize) -> usize {
+    let ending_len = if source[start..end].ends_with("\r\n") {
+        2
+    } else if source[start..end].ends_with('\n') {
+        1
+    } else {
+        return end;
+    };
+    let ending_start = end - ending_len;
+    let line_start = source[start..ending_start]
+        .rfind('\n')
+        .map_or(start, |offset| start + offset + 1);
+    let line = source[line_start..ending_start]
+        .strip_suffix('\r')
+        .unwrap_or(&source[line_start..ending_start]);
+    if line.is_empty() { ending_start } else { end }
 }
 
 fn duplicate(marker: Marker<'_>) -> FrontmatterError {
@@ -728,7 +755,6 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
                 .ok_or_else(|| FrontmatterError::UnknownFormat { line, format: (*format).to_owned() })?;
             let (name, digest) = match (format, rest) {
                 (_, []) => return Err(unknown_name(format.name(), "")),
-                (SectionFormat::Base64, [name]) => (*name, None),
                 (SectionFormat::Base64, [name, hash]) => (*name, Some(sha256_digest(hash).ok_or_else(malformed)?)),
                 (_, [name]) => (*name, None),
                 _ => return Err(malformed()),

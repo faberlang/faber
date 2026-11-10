@@ -4,6 +4,14 @@ version = "0.84.0"
 edition = "2024"
 description = "Recursive descent compiler for Faber → Rust/Faber"
 license = "MIT OR Apache-2.0"
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the crate is linked once for all of them.
+autotests = false
+
+[lints.rust]
+# Keep mir-evm known locally; changing the frozen export-wide check-cfg list
+# would alter every previously exported root manifest.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
 
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.
@@ -88,3 +96,6 @@ runner = ["mir-core"]
 test-support = ["dep:tempfile"]
 hir-c = ["dep:radix-hir-c", "radix-target/hir-c"]
 
+[[test]]
+name = "integration"
+path = "tests/main.rs"

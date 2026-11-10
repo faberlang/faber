@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # postpara — Registers an after-each test hook.
@@ -49,3 +48,5 @@ describe "hooks" {
         assert true
     }
 }
+
++++ text stdout

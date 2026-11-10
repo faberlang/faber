@@ -76,11 +76,12 @@ fn fixture_stem(path: &Path) -> &str {
 }
 
 fn is_en_source(source: &str) -> bool {
-    let Some(after_open) = source.strip_prefix("+++\n") else {
+    let Ok(split) = radix::module::driver::split_frontmatter(source) else {
         return false;
     };
-    let front = after_open.split("+++").next().unwrap_or("");
-    front.lines().any(|line| line.trim() == "locale = \"en\"")
+    split
+        .frontmatter_text
+        .is_some_and(|front| front.lines().any(|line| line.trim() == "locale = \"en\""))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -576,7 +577,7 @@ fn format_width_wraps_the_long_lines_fixture() {
 /// surface here as `Err`). The regex exemplum pins `regex /p/` staying
 /// together.
 #[test]
-fn format_width_1_wraps_real_exempla_without_changing_them() {
+fn format_width_1_wraps_real_examples_without_changing_them() {
     for relative in [
         "reference/literal/literal/literal.fab",
         "reference/keyword/schema/schema.fab",

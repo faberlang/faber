@@ -117,12 +117,12 @@ fn construction_sets_every_field_from_either_seam() {
 }
 
 #[test]
-fn interna_members_admit_the_same_package() {
+fn internal_members_admit_the_same_package() {
     assert_clean(&check_same_package("a.domesticum ← 4\n  nota a.domesticum\n  a.domestica()"));
 }
 
 #[test]
-fn interna_members_reject_another_package() {
+fn internal_members_reject_another_package() {
     assert_issue(&check_cross_package("nota a.domesticum"), "member_interna_read");
     assert_issue(&check_cross_package("a.domesticum ← 4"), "member_interna_write");
     assert_issue(&check_cross_package("a.domestica()"), "member_interna_call");

@@ -9,15 +9,6 @@ syntax = "<numerus> ↦ ascii<size N> via Hex|Bin|Oct"
 related = ["↦", "ascii", "numerus"]
 locale = "en"
 
-+++ text stdout
-ff
-00000025
-11111111
-377
-ff
-11111111
-377
-
 +++ faber
 # =============================================================================
 # ↦ — Fixed-width ascii format pack from numerus.
@@ -67,3 +58,12 @@ main {
     print inferred_bin
     print inferred_oct
 }
+
++++ text stdout
+ff
+00000025
+11111111
+377
+ff
+11111111
+377

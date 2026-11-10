@@ -25,14 +25,13 @@
 //! buffers, write files, launch tools, or execute kernels.
 //!
 //! [`crate::device_plan_ingress`] constructs the dense graph from model facts. MIR kernel recipe
-//! mapping and the existing [`DeviceProgram`] adapter live in [`crate::device_program_plans`].
-//! [`executor_plan_for_program`] exposes that separate projection without graph recognition; it
-//! does not turn a compiled graph schedule into an executable device program. Runtime allocation
-//! and view validation belong to `ExecutorPlanV2Facts` in `crate::device_program_plans`.
+//! MIR kernel recipe mapping lives in [`crate::device_program_plans`]; the existing executor-plan
+//! projection is [`crate::executor_plan_extension`]. Runtime allocation and view validation belong
+//! to `ExecutorPlanV2Facts` in `crate::device_program_plans`.
 
 use crate::MirKernelWorkgroupCount;
 use crate::abi::PackedStorageLayout;
-use crate::device_program::{Binding, DeviceProgram};
+use crate::device_program::Binding;
 use crate::device_program_plans::{
     BackendRequirement, BindDescriptor, BindLayout, EXECUTOR_PLAN_BIND_ABI_VERSION,
     ExecutorPlanExtension, LibraryBind, LibrarySelection, LogicalSignature, OffsetBinding,
@@ -1804,22 +1803,6 @@ fn missing_facts(candidate: &Candidate, kind: &str) -> GraphError {
         layer: candidate.layer,
         detail: format!("{kind} candidate carries no matching typed facts"),
     }
-}
-
-/// Project an existing [`DeviceProgram`] into a static executor section without graph fusion.
-///
-/// Delegates to [`crate::executor_plan_extension`]: one row per kernel in existing kernel order,
-/// using carried plans, library-operation facts, and resource metadata, never emitted entry names.
-/// Empty kernel lists produce empty selections. This borrows the program unchanged and neither
-/// validates the returned section nor checks backend capabilities; consumers must do that before
-/// interpreting selections. No kernel bodies or device resources are created.
-///
-/// Unlike graph compilation, provenance source numbers come from each kernel's MIR function ID,
-/// not from `GraphNodeId`. Recipe-derived names and resource-derived `bufferN` views also differ
-/// from the model recognizers' logical signatures; the two projections are not interchangeable.
-#[must_use]
-pub fn executor_plan_for_program(program: &DeviceProgram) -> ExecutorPlanExtension {
-    crate::executor_plan_extension(program)
 }
 
 /// Internal recognition result; recognizers must supply a nonempty ordered source list because

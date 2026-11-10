@@ -278,7 +278,7 @@ pub use needs::{GoNeeds, collect_go_needs};
 pub use needs::{RustNeeds, collect_rust_needs};
 /// Shared writer, HIR emitter trait, and structured error API from `radix-codegen-shared`.
 /// The trait constructs a target artifact; it does not build or execute it.
-pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError};
+pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError, HostWorkerCount};
 #[cfg(feature = "hir-rust")]
 /// Rust leaf representation-planning API; semantic adaptation lives in `rust`.
 pub use radix_hir_rust::representation_plan;
@@ -403,38 +403,55 @@ pub fn generate_from_analyzed(
     generate_from_analyzed_with_options(target, analysis, surface, OutputMode::Application, None)
 }
 
-/// Emit analyzed HIR after shared guards, with target-specific output-mode options.
+/// Emit analyzed HIR with output-mode and generated-host worker policy.
 ///
-/// All accessors in `analysis` must describe the same successfully analyzed snapshot;
-/// this function does not rerun semantic analysis or inspect its root diagnostics.
-/// Recovery/type/leaf guards run before availability checking and target dispatch,
-/// so a shared rejection can take precedence over an unavailable-target error.
-/// The type checks scan the full supplied arena, including types belonging to
-/// declaration-only unavailable functions removed before source emission. None of
-/// these checks is a substitute for the driver's successful-analysis contract.
-///
-/// `OutputMode::Library` selects Swift library emission and TypeScript module emission.
-/// Other targets ignore the mode here. `module_name` is forwarded to Swift and names
-/// the TypeScript namespace; `None` selects `FaberModule` for TypeScript and leaves
-/// Swift's optional name absent. An empty name is forwarded as supplied, not defaulted
-/// or validated here. `surface` supplies Faber keywords and TypeScript intrinsic names.
-///
-/// Source targets omit declaration-only unavailable functions. Faber instead receives
-/// the original HIR and a normalized copy of its presentation sidecar, preserving
-/// authored declarations. The input arenas and side tables are not mutated.
+/// The worker option is target-neutral; only the selected leaf emitter interprets it.
 ///
 /// # Errors
 ///
-/// Returns `CodegenError` for recovery HIR; shared unsupported types or leaf routes;
-/// absent target features; FHIR/MIR targets requiring driver routing; missing,
-/// failed, or error-bearing providers required by the selected path; or leaf errors.
-/// No partial source artifact is returned on failure, and no files or tools are used.
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
+pub fn generate_from_analyzed_with_worker_count(
+    target: Target,
+    analysis: &dyn CodegenAnalysis,
+    #[cfg_attr(not(feature = "hir-faber"), allow(unused_variables))] surface: &KeywordSurface<'_>,
+    output_mode: OutputMode,
+    module_name: Option<&str>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
+    generate_from_analyzed_with_worker_count_and_options(
+        target,
+        analysis,
+        surface,
+        output_mode,
+        module_name,
+        host_worker_count,
+    )
+}
+
+/// Compatibility entry point for analyzed HIR with output-mode options but no worker policy.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, or analysis/provider or leaf emission fails.
 pub fn generate_from_analyzed_with_options(
     target: Target,
     analysis: &dyn CodegenAnalysis,
     #[cfg_attr(not(feature = "hir-faber"), allow(unused_variables))] surface: &KeywordSurface<'_>,
     output_mode: OutputMode,
     module_name: Option<&str>,
+) -> Result<crate::Output, CodegenError> {
+    generate_from_analyzed_with_worker_count(target, analysis, surface, output_mode, module_name, None)
+}
+
+fn generate_from_analyzed_with_worker_count_and_options(
+    target: Target,
+    analysis: &dyn CodegenAnalysis,
+    #[cfg_attr(not(feature = "hir-faber"), allow(unused_variables))] surface: &KeywordSurface<'_>,
+    output_mode: OutputMode,
+    module_name: Option<&str>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     // Omitted declarations must not hide recovery HIR from admission. Type guards
     // likewise use the original arena rather than a reachability-filtered type set.
@@ -478,22 +495,26 @@ pub fn generate_from_analyzed_with_options(
                 r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
                 register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
-                Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code: output.code }))
+                let code = match host_worker_count {
+                    Some(count) => ts::with_host_worker_count(output.code, count),
+                    None => output.code,
+                };
+                Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code }))
             }
             #[cfg(not(feature = "hir-ts"))]
             {
                 Err(unavailable_target_error(Target::HirTypeScript))
             }
         }
-        Target::HirGo => generate_go_from_analyzed(analysis, hir),
-        Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name),
-        Target::HirPython => generate_python_from_analyzed(analysis, hir),
+        Target::HirGo => generate_go_from_analyzed(analysis, hir, host_worker_count),
+        Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
+        Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
         Target::HirHaskell => generate_haskell_from_analyzed(analysis, hir),
         Target::HirPascal => generate_pascal_from_analyzed(analysis, hir),
         Target::HirCobol => generate_cobol_from_analyzed(analysis, hir),
         Target::HirFortran => generate_fortran_from_analyzed(analysis, hir),
         Target::HirOdin => generate_odin_from_analyzed(analysis, hir),
-        Target::HirC => generate_c_from_analyzed(analysis, hir),
+        Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
         #[cfg(feature = "hir-faber")]
         Target::HirFaber => {
             let imported_spellings = analysis.resolver().imported_spellings(analysis.interner());
@@ -509,6 +530,9 @@ pub fn generate_from_analyzed_with_options(
                     .resolver()
                     .generated_companion_spellings(analysis.interner()),
             );
+            if let Some(lanes) = analysis.radix_lanes() {
+                by_def.extend(lanes.generated_companion_spellings(analysis.interner()));
+            }
             let output = faber::FaberCodegen::new(analysis.types(), analysis.interner())
                 .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
                 .generate(analysis.hir(), &presentation, &faber::LocaleKeywordBridge(*surface))?;
@@ -782,7 +806,11 @@ fn register_go_cross_file_defids(
 /// Imported metadata stays in the consumer's identity space; output is a single Go
 /// source carrier, with sibling-provider assembly left to the package layer.
 #[cfg(feature = "hir-go")]
-fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
+fn generate_go_from_analyzed(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
     /// Imported functions that declare a `⇥` channel, keyed by (module path def,
     /// member) with the declared error type. The file interface carries each
     /// member's signature; the facts table only covers this unit's own functions.
@@ -833,6 +861,54 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
         reads.found
     }
 
+    /// Full canonical signatures of the namespace-file functions call sites
+    /// reach as `module.member`, so argument emission can honor optional and
+    /// `mut` slots exactly as a same-module call does.
+    fn go_imported_function_sigs(
+        analysis: &dyn CodegenAnalysis,
+        hir: &HirModule,
+    ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), radix_types::FuncSig> {
+        use crate::hir::HirExpressionKind;
+        use crate::hir::visit::HirVisitor;
+        /// Inspect call sites in consumer identity space, never provider-owned HIR IDs.
+        struct Reads<'u> {
+            analysis: &'u dyn CodegenAnalysis,
+            found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), radix_types::FuncSig>,
+        }
+        impl Reads<'_> {
+            /// Only a resolved module path supplies namespace-interface function facts.
+            fn note(&mut self, object: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+                if let HirExpressionKind::Path(module) = &object.kind
+                    && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
+                    && namespace.kind == crate::semantic::SymbolKind::Module
+                    && let Some(sig) = self
+                        .analysis
+                        .resolver()
+                        .namespace_file_function_canonical(namespace.name, member)
+                {
+                    self.found.insert((*module, member), sig.clone());
+                }
+            }
+        }
+        impl HirVisitor for Reads<'_> {
+            fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+                match &expr.kind {
+                    HirExpressionKind::Call(callee, ..) => {
+                        if let HirExpressionKind::Field(object, member) = &callee.kind {
+                            self.note(object, *member);
+                        }
+                    }
+                    HirExpressionKind::MethodCall(receiver, method, ..) => self.note(receiver, *method),
+                    _ => {}
+                }
+                crate::hir::visit::walk_expr(self, expr);
+            }
+        }
+        let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
+        crate::hir::visit::walk_program(&mut reads, hir);
+        reads.found
+    }
+
     let mut r#gen = go::GoCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
@@ -845,6 +921,7 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
         r#gen.set_imported_ad_routes(go_imported_ad_routes(analysis)?);
     }
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
+    r#gen.set_imported_function_sigs(go_imported_function_sigs(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
     let mut statics = handroll::FxHashMap::default();
     let mut imported_structs = Vec::new();
@@ -872,7 +949,11 @@ fn generate_go_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) ->
     r#gen.set_imported_static_fields(statics);
     r#gen.set_imported_structs(imported_structs);
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Go(crate::GoOutput { code: output.code }))
+    let code = match host_worker_count {
+        Some(count) => go::with_host_worker_count(output.code, count),
+        None => output.code,
+    };
+    Ok(crate::Output::Go(crate::GoOutput { code }))
 }
 
 /// Collect provider-owned route and handler names without interpreting their IDs
@@ -1196,7 +1277,11 @@ fn go_imported_generators(
 
 /// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-go"))]
-fn generate_go_from_analyzed(_analysis: &dyn CodegenAnalysis, _hir: &HirModule) -> Result<crate::Output, CodegenError> {
+fn generate_go_from_analyzed(
+    _analysis: &dyn CodegenAnalysis,
+    _hir: &HirModule,
+    _host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirGo))
 }
 
@@ -1208,6 +1293,7 @@ fn generate_swift_from_analyzed(
     hir: &HirModule,
     output_mode: OutputMode,
     module_name: Option<&str>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
@@ -1221,7 +1307,11 @@ fn generate_swift_from_analyzed(
         module_name,
     );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Swift(crate::SwiftOutput { code: output.code }))
+    let code = match host_worker_count {
+        Some(count) => swift::with_host_worker_count(output.code, count),
+        None => output.code,
+    };
+    Ok(crate::Output::Swift(crate::SwiftOutput { code }))
 }
 
 /// Preserve the dispatch signature in builds without this emitter; always reject.
@@ -1231,6 +1321,7 @@ fn generate_swift_from_analyzed(
     _hir: &HirModule,
     _output_mode: OutputMode,
     _module_name: Option<&str>,
+    _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirSwift))
 }
@@ -1240,11 +1331,15 @@ fn generate_swift_from_analyzed(
 fn generate_python_from_analyzed(
     analysis: &dyn CodegenAnalysis,
     hir: &HirModule,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = python::PythonCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    if let Some(count) = host_worker_count {
+        r#gen.set_host_worker_count(count);
+    }
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     Ok(crate::Output::Python(crate::PythonOutput { code: output.code }))
 }
@@ -1254,6 +1349,7 @@ fn generate_python_from_analyzed(
 fn generate_python_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
     _hir: &HirModule,
+    _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirPython))
 }
@@ -1363,16 +1459,74 @@ fn generate_odin_from_analyzed(
 
 /// Supply module display tokens and wrap the C leaf's translation-unit source.
 #[cfg(feature = "hir-c")]
-fn generate_c_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
+fn generate_c_from_analyzed(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
     r#gen.set_display_tokens(analysis.display_tokens().clone());
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::C(crate::COutput { code: output.code }))
+    let code = match host_worker_count {
+        Some(count) => c::with_host_worker_count(output.code, count),
+        None => output.code,
+    };
+    Ok(crate::Output::C(crate::COutput { code }))
+}
+
+/// Emit C product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form; unavailable declarations are removed. Command definitions resolve
+/// against this module's own items. It returns source only and does not invoke
+/// the target runtime.
+///
+/// # Errors
+///
+/// Returns `CodegenError` if `hir-c` is disabled, shared type/leaf checks reject
+/// the input, or emission rejects a surface beyond the C narrow slice.
+#[cfg(feature = "hir-c")]
+pub fn generate_c_cli(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    cli_program: &crate::cli::CliProgram,
+    display_tokens: &radix_codegen_shared::names::DisplayTokens,
+) -> Result<crate::COutput, CodegenError> {
+    {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_bits_type(types, Target::HirC)?;
+        radix_codegen_shared::reject_ledger_type(types, Target::HirC)?;
+        reject_leaf_routes_in_hir(hir, interner, Target::HirC)?;
+        let ir = cli_ir::to_cli_ir(cli_program);
+        let hir = hir.without_unavailable_declarations(interner);
+        let mut r#gen = c::CCodegen::new(&hir, interner);
+        r#gen.set_display_tokens(display_tokens.clone());
+        // Command definitions resolve against this module's own function
+        // items; a command the module lacks fails the plan build.
+        let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {
+            hir.items.iter().find_map(|item| {
+                let crate::hir::HirItemKind::Function(func) = &item.kind else {
+                    return None;
+                };
+                (func.name == command.function_symbol).then_some(item.def_id)
+            })
+        };
+        let plan = radix_hir_c::build_cli_plan(&ir, &command_def)?;
+        r#gen.set_cli_plan(plan);
+        let output = r#gen.generate_cli_unit(&hir, types)?;
+        Ok(crate::COutput { code: output.code })
+    }
 }
 
 /// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-c"))]
-fn generate_c_from_analyzed(_analysis: &dyn CodegenAnalysis, _hir: &HirModule) -> Result<crate::Output, CodegenError> {
+fn generate_c_from_analyzed(
+    _analysis: &dyn CodegenAnalysis,
+    _hir: &HirModule,
+    _host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirC))
 }
 
@@ -1608,13 +1762,18 @@ pub fn generate_go_cli(
     #[cfg_attr(not(feature = "hir-go"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
     #[cfg_attr(not(feature = "hir-go"), allow(unused_variables))]
     display_tokens: radix_codegen_shared::names::DisplayTokens,
+    #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::GoOutput, CodegenError> {
     #[cfg(feature = "hir-go")]
     {
         radix_codegen_shared::reject_unlowered_value_types(types, Target::HirGo)?;
         reject_leaf_routes_in_hir(hir, interner, Target::HirGo)?;
         let hir = hir.without_unavailable_declarations(interner);
-        go::generate_go_cli(&hir, types, interner, cli_program, display_tokens)
+        let mut output = go::generate_go_cli(&hir, types, interner, cli_program, display_tokens)?;
+        if let Some(count) = host_worker_count {
+            output.code = go::with_host_worker_count(output.code, count);
+        }
+        Ok(output)
     }
     #[cfg(not(feature = "hir-go"))]
     {
@@ -1641,6 +1800,7 @@ pub fn generate_ts_cli(
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::TypeScriptOutput, CodegenError> {
     #[cfg(feature = "hir-ts")]
     {
@@ -1650,7 +1810,11 @@ pub fn generate_ts_cli(
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
         let output = ts::TsCodegen::new(&hir, types, interner).generate_cli(&hir, types, interner, &ir)?;
-        Ok(crate::TypeScriptOutput { code: output.code })
+        let code = match host_worker_count {
+            Some(count) => ts::with_host_worker_count(output.code, count),
+            None => output.code,
+        };
+        Ok(crate::TypeScriptOutput { code })
     }
     #[cfg(not(feature = "hir-ts"))]
     {
@@ -1677,6 +1841,7 @@ pub fn generate_python_cli(
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::PythonOutput, CodegenError> {
     #[cfg(feature = "hir-python")]
     {
@@ -1685,12 +1850,50 @@ pub fn generate_python_cli(
         reject_leaf_routes_in_hir(hir, interner, Target::HirPython)?;
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
-        let output = python::PythonCodegen::new(&hir, types, interner).generate_cli(&hir, types, interner, &ir)?;
+        let mut generator = python::PythonCodegen::new(&hir, types, interner);
+        if let Some(count) = host_worker_count {
+            generator.set_host_worker_count(count);
+        }
+        let output = generator.generate_cli(&hir, types, interner, &ir)?;
         Ok(crate::PythonOutput { code: output.code })
     }
     #[cfg(not(feature = "hir-python"))]
     {
         Err(unavailable_target_error(Target::HirPython))
+    }
+}
+
+/// Emit Swift product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form; unavailable declarations are removed. It returns source only and does not
+/// invoke the target runtime.
+///
+/// # Errors
+///
+/// Returns `CodegenError` if `hir-swift` is disabled, shared type/leaf checks
+/// reject the input, or emission rejects a surface beyond the Swift narrow slice.
+pub fn generate_swift_cli(
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] hir: &HirModule,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+) -> Result<crate::SwiftOutput, CodegenError> {
+    #[cfg(feature = "hir-swift")]
+    {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_unlowered_value_types(types, Target::HirSwift)?;
+        reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;
+        let ir = cli_ir::to_cli_ir(cli_program);
+        let hir = hir.without_unavailable_declarations(interner);
+        let generator = swift::SwiftCodegen::new(&hir, types, interner);
+        let output = generator.generate_cli(&hir, types, interner, &ir)?;
+        Ok(crate::SwiftOutput { code: output.code })
+    }
+    #[cfg(not(feature = "hir-swift"))]
+    {
+        Err(unavailable_target_error(Target::HirSwift))
     }
 }
 
@@ -1723,14 +1926,26 @@ pub fn reject_unsupported_leaves(
 /// Traverse carried analyses without reopening imports; failed carriage is handled
 /// by emission rather than converted into a leaf-policy result here. Keep this walk
 /// independent of source assembly: a policy rejection must not require rendering a
-/// provider or interpreting its symbols with the consumer's interner.
+/// provider or interpreting its symbols with the consumer's interner. Shared provider
+/// subgraphs contribute routes only once.
 fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<String>) {
-    collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
-    for key in analysis.provider_keys() {
-        if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
-            collect_analysis_ad_routes(&*unit, routes);
+    fn collect(
+        analysis: &dyn CodegenAnalysis,
+        routes: &mut Vec<String>,
+        visited: &mut std::collections::HashSet<*const HirModule>,
+    ) {
+        if !visited.insert(std::ptr::from_ref(analysis.hir())) {
+            return;
+        }
+        collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
+        for key in analysis.provider_keys() {
+            if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
+                collect(&*unit, routes, visited);
+            }
         }
     }
+
+    collect(analysis, routes, &mut std::collections::HashSet::new());
 }
 
 /// Include resolver-owned imported handlers even when no local HIR body names them.
@@ -1784,12 +1999,6 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
                     width.faber_marker()
                 ),
                 args: vec![DiagnosticArg::new("issue", issue)],
-            });
-        }
-        if matches!(types.get(ty), Type::Atomic(_)) {
-            return Err(CodegenError {
-                message: "Rust target does not support atomic types until a storage representation exists".to_owned(),
-                args: vec![DiagnosticArg::new("issue", "rust_target_atomic_unsupported")],
             });
         }
     }

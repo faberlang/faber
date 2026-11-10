@@ -30,7 +30,7 @@ fn compile(target: Target, source: &str) -> crate::Output {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_float_potentia_is_foundation_pow() {
+fn swift_float_power_is_foundation_pow() {
     let crate::Output::Swift(out) = compile(Target::HirSwift, FLOAT_POW) else {
         panic!("expected Swift output");
     };
@@ -42,7 +42,7 @@ fn swift_float_potentia_is_foundation_pow() {
 
 #[cfg(feature = "hir-python")]
 #[test]
-fn python_float_potentia_is_the_ieee_pow_helper() {
+fn python_float_power_is_the_ieee_pow_helper() {
     let crate::Output::Python(out) = compile(Target::HirPython, FLOAT_POW) else {
         panic!("expected Python output");
     };
@@ -76,7 +76,7 @@ incipit {
 
 #[cfg(feature = "mir-sexp")]
 #[test]
-fn sexp_integer_potentia_traps_through_the_panic_intrinsic() {
+fn sexp_integer_power_traps_through_the_panic_intrinsic() {
     let crate::Output::Sexp(out) = compile(Target::MirSexp, INTEGER_POW) else {
         panic!("expected sexp output");
     };
@@ -90,7 +90,7 @@ fn sexp_integer_potentia_traps_through_the_panic_intrinsic() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_integer_potentia_carries_the_trap_message() {
+fn llvm_integer_power_carries_the_trap_message() {
     let crate::Output::LlvmText(out) = compile(Target::MirLlvm, INTEGER_POW) else {
         panic!("expected LLVM output");
     };
@@ -104,7 +104,7 @@ fn llvm_integer_potentia_carries_the_trap_message() {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn wasm_integer_potentia_carries_the_trap_message() {
+fn wasm_integer_power_carries_the_trap_message() {
     let crate::Output::WasmText(out) = compile(Target::MirWasm, INTEGER_POW) else {
         panic!("expected wasm output");
     };

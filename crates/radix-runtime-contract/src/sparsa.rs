@@ -9,7 +9,7 @@
 //! words depending on how it was built.
 //!
 //! The constant names use the Norma method names (`accipe` get, `ponde` set,
-//! `conversio` conversion): each constant is the failure text of the named
+//! `conversion`): each constant is the failure text of the named
 //! operation's invalid-input case.
 //!
 //! KEEP IN SYNC: `radix-hir-rust/src/runtime_contract_sparsa.rs` and

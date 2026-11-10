@@ -9,11 +9,6 @@ syntax = "for from <map> at [<key>] let <value> { <map>[<key>] ← <value> }"
 related = ["tabula", "itera", "ex"]
 locale = "en"
 
-+++ text stdout
-apple=50
-fig=10
-pear=30
-
 +++ faber
 # =============================================================================
 # loop-store-adds-key — updating existing keys while looping over the map.
@@ -47,3 +42,8 @@ main {
         print row
     }
 }
+
++++ text stdout
+apple=50
+fig=10
+pear=30

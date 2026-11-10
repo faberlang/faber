@@ -9,32 +9,6 @@ syntax = "d64 x ≻ d64 y | d64 x ≻ int n"
 related = ["d64", "numerus", "≻", "≅", "≡"]
 locale = "en"
 
-+++ text stdout
-true
-false
-true
-true
-false
-true
-true
-false
-true
-true
-true
-false
-true
-false
-true
-false
-true
-true
-false
-true
-true
-true
-true
-true
-
 +++ faber
 # =============================================================================
 # d64 — a comparison aligns the exact scales, it never rounds a store first
@@ -132,3 +106,29 @@ main {
     print a ≺ 4.3
     print a ≅ 4.2
 }
+
++++ text stdout
+true
+false
+true
+true
+false
+true
+true
+false
+true
+true
+true
+false
+true
+false
+true
+false
+true
+true
+false
+true
+true
+true
+true
+true

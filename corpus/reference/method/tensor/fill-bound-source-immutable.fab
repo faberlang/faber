@@ -9,10 +9,6 @@ syntax = "let _ filled ← t.fill(value)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0]
-[0.0, 0.0, 0.0, 0.0]
-
 +++ faber
 # =============================================================================
 # tensor — bound fill (reple) materializes fresh, source stays immutable.
@@ -47,3 +43,7 @@ main {
     print source
     print got
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]
+[0.0, 0.0, 0.0, 0.0]

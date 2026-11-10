@@ -17,7 +17,7 @@ use crate::lexer::{LexError, LexErrorKind, LocaleSuggestion, Span, TokenKind, le
 use crate::locale::TypeBindingKind;
 use crate::parser::{ParseError, ParseErrorKind, parse};
 use crate::semantic::{CollectionKind, Primitive, SemanticError, SemanticErrorKind, TensorFamilyKind};
-use crate::syntax::{BindingPattern, ExprKind, StmtKind};
+use crate::syntax::{BindingPattern, ExprKind, FacModifier, StmtKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -80,16 +80,17 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
 pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] =
     &[("en", "conversion"), ("la", "conversion"), ("la", "nihil")];
 
-pub(super) fn is_sealed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
+/// Installed packs own the batch modifier spelling as part of the sealed keyword surface.
+pub(super) fn is_allowed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
     section == "keyword"
         && SEALED_KEYWORD_ROW_OMISSIONS
             .iter()
-            .any(|&(sealed_locale, omitted_key)| sealed_locale == pack_id && omitted_key == key)
+            .any(|&(omitted_locale, omitted_key)| omitted_locale == pack_id && omitted_key == key)
 }
 
 fn assert_pack_keys_match(pack_id: &str, section: &str, mut expected: BTreeSet<String>, actual: BTreeSet<String>) {
     for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS {
-        if is_sealed_keyword_row_omission(pack_id, section, omitted_key) {
+        if is_allowed_keyword_row_omission(pack_id, section, omitted_key) {
             expected.remove(omitted_key);
         }
     }
@@ -171,10 +172,16 @@ fn locale_pack_completeness_la_matches_generated_scaffold() {
         pack_key_set(installed.types.keys()),
     );
     assert_pack_canonicals_match("la", &scaffold, &installed);
+    let mut expected_diagnostics = pack_key_set(scaffold.diagnostics.keys());
+    expected_diagnostics.extend(
+        radix_runtime_contract::fault_codes::FAULT_CODES
+            .iter()
+            .map(|fault| fault.code.to_owned()),
+    );
     assert_pack_keys_match(
         "la",
         "diagnostic",
-        pack_key_set(scaffold.diagnostics.keys()),
+        expected_diagnostics,
         pack_key_set(installed.diagnostics.keys()),
     );
 }
@@ -208,6 +215,78 @@ fn locale_pack_completeness_all_installed_packs_own_scaffold_surface_keys() {
             pack_key_set(scaffold.types.keys()),
             pack_key_set(installed.types.keys()),
         );
+    }
+}
+
+#[test]
+fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
+    for (locale, spelling) in [
+        ("ar", "دفعة"),
+        ("hi", "बैच"),
+        ("th-TH", "เป็นชุด"),
+        ("vi", "theo_lô"),
+        ("zh-Hans", "批量"),
+        ("zh-Hant", "批量"),
+    ] {
+        let pack = installed_pack(locale);
+        assert_eq!(pack.keyword_latin_key(spelling), Some("gregatim"), "{locale}");
+        let fac = pack.keyword_surface(TokenKind::Fac).expect("localized fac");
+        let tacet = pack
+            .keyword_surface(TokenKind::Tacet)
+            .expect("localized tacet");
+        let source = format!("{fac} {spelling} {{ {tacet} }}");
+        let parsed = parse(lex_with_locale_pack(&source, &pack));
+        assert!(parsed.success(), "{locale} modifier should parse: {:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("fac program");
+        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+            panic!("{locale} should parse a fac statement");
+        };
+        assert_eq!(fac_stmt.modifier, FacModifier::Batch, "{locale}");
+
+        let omnia = pack.contextual_keyword_surface("omnia");
+        let legacy = format!("{fac} {omnia} {{ {tacet} }}");
+        let parsed = parse(lex_with_locale_pack(&legacy, &pack));
+        assert!(parsed.success(), "{locale} legacy omnia should parse: {:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("legacy fac program");
+        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+            panic!("{locale} legacy spelling should parse a fac statement");
+        };
+        assert_eq!(fac_stmt.modifier, FacModifier::Omnia, "{locale}");
+
+        let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
+        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        let identifier = format!("{sit} {numerus} {spelling} ← 1");
+        let parsed = parse(lex_with_locale_pack(&identifier, &pack));
+        assert!(
+            parsed.success(),
+            "{locale} modifier spelling remains an identifier outside fac: {:?}",
+            parsed.errors
+        );
+        let program = parsed.program.as_ref().expect("identifier program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("{locale} should parse an ordinary variable declaration");
+        };
+        assert!(matches!(var.binding, BindingPattern::Ident(_)), "{locale}");
+
+        for (first, second) in [
+            (spelling, omnia),
+            (omnia, spelling),
+            (spelling, spelling),
+            (omnia, omnia),
+        ] {
+            let source = format!("{fac} {first} {second} {{ {tacet} }}");
+            let parsed = parse(lex_with_locale_pack(&source, &pack));
+            assert!(
+                parsed.errors.iter().any(|error| {
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "issue" && arg.value == "fac_modifier_redundant")
+                }),
+                "{locale} pair/repetition should be PARSE020: {source:?}: {:?}",
+                parsed.errors
+            );
+        }
     }
 }
 
@@ -983,7 +1062,7 @@ fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_asser
 }
 
 #[test]
-fn scribe_callee_help_names_both_ways_out_in_every_installed_pack() {
+fn write_callee_help_names_both_ways_out_in_every_installed_pack() {
     // `print (a + b) * 2` cannot be fixed by dropping the parentheses, so the
     // help must point at the imported console function and at the `let` binding.
     for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
@@ -1558,7 +1637,7 @@ fn en_pack_spells_sparse_and_range_types() {
 }
 
 #[test]
-fn en_pack_empty_marker_rejects_vacua_alias() {
+fn en_pack_empty_marker_rejects_empty_alias() {
     // Goal en-pack-surface-fidelity V-5: en accepts only `empty` as the
     // empty-collection marker. The intrinsic row `vacua = "is_empty"` is a
     // separate concept and stays.
@@ -1681,7 +1760,7 @@ fn marker_named_bindings_warn_under_en_and_la_packs() {
 }
 
 #[test]
-fn en_vacua_spelling_does_not_claim_marker() {
+fn en_empty_spelling_does_not_claim_marker() {
     let pack = installed_pack("en");
     let result = parse(lex_with_locale_pack("mut list<int> xs ← vacua", &pack));
     assert!(
@@ -2310,7 +2389,7 @@ fn format_locale_pack_load_error_lists_validation_issues() {
 /// every installed pack owns the row and renders it with its own `cape`/`dum`
 /// spellings so the fix (handler before condition) reads in-locale.
 #[test]
-fn every_installed_pack_renders_fac_cape_after_dum() {
+fn every_installed_pack_renders_do_catch_after_while() {
     for locale in ["la", "en", "th-TH", "zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
         assert_issue_template(&owned_pack(locale), "PARSE020", "fac_cape_after_dum");
         let pack = installed_pack(locale);
@@ -2426,7 +2505,7 @@ fn installed_packs_render_frontend_review_issue_rows() {
 /// pack that deletes one of these and adds an unrelated row elsewhere; name each
 /// row here so a deletion fails by name.
 #[test]
-fn installed_packs_render_lex002_float_and_sem008_conversio_signature_rows() {
+fn installed_packs_render_lex002_float_and_sem008_conversion_signature_rows() {
     const ROWS: &[(&str, &str)] = &[
         ("LEX002", "float_overflow"),
         ("LEX002", "float_underflow"),
@@ -2709,7 +2788,7 @@ fn installed_packs_own_the_import_record_field_words() {
 /// the row name their own words. The parser passes no `keyword` argument,
 /// so the pack rows own the words.
 #[test]
-fn import_privata_removed_names_the_pack_marker_words() {
+fn import_private_removed_names_the_pack_marker_words() {
     for locale in ["en", "la", "hi", "th-TH"] {
         let pack = installed_pack(locale);
         let owned = owned_pack(locale);
@@ -2761,7 +2840,7 @@ fn import_privata_removed_names_the_pack_marker_words() {
 /// `catalog_syntax::parse_spec` maps to PARSE040 — not PARSE001. The renderer
 /// looks a row up by the diagnostic's code, so the row is owned under PARSE040.
 #[test]
-fn installed_packs_render_parse001_ratio_and_parse002_declaration_block_comma_rows() {
+fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_rows() {
     const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
         (ParseErrorKind::Expected, "PARSE001", "ratio_field_list_hole_not_sole", &[]),
         (ParseErrorKind::Expected, "PARSE001", "ratio_type_arg_label_required", &[]),
@@ -2909,7 +2988,7 @@ fn installed_packs_render_parse002_range_and_json_rows() {
 /// the same slug is owned under PARSE020, PARSE030 and PARSE040; this test
 /// names only the PARSE020 statement-area row.
 #[test]
-fn installed_packs_render_parse018_nucleum_and_depth_rows() {
+fn installed_packs_render_parse018_kernel_and_depth_rows() {
     const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
         (ParseErrorKind::AnnotationInvalid, "PARSE018", "duplicate_nucleum", &[]),
         (
@@ -3091,7 +3170,7 @@ fn assert_every_installed_pack_renders_issue(kind: ParseErrorKind, code: &str, i
 /// A comma between `discerne` subjects reports PARSE020
 /// `discerne_subject_comma_retired` and names the pack's own `et`.
 #[test]
-fn every_installed_pack_renders_discerne_subject_comma_retired() {
+fn every_installed_pack_renders_match_subject_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::StatementInvalid,
         "PARSE020",
@@ -3103,7 +3182,7 @@ fn every_installed_pack_renders_discerne_subject_comma_retired() {
 /// A `discerne` subject that is not a name or member path reports PARSE020
 /// `discerne_subject_not_path` in every pack.
 #[test]
-fn every_installed_pack_renders_discerne_subject_not_path() {
+fn every_installed_pack_renders_match_subject_not_path() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::StatementInvalid,
         "PARSE020",
@@ -3115,7 +3194,7 @@ fn every_installed_pack_renders_discerne_subject_not_path() {
 /// A comma between arm patterns reports PARSE023
 /// `discerne_pattern_comma_retired` and names the pack's own `et`.
 #[test]
-fn every_installed_pack_renders_discerne_pattern_comma_retired() {
+fn every_installed_pack_renders_match_pattern_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::PatternInvalid,
         "PARSE023",

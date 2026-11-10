@@ -48,7 +48,7 @@ fn list_element_compares_exactly() {
 }
 
 #[test]
-fn genus_field_compares_exactly() {
+fn class_field_compares_exactly() {
     assert_eq!(ok(&format!("varia Pt p ← Pt {{ x = 0.5 }}\n{}", probes("p.x"))), HALF);
 }
 

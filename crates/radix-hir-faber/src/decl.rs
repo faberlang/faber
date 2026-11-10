@@ -60,7 +60,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         // Function items write their annotation run inside the match arm: the
-        // kernel declaration head can carry the nucleum marker instead of an
+        // The kernel declaration head can carry the `nucleum` marker instead of an
         // annotation line, so the run the function emits is chosen there.
         // Every other item kind writes its annotations here.
         if !matches!(item.kind, HirItemKind::Function(_)) {
@@ -175,27 +175,38 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let await_assignment = self.await_assignment_bindings.contains(&def_id);
-        // Compile-time module constants use `fixum`, like genus constant members.
-        writer.write(surface.contextual_keyword(
-            if constant.statica.is_none() && constant.mutable {
-                "varia"
-            } else {
-                "fixum"
-            },
-        ));
-        writer.write(" ");
-        if let Some(ty) = constant.ty {
-            let site = HirTypeSite {
-                owner: HirOwnerRef::Def(def_id),
-                slot: HirTypeSlot::Declared,
-            };
-            // The authored form at this site is the sole authority for
-            // concrete versus hole spelling. An absent site is a
-            // synthesized/hand-built binding and uses the canonical
-            // concrete fallback inside `type_to_faber_at`.
-            let rendered = self.render_type_at(&site, ty, names, surface);
-            writer.write(&rendered);
+        let size_decl = constant
+            .statica
+            .as_ref()
+            .is_some_and(|statica| statica.size_decl);
+        if size_decl {
+            writer.write(surface.contextual_keyword("fixum"));
             writer.write(" ");
+            writer.write(surface.keyword(TokenKind::Magnitudo));
+            writer.write(" ");
+        } else {
+            // Compile-time module constants use `fixum`, like genus constant members.
+            writer.write(surface.contextual_keyword(
+                if constant.statica.is_none() && constant.mutable {
+                    "varia"
+                } else {
+                    "fixum"
+                },
+            ));
+            writer.write(" ");
+            if let Some(ty) = constant.ty {
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Def(def_id),
+                    slot: HirTypeSlot::Declared,
+                };
+                // The authored form at this site is the sole authority for
+                // concrete versus hole spelling. An absent site is a
+                // synthesized/hand-built binding and uses the canonical
+                // concrete fallback inside `type_to_faber_at`.
+                let rendered = self.render_type_at(&site, ty, names, surface);
+                writer.write(&rendered);
+                writer.write(" ");
+            }
         }
         writer.write(&self.symbol_to_string(constant.name));
         if let HirExpressionKind::ConversioAssign {
@@ -209,7 +220,7 @@ impl super::FaberCodegen<'_> {
             // the source, conversion parameters, and recovery follow `↤` here.
             writer.write(" ↤ ");
             self.write_expr_prec(source, 1, names, surface, writer);
-            self.write_conversio_assign_via(params, surface, writer);
+            self.write_conversion_assign_via(params, surface, writer);
             if let Some(recovery) = recovery {
                 writer.write(" ⊥ ");
                 self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -828,7 +839,7 @@ impl super::FaberCodegen<'_> {
                             writer.write(&int.to_string());
                         }
                         radix_hir::HirOrdoValue::String(text) => {
-                            self.write_textus_literal(*text, writer);
+                            self.write_text_literal(*text, writer);
                         }
                     }
                 }
@@ -957,7 +968,7 @@ impl super::FaberCodegen<'_> {
                 }
                 if let Some(reason) = reason {
                     writer.write("ratio = ");
-                    self.write_textus_literal(*reason, writer);
+                    self.write_text_literal(*reason, writer);
                 }
                 writer.writeln(" }");
             }

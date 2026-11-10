@@ -11,12 +11,6 @@ aliases = ["function"]
 related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
 locale = "en"
 
-+++ text stdout
-Salve, Mundus!
-Bonum diem!
-Marcus Aurelius
-42
-
 +++ faber
 # =============================================================================
 # functio — Declares a named function or method
@@ -70,3 +64,9 @@ main {
     print rex
     print duplica(21)
 }
+
++++ text stdout
+Salve, Mundus!
+Bonum diem!
+Marcus Aurelius
+42

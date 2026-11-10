@@ -11,12 +11,6 @@ aliases = ["..."]
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-1
-2
-3
-4
-
 +++ faber
 # =============================================================================
 # sparge — Spreads an array or collection literal into its surrounding expression.
@@ -51,3 +45,9 @@ main {
         print n
     }
 }
+
++++ text stdout
+1
+2
+3
+4

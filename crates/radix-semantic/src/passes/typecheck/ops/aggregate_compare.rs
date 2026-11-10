@@ -1,7 +1,7 @@
 //! Whole-value aggregate equality, register comparisons, and condition-mask classification.
 //!
 //! `ops.rs` reaches these rules through `tensor_lift.rs`; list comparisons live in
-//! `lista_lift.rs`, and scalar equality and ordering remain in `ops.rs`. `control.rs` uses
+//! `list_lift.rs`, and scalar equality and ordering remain in `ops.rs`. `control.rs` uses
 //! the mask queries to distinguish an elementwise select from a scalar condition. This
 //! module classifies tensors, sparse tensors, registers, and ordinary/bounded lists; it
 //! does not execute comparisons or reductions.
@@ -9,7 +9,7 @@
 //! Operands have already been checked. Type and index IDs must belong to the checker's
 //! arenas, and expression spans supply diagnostic locations. Tensor/register discovery
 //! expands value carriers and peels access markers; list discovery uses the narrower
-//! classifier in `lista_lift.rs`. Shape and element checks can bind inference variables,
+//! classifier in `list_lift.rs`. Shape and element checks can bind inference variables,
 //! intern result types, and append diagnostics. There is no file I/O or process execution.
 //!
 //! Whole-value tensor equality rejects known rank/literal-extent conflicts, but leaves
@@ -92,7 +92,7 @@ impl TypeChecker<'_> {
     /// Classify a tensor, sparse tensor, register, or ordinary/bounded list.
     ///
     /// Tensor/sparse/register discovery uses value carriers and access-marker peeling;
-    /// list fallback uses `lista_arithmetic_shape` and its narrower alias/inference rules.
+    /// list fallback uses `list_arithmetic_shape` and its narrower alias/inference rules.
     /// `None` leaves non-aggregate operands to the scalar rule. Carrier expansion can
     /// intern types; no operand expression is checked here.
     fn aggregate_operand(&mut self, ty: TypeId) -> Option<AggregateOperand> {
@@ -126,8 +126,8 @@ impl TypeChecker<'_> {
     /// A `lista<T>` / `lista<T, magnitudo N>` operand: its element and capacity (an
     /// unbounded list has the unspecified shape).
     fn list_operand(&mut self, ty: TypeId) -> Option<AggregateOperand> {
-        let elem = self.lista_element_type(ty)?;
-        let extent = self.lista_capacity(ty);
+        let elem = self.list_element_type(ty)?;
+        let extent = self.list_capacity(ty);
         let extent = match extent {
             Some(capacity) => capacity,
             None => self.types.unspecified_shape(),

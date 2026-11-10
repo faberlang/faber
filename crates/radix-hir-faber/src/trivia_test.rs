@@ -581,11 +581,11 @@ fn emits_entry_trivia_before_incipit_keyword() {
 fn emits_member_trivia_for_struct_fields_and_methods() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(radix_types::Primitive::Textus);
+    let text = types.primitive(radix_types::Primitive::Textus);
     let field = HirField {
         def_id: DefId(100),
         name: interner.intern("name"),
-        ty: textus,
+        ty: text,
         modifier: None,
         sponte: false,
         annotations: Vec::new(),
@@ -757,7 +757,7 @@ fn emits_trivia_before_annotation_sequence() {
 
     let code = render(&hir, &presentation, &interner);
     assert!(
-        code.starts_with("# before annotation\n@ futura { }\nfunctio"),
+        code.starts_with("# before annotation\n@ futura\nfunctio"),
         "item trivia must render before the annotation sequence:\n{code}"
     );
 }

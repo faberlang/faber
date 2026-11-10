@@ -17,7 +17,7 @@ fn scratch_dir() -> PathBuf {
 }
 
 #[test]
-fn runner_runner_passes_simple_adfirma_fixture() {
+fn runner_runner_passes_simple_latin_assertion_fixture() {
     let dir = scratch_dir();
     let path = dir.join("pass.fab");
     fs::write(
@@ -239,7 +239,7 @@ fn unmatched_include_is_error_when_only_inline_fab_units_are_present() {
 }
 
 #[test]
-fn include_that_loaded_a_proba_unit_is_not_unmatched() {
+fn include_that_loaded_a_test_file_unit_is_not_unmatched() {
     let units = [
         PathBuf::from("src/main.fab"),
         PathBuf::from("src/math.proba"),
@@ -279,7 +279,7 @@ fn cli_parses_focused_flag() {
 }
 
 #[test]
-fn package_solum_focus_applies_to_every_test_unit() {
+fn package_single_test_focus_applies_to_every_test_unit() {
     let root = scratch_dir().join("u8-package-wide-solum");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).expect("fixture src");

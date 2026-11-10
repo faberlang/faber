@@ -9,19 +9,6 @@ aliases = ["format"]
 related = ["scriptum", "textus"]
 locale = "en"
 
-+++ text stdout
--80
-007f
-ff
-11111111
-9.223372036854776e18
-127
--0005
-  +7
- 42  
-**255**
-9223372036854775807
-
 +++ faber
 # =============================================================================
 # ¶ — format operator: integer extremes and center-padding ties
@@ -62,3 +49,16 @@ main {
     print 255 ¶ "*^7"
     print big
 }
+
++++ text stdout
+-80
+007f
+ff
+11111111
+9.223372036854776e18
+127
+-0005
+  +7
+ 42  
+**255**
+9223372036854775807

@@ -47,14 +47,14 @@ fn empty_override_copies_every_field() {
 }
 
 #[test]
-fn fixum_field_can_be_set_in_copy_with_changes() {
+fn constant_field_can_be_set_in_copy_with_changes() {
     test_support::assert_accepts(&with_types(
         "    sit Punctum q ← Punctum { x = 5, xs = [1] } ex p\n    nota q.x",
     ));
 }
 
 #[test]
-fn source_of_another_genus_is_rejected() {
+fn source_of_another_record_is_rejected() {
     test_support::assert_rejects_with_args(
         &with_types(
             "    sit Alius a ← Alius { x = 3 }\n    sit Punctum q ← Punctum { y = 9 } ex a",

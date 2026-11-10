@@ -9,13 +9,6 @@ syntax = "sort via asc|desc from <lista> let x { return key } | <lista>.sort(<T 
 related = ["lista", "ordinata", "mappata"]
 locale = "en"
 
-+++ text stdout
-Aulus Cornelia Livia Marcus Titus Émilia
-Livia Marcus Aulus Cornelia Titus Émilia
-Titus Livia Marcus Émilia Aulus Cornelia
-Aulus Cornelia Livia Marcus Émilia Titus
-[1, 2, 3]
-
 +++ faber
 # =============================================================================
 # lista — sort by a key
@@ -81,3 +74,10 @@ main {
     let list<int> numeri ← [3, 1, 2]
     print sort via asc from numeri
 }
+
++++ text stdout
+Aulus Cornelia Livia Marcus Titus Émilia
+Livia Marcus Aulus Cornelia Titus Émilia
+Titus Livia Marcus Émilia Aulus Cornelia
+Aulus Cornelia Livia Marcus Émilia Titus
+[1, 2, 3]

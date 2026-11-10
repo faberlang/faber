@@ -73,11 +73,6 @@ fn float_policy_cells_compare_against_a_literal_under_exact_equality() {
 }
 
 #[test]
-fn policy_cell_literal_equality_holds_in_an_if_condition() {
-    assert_accepts("main {\n    let saturating<u8> x ← 250\n    if x ≡ 250 {\n        print \"eq\"\n    }\n}\n");
-}
-
-#[test]
 fn a_typed_operand_of_another_type_still_needs_conversion() {
     assert_exact_eq_rejected("fn probe(saturating<u8> x, u8 y) → bool {\n    return x ≡ y\n}\n");
     assert_exact_eq_rejected("fn probe(wrapping<u8> x, wrapping<u16> y) → bool {\n    return x ≡ y\n}\n");

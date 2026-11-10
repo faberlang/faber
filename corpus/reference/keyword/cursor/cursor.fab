@@ -10,9 +10,6 @@ syntax = "@ cursor"
 related = ["fiunt", "fient", "cede"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 # =============================================================================
 # cursor — Compatibility annotation for stream/generator posture.
@@ -44,7 +41,7 @@ locale = "en"
 #   Cross-ref: futura/futura.fab, itera/cursor-iteratio.fab; Go whitelist: cursor/cursor.fab.
 #
 
-@ cursor { }
+@ cursor
 fn stream() → int {
     yield 1
     yield 2
@@ -53,3 +50,6 @@ fn stream() → int {
 main {
     print stream()
 }
+
++++ text stdout
+[1, 2]

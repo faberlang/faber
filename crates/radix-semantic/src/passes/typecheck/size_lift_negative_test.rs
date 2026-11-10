@@ -2,7 +2,7 @@ use super::*;
 use radix_lexer::{Interner, Span};
 use radix_target::Target;
 
-fn magnitudo_params(names: &[radix_lexer::Symbol]) -> Vec<radix_types::GenericParamDescriptor> {
+fn size_params(names: &[radix_lexer::Symbol]) -> Vec<radix_types::GenericParamDescriptor> {
     names
         .iter()
         .map(|name| radix_types::GenericParamDescriptor {
@@ -29,7 +29,7 @@ fn negative_constant_size_arg_is_a_compile_error_at_the_call() {
     checker.current_shape_call = Some(HirId(7));
     let mut shape_vars = FxHashMap::default();
     shape_vars.insert(h, witness);
-    let params = magnitudo_params(&[h]);
+    let params = size_params(&[h]);
 
     let runtime_symbols =
         checker.capture_runtime_call_size_bindings(&params, &shape_vars, Span::default());
@@ -72,7 +72,7 @@ fn positive_constant_and_runtime_size_args_stay_clean() {
     let runtime_witness = radix_types::add_index_constant(&mut checker.types, scalar, -1)
         .expect("runtime affine extent");
     checker.current_shape_call = Some(HirId(7));
-    let params = magnitudo_params(&[h]);
+    let params = size_params(&[h]);
 
     let mut shape_vars = FxHashMap::default();
     shape_vars.insert(h, positive);

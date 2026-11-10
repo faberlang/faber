@@ -33,7 +33,7 @@ fn enum_variant_access_without_refinement_is_diagnostic() {
 }
 
 #[test]
-fn enum_variant_non_est_refines_the_other_member() {
+fn enum_variant_non_is_refines_the_other_member() {
     test_support::assert_accepts(&format!(
         "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r non est TextCarrier\n    redde r.detail.body\n}}"
     ));

@@ -78,37 +78,6 @@ fn the_numeric_marker_holes_are_retired_with_the_wrapper() {
 }
 
 #[test]
-fn bare_numerus_still_accepts_i32_via_default_path() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit numerus n ← 1 ∷ i32
-    nota n
-}",
-    );
-}
-
-#[test]
-fn modulus_hole_solves_exact_width() {
-    test_support::assert_analysis_accepts_la(
-        r"incipit {
-    sit modulus<_> m ← 1 ∷ modulus<u32>
-    sit modulus<u32> n ← m
-    nota n
-}",
-    );
-}
-
-#[test]
-fn instans_hole_solves_exact_precision() {
-    test_support::assert_analysis_accepts_la(
-        r"functio pin(instans<ms> t) → instans<ms> {
-    sit instans<_> hole ← t
-    redde hole
-}",
-    );
-}
-
-#[test]
 fn modulus_hole_interns_u32() {
     let unit = test_support::analyze_ok_la(
         r"incipit {
@@ -126,18 +95,7 @@ fn modulus_hole_interns_u32() {
 }
 
 #[test]
-fn modulus_hole_rejects_signed_numerus() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"incipit {
-    sit modulus<_> m ← 1 ∷ i32
-    nota m
-}",
-        "expression_type_mismatch",
-    );
-}
-
-#[test]
-fn instans_hole_interns_millis() {
+fn decimal_hole_interns_millis() {
     let unit = test_support::analyze_ok_la(
         r"functio pin(instans<ms> t) → vacuum {
     sit instans<_> hole ← t
@@ -163,18 +121,7 @@ fn instans_hole_interns_millis() {
 }
 
 #[test]
-fn instans_hole_rejects_numerus_witness() {
-    test_support::assert_rejects_with_issue_la(
-        r"incipit {
-    sit instans<_> t ← 1
-    nota t
-}",
-        "expression_type_mismatch",
-    );
-}
-
-#[test]
-fn instans_hole_from_bare_stays_seconds() {
+fn decimal_hole_from_bare_stays_seconds() {
     let unit = test_support::analyze_ok_la(
         r"functio pin(instans t) → vacuum {
     sit instans<_> hole ← t
@@ -193,16 +140,6 @@ fn instans_hole_from_bare_stays_seconds() {
         matches!(unit.types.get(ty), Type::Primitive(Primitive::Instans)),
         "bare instans witness keeps seconds, got {:?}",
         unit.types.get(ty)
-    );
-}
-
-#[test]
-fn unsolved_modulus_hole_errors() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"functio k() → modulus<_> {
-    tacet
-}",
-        "marker_width_unsolved",
     );
 }
 

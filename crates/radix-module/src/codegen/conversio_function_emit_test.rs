@@ -58,7 +58,7 @@ fn emit(target: Target, source: &str) -> String {
 }
 
 #[test]
-fn rust_calls_the_conversio_function() {
+fn rust_calls_the_conversion_function() {
     let code = emit(Target::HirRust, &format!("{DECLS}{USES}"));
     assert!(code.contains("let l_f: Fahrenheit = adFahrenheit(Celsius {"), "{code}");
     assert!(code.contains("}).unwrap_or_else(|_| Mensura {"), "{code}");
@@ -67,7 +67,7 @@ fn rust_calls_the_conversio_function() {
 }
 
 #[test]
-fn go_calls_the_conversio_function() {
+fn go_calls_the_conversion_function() {
     let code = emit(Target::HirGo, &format!("{DECLS}{USES}"));
     assert!(code.contains("f := adFahrenheit(&Celsius{"), "{code}");
     assert!(code.contains("faberConversio, faberConversioErr := adMensuram("), "{code}");
@@ -76,7 +76,7 @@ fn go_calls_the_conversio_function() {
 }
 
 #[test]
-fn go_conversio_recovery_restores_the_enclosing_failure_context() {
+fn go_conversion_recovery_restores_the_enclosing_failure_context() {
     let source = format!(
         r"{DECLS}
 functio recupera(Lectio l) → Mensura ⇥ textus {{
@@ -114,7 +114,7 @@ incipit {{
 }
 
 #[test]
-fn ts_calls_the_conversio_function() {
+fn ts_calls_the_conversion_function() {
     let code = emit(Target::HirTypeScript, &format!("{DECLS}{USES}"));
     assert!(code.contains("const l_f: Fahrenheit = adFahrenheit("), "{code}");
     assert!(code.contains("const __r = adMensuram("), "{code}");
@@ -124,7 +124,7 @@ fn ts_calls_the_conversio_function() {
 }
 
 #[test]
-fn swift_calls_an_infallible_conversio_function() {
+fn swift_calls_an_infallible_conversion_function() {
     let code = emit(
         Target::HirSwift,
         &format!(

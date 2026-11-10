@@ -61,7 +61,7 @@ register-appropriate.
 
 A **technical Latin name is kept** when it is a fixed proper name or acronym with no
 stable Hindi equivalent, and when translating it would create a false friend. Today that
-covers `ascii`, `cli`, `json`, `regex`, `radix`, `ratio`, `primus_quem` and `ubi`, plus
+covers `ascii`, `cli`, `json`, `regex`, `radix` and `ratio`, plus
 the en-equal technical tokens `nan` (`nonnumerus`), `async` (`fiet`), `argmax`
 (`argmaxima`) and `argmin` (`argminima`). Loans that are already the ordinary Hindi
 technical word (`टेंसर`, `स्टैक`, `कर्सर`, `फ़िल्टर`, `स्कीमा`, `कॉलम`, `ऑपरेंड`) are
@@ -79,10 +79,9 @@ The pack is written in **Devanagari**, including matras and virama clusters
   normalize to the same sequence, and a proposal is only safe if it does. Indic digits
   (०-९) normalize compatibly with ASCII digits under the same rule.
 - **Multi-word names join with an underscore**, never by fusing the words and never by
-  a space (a space would split the token). 13 of the 204 rows use the underscore join
+  a space (a space would split the token). 12 of the 204 rows use the underscore join
   today: `fient` (line 83, `async_जनक`), `figendum` (line 84), `variandum` (line 85,
-  `रुको_चर`), `reddet` (line 86), `primus_quem` (line 90, where the key itself is the
-  joined name), `erratur` (line 116), `verte` (line 146), `imperia` (line 156),
+  `रुको_चर`), `reddet` (line 86), `erratur` (line 116), `verte` (line 146), `imperia` (line 156),
   `ordinata` (line 166), and the type rows `modulus` (line 174),
   `clampa` (line 186), `reflexa` (line 187), `involuta` (line 188).
   The rule cuts both ways: fused compounds such as `अन्यथायदि` (`sin`), `इधरफेंको`
@@ -125,12 +124,10 @@ the same:
 A row may keep the Latin spelling when the word is (1) a proper name or acronym
 (`ascii`, `cli`, `json`, `regex`, `radix`), (2) a fixed technical token with no stable
 Hindi equivalent (`argmax`, `argmin`, `nan`, `async`), or (3) a phrase whose Hindi
-rendering would be a false friend (`primus_quem`, `ubi`, `ratio`).
+rendering would be a false friend (`ratio`).
 
 Such a row is **declared**, not silent: its finding says `equals-latin-key: yes` when
-the value is byte-equal to the Latin key (exactly 8 rows: `ascii` at line 171, `cli` at
-133, `json` at 191, `primus_quem` at 90, `radix` at 148, `ratio` at 217, `regex` at 190
-and `ubi` at 91), and its reason names the declaration. Rows byte-equal to the *en* token
+the value is byte-equal to the Latin key (exactly 6 rows: `ascii` at line 171, `cli` at 133, `json` at 191, `radix` at 148, `ratio` at 217 and `regex` at 190), and its reason names the declaration. Rows byte-equal to the *en* token
 but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `async`,
 `argmaxima` at 163 as `argmax`, `argminima` at 164 as `argmin`, en lines 70, 91, 178 and
 179) are marked `equals-latin-key: no` and their reason says they equal the en token.
@@ -240,8 +237,6 @@ but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `asy
 - row: reddet - section: keywords - current: रुको_लौटाओ - proposed: रुको_लौटाओ - confidence: high - equals-latin-key: no - reason: no mismatch: the imperative wait plus return names await-and-return
 - row: tacebit - section: keywords - current: रुको - proposed: रुको - confidence: high - equals-latin-key: no - reason: no mismatch: रुको is the bare await that discards the result
 - row: vacua - section: keywords - current: खाली - proposed: खाली - confidence: high - equals-latin-key: no - reason: no mismatch: खाली is the empty-collection marker
-- row: primus_quem - section: keywords - current: primus_quem - proposed: primus_quem - confidence: high - equals-latin-key: yes - reason: the value equals the Latin key and is kept by declaration; the phrase has no settled Hindi equivalent
-- row: ubi - section: keywords - current: ubi - proposed: ubi - confidence: high - equals-latin-key: yes - reason: the value equals the Latin key and is kept by declaration; ubi is a relative where-adverb with no fixed Hindi token
 - row: summa - section: keywords - current: योग - proposed: योग - confidence: high - equals-latin-key: no - reason: no mismatch: योग is the sum noun
 - row: filum - section: keywords - current: धागा - proposed: धागा - confidence: high - equals-latin-key: no - reason: no mismatch: धागा is the thread noun
 - row: maxima - section: keywords - current: अधिकतम - proposed: अधिकतम - confidence: high - equals-latin-key: no - reason: no mismatch: अधिकतम is the maximum
@@ -255,6 +250,7 @@ but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `asy
 - row: lege - section: keywords - current: पढ़ो - proposed: पढ़ो - confidence: high - equals-latin-key: no - reason: no mismatch: पढ़ो is the imperative read
 - row: lineam - section: keywords - current: पंक्ति - proposed: पंक्ति - confidence: high - equals-latin-key: no - reason: no mismatch: पंक्ति is the line unit
 - row: omnia - section: keywords - current: सभी - proposed: सभी - confidence: high - equals-latin-key: no - reason: no mismatch: सभी is the wildcard all
+- row: gregatim - section: keywords - current: बैच - proposed: बैच - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: लिखित - proposed: स्वरूपण - confidence: high - equals-latin-key: no - reason: लिखित means written, but the row is template formatting, a rendering operation
 - row: sparge - section: keywords - current: फैलाओ - proposed: फैलाओ - confidence: high - equals-latin-key: no - reason: no mismatch: फैलाओ is the imperative spread
 - row: ut - section: keywords - current: रूपमें - proposed: रूप_में - confidence: medium - equals-latin-key: no - reason: रूपमें fuses two words with no separator, breaking the underscore join rule for multi-word names

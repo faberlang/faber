@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-tcp-loopback-async-ok
-
 +++ faber
 # TCP loopback async coverage: both ends live in this one program on an
 # ephemeral 127.0.0.1 port, so no second process and no stale port file.
@@ -36,3 +33,6 @@ async_main {
     server_listener.close()
     print "tcp-loopback-async-ok"
 }
+
++++ text stdout
+tcp-loopback-async-ok

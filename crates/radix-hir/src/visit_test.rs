@@ -238,7 +238,7 @@ fn visitor_does_not_count_block_ends_as_statements() {
 // subtree, so both walkers must recurse into it. The artifact
 // collector/validator mirrors this shape (artifact collector↔validator↔
 // visitor symmetry).
-fn praefixum_expr(inner_id: HirId) -> HirExpression {
+fn prefix_expression(inner_id: HirId) -> HirExpression {
     HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Praefixum(Box::new(HirExpression {
@@ -253,8 +253,8 @@ fn praefixum_expr(inner_id: HirId) -> HirExpression {
 }
 
 #[test]
-fn visitor_recurses_into_praefixum_operand() {
-    let expr = praefixum_expr(HirId(5));
+fn visitor_recurses_into_prefix_operand() {
+    let expr = prefix_expression(HirId(5));
     let mut collector = ExprCollector { seen: Vec::new() };
     collector.visit_expr(&expr);
     assert_eq!(
@@ -265,8 +265,8 @@ fn visitor_recurses_into_praefixum_operand() {
 }
 
 #[test]
-fn mut_visitor_recurses_into_praefixum_operand() {
-    let mut expr = praefixum_expr(HirId(5));
+fn mut_visitor_recurses_into_prefix_operand() {
+    let mut expr = prefix_expression(HirId(5));
     let mut marker = ExprMarker;
     marker.visit_expr_mut(&mut expr);
     let HirExpressionKind::Praefixum(inner) = &expr.kind else {
@@ -677,8 +677,7 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: crate::HirLocalSize::default(),
                 }),
                 span: Span::default(),
             },

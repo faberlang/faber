@@ -1,16 +1,13 @@
 +++ toml
 term = "ad"
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal", "nota_stmt", "ad_annotation"]
 category = "endpoint"
 canonical = true
 summary = "@ ad serves a route from a Faber function; a caller ads the route and materializes the one reply frame."
 syntax = "@ ad 'prefix:name' functio f(O o) → R { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "la"
-
-+++ text stdout
-salve, munde
 
 +++ faber
 # =============================================================================
@@ -41,3 +38,6 @@ incipit {
     sit textus responsum ← ad 'salutatio:saluta' ("munde") ↦ textus
     nota responsum
 }
+
++++ text stdout
+salve, munde

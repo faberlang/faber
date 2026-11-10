@@ -9,17 +9,6 @@ syntax = "<collection>.<verb-a|verb-ata|verb-e|verb-ita>(<args>)"
 related = ["lista", "appende", "filtrata"]
 locale = "en"
 
-+++ text stdout
-filtrata nova: [2, 4]
-addita nova: [1, 2, 3, 4, 5, 6]
-appende mutat: [1, 2, 3, 4]
-inversa nova: [5, 4, 3, 2, 1]
-inverte mutat: [3, 2, 1]
-ordinata nova: [1, 2, 3, 4, 5]
-ordina mutat: [1, 2, 3]
-mappata nova: [2, 4, 6, 8, 10]
-numeri prima: [1, 2, 3, 4, 5]
-
 +++ faber
 # =============================================================================
 # morphologia — Verb-form dispatch on collection methodi (imperative vs participle endings).
@@ -117,3 +106,14 @@ main {
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     print "numeri prima: §"(numeri)
 }
+
++++ text stdout
+filtrata nova: [2, 4]
+addita nova: [1, 2, 3, 4, 5, 6]
+appende mutat: [1, 2, 3, 4]
+inversa nova: [5, 4, 3, 2, 1]
+inverte mutat: [3, 2, 1]
+ordinata nova: [1, 2, 3, 4, 5]
+ordina mutat: [1, 2, 3]
+mappata nova: [2, 4, 6, 8, 10]
+numeri prima: [1, 2, 3, 4, 5]

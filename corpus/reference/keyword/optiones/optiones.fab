@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # optiones — Binds CLI options metadata to a function declaration.
@@ -44,3 +43,5 @@ check_only = true
 fn mitte() options Opts → string {
     return "ok"
 }
+
++++ text stdout

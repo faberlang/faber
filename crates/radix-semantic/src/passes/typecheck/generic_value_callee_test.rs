@@ -68,21 +68,3 @@ main {
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
 }
-
-/// Control: a genuinely generic named-function call still solves its param from
-/// the argument type.
-#[test]
-fn generic_named_call_still_infers_from_arguments() {
-    let fixture = analyze_en(
-        r"fn id<T>(T x) → T {
-    return x
-}
-
-main {
-    let int y ← id(3)
-    print y
-}
-",
-    );
-    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
-}

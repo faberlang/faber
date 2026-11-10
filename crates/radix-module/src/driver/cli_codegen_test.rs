@@ -77,7 +77,7 @@ incipit argumenta args {
 
 #[ignore = "slow: spawns cargo build of generated Rust binary; run with --ignored"]
 #[test]
-fn rust_single_command_cli_supports_fixed_exitus() {
+fn rust_single_command_cli_supports_fixed_exit() {
     let session = test_session_la(Target::HirRust);
     let source = r#"
 @ cli "tool"

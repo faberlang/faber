@@ -8,15 +8,6 @@ syntax = "⌊<float>⌋ | ⌈<float>⌉ | ⌊<float>⌉"
 related = ["⌊⌋", "⌈⌉", "⌊⌉", "i64", "rounding-glyphs"]
 locale = "en"
 
-+++ text stdout
-2
-3
--3
--2
--2
-2
-4
-
 +++ faber
 # =============================================================================
 # ⌊⌉ — A rounding glyph stored into an i64, a smaller signed slot or an unsigned slot gives the same exact integer.
@@ -57,3 +48,12 @@ main {
     print f
     print g
 }
+
++++ text stdout
+2
+3
+-3
+-2
+-2
+2
+4

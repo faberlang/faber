@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-fs-probe-ok
-
 +++ faber
 # fs leaf probe routes: kind predicates plus byte_length/mode/stat metadata.
 # Predicates on a missing path return false; metadata probes run on a real file.
@@ -37,3 +34,6 @@ main {
     assert fs.exists(path) ≢ true
     print "fs-probe-ok"
 }
+
++++ text stdout
+fs-probe-ok
