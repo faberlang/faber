@@ -101,38 +101,49 @@ fn assert_refused(source: &Path, shape: &str) {
 }
 
 #[test]
-fn corpus_tensor_methods_refuse_by_target_name_when_the_clif_route_cannot_run_them() {
-    for (case, issue) in [
-        (
-            "method/tensor/arithmetic-matmul",
-            "clif_jit_tensor_matmul_unsupported",
-        ),
-        (
-            "method/tensor/arithmetic-reduction",
-            "clif_jit_tensor_mean_unsupported",
-        ),
-    ] {
-        let source = root()
-            .join("corpus")
-            .join("reference")
-            .join(format!("{case}.fab"));
-        let runner = run(&source, "runner");
-        let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--target", "clif-jit"])
-            .arg(&source)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run clif-jit");
-        assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
-        assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
-        assert_eq!(jit.status.code(), Some(65), "{case}: {jit:?}");
-        assert!(jit.stdout.is_empty(), "{case}: refusal precedes execution");
-        assert_eq!(
-            first_error_issue(&String::from_utf8_lossy(&jit.stderr)),
-            Some(issue),
-            "{case}: target refusal names the unsupported method"
-        );
-    }
+fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
+    let case = "method/tensor/arithmetic-matmul";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
+    let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit"])
+        .arg(&source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run clif-jit");
+    assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "{case}: jit matches the runner");
+}
+
+#[test]
+fn corpus_tensor_mean_refuses_by_target_name_when_the_clif_route_cannot_run_it() {
+    let case = "method/tensor/arithmetic-reduction";
+    let issue = "clif_jit_tensor_mean_unsupported";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
+    let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit"])
+        .arg(&source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run clif-jit");
+    assert_eq!(jit.status.code(), Some(65), "{case}: {jit:?}");
+    assert!(jit.stdout.is_empty(), "{case}: refusal precedes execution");
+    assert_eq!(
+        first_error_issue(&String::from_utf8_lossy(&jit.stderr)),
+        Some(issue),
+        "{case}: target refusal names the unsupported method"
+    );
 }
 
 #[test]
