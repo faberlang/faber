@@ -136,6 +136,23 @@ fn integer_lists_sum_exactly() {
 }
 
 #[test]
+fn modular_word_lists_sum_exactly_before_the_store_policy_applies() {
+    let code = emitted(
+        "main {\n    let list<wrapping<u8>> ws ← [200, 100]\n    print ws.sum()\n    let wrapping<u8> wrapped ← ws.sum()\n    let list<saturating<u8>> ss ← [200, 100]\n    print ss.sum()\n    let saturating<u8> clamped ← ss.sum()\n}",
+    );
+    assert!(code.contains("faber_list_u8_sum(l_ws)"), "{code}");
+    assert!(code.contains("faber_list_u8_sum(l_ss)"), "{code}");
+    assert!(
+        code.contains("faber_store_wrapping_u8(faber_list_u8_sum(l_ws)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_store_saturating_u8(faber_list_u8_sum(l_ss)"),
+        "{code}"
+    );
+}
+
+#[test]
 fn in_place_sort_uses_the_sort_helper() {
     let code = emitted("main {\n    mut list<int> v ← [2, 1]\n    v.sort()\n    print v\n}");
     assert!(code.contains("faber_list_i64_sort(l_v)"), "{code}");
