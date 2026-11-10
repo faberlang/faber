@@ -6482,6 +6482,18 @@ help = "Follow the audit reason to find the dependency. Keep partitioned reads a
 message = "EVM spike refuses {shape} ({reason})"
 help = "Use only the bounded scalar evm_entry subset; this experimental target has no package or execution surface."
 
+# Package MIR generic AIR instance planning failures.
+[diagnostics.GAS001]
+message = "generic AIR instance could not be resolved"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "the analyzed provider for a generic AIR instance is missing"
+help = "Keep the sibling module or linked-library analysis available through package linking."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "the linked-library import for a generic AIR instance is missing"
+help = "Restore the library import binding before planning generic AIR instances."
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"

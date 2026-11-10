@@ -995,7 +995,7 @@ fn witness_sort(witness: GenericWitness) -> GenericParamKind {
 fn missing_instance_diagnostic(path: &Path, issue: &'static str) -> Diagnostic {
     Diagnostic::error("generic AIR call has no concrete analyzed template instance")
         .with_phase(DiagnosticPhase::Analysis)
-        .with_code("GAS001")
+        .with_code(radix_module::diagnostics::generic_air_specialization_spec().code)
         .with_args(vec![radix_module::diagnostics::DiagnosticArg::new(
             "issue", issue,
         )])
