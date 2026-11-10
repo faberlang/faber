@@ -338,6 +338,16 @@ impl Emitter<'_> {
         out: &mut String,
         expr: &HirExpression,
     ) -> Result<(), CodegenError> {
+        if self.discard_binding_exprs.contains(&expr.id) {
+            let value = self.expr(expr)?;
+            let line = if value.value == Value::Void {
+                format!("{};", value.text)
+            } else {
+                format!("(void){};", value.text)
+            };
+            self.line(out, &line);
+            return Ok(());
+        }
         match &expr.kind {
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
