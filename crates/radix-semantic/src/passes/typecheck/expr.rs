@@ -1016,6 +1016,7 @@ impl TypeChecker<'_> {
                 super::format::check_format_expr(self, value, *spec, expr.span)
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) => {
+                let method_surface = *name;
                 let previous_shape_call = self.current_shape_call.replace(expr.id);
                 let ty = self.check_method_call(receiver, name, type_args, args, expected);
                 self.current_shape_call = previous_shape_call;
@@ -1025,7 +1026,7 @@ impl TypeChecker<'_> {
                 // them may write a reachable mutable source. The exemption is
                 // a registry intrinsic that only reads (`longitudo`, `apud`,
                 // `sectio`, ...): it cannot write any list.
-                if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
+                if !self.is_read_only_intrinsic_call(receiver, method_surface, args.len()) {
                     self.kill_mutable_source_ranges();
                 }
                 ty

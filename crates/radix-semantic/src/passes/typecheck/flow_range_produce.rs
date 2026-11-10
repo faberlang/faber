@@ -22,11 +22,12 @@
 //! relation for the access consumers. Unknown forms yield an unbounded interval or `None`,
 //! never an invented bound or a diagnostic.
 //!
-//! Call classification consults the intrinsic registry; unresolved/user calls are not assumed
-//! read-only. Seeding mutates facts and binding-name metadata; axis queries can normalize index
-//! state and intern terms. Ordinary range queries are read-only except for inference resolution's
-//! internal bookkeeping. This module performs no file or process I/O. Scope exit and effect
-//! invalidation remain the callers' responsibility, using `release_range_binders` and `control`.
+//! Call classification consults the intrinsic registry and resolves reader-locale surface names
+//! through the active pack; unresolved/user calls are not assumed read-only. Seeding mutates facts
+//! and binding-name metadata; axis queries can normalize index state and intern terms. Ordinary
+//! range queries are read-only except for inference resolution's internal bookkeeping. This module
+//! performs no file or process I/O. Scope exit and effect invalidation remain the callers'
+//! responsibility, using `release_range_binders` and `control`.
 
 use radix_hir::{HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
@@ -234,11 +235,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The registry row of a call that only reads: the catalog does not mark it
-    /// as mutating its receiver and it takes no closure (a closure argument runs
-    /// arbitrary code). Also excludes higher-order list MIR operations. `None` means no
-    /// proven read-only registry row, including missing interner/family/arity information;
-    /// it does not establish that an ordinary method actually writes.
+    /// Registry family lookup uses a canonical method identity. A non-Latin reader pack is the
+    /// authority for source surfaces, so reverse the exact family-specific spelling before
+    /// deciding whether the call mutates. A missing translation, interner, family, or arity fails
+    /// closed; unmarked calls are never assumed pure. Closure-taking methods and higher-order
+    /// list operations remain excluded because they can run arbitrary writes.
     fn read_only_entry(
         &self,
         receiver: &HirExpression,
@@ -247,31 +248,38 @@ impl TypeChecker<'_> {
     ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
         use radix_intrinsics::IntrinsicParamKind as Param;
         let interner = self.interner?;
-        let method = interner.resolve(name);
-        let entry = self
-            .builtin_families(receiver)?
+        let locale_pack = self.locale_pack.filter(|pack| pack.metadata.id != "la");
+        let surface = interner.resolve(name);
+        self.builtin_families(receiver)?
             .into_iter()
-            .find_map(|family| radix_intrinsics::lookup_method(family, method, arg_count))?;
-        let closure_taking = entry.params.iter().any(|param| {
-            matches!(
-                param,
-                Param::Predicate
-                    | Param::Mapper
-                    | Param::Reducer
-                    | Param::Accumulator
-                    | Param::TextusOrReplacer
-            )
-        });
-        (!radix_intrinsics::is_mutating_receiver(entry)
-            && !radix_intrinsics::mir_is_higher_order_lista(entry)
-            && !closure_taking)
-            .then_some(entry)
+            .find_map(|family| {
+                let method = match locale_pack {
+                    Some(pack) => pack.intrinsic_canonical(family, surface)?,
+                    None => surface,
+                };
+                let entry = radix_intrinsics::lookup_method(family, method, arg_count)?;
+                let closure_taking = entry.params.iter().any(|param| {
+                    matches!(
+                        param,
+                        Param::Predicate
+                            | Param::Mapper
+                            | Param::Reducer
+                            | Param::Accumulator
+                            | Param::TextusOrReplacer
+                    )
+                });
+                (!radix_intrinsics::is_mutating_receiver(entry)
+                    && !radix_intrinsics::mir_is_higher_order_lista(entry)
+                    && !closure_taking)
+                    .then_some(entry)
+            })
     }
 
-    /// A registry intrinsic that only reads cannot write any list, so it ends
-    /// no interval fact (`longitudo`, `apud`, `sectio`, ...). This classifies only the outer
-    /// call: effects from evaluating its receiver and arguments must still be checked normally.
-    /// `false` asks the caller to use conservative invalidation, not emit a diagnostic.
+    /// Classify a compiler-owned method call as read-only by its registry row, or return `None`
+    /// when it is not known to be read-only. Reader-localized surfaces are translated using the
+    /// receiver family before registry lookup; `la` and packless analysis use canonical registry
+    /// names directly. The receiver type and interner must belong to this checker. Does not
+    /// establish that an ordinary method actually writes.
     pub(super) fn is_read_only_intrinsic_call(
         &self,
         receiver: &HirExpression,
