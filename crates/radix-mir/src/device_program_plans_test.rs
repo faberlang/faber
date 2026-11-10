@@ -1890,6 +1890,62 @@ fn contract_shape_signature_output_carries_produced_local() {
     );
 }
 
+/// Recipe signatures must preserve each tensor's own element type, including
+/// the primary output when decomposition leaves no explicit output parameter.
+#[test]
+fn mixed_bf16_matmul_contract_signatures_keep_f32_right_and_output() {
+    for runtime in [false, true] {
+        for vector in [false, true] {
+            let mut types = TypeTable::new();
+            types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+            let bf16 = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+            let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+            let inner = if runtime { Err(0) } else { Ok(64) };
+            let left_f32 = rank2_tensor_ty_mixed(&mut types, [Ok(32), inner]);
+            let Type::Tensor(_, left_shape) = *types.get(left_f32.semantic_id()) else {
+                panic!("fixture is a tensor");
+            };
+            let left = MirType::semantic(types.intern(Type::Tensor(bf16, left_shape)));
+            let (right, out) = if vector {
+                let right_shape =
+                    match inner {
+                        Ok(count) => types.intern_index(IndexExpr::Literal(count)),
+                        Err(parameter) => types.intern_index(IndexExpr::Runtime(
+                            RuntimeExtentId::ScalarParameter { parameter },
+                        )),
+                    };
+                (
+                    MirType::semantic(types.intern(Type::Tensor(f32, right_shape))),
+                    tensor_ty(&mut types, 32),
+                )
+            } else {
+                (
+                    rank2_tensor_ty_mixed(&mut types, [inner, Ok(32)]),
+                    rank2_tensor_ty(&mut types, [32, 32]),
+                )
+            };
+            let function = matmul_function_over(left, right, out);
+            let validation = MirValidationContext::new(&types);
+            let contract = collection_op_contract(&function, &validation)
+                .expect("mixed matmul contract resolves")
+                .expect("matmul has a contract");
+            let shape = contract_shape_signature(&function, &contract, &validation)
+                .expect("mixed matmul recipe signature");
+            let emission = subchain_signature_for_emission(&function, &contract, &validation, &[])
+                .expect("mixed matmul emission signature");
+            for signature in [shape, emission] {
+                assert_eq!(signature.input.element_ty, MirType::semantic(bf16));
+                assert_eq!(signature.extra_inputs[0].element_ty, MirType::semantic(f32));
+                assert_eq!(signature.output.element_ty, MirType::semantic(f32));
+                assert_eq!(
+                    signature.output.element_count,
+                    if vector { 32 } else { 1024 }
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn contract_shape_signature_output_stays_synthetic_without_local_destination() {
     // A2-2b fallback: when the recipe statement's destination is not a plain
