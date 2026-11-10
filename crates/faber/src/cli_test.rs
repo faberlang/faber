@@ -423,6 +423,7 @@ fn cli_parses_build_output_and_mode_flags() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn cli_build_package_rust_binary_is_copied_to_out_dir() {
     use std::fs;
     use std::process::Command;
@@ -1682,6 +1683,7 @@ fn json_row<'a>(rows: &'a [serde_json::Value], name: &str) -> &'a serde_json::Va
 /// census tiers, byte spans, via-callee attribution, annotated flag, note),
 /// and keeps plain-check exit parity.
 #[test]
+#[ignore = "toolchain test: spawns cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn check_air_json_machine_rows_are_versioned_and_complete() {
     let output = run_faber_stdin(&["check", "--air", "--json", "-"], ALL_FOUR_VERDICTS);
     let stdout = String::from_utf8_lossy(&output.stdout);

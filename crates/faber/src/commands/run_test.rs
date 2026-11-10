@@ -324,6 +324,7 @@ fn route_selection_retired_backend_key_is_refused_naming_device() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_rejects_the_retired_backend_flag() {
     let dir = temp_dir("device-retired-backend-flag");
     std::fs::write(dir.join("main.fab"), "main { print 1 }\n").expect("write entry");
@@ -516,6 +517,7 @@ fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn emitted_target_reference_device_refuses_threads_by_issue_name() {
     let dir = temp_dir("emitted-reference-threads");
     let source = dir.join("main.fab");
@@ -575,6 +577,7 @@ fn run_threads_clap_accepts_positive_and_rejects_zero() {
 
 #[cfg(all(feature = "device-runtime", target_os = "macos"))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing() {
     if radix_device_metal::system_devices().is_empty() {
         eprintln!("no Metal device enumerated; skipping strict JIT statistics proof");
@@ -726,6 +729,7 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     let dir = temp_dir("engine-lines");
     let entry = dir.join("main.fab");
@@ -776,6 +780,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
     let dir = temp_dir("kernel-engine-stats");
     let src = dir.join("src");
@@ -905,6 +910,7 @@ fn assert_stats_device_run_follows_d4(output: &std::process::Output, stats_file:
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn route_stats_cli_device_run_follows_d4_without_the_retired_refusal() {
     let dir = temp_dir("stats-cli-device-metal-cli-d4");
     std::fs::write(dir.join("main.fab"), "main { print 1 }\n").expect("write entry");
@@ -919,6 +925,7 @@ fn route_stats_cli_device_run_follows_d4_without_the_retired_refusal() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn route_stats_manifest_device_run_follows_d4_without_the_retired_refusal() {
     let dir = temp_dir("stats-manifest-metal-d4");
     std::fs::create_dir_all(dir.join("src")).expect("create src");
@@ -1196,6 +1203,7 @@ fn write_single_file_cli_tool(dir: &Path) -> PathBuf {
 /// The single-file run must bind `@ cli` operands through the shared package
 /// CLI planning: `-- Anna` after the entry path reaches `args.who`.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_cli_run_binds_operands_after_double_dash() {
     let dir = temp_dir("single-file-cli");
     let entry = write_single_file_cli_tool(&dir);
@@ -1220,6 +1228,7 @@ fn single_file_cli_run_binds_operands_after_double_dash() {
 /// pack and `--no-diagnostics` preserves that compact form), naming the CLI
 /// surface that shared package planning rejected.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_cli_run_missing_operand_refuses_by_name() {
     let dir = temp_dir("single-file-cli");
     let entry = write_single_file_cli_tool(&dir);
@@ -1248,6 +1257,7 @@ fn single_file_cli_run_missing_operand_refuses_by_name() {
 /// A plain single-file run (`main exit N`, no `@ cli`) must apply the entry
 /// exit code as the process status, with the body running first.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_exit_code_literal() {
     let dir = temp_dir("single-file-exit-literal");
     let entry = dir.join("gate.fab");
@@ -1271,6 +1281,7 @@ fn single_file_exit_code_literal() {
 /// exit code() + 1`) must evaluate the expression and apply it as the process
 /// status, not drop it or fall back to the planned constant.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_exit_code_cli_expression() {
     let dir = temp_dir("single-file-exit-expr");
     let entry = dir.join("expr.fab");
@@ -1506,6 +1517,7 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
     fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/reference/type/sermo/sermo-channel.fab")

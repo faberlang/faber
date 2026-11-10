@@ -16,6 +16,7 @@ fn output(command: &mut Command) -> Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns clang, llvm-as; run with scripta/toolchain-tests"]
 fn llvm_host_failable_mut_state_matches_runner() {
     let dir = tempfile::tempdir().expect("scratch");
     let package = dir.path().join("package");

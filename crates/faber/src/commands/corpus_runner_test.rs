@@ -228,6 +228,7 @@ fn runner_target_pins_the_reference_route() {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pidfile = dir.path().join("pid");
@@ -274,6 +275,7 @@ fn run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
 
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn run_bounded_returns_output_when_child_and_pipes_close_promptly() {
     let mut command = Command::new("sh");
     command.args(["-c", "echo out; echo err 1>&2"]);

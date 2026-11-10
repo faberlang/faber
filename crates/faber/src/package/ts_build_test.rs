@@ -52,6 +52,7 @@ fn build_with_reader_locale(root: &Path) -> Result<TsProgram, Vec<Diagnostic>> {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_default_named_import_binds_the_declared_module_name() {
     // The regio shape: the sibling file is planum.fab but declares
     // `module geometry`, so an import that spells no binding must reach the
@@ -80,6 +81,7 @@ fn a_default_named_import_binds_the_declared_module_name() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_contract_typed_argument_resolves_through_the_module_namespace() {
     // The contract-import shape: the parameter is typed by the sibling's
     // interface through the import binding (`shapes.Figurable`), and the
@@ -108,6 +110,7 @@ fn a_contract_typed_argument_resolves_through_the_module_namespace() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_non_latin_reader_locale_package_builds_and_runs() {
     // The reader-locale product shape: Hindi keywords and locals in the
     // entry unit, read through the manifest's `[reader] locale`, must
@@ -140,6 +143,7 @@ fn a_non_latin_reader_locale_package_builds_and_runs() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn builds_a_self_contained_node_project_and_runs_it_with_args() {
     if !tool_available("tsc") || !tool_available("node") {
         return;
@@ -190,6 +194,7 @@ fn builds_a_self_contained_node_project_and_runs_it_with_args() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_run_passes_the_exit_code_and_arguments_through() {
     if !tool_available("tsc") || !tool_available("node") {
         return;
@@ -211,6 +216,7 @@ fn a_run_passes_the_exit_code_and_arguments_through() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_project_recipe_override_changes_only_its_key() {
     if !tool_available("tsc") || !tool_available("node") {
         return;
@@ -272,6 +278,7 @@ fn build_and_run_corpus_product(name: &str) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn the_four_contract_forms_build_and_run_on_ts() {
     // The four import contract shapes (`import from "./shapes"` plain,
     // contract alias, privata alias, wildcard) each build through the
@@ -289,6 +296,7 @@ fn the_four_contract_forms_build_and_run_on_ts() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn hindi_combining_mark_identifiers_build_and_run_on_ts() {
     // Devanagari identifiers carry combining marks (virama `्`, vowel
     // signs): `स्वागत`, `संदेश`. The build must emit them whole, compile
@@ -300,6 +308,7 @@ fn hindi_combining_mark_identifiers_build_and_run_on_ts() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn thai_combining_mark_identifiers_build_and_run_on_ts() {
     // Thai identifiers carry combining tone marks (`ค่า`, `ชื่อ`). The
     // expected stdout is the interpreter's own output for this package
@@ -309,6 +318,7 @@ fn thai_combining_mark_identifiers_build_and_run_on_ts() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn regio_default_module_binding_builds_and_runs_on_ts() {
     // `import from "./planum"` with no spelled binding binds the sibling's
     // declared `module geometry` name, not the path segment; the built

@@ -462,6 +462,7 @@ fn build_and_run(
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn collection_map_calls_a_function_value_held_in_a_local() {
     let mut types = TypeTable::new();
     let number_id = types.primitive(Primitive::Numerus);
@@ -696,6 +697,7 @@ fn collection_map_calls_a_function_value_held_in_a_local() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let text = MirType::semantic(types.primitive(Primitive::Textus));
@@ -910,6 +912,7 @@ fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgra
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn proven_f64_list_reads_and_writes_link_and_run() {
     let (program, types) = projected_list_program(1, true, false);
     let run = build_and_run("proven-f64-list", &program, &types, &mut Interner::new());
@@ -926,6 +929,7 @@ fn proven_f64_list_reads_and_writes_link_and_run() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn proven_i64_list_reads_and_writes_link_and_run() {
     let (program, types) = projected_list_program(1, true, true);
     let run = build_and_run("proven-i64-list", &program, &types, &mut Interner::new());
@@ -942,6 +946,7 @@ fn proven_i64_list_reads_and_writes_link_and_run() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn list_index_controls_keep_native_bounds_traps() {
     for (name, index, proven, integer, message) in [
         (
@@ -999,6 +1004,7 @@ fn list_index_controls_keep_native_bounds_traps() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);
     let run = build_and_run("fact", &program, &types, &mut Interner::new());
@@ -1007,6 +1013,7 @@ fn recursive_function_links_and_prints_scalars() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn division_by_zero_exits_one_with_a_named_trap() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -1043,6 +1050,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn power_of_two_division_preserves_signed_floor_results() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -1112,6 +1120,7 @@ fn power_of_two_division_preserves_signed_floor_results() {
 /// division, and a product past the range ends the run with the runner's
 /// wording.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn exact_intermediates_pass_the_i64_carrier() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -1169,6 +1178,7 @@ fn exact_intermediates_pass_the_i64_carrier() {
 /// digits, a quotient rounds half-even at the larger operand scale, and a
 /// comparison with a whole number scales the integer.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn decimals_compute_exactly_and_print_shortest() {
     let (_, mut table) = fixture(vec![], vec![]);
     let d64 =
@@ -1243,6 +1253,7 @@ fn decimals_compute_exactly_and_print_shortest() {
 /// Decimal methods use exact values, including adjacent carriers that a
 /// binary float cannot distinguish and intermediates finer than scale 8.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 #[allow(clippy::too_many_lines)] // one native MIR fixture exercises the decimal method family
 fn decimal_methods_preserve_exact_handles() {
     let (_, mut table) = fixture(vec![], vec![]);
@@ -1382,6 +1393,7 @@ fn decimal_methods_preserve_exact_handles() {
 /// use, so it is never negative (and may be exactly 0); a faulted leaf or a
 /// missed route answers the recovery `-1` and the comparison is honestly `false`.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_clock_leaf_materializes_and_prints() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1443,6 +1455,7 @@ fn sermo_clock_leaf_materializes_and_prints() {
 /// materialization target: `tempus:dormiet` with a negative sleeper faults,
 /// and the `bivalens` conversion's recovery crosses as the answer.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_answers_the_bool_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1503,6 +1516,7 @@ fn sermo_fault_answers_the_bool_recovery() {
 /// A call-containing recovery lives in a detached MIR region and must run
 /// only after the conversation materialization reports a fault.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_runs_deferred_bool_recovery_region() {
     let (mut program, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1615,6 +1629,7 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
 /// The same fault under a `text` conversion answers the recovery text:
 /// before the recovery operand crossed, the runtime answered an empty text.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_answers_the_text_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));

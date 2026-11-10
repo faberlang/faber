@@ -28,6 +28,7 @@ fn dir_entries(dir: &std::path::Path) -> BTreeSet<String> {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn single_file_build_layout_lives_under_out_dir_not_beside_source() {
     let source_dir = test_temp_dir("single-src");
     let out_dir = test_temp_dir("single-out");
