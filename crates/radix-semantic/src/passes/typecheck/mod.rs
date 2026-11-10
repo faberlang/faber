@@ -590,6 +590,9 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) current_shape_argument: Option<u32>,
     /// Field path while recursively checking a record-valued call argument.
     pub(crate) current_shape_fields: Vec<Symbol>,
+    /// Set while relating the element types of lists at a call boundary, so a retained axis
+    /// equation reads the first element of the list argument rather than the list itself.
+    pub(crate) current_shape_element: bool,
     /// Runtime carrier axes that witness generic size symbols in this function.
     pub(crate) current_shape_param_sources: FxHashMap<Symbol, IndexId>,
     /// Caller-owned binding witnesses used inside a nested call's index space.
@@ -1109,6 +1112,7 @@ impl<'a> TypeChecker<'a> {
             current_shape_return_expr: None,
             current_shape_argument: None,
             current_shape_fields: Vec::new(),
+            current_shape_element: false,
             current_shape_param_sources: FxHashMap::default(),
             current_shape_param_call_sources: FxHashMap::default(),
             shape_obligations: ShapeObligationTable::default(),

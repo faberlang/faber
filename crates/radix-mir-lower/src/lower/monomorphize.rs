@@ -238,7 +238,9 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     matches!(
         types.get_index(witness),
         IndexExpr::Runtime(
-            RuntimeExtentId::FunctionParameterAxis { .. } | RuntimeExtentId::FunctionParameterFieldAxis { .. }
+            RuntimeExtentId::FunctionParameterAxis { .. }
+                | RuntimeExtentId::FunctionParameterElementAxis { .. }
+                | RuntimeExtentId::FunctionParameterFieldAxis { .. }
         )
     )
 }
