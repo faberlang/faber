@@ -5,7 +5,8 @@ use super::{
 use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::selection::{Selectors, select};
 use crate::commands::corpus::{
-    CASE_TIMEOUT_SECS, Case, Expected, Outcome, RawExpected, TargetExpectation, judge_reject_tokens, load_suite,
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, RawExpected, TargetExpectation,
+    judge_reject_tokens, load_suite,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -735,7 +736,10 @@ esac
     let (entry_pass_row, entry_pass_log) = run_case_with_failure(false, false, true, false);
     assert_eq!(entry_pass_row["status"], "pass", "{entry_pass_row}");
     assert_eq!(entry_pass_row["phase"], "run", "{entry_pass_row}");
-    assert!(entry_pass_row.get("lower_command").is_none(), "{entry_pass_row}");
+    assert!(
+        entry_pass_row.get("lower_command").is_none(),
+        "{entry_pass_row}"
+    );
     assert_eq!(entry_pass_log, ["emit", "run"]);
 
     let (entry_row, entry_log) = run_case_with_failure(true, false, true, false);

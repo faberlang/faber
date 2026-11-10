@@ -1200,7 +1200,8 @@ fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: boo
         .expect
         .as_ref()
         .is_some_and(|expect| expect.check_only == Some(true));
-    let should_probe = row["status"] == "fail" || (target_scoped_check_only && row["status"] == "pass");
+    let should_probe =
+        row["status"] == "fail" || (target_scoped_check_only && row["status"] == "pass");
     if !allowed || !should_probe || !is_check_only_library_candidate(case) {
         return;
     }
