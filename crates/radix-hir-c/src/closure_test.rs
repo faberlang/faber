@@ -62,6 +62,32 @@ fn a_closure_returned_from_a_function_keeps_its_captures() {
 }
 
 #[test]
+fn effectful_function_factories_are_bound_in_argument_order() {
+    let code = emitted(
+        "fn make_one() → (int) → int {\n    print \"one\"\n    return int x ∴ x + 1\n}\nfn make_two() → (int) → int {\n    print \"two\"\n    return int x ∴ x + 2\n}\nfn apply((int) → int first, (int) → int second) → int {\n    return first(0) + second(0)\n}\nmain {\n    print apply(make_one(), make_two())\n}",
+    );
+    let first = code
+        .find(" = f_make_one(")
+        .unwrap_or_else(|| panic!("first factory is not bound:\n{code}"));
+    let second = code
+        .find(" = f_make_two(")
+        .unwrap_or_else(|| panic!("second factory is not bound:\n{code}"));
+    let first_type = code[..first]
+        .rfind("faber_fn ")
+        .expect("first factory temporary has the function carrier");
+    let second_type = code[..second]
+        .rfind("faber_fn ")
+        .expect("second factory temporary has the function carrier");
+    let first_temp = &code[first_type + "faber_fn ".len()..first];
+    let second_temp = &code[second_type + "faber_fn ".len()..second];
+    assert!(first < second, "{code}");
+    assert!(
+        code.contains(&format!("f_apply({first_temp}, {second_temp})")),
+        "{code}"
+    );
+}
+
+#[test]
 fn a_bool_closure_call_in_a_condition_is_parenthesized() {
     let code = emitted(
         "main {\n    let (int) → bool par ← int x → bool ∴ x % 2 ≡ 0\n    if par(4) {\n        print \"even\"\n    }\n}",
