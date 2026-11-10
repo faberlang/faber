@@ -1401,12 +1401,15 @@ impl Magnus {
             return Ok(Magnus::zero());
         }
         let count = usize::try_from(count).map_err(|_| MagnusError::Unrepresentable)?;
-        if count
-            .checked_add(self.mag.len() * LIMB_BITS + LIMB_BITS)
-            .is_none()
-        {
-            return Err(MagnusError::Unrepresentable);
-        }
+        let storage_bits = self
+            .mag
+            .len()
+            .checked_mul(LIMB_BITS)
+            .and_then(|bits| bits.checked_add(LIMB_BITS))
+            .ok_or(MagnusError::Unrepresentable)?;
+        count
+            .checked_add(storage_bits)
+            .ok_or(MagnusError::Unrepresentable)?;
         Ok(Magnus::from_parts(self.neg, shl_mag(&self.mag, count)))
     }
 

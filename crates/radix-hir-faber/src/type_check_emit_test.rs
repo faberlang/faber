@@ -17,7 +17,7 @@ use radix_types::{Primitive, Type, TypeTable};
 struct EnSurface;
 
 impl KeywordSurface for EnSurface {
-    fn keyword(&self, _kind: TokenKind) -> &str {
+    fn keyword(&self, _kind: TokenKind) -> &'static str {
         "keyword"
     }
 
@@ -29,7 +29,7 @@ impl KeywordSurface for EnSurface {
         }
     }
 
-    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+    fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
             TypeBindingKind::Primitive(Primitive::Numerus) => "int",
             TypeBindingKind::Primitive(Primitive::Nihil) => "none",

@@ -848,7 +848,7 @@ fn matmul_vjp_body_decomposes_into_transpose_plus_matmul() {
         "the 4×4 transpose is rank-2 [4,4] → [4,4]"
     );
     assert_eq!(transpose.statements, vec![0]);
-    assert!(transpose.consumes.is_empty());
+    assert_eq!(transpose.consumes.len(), 0);
     assert_eq!(
         transpose.produced,
         Some(MirLocalId(2)),
@@ -995,7 +995,7 @@ fn softmax_then_sum_axis_decomposes_into_two_transformer_subchains() {
     };
     assert_eq!(softmax_plan.axis, 1);
     assert_eq!(softmax.statements, vec![0]);
-    assert!(softmax.consumes.is_empty());
+    assert_eq!(softmax.consumes.len(), 0);
     assert_eq!(softmax.produced, Some(MirLocalId(1)));
 
     let reduction = &decomposition.subchains[1];
@@ -1115,7 +1115,7 @@ fn elementwise_subchain_carries_explicit_expression_plan() {
     let subchain = &decomposition.subchains[0];
     assert_eq!(subchain.plan, CollectionKernelPlan::Elementwise);
     assert_eq!(subchain.statements, vec![0]);
-    assert!(subchain.consumes.is_empty());
+    assert_eq!(subchain.consumes.len(), 0);
     assert_eq!(subchain.produced, Some(MirLocalId(2)));
     assert_eq!(subchain.outputs, vec![MirLocalId(2)]);
 
@@ -1156,7 +1156,7 @@ fn elementwise_mul_add_chain_carries_composed_expression_plan() {
     let subchain = &decomposition.subchains[0];
     assert_eq!(subchain.plan, CollectionKernelPlan::Elementwise);
     assert_eq!(subchain.statements, vec![0, 1]);
-    assert!(subchain.consumes.is_empty());
+    assert_eq!(subchain.consumes.len(), 0);
     assert_eq!(subchain.produced, Some(MirLocalId(4)));
     assert_eq!(subchain.outputs, vec![MirLocalId(4)]);
 
@@ -1208,7 +1208,7 @@ fn interleaved_recipe_slices_out_and_is_not_elementwise() {
         subchain.expression_plan().is_none(),
         "a recipe subchain must not carry an elementwise expression plan"
     );
-    assert!(subchain.consumes.is_empty());
+    assert_eq!(subchain.consumes.len(), 0);
     assert_eq!(subchain.produced, Some(MirLocalId(6)));
     assert_eq!(subchain.outputs, vec![MirLocalId(6)]);
 }
@@ -2082,8 +2082,8 @@ fn topology_control_uses_four_plan_kinds_without_position_logic() {
         decomposition.subchains[3].plan,
         CollectionKernelPlan::TreeReduction(_)
     ));
-    assert!(decomposition.subchains[0].consumes.is_empty());
-    assert!(decomposition.subchains[1].consumes.is_empty());
+    assert_eq!(decomposition.subchains[0].consumes.len(), 0);
+    assert_eq!(decomposition.subchains[1].consumes.len(), 0);
     assert_eq!(decomposition.subchains[2].consumes, vec![0, 1]);
     assert_eq!(decomposition.subchains[3].consumes, vec![2]);
 }
@@ -3497,9 +3497,10 @@ fn explicit_output_signature_binds_the_output_parameter_and_the_index() {
 }
 
 #[test]
-fn a_store_to_the_output_parameter_before_the_final_subchain_fails_closed() {
-    // `y ⇇ c` stores in the first subchain; the second matmul has nothing to
-    // bind the store to, so the body must refuse rather than drop it.
+fn an_output_parameter_stored_by_two_subchains_fails_closed() {
+    // `y ⇇ c` stores in the first subchain and `y ⇇ d` again in the second:
+    // an output parameter has one producing subchain, so the body must refuse
+    // rather than keep only one of the writes.
     let mut types = TypeTable::new();
     let mut function = two_matmul_output_parameter_function(&mut types);
     let r2 = rank2_tensor_ty(&mut types, [4, 2]);
@@ -3508,12 +3509,44 @@ fn a_store_to_the_output_parameter_before_the_final_subchain_fails_closed() {
         .insert(1, copy_statement(4, 6, r2));
     let validation = MirValidationContext::new(&types);
     let error = decompose_kernel_function(&function, &validation)
-        .expect_err("an early store to the output parameter must not be dropped");
+        .expect_err("an output parameter stored by two subchains must not decompose");
     assert!(
-        error.message.contains("only the final subchain"),
+        error.message.contains("in subchains 0 and 1"),
         "named refusal: {}",
         error.message
     );
+}
+
+#[test]
+fn each_subchain_binds_the_output_parameter_it_stores() {
+    // `c ← x·w; y ⇇ c; e ← x·v; z ⇇ e`: two independent matmuls, each copied
+    // into its own output parameter through a stage local. Each subchain is the
+    // indexed-view kernel of the parameter it stores, the first one included.
+    let mut types = TypeTable::new();
+    let x = rank2_tensor_ty(&mut types, [4, 3]);
+    let w = rank2_tensor_ty(&mut types, [3, 2]);
+    let r2 = rank2_tensor_ty(&mut types, [4, 2]);
+    let id = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Vacuum)));
+    let mut function = device_function(
+        &[(0, x), (1, w), (2, w), (3, r2), (4, r2), (5, id)],
+        vec![
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 6, r2),
+            copy_statement(3, 6, r2),
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 2], 7, r2),
+            copy_statement(4, 7, r2),
+        ],
+        None,
+        vacuum,
+    );
+    function.params[3].mode = MirParamMode::MutRef;
+    function.params[4].mode = MirParamMode::MutRef;
+    let validation = MirValidationContext::new(&types);
+    let decomposition = decompose_kernel_function(&function, &validation)
+        .expect("two matmuls storing two output parameters decompose");
+    assert_eq!(decomposition.subchains.len(), 2, "one subchain per matmul");
+    assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(3)));
+    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(4)));
 }
 
 #[test]

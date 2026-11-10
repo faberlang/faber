@@ -4,7 +4,7 @@ use super::build_device_program;
 use super::constructor::cycle_from;
 use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
 use crate::device::MirCompanionMap;
-use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
+use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends};
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
     DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
@@ -264,7 +264,7 @@ fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Public,
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local: None,
-                    refused_backends: Default::default(),
+                    refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
                 },
@@ -425,7 +425,7 @@ fn constructor_returns_program_and_semantics_from_validated_mir() {
     assert_eq!(device_program.results.len(), 1);
     assert_eq!(semantics.values.len(), 2);
     assert_eq!(semantics.bindings.len(), 2);
-    assert!(semantics.dependencies.is_empty());
+    assert_eq!(semantics.dependencies.len(), 0);
     device_program
         .validate_with_semantics(&semantics)
         .expect("constructor output passes the shared semantic gate");
@@ -1011,7 +1011,7 @@ fn constructor_binds_the_final_subchain_to_the_explicit_output_parameter() {
 /// matmul's subchain holds it, the second returns `e`) fails closed at the
 /// constructor with a named refusal instead of dropping the store.
 #[test]
-fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
+fn constructor_refuses_an_output_subchain_that_also_feeds_a_later_one() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let x = rank2_tensor_ty(&mut types, [4, 3]);
@@ -1055,9 +1055,9 @@ fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
         0,
         &fixture_metadata(&validated.program().functions),
     )
-    .expect_err("the early store to the output parameter has no kernel to carry it");
+    .expect_err("the subchain storing `y` also produces `c` for the second matmul");
     assert!(
-        error.to_string().contains("only the final subchain"),
+        error.to_string().contains("has no second output"),
         "named refusal: {error}"
     );
 }
@@ -2917,7 +2917,7 @@ fn single_lane_plan_is_selected_for_a_function_with_no_lane_loop() {
             &interner,
         )
         .expect("the single-lane shape has an ABI signature");
-    assert!(signature.builtin_inputs.is_empty());
+    assert_eq!(signature.builtin_inputs.len(), 0);
     assert_eq!(
         (
             signature.dispatch_size.x,
@@ -3597,7 +3597,7 @@ fn single_lane_named_kernel(
     }
 }
 
-/// Two SingleRun kernels that declare the same slot names and shapes own
+/// Two `SingleRun` kernels that declare the same slot names and shapes own
 /// their slots: the cross-kernel name join belongs to training and
 /// device-resident programs, so four distinct buffers result.
 #[test]

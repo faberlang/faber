@@ -4,7 +4,8 @@
 //! returns ordered text segments. HIR is cloned for local shape normalization;
 //! the input and its side tables are not mutated. Item kinds and annotations,
 //! entry annotations, entry body, argument binding, and async posture participate.
-//! Presentation and other semantic side tables are not independently compared.
+//! Presentation-only annotation brace spelling is normalized to the canonical
+//! bare form when an annotation has no fields or raw arguments.
 //!
 //! Debug renderings avoid a second field-by-field HIR walker, but make Debug
 //! spelling part of this internal comparison protocol. Spans and source anchors
@@ -91,6 +92,23 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     let mut hir = analysis.hir.clone();
     HandledBodyFlattener.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
+    normalize_empty_annotation_braces(&mut hir);
+    // The keyword head is represented as a `kernel`/`nucleum` annotation before stacked
+    // annotations during re-analysis. Its source position is syntax, not declaration meaning;
+    // normalize that marker to the trailing position while preserving all other annotation order.
+    for item in &mut hir.items {
+        let mut kernel_markers = Vec::new();
+        item.annotations.retain(|annotation| {
+            let family = analysis.interner.resolve(annotation.family);
+            if matches!(family, "kernel" | "nucleum") {
+                kernel_markers.push(annotation.clone());
+                false
+            } else {
+                true
+            }
+        });
+        item.annotations.extend(kernel_markers);
+    }
     // Keep renumbering state across all items and the entry so a reference to
     // an earlier definition cannot be compared as a new independent identity.
     let mut canon = Canonicalizer::new(analysis);
@@ -107,6 +125,25 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     let entry = format!("{:?} args={:?} async={}", hir.entry, hir.entry_args_name, hir.entry_is_async);
     segments.push(MeaningSegment { label: "entry".to_owned(), text: canon.canonicalize(&entry) });
     segments
+}
+
+/// Remove empty annotation brace spelling from the comparison clone.
+///
+/// The canonical emitter writes a bare marker for both authored `@ name` and
+/// `@ name { }`; the distinction is presentation-only and cannot survive a
+/// canonical round trip. Annotations with fields or raw arguments retain their
+/// brace shape because it remains part of the emitted syntax.
+fn normalize_empty_annotation_braces(hir: &mut radix_hir::HirModule) {
+    for annotation in hir
+        .items
+        .iter_mut()
+        .flat_map(|item| item.annotations.iter_mut())
+        .chain(hir.entry_annotations.iter_mut())
+    {
+        if annotation.fields.is_empty() && annotation.raw_args.is_empty() {
+            annotation.brace_authored = false;
+        }
+    }
 }
 
 /// Remove a handled body's statement-free wrapper around a tail block.

@@ -19,6 +19,13 @@ fn restricting_explicit_proba_replaces_include() {
 }
 
 #[test]
+fn wildcard_matching_handles_multiple_stars_and_utf8() {
+    assert!(path_pattern_matches("a**b*c", "a/βb/γc"));
+    assert!(path_pattern_matches("***", "nested/é"));
+    assert!(!path_pattern_matches("a*b", "a/βc"));
+}
+
+#[test]
 fn bare_stem_matches_proba_file_name() {
     assert!(path_pattern_matches("math", "math.proba"));
     assert!(path_pattern_matches("math", "nested/math.proba"));

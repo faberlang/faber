@@ -1,8 +1,10 @@
+#![allow(clippy::float_cmp)]
+
 //! K3 parser pins that the reduction operator words remain ordinary names
 //! outside the owned `reducta via` expression form.
 
 use crate::{ParseResult, parse};
-use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 
 /// Minimal pack-authoritative English surface for the reduction grammar.
 ///
@@ -73,7 +75,9 @@ fn bare_group_key_stops_before_reduction_coalesce_identity_in_both_locales() {
         ),
         (
             "reducta via maxima ex w apud [i] pro k[i] vel 0.5",
-            parse(lex("reducta via maxima ex w apud [i] pro k[i] vel 0.5")),
+            crate::test_support::parse_program_la(
+                "reducta via maxima ex w apud [i] pro k[i] vel 0.5",
+            ),
         ),
     ];
     for (source, result) in cases {
@@ -120,7 +124,7 @@ fn extrema_head_call_receiver_and_mid_expression_stay_ordinary() {
         "maxima + 1",
         "minima + 1",
     ] {
-        assert_parse_ok(&parse(lex(source)), source);
+        assert_parse_ok(&crate::test_support::parse_program_la(source), source);
     }
 
     // The English operator words have the same ordinary-name behavior.

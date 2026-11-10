@@ -738,12 +738,16 @@ fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompil
             Ok(build) => build,
             Err(diagnostics) => return compile_failure(diagnostics),
         };
-        let entry_wat = build
+        let Some(entry_wat) = build
             .modules
             .iter()
             .find(|module| module.is_entry)
             .map(|module| module.wat.clone())
-            .unwrap_or_default();
+        else {
+            return compile_failure(vec![crate::package_diagnostic_error(
+                "internal invariant: Wasm package build contains no entry module",
+            )]);
+        };
         PackageCompileResult {
             compile_result: CompileResult {
                 output: Some(radix_module::Output::WasmText(

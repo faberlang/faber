@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{
+    FuncSig, NumericWidth, ParamType, Primitive, SemanticParamMode, Type, TypeTable,
+};
 
 /// The four tests in this executable run concurrently, and each one builds the
 /// same archive into the same profile directory. Holding this lock for the
@@ -110,19 +112,19 @@ fn build_archive() -> PathBuf {
         .expect("profile directory name");
 
     let archive = profile_dir.join("libfaber_rt_clif.a");
-    let mut build = Command::new(env!("CARGO"));
-    build
+    let mut command = Command::new(env!("CARGO"));
+    command
         .args(["build", "--locked", "-p", "faber-host-clif"])
         .arg("--target-dir")
         .arg(target_dir)
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     if profile != "debug" {
-        build.args(["--profile", profile]);
+        command.args(["--profile", profile]);
     }
     // Hold the guard through both the build and the check below.
     let _guard = ARCHIVE_LOCK
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if archive_is_current(&archive) {
         wait_for_archive(&archive);
@@ -134,14 +136,16 @@ fn build_archive() -> PathBuf {
         if attempt > 1 {
             std::thread::sleep(Duration::from_secs(5));
         }
-        let built = build.output().expect("run cargo build -p faber-host-clif");
-        if built.status.success() {
+        let build_result = command
+            .output()
+            .expect("run cargo build -p faber-host-clif");
+        if build_result.status.success() {
             break;
         }
         let output = format!(
             "{}{}",
-            String::from_utf8_lossy(&built.stdout),
-            String::from_utf8_lossy(&built.stderr),
+            String::from_utf8_lossy(&build_result.stdout),
+            String::from_utf8_lossy(&build_result.stderr),
         );
         assert!(
             is_transient_build_failure(&output),
@@ -458,6 +462,240 @@ fn build_and_run(
 }
 
 #[test]
+fn collection_map_calls_a_function_value_held_in_a_local() {
+    let mut types = TypeTable::new();
+    let number_id = types.primitive(Primitive::Numerus);
+    let list_id = types.array(number_id);
+    let callback_id = types.function(FuncSig {
+        type_params: Vec::new(),
+        params: vec![ParamType {
+            ty: number_id,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: number_id,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let number = MirType::semantic(number_id);
+    let list = MirType::semantic(list_id);
+    let callback = MirType::semantic(callback_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+
+    let mapper = function(
+        0,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: number,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: number,
+            mutable: false,
+            span: span(),
+        }],
+        vec![temp(0, number)],
+        vec![block(
+            0,
+            vec![assign(
+                MirPlace::temp(MirTempId(0)),
+                0,
+                number,
+                binary(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ),
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        )],
+        number,
+    );
+    let source = MirPlace::local(MirLocalId(0));
+    let callback_place = MirPlace::local(MirLocalId(1));
+    let result = MirPlace::local(MirLocalId(2));
+    let index = MirPlace::local(MirLocalId(3));
+    let mut item = source.clone();
+    item.projections
+        .push(MirProjection::Index(MirOperand::Place(index.clone())));
+    let entry = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: callback,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: list,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: number,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![
+            temp(0, number),
+            temp(1, bivalens),
+            temp(2, number),
+            temp(3, number),
+        ],
+        vec![
+            block(
+                0,
+                vec![
+                    statement(MirStatementKind::Construct {
+                        destination: source.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    1,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    2,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    3,
+                                ))),
+                            ]),
+                        },
+                    }),
+                    assign(
+                        callback_place.clone(),
+                        1,
+                        callback,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                            MirFunctionId(0),
+                        ))),
+                    ),
+                    statement(MirStatementKind::Construct {
+                        destination: result.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(Vec::new()),
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        2,
+                        number,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    ),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                            args: vec![MirOperand::Place(source.clone())],
+                            return_ty: number,
+                        },
+                    }),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![assign(
+                    MirPlace::temp(MirTempId(1)),
+                    3,
+                    bivalens,
+                    binary(
+                        MirBinOp::Lt,
+                        MirOperand::Place(index.clone()),
+                        MirOperand::Temp(MirTempId(0)),
+                    ),
+                )],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(1)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        4,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(item)),
+                    ),
+                    statement(MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        callee: MirCallee::Value(MirOperand::Place(callback_place)),
+                        args: vec![MirOperand::Temp(MirTempId(2))],
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+                            args: vec![
+                                MirOperand::Place(result.clone()),
+                                MirOperand::Temp(MirTempId(3)),
+                            ],
+                            return_ty: vacuum,
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        5,
+                        number,
+                        binary(
+                            MirBinOp::Add,
+                            MirOperand::Place(index),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                3,
+                vec![nota(MirOperand::Place(result), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let program = MirProgram {
+        functions: vec![mapper, entry],
+    };
+    let run = build_and_run("map-function-value", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&run.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "[2, 3, 4]\n");
+}
+
+#[test]
 fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let text = MirType::semantic(types.primitive(Primitive::Textus));
@@ -473,10 +711,9 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     main.locals = (0..6)
         .map(|id| {
             let ty = match id {
-                0 => nested_map,
+                0 | 5 => nested_map,
                 1 | 3 | 4 => outer_map,
                 2 => value,
-                5 => nested_map,
                 _ => unreachable!(),
             };
             MirLocal {
@@ -600,6 +837,167 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     );
 }
 
+fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgram, TypeTable) {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let element = MirType::semantic(types.primitive(if integer {
+        Primitive::Numerus
+    } else {
+        Primitive::Fractus
+    }));
+    let list = MirType::semantic(types.array(element.semantic_id()));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let (first, second, stored) = if integer {
+        (
+            MirConstant::Int(-7),
+            MirConstant::Int(11),
+            MirConstant::Int(-4),
+        )
+    } else {
+        (
+            MirConstant::Float(1.5),
+            MirConstant::Float(2.5),
+            MirConstant::Float(9.25),
+        )
+    };
+    let projection = || {
+        let index = MirOperand::Constant(MirConstant::Int(index));
+        if proven {
+            MirProjection::ProvenIndex(index)
+        } else {
+            MirProjection::Index(index)
+        }
+    };
+    let cell = || MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(1)),
+        projections: vec![projection()],
+    };
+    program.functions[1]
+        .temps
+        .extend([temp(1, list), temp(2, element)]);
+    program.functions[1].blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(first)),
+                    MirAggregateItem::Operand(MirOperand::Constant(second)),
+                ]),
+            },
+        }),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            10,
+            element,
+            MirValueKind::Operand(MirOperand::Place(cell())),
+        ),
+        assign(
+            cell(),
+            11,
+            element,
+            MirValueKind::Operand(MirOperand::Constant(stored)),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            12,
+            element,
+            MirValueKind::Operand(MirOperand::Place(cell())),
+        ),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ]);
+    (program, types)
+}
+
+#[test]
+fn proven_f64_list_reads_and_writes_link_and_run() {
+    let (program, types) = projected_list_program(1, true, false);
+    let run = build_and_run("proven-f64-list", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n9.25\n"
+    );
+}
+
+#[test]
+fn proven_i64_list_reads_and_writes_link_and_run() {
+    let (program, types) = projected_list_program(1, true, true);
+    let run = build_and_run("proven-i64-list", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n-4\n"
+    );
+}
+
+#[test]
+fn list_index_controls_keep_native_bounds_traps() {
+    for (name, index, proven, integer, message) in [
+        (
+            "proven-f64-negative",
+            -1,
+            true,
+            false,
+            "expected non-negative numerus index",
+        ),
+        (
+            "proven-f64-out-of-range",
+            2,
+            true,
+            false,
+            "array index out of bounds",
+        ),
+        (
+            "ordinary-list-out-of-range",
+            2,
+            false,
+            false,
+            "array index out of bounds",
+        ),
+        (
+            "proven-i64-negative",
+            -1,
+            true,
+            true,
+            "expected non-negative numerus index",
+        ),
+        (
+            "proven-i64-out-of-range",
+            2,
+            true,
+            true,
+            "array index out of bounds",
+        ),
+        (
+            "ordinary-i64-out-of-range",
+            2,
+            false,
+            true,
+            "array index out of bounds",
+        ),
+    ] {
+        let (program, types) = projected_list_program(index, proven, integer);
+        let run = build_and_run(name, &program, &types, &mut Interner::new());
+        assert_eq!(run.status.code(), Some(70), "{name}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains(message),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
 #[test]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);
@@ -641,6 +1039,70 @@ fn division_by_zero_exits_one_with_a_named_trap() {
         String::from_utf8_lossy(&run.stderr).contains("numerus division failed"),
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn power_of_two_division_preserves_signed_floor_results() {
+    let types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let cases = [
+        (MirBinOp::Div, -9, 2, -5),
+        (MirBinOp::Mod, -9, 2, 1),
+        (MirBinOp::Div, 7, 2, 3),
+        (MirBinOp::Mod, 7, 2, 1),
+        (MirBinOp::Div, i64::MIN, 2, i64::MIN / 2),
+        (MirBinOp::Mod, i64::MIN, 2, 0),
+        (MirBinOp::Div, -9, 4, -3),
+        (MirBinOp::Mod, -9, 4, 3),
+        (MirBinOp::Div, -10, 3, -4),
+        (MirBinOp::Mod, -10, 3, 2),
+        (MirBinOp::Div, -9, -2, 4),
+        (MirBinOp::Mod, -9, -2, -1),
+    ];
+    let mut tail = Vec::new();
+    for (index, &(op, lhs, rhs, _)) in cases.iter().enumerate() {
+        let id = u32::try_from(index + 1).expect("fixture index fits u32");
+        tail.push(assign(
+            MirPlace::temp(MirTempId(id)),
+            id,
+            number,
+            binary(
+                op,
+                MirOperand::Constant(MirConstant::Int(lhs)),
+                MirOperand::Constant(MirConstant::Int(rhs)),
+            ),
+        ));
+        tail.push(nota(MirOperand::Temp(MirTempId(id)), vacuum));
+    }
+    let temps = (1..=cases.len())
+        .map(|id| temp(u32::try_from(id).expect("fixture index fits u32"), number))
+        .collect();
+    let (program, _) = fixture(tail, temps);
+    let (_, table) = fixture(vec![], vec![]);
+    let run = build_and_run(
+        "power-of-two-division",
+        &program,
+        &table,
+        &mut Interner::new(),
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let expected = cases
+        .iter()
+        .fold(String::new(), |mut output, (_, _, _, want)| {
+            output.push_str(&want.to_string());
+            output.push('\n');
+            output
+        });
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        format!("3628800\n1.5\ntrue\n{expected}")
     );
 }
 

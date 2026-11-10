@@ -52,10 +52,12 @@ fn the_whole_width_range_never_reaches_the_wire_as_a_ranged_type() {
 
 #[test]
 fn the_wire_schema_version_moved_with_the_new_type_variant() {
-    assert!(
-        crate::artifact::SCHEMA_VERSION >= 50,
-        "Type::RangedInt is part of the serialized type enum from schema 50"
-    );
+    const {
+        assert!(
+            crate::artifact::SCHEMA_VERSION >= 50,
+            "Type::RangedInt is part of the serialized type enum from schema 50"
+        );
+    }
 }
 
 #[test]

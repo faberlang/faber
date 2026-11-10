@@ -104,6 +104,8 @@ pub(crate) enum Value {
     Decimal,
     /// An optional: a pointer that may be `NULL`, or a presence-flag struct.
     Opt(Inner),
+    /// A structural record stored by value, identified by its table-local type ID.
+    Record(u32),
     /// A bare `none` placeholder, initially `(0)`, printed as the locale's none word.
     /// This is not an absent payload inside `Opt`; binding can replace its dummy text.
     None,
@@ -134,6 +136,7 @@ impl From<Ty> for Value {
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
+            Ty::Record(id) => Value::Record(id),
             Ty::Float => Value::Float,
             Ty::Float32 => Value::Float32,
             Ty::Decimal => Value::Decimal,
@@ -171,9 +174,9 @@ pub(crate) struct Operand {
     pub(crate) stored: Option<Ty>,
 }
 
-/// An integer expression in `int64_t` that sets `faber_o` on any overflow,
-/// and the helpers its text calls. Only a consumer that declares `faber_o` and
-/// can fall back to the exact form may use it (see `Emitter::store_exact`).
+/// An integer expression in `int64_t` that sets `faber_o` when exact re-evaluation
+/// is required, and the helpers its text calls. Only a consumer that declares `faber_o`
+/// and can fall back to the exact form may use it (see `Emitter::store_exact`).
 #[derive(Debug, Clone)]
 pub(crate) struct Narrow {
     /// Speculative expression referencing the consumer's local `faber_o` flag.
@@ -192,16 +195,17 @@ impl Narrow {
         }
     }
 
-    /// `name(left, right, &faber_o)`, or `name(left, right)` for the floor
-    /// helpers, which cannot overflow for the divisors admitted by `runtime_arithmetic`.
-    /// Callers supply only those five helper kinds; other tags select remainder.
+    /// `name(left, right, &faber_o)` for checked operations, or `name(left, right)`
+    /// for floor operations with a provably safe divisor. A checked remainder also uses
+    /// the flag to request exact handling of a zero divisor or `INT64_MIN % -1`.
     fn join(helper: Helper, left: &Narrow, right: &Narrow) -> Self {
         let (name, flag) = match helper {
             Helper::AddO => ("faber_add_o", true),
             Helper::SubO => ("faber_sub_o", true),
             Helper::MulO => ("faber_mul_o", true),
             Helper::FdivI64 => ("faber_fdiv_i64", false),
-            _ => ("faber_fmod_i64", false),
+            Helper::FmodI64 => ("faber_fmod_i64", false),
+            _ => ("faber_fmod_o", true),
         };
         let tail = if flag { ", &faber_o" } else { "" };
         let mut helpers = left.helpers.clone();
@@ -573,6 +577,7 @@ impl Emitter<'_> {
                 ..
             } => match classify(self.types, *target)? {
                 Ty::Genus(def_id) => self.construct_entries(def_id, entries),
+                Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
                 _ => Err(unsupported("object literal that is not a genus")),
             },
@@ -603,10 +608,14 @@ impl Emitter<'_> {
             } => self.payload_type_test(*positive, subject, *ty),
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {
-                if !type_args.is_empty() || arm.is_some() {
+                if arm.is_some() {
                     return Err(unsupported("generic or propagating call"));
                 }
-                self.call(callee, args)
+                if type_args.is_empty() {
+                    self.call(callee, args)
+                } else {
+                    self.generic_call(callee, type_args, args)
+                }
             }
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
@@ -853,6 +862,98 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value.value).with_effect(true))
     }
 
+    /// Specialize the C backend's direct identity-generic subset at a concrete type argument.
+    /// Other generic function shapes fail closed by name; ordinary generic declarations remain
+    /// dormant until a call reaches them, like other source functions.
+    fn generic_call(
+        &mut self,
+        callee: &HirExpression,
+        type_args: &[radix_types::TypeId],
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Path(def_id) = &callee.kind else {
+            return Err(unsupported("generic call through a value"));
+        };
+        let def_id = *def_id;
+        let Some(function) = self.generic_functions.get(&def_id).cloned() else {
+            if self.generics.contains(&def_id) {
+                return Err(unsupported("generic function"));
+            }
+            return Err(unsupported("call to a function outside the program"));
+        };
+        if !Self::is_identity_generic(&function, self.types) {
+            return Err(unsupported("generic or propagating call"));
+        }
+        if type_args.len() != 1 {
+            return Err(unsupported("generic or propagating call"));
+        }
+        let class = classify(self.types, type_args[0])?;
+        if returns(self.types, type_args[0])? != Some(class) {
+            return Err(unsupported("generic identity with a void-like type"));
+        }
+        let key = (def_id, type_args[0]);
+        let name = if let Some(name) = self.generic_instance_names.get(&key) {
+            name.clone()
+        } else {
+            let raw = self.names.resolve_symbol(function.name);
+            let name = self
+                .items_scope
+                .claim(&format!("f_{raw}_generic_{}_{}", def_id.0, type_args[0].0));
+            let c_type = self.c_type(class)?;
+            let parameter = &function.params[0];
+            let Some(kind) = self.names.binding_kind(parameter.def_id) else {
+                return Err(unsupported(
+                    "generic parameter the name catalog does not classify",
+                ));
+            };
+            let parameter_name = radix_codegen_shared::names::prefixed_binding_name(
+                kind,
+                self.names.resolve_symbol(parameter.name),
+            );
+            let return_space = if c_type.ends_with('*') { "" } else { " " };
+            let mut prototype_params = Vec::new();
+            let mut definition_params = Vec::new();
+            if self.arena {
+                prototype_params.push("faber_arena *".to_owned());
+                definition_params.push("faber_arena *faber_a".to_owned());
+            }
+            prototype_params.push(c_type.clone());
+            definition_params.push(format!("{c_type} {parameter_name}"));
+            let params = if prototype_params.is_empty() {
+                "void".to_owned()
+            } else {
+                prototype_params.join(", ")
+            };
+            let named_params = definition_params.join(", ");
+            let prototype = format!("static {c_type}{return_space}{name}({params});\n");
+            let arena_mark = if self.arena {
+                "    (void)faber_a;\n"
+            } else {
+                ""
+            };
+            let definition = format!(
+                "static {c_type}{return_space}{name}({named_params}) {{\n{arena_mark}    return {parameter_name};\n}}\n"
+            );
+            self.need_class(class);
+            self.generic_instance_names.insert(key, name.clone());
+            self.generic_instances.push(crate::GenericInstance {
+                prototype,
+                definition,
+            });
+            name
+        };
+        self.emit_call(
+            &name,
+            &[class],
+            &[false],
+            &[Omission::Required],
+            Some(class),
+            None,
+            None,
+            args,
+        )
+    }
+
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
     /// Computed callees are refused; argument stores are handled by the selected route.
     fn call(
@@ -949,6 +1050,56 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(true))
+    }
+
+    /// Recognize the single type-parameter identity shape that can be specialized without
+    /// rewriting HIR types; every other generic body remains an explicit C-target refusal.
+    fn is_identity_generic(
+        function: &radix_hir::HirFunction,
+        types: &radix_types::TypeTable,
+    ) -> bool {
+        if function.type_params.len() != 1
+            || function.type_params[0].kind != radix_syntax::GenericParamKind::Typus
+            || function.params.len() != 1
+            || function.err_ty.is_some()
+            || function.cli_args.is_some()
+            || function.is_async
+            || function.is_generator
+            || function.is_kernel
+            || function.nucleum_fragment
+            || function.is_vertex
+            || function.is_fragment
+            || function.test.is_some()
+        {
+            return false;
+        }
+        let generic = &function.type_params[0];
+        let parameter = &function.params[0];
+        if generic.default.is_some()
+        || parameter.mode != radix_hir::HirParamMode::Owned
+        || parameter.optional
+        || parameter.default.is_some()
+        || !matches!(types.get(parameter.ty), radix_types::Type::Param(name) if *name == generic.name)
+        || !function.ret_ty.is_some_and(|ty| {
+            matches!(types.get(ty), radix_types::Type::Param(name) if *name == generic.name)
+        })
+    {
+        return false;
+    }
+        let Some(body) = &function.body else {
+            return false;
+        };
+        if body.expr.is_some() || body.statements.len() != 1 {
+            return false;
+        }
+        matches!(
+            &body.statements[0].kind,
+            radix_hir::HirStatementKind::Redde(Some(value))
+                if matches!(
+                    &value.kind,
+                    HirExpressionKind::Path(returned_def_id) if *returned_def_id == parameter.def_id
+                )
+        )
     }
 
     /// An `ad '<route>' [opener]` stream value: the leaf wrapper for its
@@ -1526,6 +1677,7 @@ impl Emitter<'_> {
                 Err(error) => return Err(error),
             },
             Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
+            Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
             // `Void` also represents call-argument addresses, not a C value to declare.
             // Function carriers are left inline; this path has no function declarator.
             Value::Void | Value::Func(_) => return Ok(String::new()),
@@ -2103,6 +2255,19 @@ impl Emitter<'_> {
         if op == HirBinOp::Coalesce {
             return self.coalesce(left, right);
         }
+        let left_instans = left
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        let right_instans = right
+            .ty
+            .and_then(|ty| crate::ty::instans_precision(self.types, ty));
+        if left_instans.is_some() || right_instans.is_some() {
+            let (Some(left_precision), Some(right_precision)) = (left_instans, right_instans)
+            else {
+                return Err(unsupported("comparison of an instant with a non-instant"));
+            };
+            return self.instans_binary(op, left, right, left_precision, right_precision);
+        }
         // `x ∈ a‥b` / `x ∈ a…b`: range membership, before the range value is
         // evaluated as an expression.
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
@@ -2192,6 +2357,43 @@ impl Emitter<'_> {
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
         }
+    }
+
+    /// Compare instant epoch-nanosecond carriers at the coarser declared precision.
+    ///
+    /// The runtime comparison uses floor buckets, so pre-epoch instants follow the same
+    /// Euclidean truncation rule as the shared instant contract. Both operands are sequenced
+    /// before the helper call, preserving ordinary expression effects.
+    fn instans_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        left_precision: u8,
+        right_precision: u8,
+    ) -> Result<Operand, CodegenError> {
+        let glyph = match op {
+            HirBinOp::Lt => "<",
+            HirBinOp::Gt => ">",
+            HirBinOp::LtEq => "<=",
+            HirBinOp::GtEq => ">=",
+            HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
+            HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
+            other => return Err(unsupported(binary_name(other))),
+        };
+        let mut operands = [self.expr(left)?, self.expr(right)?];
+        if operands.iter().any(|operand| operand.value != Value::Int) {
+            return Err(unsupported("comparison of non-instant carriers"));
+        }
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        self.support.need_ints();
+        let text = format!(
+            "(faber_instans_compare({}, {left_precision}, {}, {right_precision}) {glyph} 0)",
+            l.text, r.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
     }
 
     /// Emit width-preserving raw-bits logic, shifts, and unsigned comparisons.
@@ -2528,10 +2730,10 @@ impl Emitter<'_> {
 
     /// Arithmetic with at least one runtime operand. Division and remainder
     /// of an `int64_t` by a constant other than 0 and -1 stay in `int64_t`
-    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Everything else
-    /// is an exact helper call, carrying a 64-bit fast form when the operands are pure
-    /// `int64_t` expressions. The divisor optimization also requires a signed-64-bit
-    /// constant; modular `wide` operations bypass both fast forms.
+    /// because neither a zero divisor nor `INT64_MIN / -1` can occur. Other exact
+    /// operations carry a 64-bit fast form when both operands are pure narrow expressions.
+    /// A variable remainder retries exactly for a zero divisor or `INT64_MIN % -1`;
+    /// modular `wide` operations bypass both fast forms.
     fn runtime_arithmetic(
         &mut self,
         op: HirBinOp,
@@ -2578,6 +2780,7 @@ impl Emitter<'_> {
             HirBinOp::Sub => Some(Helper::SubO),
             HirBinOp::Mul => Some(Helper::MulO),
             _ if safe_divisor => floor,
+            HirBinOp::Mod => Some(Helper::FmodO),
             _ => None,
         };
         let narrow = match (fast, &l.narrow, &r.narrow) {
@@ -2594,9 +2797,9 @@ impl Emitter<'_> {
     }
 
     /// Narrow an exact runtime value into an `int64_t` cell. With a fast form
-    /// the value is computed in `int64_t` first, and only an overflow
-    /// re-evaluates it exactly through `faber_store_i64`; the expression is
-    /// required to be pure whenever it carries `narrow`, so evaluating it twice cannot show.
+    /// the value is computed in `int64_t` first, and a flagged retry re-evaluates
+    /// it exactly through `faber_store_i64`; the expression is required to be pure
+    /// whenever it carries `narrow`, so evaluating it twice cannot show.
     /// `value` must be an integer carrier; `at` is a C string expression naming the
     /// store in a runtime range failure. Requests store and fast-form helpers.
     pub(crate) fn store_exact(&mut self, value: &Operand, at: &str) -> String {
@@ -2626,11 +2829,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Int).with_effect(value.effect))
     }
 
-    /// Evaluate a speculative `int64_t` form, using `exact` only after overflow.
+    /// Evaluate a speculative `int64_t` form, using `exact` when a helper flags a retry.
     /// `exact` is already-emitted C source including the consumer's store or fit check.
-    /// The local `faber_o` flag accumulates overflow across the fast-form tree; the C
+    /// The local `faber_o` flag accumulates retries across the fast-form tree; the C
     /// conditional prevents eager evaluation of the fallback. This is safe only under
-    /// the operand's no-visible-effects invariant, since overflowing work is re-evaluated.
+    /// the operand's no-visible-effects invariant, since flagged work is re-evaluated.
     /// Without a fast form, returns `exact` unchanged and requests no extra helpers.
     fn fast_or(&mut self, value: &Operand, exact: String) -> String {
         let Some(narrow) = &value.narrow else {

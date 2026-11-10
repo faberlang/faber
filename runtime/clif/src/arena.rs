@@ -29,6 +29,13 @@ struct Chunk {
     used: usize,
 }
 
+/// Arena-resident destructor record for an object with heap-owning fields.
+struct DropNode {
+    previous: *mut DropNode,
+    value: *mut u8,
+    drop_value: unsafe fn(*mut u8),
+}
+
 /// Header size rounded to the chunk alignment, so the bump base keeps the
 /// allocation alignment of the chunk itself.
 pub(crate) const HEADER: usize = size_of::<Chunk>().next_multiple_of(CHUNK_ALIGN);
@@ -55,8 +62,7 @@ pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
 /// (device steps are declined), so no locking is needed.
 pub struct Arena {
     current: UnsafeCell<*mut Chunk>,
-    /// Values initialized by `put` that need destruction, in insertion order.
-    drops: UnsafeCell<Vec<DropObligation>>,
+    drops: UnsafeCell<*mut DropNode>,
     /// Test-only count of `alloc_raw` calls, so tests can bound how many
     /// fresh runs a sequence of operations allocates.
     #[cfg(test)]
@@ -77,7 +83,7 @@ impl Arena {
     pub(crate) fn new() -> Self {
         Self {
             current: UnsafeCell::new(std::ptr::null_mut()),
-            drops: UnsafeCell::new(Vec::new()),
+            drops: UnsafeCell::new(std::ptr::null_mut()),
             #[cfg(test)]
             allocations: Cell::new(0),
         }
@@ -142,21 +148,36 @@ impl Arena {
     }
 
     /// Store one value and return its stable address. Values with drop glue
-    /// are destroyed exactly once, newest first, when the arena is released.
-    /// Values without drop glue add no destruction obligation.
+    /// are destroyed exactly once, newest first, while the arena chunks remain
+    /// live.
     pub(crate) fn put<T>(&self, value: T) -> *mut T {
         let slot = self.alloc_raw(size_of::<T>(), align_of::<T>()).cast::<T>();
         // SAFETY: `slot` is freshly allocated for one `T`.
         unsafe { slot.write(value) };
         if std::mem::needs_drop::<T>() {
-            // SAFETY: the arena is single-threaded and `slot` remains valid
-            // until its chunks are released. Its obligation is recorded once.
-            unsafe { &mut *self.drops.get() }.push(DropObligation {
-                address: slot.cast(),
-                drop_value: drop_value::<T>,
-            });
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors the requested alignment
+            let node = self
+                .alloc_raw(size_of::<DropNode>(), align_of::<DropNode>())
+                .cast::<DropNode>();
+            // SAFETY: `node` is fresh and the recorded payload remains live
+            // until the arena is dropped. The linked list is arena-resident.
+            unsafe {
+                node.write(DropNode {
+                    previous: *self.drops.get(),
+                    value: slot.cast(),
+                    drop_value: drop_arena_value::<T>,
+                });
+                *self.drops.get() = node;
+            }
         }
         slot
+    }
+
+    /// Store a heap-owning value and run its destructor when the arena drops.
+    /// This explicit spelling is useful at call sites where ownership matters;
+    /// `put` also records the obligation automatically.
+    pub(crate) fn put_drop<T>(&self, value: T) -> *mut T {
+        self.put(value)
     }
 
     /// Store a UTF-8 text handle as `[native i64 length][bytes]` in the arena.
@@ -169,6 +190,7 @@ impl Arena {
         // SAFETY: `slot` is aligned for the length header and spans the
         // checked header-plus-bytes extent.
         unsafe {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
             slot.cast::<i64>().write(length);
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot.add(size_of::<i64>()), bytes.len());
         }
@@ -195,16 +217,14 @@ impl Arena {
 
 impl Drop for Arena {
     fn drop(&mut self) {
-        // Destroy payloads while their backing chunks are still live. Reverse
-        // insertion order mirrors stack-like ownership dependencies.
-        let drops = unsafe { &mut *self.drops.get() };
-        for obligation in drops.drain(..).rev() {
-            // SAFETY: each address was initialized by put and has one
-            // obligation; no manual destruction may consume it separately.
-            unsafe { (obligation.drop_value)(obligation.address) };
+        // SAFETY: single-threaded runtime; destroy heap-owning payloads while
+        // their arena storage is live, then release the chunk chain.
+        let mut node = unsafe { *self.drops.get() };
+        while let Some(found) = unsafe { node.as_mut() } {
+            let previous = found.previous;
+            unsafe { (found.drop_value)(found.value) };
+            node = previous;
         }
-        // SAFETY: single-threaded runtime; dropping walks the chunk chain and
-        // releases each chunk with the layout it was allocated under.
         let mut chunk = unsafe { *self.current.get() };
         while let Some(found) = unsafe { chunk.as_mut() } {
             let previous = found.previous;
@@ -220,59 +240,10 @@ impl Drop for Arena {
     }
 }
 
-/// A type-erased destruction obligation for one initialized arena value.
-struct DropObligation {
-    address: *mut (),
-    drop_value: unsafe fn(*mut ()),
-}
-
-/// Monomorphized destructor stored alongside an arena address.
-unsafe fn drop_value<T>(address: *mut ()) {
-    // SAFETY: caller supplies the original aligned address of an initialized T.
-    unsafe { std::ptr::drop_in_place(address.cast::<T>()) };
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Arena;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static DROPS: AtomicUsize = AtomicUsize::new(0);
-
-    struct Counted;
-
-    impl Drop for Counted {
-        fn drop(&mut self) {
-            DROPS.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
-    #[test]
-    fn arena_drops_owned_values_once() {
-        DROPS.store(0, Ordering::SeqCst);
-        let arena = Arena::new();
-        let _value = arena.put(Counted);
-        drop(arena);
-        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn arena_copy_values_add_no_drop_obligation() {
-        let arena = Arena::new();
-        arena.put(42_u64);
-        // SAFETY: test uses the arena exclusively and observes its obligations.
-        assert!(unsafe { &*arena.drops.get() }.is_empty());
-    }
-
-    #[test]
-    fn arena_drops_inf_bignum_payload() {
-        let arena = Arena::new();
-        let handle = crate::inf::__faber_clif_v1_inf_wide(&arena, 0, 1);
-        // This value requires Magnus' owned digit storage, which is released by
-        // the arena's registered drop obligation.
-        assert_eq!(unsafe { crate::inf::text(handle) }, "18446744073709551616");
-        drop(arena);
-    }
+/// Destroy one arena-resident payload of the concrete type recorded by `put`.
+unsafe fn drop_arena_value<T>(value: *mut u8) {
+    // SAFETY: `put::<T>` recorded this exact pointer and type.
+    unsafe { value.cast::<T>().drop_in_place() };
 }
 
 /// Serve one request from `chunk` when its free tail fits, advancing the
@@ -518,6 +489,7 @@ fn arena_ref(arena: *const Arena) -> &'static Arena {
 /// entrypoints, whose hidden context travels as an opaque C pointer.
 pub(crate) trait ArenaPointer {
     fn put<T>(self, value: T) -> *mut T;
+    fn put_drop<T>(self, value: T) -> *mut T;
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T];
     fn put_text(self, value: &[u8]) -> *mut u8;
 }
@@ -525,6 +497,10 @@ pub(crate) trait ArenaPointer {
 impl ArenaPointer for *const Arena {
     fn put<T>(self, value: T) -> *mut T {
         arena_ref(self).put(value)
+    }
+
+    fn put_drop<T>(self, value: T) -> *mut T {
+        arena_ref(self).put_drop(value)
     }
 
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T] {
@@ -583,5 +559,48 @@ impl<'a, T: Copy> IntoIterator for &'a mut ArenaBuf<T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.as_mut_slice().iter_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Arena;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+    struct Counted;
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn arena_drops_owned_values_once() {
+        DROPS.store(0, Ordering::SeqCst);
+        let arena = Arena::new();
+        arena.put(Counted);
+        drop(arena);
+        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn arena_copy_values_add_no_drop_obligation() {
+        let arena = Arena::new();
+        arena.put(42_u64);
+        // SAFETY: test uses the arena exclusively and observes its drop list.
+        assert!(unsafe { *arena.drops.get() }.is_null());
+    }
+
+    #[test]
+    fn arena_drops_inf_bignum_payload() {
+        let arena = Arena::new();
+        let handle = crate::inf::__faber_clif_v1_inf_wide(&raw const arena, 0, 1);
+        // This value requires Magnus' owned digit storage, released by the
+        // arena's registered drop obligation.
+        assert_eq!(unsafe { crate::inf::text(handle) }, "18446744073709551616");
+        drop(arena);
     }
 }

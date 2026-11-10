@@ -583,7 +583,7 @@ fn hostile_chunk_case_server(side_body: &[u8]) -> String {
         .expect("write timeout");
     client.write_all(side_body).expect("write");
     let message = server.join().expect("server");
-    assert!(!message.is_empty());
+    assert_ne!(message, "");
     message
 }
 
@@ -619,6 +619,13 @@ fn server_rejects_non_hex_chunk_size() {
     let _guard = crate::test_support::handle_table_guard();
     let message = hostile_chunk_request("zzzz");
     assert!(message.contains("invalid chunk size"), "{message}");
+}
+
+#[test]
+fn server_rejects_chunk_size_line_over_limit_even_when_terminated() {
+    let _guard = crate::test_support::handle_table_guard();
+    let message = hostile_chunk_request(&"0".repeat(super::MAX_CHUNK_LINE));
+    assert!(message.contains("chunk size line too long"), "{message}");
 }
 
 #[test]

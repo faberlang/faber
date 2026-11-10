@@ -377,30 +377,34 @@ pub fn manifest_build_target(target: Option<&str>, path: &Path) -> Result<Target
     // the wild keep parsing.
     let spelling = if raw == "typescript" { "ts" } else { raw };
     match Target::from_spelling(spelling) {
-        None => Err(Box::new(
-            crate::package_diagnostic_error(format!(
-                "faber.toml build.target '{raw}' is not a build target; use one of: {}",
-                manifest_build_target_spellings()
+        None => {
+            let accepted = manifest_build_target_spellings();
+            Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml build.target '{raw}' is not a build target; use one of: {accepted}"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_build_target_unsupported")
+                .with_arg("target", raw.to_owned())
+                .with_arg("accepted", accepted),
             ))
-            .with_file(path.display().to_string())
-            .with_arg("issue", "package_build_target_unsupported")
-            .with_arg("target", raw.to_owned())
-            .with_arg("accepted", manifest_build_target_spellings()),
-        )),
+        }
         Some(target) if is_manifest_build_target(target) => Ok(target),
         // Only `MirStepper` / `MirAmd` reach this arm (the guard above takes
         // every eligible target).
-        Some(internal) => Err(Box::new(
-            crate::package_diagnostic_error(format!(
-                "faber.toml build.target '{internal}' is an internal compiler target with no \
-                 package build route; use one of: {}",
-                manifest_build_target_spellings()
+        Some(internal) => {
+            let accepted = manifest_build_target_spellings();
+            Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml build.target '{internal}' is an internal compiler target with no \
+                     package build route; use one of: {accepted}"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_build_target_internal")
+                .with_arg("target", internal.to_string())
+                .with_arg("accepted", accepted),
             ))
-            .with_file(path.display().to_string())
-            .with_arg("issue", "package_build_target_internal")
-            .with_arg("target", internal.to_string())
-            .with_arg("accepted", manifest_build_target_spellings()),
-        )),
+        }
     }
 }
 
@@ -427,15 +431,15 @@ pub fn validate_target_tables(
     else {
         return Ok(());
     };
+    let accepted = manifest_build_target_spellings();
     Err(Box::new(
         crate::package_diagnostic_error(format!(
-            "faber.toml [target.{key}] is not a target; use one of: {}",
-            manifest_build_target_spellings()
+            "faber.toml [target.{key}] is not a target; use one of: {accepted}"
         ))
         .with_file(path.display().to_string())
         .with_arg("issue", "package_target_table_unknown")
         .with_arg("target", key.clone())
-        .with_arg("accepted", manifest_build_target_spellings()),
+        .with_arg("accepted", accepted),
     ))
 }
 

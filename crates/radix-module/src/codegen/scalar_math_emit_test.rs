@@ -126,7 +126,11 @@ fn rust_f32_computes_in_f64_and_rounds_back() {
             function.name(),
             out.code
         );
-        // Never the carrier's trapping methods or the unresolved Latin name.
-        assert!(!out.code.contains(&format!(".{}(", function.latin_name())), "{}", out.code);
+        // Standard trig names are also their canonical Latin keys now, so
+        // those expected Rust method calls must not be mistaken for an
+        // unresolved locale spelling. Retain the guard for translated names.
+        if function.latin_name() != function.name() {
+            assert!(!out.code.contains(&format!(".{}(", function.latin_name())), "{}", out.code);
+        }
     }
 }

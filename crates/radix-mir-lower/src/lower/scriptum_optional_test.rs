@@ -99,8 +99,6 @@ impl Fixture {
 fn optional_template_return_formats_as_text_before_wrapping_and_validates() {
     let fixture = Fixture::new();
 
-    // This is the exact validator failure previously surfaced as
-    // `error[PKG001:invalid_mir_format_string_runtime_call_does_not_return_textus]`.
     let mut old_builder = fixture.builder();
     let old_result = old_builder.runtime_call_value(
         MirIntrinsic::FormatString { template: fixture.template },

@@ -8,8 +8,7 @@ summary = "A byte buffer cannot be regrouped into wider bit elements without an 
 syntax = "octeti ↦ list<b16> — rejected"
 related = ["bits", "↦"]
 locale = "en"
-no_expected = "rejects"
-diagnostic = "SEM016:bits_via_clause_required"
+diagnostics = ["SEM016:bits_via_clause_required"]
 
 [case.expect]
 check_only = true

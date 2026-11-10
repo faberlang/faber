@@ -1,3 +1,5 @@
+#![allow(clippy::assert_is_empty)]
+
 //! Tests for comment and trivia preservation in parsed syntax trees.
 //!
 //! Contract: leading `#` comments and blank lines attach as `Trivia` on the following statement;

@@ -665,7 +665,7 @@ fn hybrid_ssm_unservable_state_layout_fails_closed() {
 fn row_major_strides_place_the_innermost_axis_first() {
     assert_eq!(row_major_strides(&[5, 3, 8, 4]), vec![96, 32, 4, 1]);
     assert_eq!(row_major_strides(&[7]), vec![1]);
-    assert!(row_major_strides(&[]).is_empty());
+    assert_eq!(row_major_strides(&[]).len(), 0);
 }
 
 #[test]

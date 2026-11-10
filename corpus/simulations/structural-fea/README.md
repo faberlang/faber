@@ -1,6 +1,6 @@
 # Structural finite element analysis
 
-A Faber physics spike for static, three-dimensional, isotropic linear
+A verified Faber solver for static, three-dimensional, isotropic linear
 elasticity. Faber builds a fully integrated eight-node hexahedral element,
 applies the global stiffness operator without assembling a global matrix,
 solves for displacement with Jacobi-preconditioned conjugate gradients, and
@@ -9,12 +9,18 @@ per element.
 
 This is scenario code. Consolidation into a simulation library is future work.
 
-Parallel work is paused at an intermediate checkpoint. The original F64 solver
-below remains verified. Standalone F32 operator primitives pass on CPU workers
-and Metal; the newer factored operator currently fails device-route controls
-and is explicitly unfinished. A full F32 device solver, configurable execution
-launcher and performance comparison remain pending; the repository's private
-working records hold the resume details.
+Parallel work resumed from the paused checkpoint. The original F64 solver
+below remains verified. The F32 factored operator passes its controls on the
+reference route, on CPU workers, and on Metal, and `src/device_solver.fab`
+assembles it into an end-to-end accelerated solve: Jacobi-preconditioned
+conjugate gradients over the factored operator with stress and von Mises
+recovery, launched per route with run flags (`--device`, `--threads`,
+`--partitions`; the source never names a placement). Qualification receipts
+live in `corpus/acceptance/structural-fea/receipts/` (dated directories;
+`2026-11-08-device-solver` qualifies the device solver against the F64 host
+oracle). The paused-operator checkpoint in the private working records is
+resolved: its exit-70 divergence no longer reproduces — the device routes
+refused at the engine level first, and that host-half refusal is fixed.
 
 ## Run
 
@@ -58,10 +64,22 @@ For a small interpreted check, explicitly select the MIR reference route:
 target/debug/faber run corpus/simulations/structural-fea --device reference
 ```
 
-The commands above run the native Rust or interpreted host F64 solver. The
-current Cranelift JIT declines that package with `PKG001:clif-subset`. The
-standalone device experiments use separate entry files and do not yet provide
-an accelerated end-to-end solver.
+The commands above run the native Rust or interpreted host F64 solver; the
+package also builds and runs through the Cranelift JIT (`faber build
+corpus/simulations/structural-fea --target clif`). The F32 device solver is a
+separate entry file with the same fourteen arguments:
+
+```sh
+target/debug/faber run corpus/simulations/structural-fea/src/device_solver.fab \
+  --device cpu --threads 8 --strict-engine -- \
+  beam 16 4 4 1 .1 .1 7e10 .3 0 0 -1000 1e-2 3000
+```
+
+Its printed summary is comparable to the host solver's; the F32 iteration
+target is coarser than the F64 one (see the receipts for the stated
+per-case agreement bounds). The standalone device experiments
+(`device_controls`, `partial_controls`, `partial_probe`) check the operator
+primitives on every route.
 
 ## Results
 
@@ -132,4 +150,4 @@ magnifies displacement 100 times. Its colors are distinct from center stress
 and do not show a converged surface peak.
 
 Arbitrary CAD import, mesh generation, cutouts and topology optimization remain
-future spike work. [PROVENANCE.md](PROVENANCE.md) names the mathematical sources.
+future work. [PROVENANCE.md](PROVENANCE.md) names the mathematical sources.

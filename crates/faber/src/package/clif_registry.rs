@@ -213,6 +213,7 @@ fn unpack(handle: i64) -> Option<(usize, u32)> {
 pub(super) struct RootStack {
     base: *mut i64,
     top: usize,
+    frames: Vec<usize>,
 }
 
 impl RootStack {
@@ -221,6 +222,7 @@ impl RootStack {
         Self {
             base: Box::into_raw(words).cast::<i64>(),
             top: 0,
+            frames: Vec::new(),
         }
     }
 
@@ -232,23 +234,34 @@ impl RootStack {
             .checked_add(count)
             .filter(|end| *end <= ROOT_WORDS)?;
         // SAFETY: `top..end` is inside the allocation, checked above.
+        let frame_start = self.top;
         let frame = unsafe {
-            let frame = self.base.add(self.top);
+            let frame = self.base.add(frame_start);
             ptr::write_bytes(frame, 0, count);
             frame
         };
         self.top = end;
+        self.frames.push(frame_start);
         Some(frame)
     }
 
-    /// Close the frame at `base` and every frame above it. An address outside the open frames
-    /// closes nothing.
+    /// Close the frame returned at `base` and every frame above it. An address that is not an
+    /// open frame base closes nothing.
     pub(super) fn leave(&mut self, base: *mut i64) {
         let start = self.base as usize;
         let address = base as usize;
-        if address >= start && address <= start + self.top * size_of::<i64>() {
-            self.top = (address - start) / size_of::<i64>();
-        }
+        let Some(offset) = address
+            .checked_sub(start)
+            .filter(|offset| offset % size_of::<i64>() == 0)
+            .map(|offset| offset / size_of::<i64>())
+        else {
+            return;
+        };
+        let Some(frame) = self.frames.iter().rposition(|&frame| frame == offset) else {
+            return;
+        };
+        self.top = offset;
+        self.frames.truncate(frame);
     }
 
     /// Every published word.

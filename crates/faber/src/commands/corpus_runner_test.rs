@@ -18,6 +18,7 @@ fn case(args: &[&str]) -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -196,6 +197,8 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
         [
             "check",
             "--lower",
+            "--target",
+            "runner",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -377,7 +380,7 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
 fn runner_lower_standard_checks_then_lowers() {
     assert_eq!(
         runner_lower_args(&case(&[])),
-        ["check", "--lower", "/d/main.fab"]
+        ["check", "--lower", "--target", "runner", "/d/main.fab"]
     );
 }
 
@@ -466,6 +469,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
         "runner",
         &BTreeMap::new(),
         &BTreeMap::new(),
+        None,
     )
 }
 
@@ -715,6 +719,71 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
         .expect("a header without the key is ordinary");
     assert!(plain.target.reject_tokens.is_empty());
     assert!(matches!(plain.target.outcome, Outcome::Pass));
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let token = "SEM010:gradient_expression_unsupported";
+    for target in ["c", "clif", "go", "llvm", "python", "rust", "ts", "runner"] {
+        let loaded = super::load_suite(&suite, target)
+            .unwrap_or_else(|error| panic!("{target}: reference suite loads: {error}"));
+        let case = loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "reject/gradient/selected-gradient-reject.fab")
+            .unwrap_or_else(|| panic!("{target}: selected-gradient exemplar exists"));
+        assert!(
+            case.target.rejects,
+            "{target}: shared oracle is a rejection"
+        );
+        assert_eq!(
+            case.target.reject_tokens,
+            [token],
+            "{target}: shared identity"
+        );
+        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+
+        let refusal = Output {
+            status: ExitStatus::from_raw(65 << 8),
+            stdout: Vec::new(),
+            stderr: format!("error[{token}] analysis").into_bytes(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &refusal),
+            Some(("rejected", None)),
+            "{target}: the reference diagnostic is judged before the expected phase"
+        );
+
+        let successful_compile = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: b"target output".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &successful_compile)
+                .expect("the reject oracle judges a successful compilation")
+                .0,
+            "fail",
+            "{target}: successful compilation is a negative witness"
+        );
+
+        let different_diagnostic = Output {
+            status: ExitStatus::from_raw(65 << 8),
+            stdout: Vec::new(),
+            stderr: b"error[SEM009:other_issue] analysis".to_vec(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &different_diagnostic)
+                .expect("the reject oracle judges a different diagnostic")
+                .0,
+            "fail",
+            "{target}: a different diagnostic is a negative witness"
+        );
+    }
 }
 
 #[test]
@@ -1196,6 +1265,7 @@ fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
     dir
 }
 
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 fn a_suite_without_target_tables_serves_every_standard_target() {
     // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
@@ -1267,6 +1337,12 @@ fn write_package(dir: &Path) {
     fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
 }
 
+#[cfg(all(
+    feature = "hir-go",
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "device"
+))]
 #[test]
 fn known_results_pin_targets_the_case_header_leaves_open() {
     let dir = tempfile::tempdir().expect("tempdir");

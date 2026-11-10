@@ -26,7 +26,7 @@ const ROWLESS_LATIN_STEMS: &[&str] = &[
 
 #[test]
 fn declaration_scan_covers_functions_types_modules_variants_and_test_names() {
-    let source = r#"
+    let source = r"
         mod rowless_module {
             fn emit_filum_sum() {}
             struct OctetiBuffer;
@@ -38,7 +38,7 @@ fn declaration_scan_covers_functions_types_modules_variants_and_test_names() {
             #[test]
             fn rowless_test_name() {}
         }
-    "#;
+    ";
     let scrubbed = radix_hygiene::scrub_rust_source(source);
     let names = declaration_identifiers(&scrubbed);
 
@@ -112,8 +112,8 @@ fn workspace_identifiers_follow_naming_ratchets() {
     println!(
         "naming baselines: mixed_pair_identifiers={mixed_pairs}, rowless_latin_identifiers={rowless}"
     );
-    assert_ratchet("mixed_pair_identifiers", mixed_pairs);
-    assert_ratchet("rowless_latin_identifiers", rowless);
+    assert_ratchet("mixed_pair_identifiers", mixed_pairs, &root);
+    assert_ratchet("rowless_latin_identifiers", rowless, &root);
 }
 
 #[test]
@@ -178,16 +178,27 @@ fn budget(name: &str) -> usize {
         .unwrap_or_else(|| panic!("missing {name} in naming_budgets.toml"))
 }
 
-fn assert_ratchet(name: &str, observed: usize) {
+fn assert_ratchet(name: &str, observed: usize, root: &Path) {
     let ceiling = budget(name);
     assert!(
         observed <= ceiling,
         "{name} ratchet exceeded: found {observed}, budget {ceiling}; use the internal English spelling and remove rowless Latin words"
     );
-    assert!(
-        observed >= ceiling,
-        "{name} count fell to {observed} from budget {ceiling}; lower {name} in crates/radix-hygiene/tests/naming_budgets.toml"
-    );
+
+    // radix-mir-metal is private-only and omitted by the public export, so its
+    // presence distinguishes the private workspace from the exported tree.
+    if root.join("crates/radix-mir-metal").is_dir() {
+        assert!(
+            observed >= ceiling,
+            "{name} count fell to {observed} from budget {ceiling}; lower {name} in crates/radix-hygiene/tests/naming_budgets.toml"
+        );
+    } else {
+        let public_floor = budget(&format!("{name}_public_floor"));
+        assert!(
+            observed >= public_floor,
+            "{name} count fell to {observed} from public-export floor {public_floor}; update {name}_public_floor in crates/radix-hygiene/tests/naming_budgets.toml"
+        );
+    }
 }
 
 fn construct_spelling_pairs(root: &Path) -> Vec<(String, String)> {
@@ -217,7 +228,7 @@ fn pack_rows(path: &Path) -> Vec<(String, String, String)> {
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed[1..trimmed.len() - 1].to_owned();
+            trimmed[1..trimmed.len() - 1].clone_into(&mut section);
         } else if let Some((key, value)) = trimmed.split_once('=')
             && let Some(value) = parse_toml_string(value.trim())
         {
@@ -235,7 +246,7 @@ fn pack_message_fields(path: &Path) -> Vec<(usize, String)> {
     for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed[1..trimmed.len() - 1].to_owned();
+            trimmed[1..trimmed.len() - 1].clone_into(&mut section);
         } else if section.starts_with("diagnostics.")
             && let Some((key, value)) = trimmed.split_once('=')
             && matches!(key.trim(), "message" | "help")
@@ -316,9 +327,7 @@ fn words(text: &str) -> Vec<String> {
         }
         if ch.is_ascii_uppercase() && !word.is_empty() {
             let previous = chars[index - 1];
-            let next_is_lower = chars
-                .get(index + 1)
-                .is_some_and(|next| next.is_ascii_lowercase());
+            let next_is_lower = chars.get(index + 1).is_some_and(char::is_ascii_lowercase);
             if previous.is_ascii_lowercase()
                 || previous.is_ascii_digit()
                 || (previous.is_ascii_uppercase() && next_is_lower)

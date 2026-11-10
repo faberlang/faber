@@ -28,7 +28,7 @@ use radix_lexer::Span;
 
 /// Every source must have an interval type; a non-range member diagnoses here.
 const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
-/// N ranges bind N binders; a count mismatch never binds partially.
+/// Source and binder counts must match; recovery installs only paired bindings.
 const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
     "itera_range_source_binder_arity_mismatch";
 /// A binder spelling may not also name an extent reference.

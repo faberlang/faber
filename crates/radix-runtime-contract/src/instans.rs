@@ -361,15 +361,29 @@ fn parse_numeric_offset(zone: &str) -> Option<i32> {
     };
     let rest = &zone[1..];
     let minutes = if let Some((hours, mins)) = rest.split_once(':') {
-        offset_hhmm_minutes(hours.parse().ok()?, mins.parse().ok()?)?
+        offset_hhmm_minutes(
+            parse_two_ascii_digits(hours)?,
+            parse_two_ascii_digits(mins)?,
+        )?
     } else if rest.len() == 4 {
-        offset_hhmm_minutes(rest.get(0..2)?.parse().ok()?, rest.get(2..4)?.parse().ok()?)?
+        offset_hhmm_minutes(
+            parse_two_ascii_digits(rest.get(0..2)?)?,
+            parse_two_ascii_digits(rest.get(2..4)?)?,
+        )?
     } else if rest.len() == 2 {
-        offset_hhmm_minutes(rest.parse().ok()?, 0)?
+        offset_hhmm_minutes(parse_two_ascii_digits(rest)?, 0)?
     } else {
         return None;
     };
     Some(sign * minutes as i32)
+}
+
+fn parse_two_ascii_digits(text: &str) -> Option<u32> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 2 || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 /// Whole minutes of an offset from its hour/minute fields, rejecting the

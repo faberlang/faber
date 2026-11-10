@@ -61,6 +61,28 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+const DECLINED_PROGRAM: &str = r#"
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {
+        print item.data
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
+}
+"#;
+
 /// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
 /// when stderr carries no coded error diagnostic.
 fn first_error_code(stderr: &str) -> Option<&str> {
@@ -119,13 +141,20 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
-    // The plain route is the JIT lane, byte for byte.
+    // Both default and explicit clif-jit use the JIT route. The runner now accepts this AIR-only
+    // program too; route receipts distinguish its execution path from the JIT.
     assert_eq!(plain.status, jit.status);
+    assert!(plain.stderr.starts_with("engine: clif-jit\n"), "{plain:?}");
+    assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
     assert_eq!(plain.stdout, jit.stdout, "stdout");
     assert_eq!(plain.stderr, jit.stderr, "stderr");
-    // ... and not the runner, which refuses this program by name.
-    assert_eq!(runner.status, Some(65), "{:?}", runner.stderr);
-    assert!(runner.stderr.contains("TARGETLANE001"));
+    assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
+    assert_eq!(runner.stdout, plain.stdout);
+    assert!(
+        runner
+            .stderr
+            .starts_with("engine: runner (explicit reference)\n")
+    );
     assert_eq!(plain.stdout, b"42\n");
 }
 
@@ -257,7 +286,11 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&source),
+    );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
     assert_ne!(plain.status, Some(0), "{plain:?}");
@@ -272,6 +305,7 @@ fn kernel_declaring_inputs_keep_the_device_route() {
 /// (`run_cli_root_*_option_executes_without_cargo_or_rust_emit`,
 /// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side statement of the
 /// same contracts.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn cli_options_and_file_imports_bind_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -326,11 +360,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 
     let declined = dir.path().join("declined.fab");
-    fs::write(
-        &declined,
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("fixture");
+    fs::write(&declined, DECLINED_PROGRAM).expect("fixture");
     for flags in [&["run"][..], &["run", "--debug"][..]] {
         let refusal = outcome(faber().args(flags).arg(&declined));
         assert_eq!(refusal.status, Some(69), "{refusal:?}");
@@ -340,6 +370,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
         );
         assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
         assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
+        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
         assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
         assert!(
             !refusal.stderr.contains("strict engine mode"),
@@ -357,7 +388,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             .arg(&declined),
     );
     assert_eq!(reference.status, Some(0), "{reference:?}");
-    assert_eq!(reference.stdout, b"before\n18446744073709551615\n");
+    assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     assert!(
         reference
             .stderr
@@ -366,7 +397,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
     );
 }
 
-/// A declined package whose JIT host lowering cannot represent a u64 conversion.
+/// A package whose host JIT decline is pinned by the Sermo runtime calls.
 fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     let package = dir.join("declined");
     let source_dir = package.join("src");
@@ -378,11 +409,7 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
         ),
     )
     .expect("package manifest");
-    fs::write(
-        source_dir.join("main.fab"),
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
-    )
-    .expect("package entry");
+    fs::write(source_dir.join("main.fab"), DECLINED_PROGRAM).expect("package entry");
     package
 }
 
@@ -400,7 +427,7 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
             "--stats",
-            b"before\n18446744073709551615\n",
+            b"salve\n1\nvale\n",
         ),
         (
             "shuffle seed",
@@ -487,16 +514,21 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
     let declined = declined_package(dir.path(), "");
-    let manifest_strict = dir.path().join("manifest");
-    fs::create_dir_all(&manifest_strict).expect("manifest dir");
-    let manifest_strict = declined_package(&manifest_strict, "\n[run]\nstrict-engine = true\n");
+    #[cfg(feature = "device-runtime")]
+    let manifest_strict = {
+        let manifest = dir.path().join("manifest");
+        fs::create_dir_all(&manifest).expect("manifest dir");
+        declined_package(&manifest, "\n[run]\nstrict-engine = true\n")
+    };
 
-    let cases: Vec<(&str, Outcome, &str)> = vec![
-        (
-            "jit decline",
-            outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
-            "clif-jit",
-        ),
+    let mut cases: Vec<(&str, Outcome, &str)> = Vec::new();
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "jit decline",
+        outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
+        "clif-jit",
+    ));
+    cases.extend([
         (
             "stats",
             outcome(
@@ -515,12 +547,13 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             ),
             "--shuffle-seed",
         ),
-        (
-            "manifest key",
-            outcome(faber().arg("run").arg(&manifest_strict)),
-            "clif-jit",
-        ),
-    ];
+    ]);
+    #[cfg(feature = "device-runtime")]
+    cases.push((
+        "manifest key",
+        outcome(faber().arg("run").arg(&manifest_strict)),
+        "clif-jit",
+    ));
     for (name, result, argument) in cases {
         assert_eq!(result.status, Some(69), "{name}: {result:?}");
         assert!(result.stdout.is_empty(), "{name}: the program never ran");
@@ -1361,8 +1394,8 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
 }
 
-/// A kernel program whose host half the JIT declines (this fixture includes a host u64 conversion
-/// the JIT cannot lower) is refused before the host program runs. An explicit reference route
+/// A kernel program whose host half the JIT declines (this fixture's Sermo runtime call is not
+/// supported by the JIT) is refused before the host program runs. An explicit reference route
 /// still executes it quietly.
 #[cfg(feature = "device-runtime")]
 #[test]
@@ -1374,6 +1407,15 @@ fn a_declined_host_half_is_refused_unless_reference_was_requested() {
         &source,
         format!(
             r#"import from "norma:fs" fsys
+
+fn count_items(channel s) → int {{
+    mut int n ← 0
+    for from s.recv<string>().cursor() let item {{
+        print item.data
+        n ← n + 1
+    }}
+    return n
+}}
 
 @ kernel
 @ public
@@ -1391,9 +1433,14 @@ main {{
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
     poke(src, 0 ↦ i32, mut dst)
     print dst[[1]]
-    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
-    let u64 number ← raw ↦ u64 via Le
-    print number
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.recv<string>().get()
+    print first?.data
     do {{
         fsys.write_file("{}", "written")
     }}
@@ -1408,7 +1455,7 @@ main {{
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert_eq!(oracle.stdout, b"3.0\n18446744073709551615\n", "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\nsalve\n1\nvale\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
     fs::remove_file(&written).expect("reset");
 
@@ -1472,6 +1519,7 @@ fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
     );
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_runs_a_size_generic_allocating_helper() {
     let result = strict_cpu_kernel_run(
@@ -1500,6 +1548,7 @@ main {
     assert_strict_cpu_jit_success(result, "size-generic allocation");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_passes_a_class_argument_to_a_size_generic_helper() {
     let result = strict_cpu_kernel_run(
@@ -1533,6 +1582,7 @@ main {
     assert_strict_cpu_jit_success(result, "class argument to a generic helper");
 }
 
+#[cfg(feature = "device-runtime")]
 #[test]
 fn strict_jit_writes_back_a_mutable_class_field_argument() {
     let result = strict_cpu_kernel_run(
@@ -1565,7 +1615,7 @@ main {
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
 }
 
-fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));
     fs::write(&entry, source).expect("write kernel program");
@@ -1593,7 +1643,7 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
         .any(|line| line.starts_with(METAL_RECEIPT))
     {
         eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
-        return;
+        return reference.stdout;
     }
     assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
     assert!(
@@ -1604,6 +1654,7 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
         metal.stdout, reference.stdout,
         "{name}: Metal output differs from --device reference"
     );
+    reference.stdout
 }
 
 #[test]
@@ -1698,4 +1749,1453 @@ main {
 "#,
         "strict_jit_metal_matches_reference_mutable_class_field",
     );
+}
+
+/// A lane kernel whose tensors are all `mut` outputs takes its lane domain from the first one,
+/// as a one-`mut` in-place kernel does, so it dispatches on the device instead of failing ABI
+/// synthesis for want of a read-only input.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_lane_kernel_with_only_mut_tensors_runs_on_the_device() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("fill.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel fill<size C>(mut tensor<f32, [C, 4]> kc, mut tensor<f32, [C, 4]> vc) → void {\n    for from kc at [c, j] thread lane let old {\n        kc[[c, j]] ← ((c * 7 + j * 3) % 11 ↦ f32) * 0.0625\n        vc[[c, j]] ← ((c * 3 + j * 5) % 17 ↦ f32) * 0.0625\n    }\n}\n\nmain {\n    mut tensor<f32, [8, 4]> kc ← tensor<f32, [8, 4]> {}\n    mut tensor<f32, [8, 4]> vc ← tensor<f32, [8, 4]> {}\n    fill(mut kc, mut vc)\n    print kc[[1, 1]]\n    print vc[[7, 3]]\n}\n",
+    )
+    .expect("fixture");
+    let run = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(run.status, Some(0), "{run:?}");
+    // kc[1, 1] = (7 + 3) % 11 / 16; vc[7, 3] = (21 + 15) % 17 / 16.
+    assert_eq!(run.stdout, b"0.625\n0.125\n", "{run:?}");
+}
+
+/// When the device session declines a kernel the host calls, the strict refusal names the
+/// kernel and carries the session's reason, not an anonymous `shader function` gap.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_declined_kernel_is_named_in_the_strict_refusal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = dir.path().join("declined.fab");
+    fs::write(
+        &program,
+        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
+    )
+    .expect("fixture");
+    let refusal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&program),
+    );
+    assert_eq!(refusal.status, Some(69), "{refusal:?}");
+    assert!(
+        refusal.stdout.is_empty(),
+        "the program never ran: {refusal:?}"
+    );
+    assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+    assert!(
+        refusal
+            .stderr
+            .contains("shader function `bad` was not admitted to the device"),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.stderr.contains("more than one output parameter"),
+        "{refusal:?}"
+    );
+}
+
+/// A generic kernel whose body writes with `⇇` and lives in another module of the package is
+/// instantiated from its template at package level. The template takes the device form in its own
+/// unit, so the `⇇` is the output-buffer store the matmul recipe writes rather than a host copy
+/// that no device recipe accepts, and the imported GEMV runs on Metal like a local one.
+#[test]
+fn an_imported_generic_glyph_kernel_runs_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let package = dir.path();
+    fs::create_dir_all(package.join("src")).expect("source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src/ops.fab"),
+        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw · gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
+    )
+    .expect("module");
+    fs::write(
+        package.join("src/main.fab"),
+        "import from \"./ops\" ops\n\nmain {\n    mut tensor<f32, [6, 5]> w ← tf32[6, 5] {}\n    mut tensor<f32, [5]> x ← tf32[5] {}\n    mut tensor<f32, [6]> y ← tf32[6] {}\n    ops.fill2(mut w)\n    ops.fill1(mut x)\n    ops.gemv(w, x, mut y)\n    for range 0 ‥ 6 let i {\n        print y[[i]] * 32.0\n    }\n}\n",
+    )
+    .expect("entry");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
+    assert_eq!(
+        reference.stdout, b"10.0\n-19.0\n40.0\n-44.0\n-18.0\n41.0\n",
+        "{reference:?}"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(package),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    assert_eq!(metal.stdout, reference.stdout, "{metal:?}");
+}
+
+/// A matrix × vector product runs on Metal for any K and any row count: K below one four-wide
+/// load per invocation, K with a remainder past the four-wide loop (`K % 4` of 1, 2 and 3), and
+/// rows that end inside a workgroup's tile, at literal and run-time shapes. The values are exact
+/// small dyadics, so any summation order gives the reference interpreter's bits.
+#[test]
+fn a_matrix_vector_product_covers_every_k_remainder_on_metal() {
+    let source = format!(
+        r#"{PROJECTION_FILLS}
+@ kernel
+@ public
+fn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{
+    gmy ⇇ gmw · gmx
+}}
+
+fn checksum<size N>(tensor<f32, [N]> y) → f64 {{
+    mut f64 total ← 0.0
+    for range 0 ‥ N let r {{
+        total ← total + (y[[r]] ↦ f64) * 32.0 * ((r + 1) ↦ f64)
+    }}
+    return total
+}}
+
+main {{
+    mut tensor<f32, [13, 7]> w1 ← tf32[13, 7] {{}}
+    mut tensor<f32, [7]> x1 ← tf32[7] {{}}
+    mut tensor<f32, [13]> y1 ← tf32[13] {{}}
+    fill2(mut w1)
+    fill1(mut x1)
+    gemv(w1, x1, mut y1)
+    print checksum(y1)
+    mut tensor<f32, [20, 130]> w2 ← tf32[20, 130] {{}}
+    mut tensor<f32, [130]> x2 ← tf32[130] {{}}
+    mut tensor<f32, [20]> y2 ← tf32[20] {{}}
+    fill2(mut w2)
+    fill1(mut x2)
+    gemv(w2, x2, mut y2)
+    print checksum(y2)
+    mut tensor<f32, [9, 1029]> w3 ← tf32[9, 1029] {{}}
+    mut tensor<f32, [1029]> x3 ← tf32[1029] {{}}
+    mut tensor<f32, [9]> y3 ← tf32[9] {{}}
+    fill2(mut w3)
+    fill1(mut x3)
+    gemv(w3, x3, mut y3)
+    print checksum(y3)
+    let int rows ← 11
+    let int width ← 263
+    let size R ← rows
+    let size K ← width
+    mut tensor<f32, [size R, size K]> w4 ← tf32[size R, size K] {{}}
+    mut tensor<f32, [size K]> x4 ← tf32[size K] {{}}
+    mut tensor<f32, [size R]> y4 ← tf32[size R] {{}}
+    fill2(mut w4)
+    fill1(mut x4)
+    gemv(w4, x4, mut y4)
+    print checksum(y4)
+}}
+"#
+    );
+    let stdout = assert_strict_metal_jit_matches_reference(&source, "gemv_k_remainders");
+    assert_eq!(String::from_utf8_lossy(&stdout).lines().count(), 4);
+}
+
+/// A kernel's run-time checks run on Metal: a range stepping by a run-time value, and a
+/// conversion without a `⊥` default in a `⇥ string` kernel, whose failure the launching host
+/// catches with the same text as the reference.
+#[test]
+fn kernel_run_time_checks_pass_like_the_reference_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 scale) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← (i ↦ f32) * scale
+    }
+}
+
+@ kernel
+@ public
+fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
+    for from x at [i] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 8 step s let j {
+            acc ← acc + x[[j]]
+        }
+        o[[i]] ← acc + v
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via Floor
+    }
+}
+
+main {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> o ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    fill(mut x, 1.0)
+    strided(x, mut o, 3)
+    print o[[2]]
+    fill(mut x, 0.75)
+    floor_all(x, mut oi)
+    print oi[[5]]
+    fill(mut x, 1.0e10)
+    do {
+        floor_all(x, mut oi)
+        print "converted"
+    } catch err {
+        print err
+    }
+}
+"#,
+        "kernel_run_time_checks",
+    );
+    // 0 + 3 + 6 plus lane 2's own 2; floor(5 * 0.75); lane 1's 1e10 does not fit `i32`.
+    assert_eq!(
+        String::from_utf8_lossy(&stdout),
+        "11.0\n3\nfractus to numerus conversion out of range\n"
+    );
+}
+
+/// A failed kernel run-time check traps on Metal with its site's text: a store of a negative
+/// value into a `u32` cell, and a range step that is not positive. The reference traps too.
+#[test]
+fn kernel_run_time_check_failures_trap_on_metal() {
+    let cases = [
+        (
+            "store_trap",
+            r#"@ kernel
+@ public
+fn fill(mut tensor<i32, [8]> f, i32 base) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn narrow(tensor<i32, [8]> xi, mut tensor<u32, [8]> ou) → void {
+    for from xi at [i] thread lane let v {
+        ou[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<i32, [8]> xi ← ti32[8] {}
+    mut tensor<u32, [8]> ou ← tensor<u32, [8]> {}
+    fill(mut xi, -3)
+    narrow(xi, mut ou)
+    print ou[[0]]
+}
+"#,
+            "a value does not fit in `u32`",
+        ),
+        (
+            "step_trap",
+            r#"@ kernel
+@ public
+fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
+    for from x at [i] thread lane let v {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 8 step s let j {
+            acc ← acc + x[[j]]
+        }
+        o[[i]] ← acc
+    }
+}
+
+main {
+    let tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> o ← tf32[8] {}
+    strided(x, mut o, 0)
+    print o[[0]]
+}
+"#,
+            "range step must be positive",
+        ),
+    ];
+    for (name, source, text) in cases {
+        let dir = tempfile::tempdir().expect("scratch");
+        let entry = dir.path().join(format!("{name}.fab"));
+        fs::write(&entry, source).expect("write kernel program");
+        let reference = outcome(
+            faber()
+                .args(["run", "--strict-engine", "--device", "reference"])
+                .arg(&entry),
+        );
+        assert_ne!(reference.status, Some(0), "{name} reference: {reference:?}");
+        let metal = outcome(
+            faber()
+                .args(["run", "--strict-engine", "--device", "metal"])
+                .arg(&entry),
+        );
+        if !metal
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("device: selected backend `metal` on "))
+        {
+            eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+            continue;
+        }
+        assert_eq!(metal.status, reference.status, "{name} Metal: {metal:?}");
+        assert!(metal.stdout.is_empty(), "{name} Metal printed: {metal:?}");
+        assert!(metal.stderr.contains(text), "{name} Metal: {metal:?}");
+    }
+}
+
+/// Grouped `max`, `min` and `sum` run on Metal as whole-grid reductions, written without a
+/// `thread lane` term, over enough elements to span many workgroups, with `f32` and `i32` terms
+/// and an empty bucket that takes its `coalesce` value. Every value is a small dyadic, so Metal
+/// matches the reference interpreter to the bit.
+#[test]
+fn grouped_extremum_and_bodiless_reductions_run_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fillw(mut tensor<f32, [5000]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 37 + 11) % 101 ↦ f32) * 0.25 - 12.5
+    }
+}
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [5000]> v) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← (i * 53 + 7) % 997 - 500
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [5000]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← (i * 13) % 7
+    }
+}
+
+@ kernel
+@ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce 0
+}
+
+@ kernel
+@ public
+fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via sum from w at [i] per [kk[i]]
+}
+
+main {
+    mut tensor<f32, [5000]> w ← tf32[5000] {}
+    mut tensor<i32, [5000]> v ← ti32[5000] {}
+    mut tensor<i32, [5000]> kk ← ti32[5000] {}
+    fillw(mut w)
+    fillv(mut v)
+    fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
+    let tensor<f32, [8]> d ← total(w, kk)
+    for range 0 ‥ 8 let g {
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
+    }
+}
+"#,
+        "grouped_extremum_reductions",
+    );
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 8);
+    assert_eq!(
+        lines[7], "7 -99.0 99.0 0 0.0",
+        "bucket 7 is empty: {lines:?}"
+    );
+}
+
+/// `out ⇇ reduce … per …` and `out ⇇ x.softmax()` in a kernel write straight into the `mut`
+/// output's storage on Metal, as their `return` forms write a fresh output.
+#[test]
+fn copy_into_forms_of_grouped_reductions_and_softmax_run_on_metal() {
+    let grouped = assert_strict_metal_jit_matches_reference(
+        r#"# `out ⇇ reduce … per …` in a kernel is the same whole-grid reduction as
+# `return reduce … per …`: the device writes the buckets straight into the
+# `mut` output's storage.
+@ kernel
+@ public
+fn fillw(mut tensor<f32, [12]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 7 + 3) % 11 ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
+    out ⇇ reduce via max from w at [i] per [i % 3] coalesce -1.0
+}
+
+@ kernel
+@ public
+fn totals(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
+    out ⇇ reduce via sum from w at [i] per [i % 3]
+}
+
+main {
+    mut tensor<f32, [12]> w ← tf32[12] {}
+    mut tensor<f32, [4]> hi ← tf32[4] {}
+    mut tensor<f32, [4]> sums ← tf32[4] {}
+    fillw(mut w)
+    largest(w, mut hi)
+    totals(w, mut sums)
+    for range 0 ‥ 4 let g {
+        print "§ § §"(g, hi[[g]], sums[[g]])
+    }
+}
+
+"#,
+        "grouped_copy_into",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&grouped),
+        "0 1.5 3.0\n1 5.0 17.0\n2 3.0 9.0\n3 -1.0 0.0\n"
+    );
+    let softmax = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn soft<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> p) → void {
+    p ⇇ s.softmax()
+}
+
+fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → int {
+    mut int bad ← 0
+    for range 0 ‥ R let r {
+        mut f64 m ← -1.0e30
+        for range 0 ‥ C let c {
+            let f64 v ← s[[r, c]] ↦ f64
+            if v ≻ m {
+                m ← v
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ C let c {
+            total ← total + ((s[[r, c]] ↦ f64) - m).exp()
+        }
+        for range 0 ‥ C let c {
+            let f64 want ← ((s[[r, c]] ↦ f64) - m).exp() / total
+            if ((p[[r, c]] ↦ f64) - want).abs() ≻ 0.000001 {
+                bad ← bad + 1
+            }
+        }
+    }
+    return bad
+}
+
+main {
+    mut tensor<f32, [4, 40]> s1 ← tf32[4, 40] {}
+    mut tensor<f32, [4, 40]> p1 ← tf32[4, 40] {}
+    fill(mut s1)
+    soft(s1, mut p1)
+    print check(s1, p1)
+    for range 0 ‥ 2 let k {
+        let int width ← 64 + k * 1984
+        let size C ← width
+        mut tensor<f32, [3, size C]> s2 ← tf32[3, size C] {}
+        mut tensor<f32, [3, size C]> p2 ← tf32[3, size C] {}
+        fill(mut s2)
+        soft(s2, mut p2)
+        print check(s2, p2)
+    }
+}
+"#,
+        "softmax_copy_into",
+    );
+    // Elements further than 1e-6 from an f64 softmax: width 40, then run-time 64 and 2048.
+    assert_eq!(String::from_utf8_lossy(&softmax), "0\n0\n0\n");
+}
+
+/// Run `source` on the reference interpreter and on the CPU device under `--strict-engine`,
+/// requiring the native CPU route to print exactly what the reference prints.
+fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    let cpu = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&entry),
+    );
+    assert_eq!(cpu.status, Some(0), "{name} strict CPU: {cpu:?}");
+    assert_eq!(
+        cpu.stdout, reference.stdout,
+        "{name}: the CPU device differs from the reference"
+    );
+    reference.stdout
+}
+
+/// Grouped reductions run natively on the CPU device under `--strict-engine`: `max`, `min`
+/// (f32 and i32) and `sum`, returned or copied into a `mut` output, with and without a
+/// `thread lane` term, with keys read from a tensor or computed, and an empty bucket that takes
+/// its `coalesce` value. A float sum bucket is the exact sum rounded once, the grouped
+/// reduction's law on every device: 1e16 + 1 - 1e16 (in f32 terms) is 1, where a running sum
+/// gives 0. The reference interpreter's host form folds that bucket with a running f32 sum, so
+/// the exact case is checked by value rather than against it (both are within the kernel
+/// tolerance of exact math).
+#[test]
+fn grouped_reductions_run_natively_on_the_strict_cpu_device() {
+    assert_strict_cpu_matches_reference(
+        r#"@ kernel
+@ public
+fn fillw(mut tensor<f32, [5000]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 37 + 11) % 101 ↦ f32) * 0.25 - 12.5
+    }
+}
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [5000]> v) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← (i * 53 + 7) % 997 - 500
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [5000]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← (i * 13) % 7
+    }
+}
+
+@ kernel
+@ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce 0
+}
+
+@ kernel
+@ public
+fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via sum from w at [i] per [kk[i]]
+}
+
+main {
+    mut tensor<f32, [5000]> w ← tf32[5000] {}
+    mut tensor<i32, [5000]> v ← ti32[5000] {}
+    mut tensor<i32, [5000]> kk ← ti32[5000] {}
+    fillw(mut w)
+    fillv(mut v)
+    fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
+    let tensor<f32, [8]> d ← total(w, kk)
+    for range 0 ‥ 8 let g {
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
+    }
+}
+"#,
+        "grouped_stress_cpu",
+    );
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("grouped_exact_cpu.fab");
+    fs::write(
+        &entry,
+        r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [6]> w) → void {
+    for from w at [i] thread lane let old {
+        if i ≡ 0 {
+            w[[i]] ← 1.0e16
+        } elif i ≡ 1 {
+            w[[i]] ← 1.0
+        } elif i ≡ 2 {
+            w[[i]] ← -1.0e16
+        } else {
+            w[[i]] ← (i ↦ f32) * 0.5
+        }
+    }
+}
+
+@ kernel
+@ public
+fn halves(tensor<f32, [6]> w, mut tensor<f32, [2]> out) → void {
+    out ⇇ reduce via sum from w at [i] per [i / 3] thread lane let value { return value }
+}
+
+@ kernel
+@ public
+fn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {
+    return reduce via max from w at [i] per [i % 2] coalesce -7.0
+}
+
+main {
+    mut tensor<f32, [6]> w ← tf32[6] {}
+    mut tensor<f32, [2]> h ← tf32[2] {}
+    fill(mut w)
+    halves(w, mut h)
+    let tensor<f32, [3]> m ← widest(w)
+    print "§ §"(h[[0]], h[[1]])
+    print "§ § §"(m[[0]], m[[1]], m[[2]])
+}
+"#,
+    )
+    .expect("write kernel program");
+    let cpu = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&entry),
+    );
+    assert_eq!(cpu.status, Some(0), "strict CPU: {cpu:?}");
+    let stdout = cpu.stdout;
+    let lines: Vec<String> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines[0], "1.0 6.0",
+        "the first bucket's exact sum is 1: {lines:?}"
+    );
+    assert!(lines[1].ends_with(" -7.0"), "bucket 2 is empty: {lines:?}");
+}
+
+/// A native CPU kernel reads a negative `i32` cell as its signed value (the cell load
+/// sign-extends; it used to zero-extend, reading -5 as 4294967291).
+#[test]
+fn the_cpu_device_reads_negative_i32_cells_as_signed() {
+    let stdout = assert_strict_cpu_matches_reference(
+        r#"@ kernel
+@ public
+fn fillv(mut tensor<i32, [4]> v, i32 base) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn half(tensor<i32, [4]> v, mut tensor<f32, [4]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← (x ↦ f32) * 0.5
+    }
+}
+
+main {
+    mut tensor<i32, [4]> v ← ti32[4] {}
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    fillv(mut v, -5)
+    half(v, mut o)
+    print o[[3]]
+}
+"#,
+        "negative_i32_cpu",
+    );
+    assert_eq!(String::from_utf8_lossy(&stdout), "-2.5\n");
+}
+
+/// The fills shared by the fused-projection programs: exact small dyadic values, so Metal and
+/// the reference interpreter agree to the bit under any summation order.
+const PROJECTION_FILLS: &str = r#"@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+"#;
+
+/// The host half shared by the fused-projection programs; `CALL` is the projection call.
+const PROJECTION_MAIN: &str = r#"main {
+    mut tensor<f32, [96, 64]> wq ← tf32[96, 64] {}
+    mut tensor<f32, [32, 64]> wk ← tf32[32, 64] {}
+    mut tensor<f32, [32, 64]> wv ← tf32[32, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [96]> q ← tf32[96] {}
+    mut tensor<f32, [32]> k ← tf32[32] {}
+    mut tensor<f32, [32]> v ← tf32[32] {}
+    fill2(mut wq)
+    fill2(mut wk)
+    fill2(mut wv)
+    fill1(mut x)
+    CALL
+    print q[[5]] * 32.0
+    print k[[7]] * 32.0
+    print v[[31]] * 32.0
+}
+"#;
+
+/// One kernel writing three outputs with three `⇇ ·` statements decomposes into one subchain
+/// per product, each storing its own output parameter, and runs on Metal like three kernels.
+#[test]
+fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq · x\n    k ⇇ wk · x\n    v ⇇ wv · x\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "several_glyph_outputs");
+}
+
+/// A kernel calling a glyph-GEMV kernel three times composes the calls into its own body;
+/// read-only arguments alias the caller's tensors, so every product reads the caller's buffers.
+#[test]
+fn a_kernel_calling_glyph_kernels_runs_on_metal() {
+    let source = format!(
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw · gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
+        PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
+    );
+    assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");
+}
+
+/// A kernel loop with a positive literal step needs no run-time step check, so it lowers with
+/// no panic path and runs on the device; the checker models its binder with the unit-step
+/// bounds, since a stepped range visits a subset of them.
+#[test]
+fn a_kernel_range_with_a_literal_step_runs_on_metal() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn from_lane(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range p ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn from_zero(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+        for range 0 ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+        o[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [96]> x ← tf32[96] {}
+    mut tensor<f32, [8]> a ← tf32[8] {}
+    mut tensor<f32, [8]> b ← tf32[8] {}
+    fill(mut x, 0.5)
+    from_lane(x, mut a)
+    from_zero(x, mut b)
+    print a[[0]]
+    print a[[7]]
+    print b[[3]]
+}
+"#,
+        "kernel_range_literal_step",
+    );
+}
+
+/// A kernel range whose bounds prove it ascends (a `size` generic end, or an end an enclosing
+/// guard holds at or above the start) walks one direction with no per-step sign test, and runs
+/// on the device with the same results as the reference. An immutable copy of a guarded binding
+/// keeps its floor. A guard too weak to prove the direction (`count ≥ -4` for a start of 0), or a
+/// mutable copy changed after the guard, keeps the walk that can count down, which they must here.
+#[test]
+fn kernel_ranges_with_proven_direction_run_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]] * (q ↦ f32)
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_up(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ 0 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_weak(mut tensor<f32, [4]> o, i32 count) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ -4 {
+            for range 0 ‥ count let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+@ kernel
+@ public
+fn guarded_copy(mut tensor<f32, [4]> o, i32 count, i32 floor) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        if count ≥ 0 {
+            let i32 m ← count
+            for range 0 ‥ m let k {
+                acc ← acc + (k ↦ f32)
+            }
+        }
+        if count ≥ -4 {
+            let i32 w ← count
+            for range 0 ‥ w let k {
+                acc ← acc + 100.0 * (k ↦ f32)
+            }
+        }
+        if count ≥ 0 {
+            mut i32 v ← count
+            v ← floor
+            for range 0 ‥ v let k {
+                acc ← acc + 10000.0 * (k ↦ f32)
+            }
+        }
+        o[[p]] ← acc + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e ← tf32[12] {}
+    mut tensor<f32, [4]> f ← tf32[4] {}
+    mut tensor<f32, [4]> g ← tf32[4] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    mut tensor<f32, [4]> d ← tf32[4] {}
+    fill(mut e, 0.5)
+    sized(e, mut a)
+    guarded_up(mut b, 5)
+    guarded_up(mut c, 0)
+    guarded_weak(mut d, -3)
+    guarded_copy(mut f, 4, -6)
+    guarded_copy(mut g, -3, 0)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+    print d[[0]]
+    print f[[1]]
+    print g[[2]]
+}
+"#,
+        "kernel_range_proven_direction",
+    );
+    // 0.5 · (0 + … + 11) + 1, (0 + … + 4) + 2, 0 + 3, (0 - 1 - 2) + 0; then for count 4 (the
+    // mutable copy is set to -6): 6 + 100 · 6 + 10000 · (0 - 1 - … - 5) + 1, and for count -3
+    // only the weak guard runs: 100 · (0 - 1 - 2) + 2.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [34.0, 12.0, 3.0, -3.0, -149_393.0, -298.0]);
+}
+
+/// A kernel generic over `size Q` and instantiated at a literal shape reads `Q` as that literal
+/// on the device, not from a run-time extent buffer. Each instance keeps its own size: the same
+/// kernel at two literal sizes and at a size known only at run time (`let size`) gives each its
+/// own sum.
+#[test]
+fn a_size_generic_kernel_sees_each_instance_s_own_size_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
+    for from o at [p] thread lane let old {
+        mut f32 acc ← 0.0
+        for range 0 ‥ Q let q {
+            acc ← acc + e[[q]]
+        }
+        o[[p]] ← acc + 1000.0 * (Q ↦ f32) + (p ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [12]> e12 ← tf32[12] {}
+    mut tensor<f32, [5]> e5 ← tf32[5] {}
+    let int width ← 7
+    let size W ← width
+    mut tensor<f32, [size W]> ew ← tf32[size W] {}
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    fill(mut e12, 0.5)
+    fill(mut e5, 0.5)
+    fill(mut ew, 0.5)
+    sized(e12, mut a)
+    sized(e5, mut b)
+    sized(ew, mut c)
+    print a[[1]]
+    print b[[2]]
+    print c[[3]]
+}
+"#,
+        "size_generic_instances",
+    );
+    // 0.5 · Q + 1000 · Q + p for Q = 12, 5 and 7.
+    let values: Vec<f64> = String::from_utf8_lossy(&stdout)
+        .lines()
+        .map(|line| line.trim().parse().expect("a printed number"))
+        .collect();
+    assert_eq!(values, [12_007.0, 5_004.5, 7_006.5]);
+}
+
+/// Narrow integer arithmetic whose exact value leaves its type is carried in 64 bits on Metal,
+/// as the host carries it, and only the store applies the cell's width (numeric model: math
+/// happens in the ether): `x * 3 - x * 2` and `(x + y) / 2` over `i32` near 2^31, a 48-bit masked
+/// `u32` product divided back into range, an `i32` shifted past its width and divided back, and a
+/// product stored into a `wrapping<i32>` cell, which reduces it. Metal matches the reference.
+#[test]
+fn narrow_integer_arithmetic_is_carried_in_64_bits_on_metal() {
+    let stdout = assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn triple(tensor<i32, [6]> v, mut tensor<i32, [6]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← x * 3 - x * 2
+    }
+}
+
+@ kernel
+@ public
+fn midpoint(tensor<i32, [6]> a, tensor<i32, [6]> b, mut tensor<i32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x + b[[i]]) / 2
+    }
+}
+
+@ kernel
+@ public
+fn masked(tensor<u32, [6]> a, tensor<u32, [6]> b, mut tensor<u32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+    }
+}
+
+@ kernel
+@ public
+fn shifted(tensor<i32, [6]> a, mut tensor<i32, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x ⇐ 4) / 32
+    }
+}
+
+@ kernel
+@ public
+fn wrap_store(tensor<i32, [6]> a, mut tensor<wrapping<i32>, [6]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x * 4) ↦ wrapping<i32>
+    }
+}
+
+main {
+    mut tensor<i32, [6]> v ← ti32[6] {}
+    mut tensor<i32, [6]> w ← ti32[6] {}
+    mut tensor<u32, [6]> ua ← tu32[6] {}
+    mut tensor<u32, [6]> ub ← tu32[6] {}
+    mut tensor<i32, [6]> s ← ti32[6] {}
+    for range 0 ‥ 6 let i {
+        v[[i]] ← 2000000000 - (i ↦ i32) * 100000000
+        w[[i]] ← 1900000000 + (i ↦ i32)
+        ua[[i]] ← 16000000 + (i ↦ u32)
+        ub[[i]] ← 15000000 + (i ↦ u32) * 7
+        s[[i]] ← 2000000000 - (i ↦ i32) * 1000
+    }
+    mut tensor<i32, [6]> o1 ← ti32[6] {}
+    mut tensor<i32, [6]> o2 ← ti32[6] {}
+    mut tensor<u32, [6]> o4 ← tu32[6] {}
+    mut tensor<i32, [6]> o5 ← ti32[6] {}
+    mut tensor<wrapping<i32>, [6]> o6 ← tensor<wrapping<i32>, [6]> {}
+    triple(v, mut o1)
+    midpoint(v, w, mut o2)
+    masked(ua, ub, mut o4)
+    shifted(s, mut o5)
+    wrap_store(v, mut o6)
+    for range 0 ‥ 6 let i {
+        print o1[[i]], o2[[i]], o4[[i]], o5[[i]], o6[[i]]
+    }
+}
+"#,
+        "narrow_integer_carrier",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&stdout).lines().next(),
+        Some("2000000000 1950000000 228881835 1000000000 -589934592")
+    );
+}
+
+/// A carried value that does not fit its `i32` cell traps at the store on Metal, through the
+/// store's fault site, naming the cell's width, the stored slot and the first failing lane.
+#[test]
+fn a_carried_value_that_does_not_fit_its_cell_traps_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("narrow_store_trap.fab");
+    fs::write(
+        &entry,
+        r#"@ kernel
+@ public
+fn triple(tensor<i32, [4]> v, mut tensor<i32, [4]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← x * 3
+    }
+}
+
+main {
+    mut tensor<i32, [4]> v ← ti32[4] {}
+    mut tensor<i32, [4]> o ← ti32[4] {}
+    for range 0 ‥ 4 let i {
+        v[[i]] ← (i ↦ i32) * 300000000
+    }
+    triple(v, mut o)
+    print o[[0]]
+}
+"#,
+    )
+    .expect("write kernel program");
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!(
+            "SKIP narrow_store_trap: no Metal device ({})",
+            metal.stderr.trim()
+        );
+        return;
+    }
+    assert_ne!(metal.status, Some(0), "{metal:?}");
+    assert!(metal.stdout.is_empty(), "{metal:?}");
+    assert!(
+        metal
+            .stderr
+            .contains("a value does not fit in `i32` (assignment to `o`)")
+            && metal.stderr.contains("lane 3"),
+        "{metal:?}"
+    );
+}
+
+/// `(left + right) / 2 ≺ left` over `wrapping<i32>` is exact on Metal: 2·10^9 + 2·10^9 is carried,
+/// halved back to 2·10^9, and is not less than itself. A wrapping word reduces only at a store
+/// (ruling 2026-10-28; numeric model). The CPU device agrees; the reference interpreter
+/// currently wraps the sum per operation and answers `1` for the first lane, a known defect against that
+/// ruling, so this test pins Metal's answer instead of comparing with it.
+#[test]
+fn a_wrapping_intermediate_is_exact_on_metal() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join("wrapping_exact.fab");
+    fs::write(
+        &entry,
+        r#"@ kernel
+@ public
+fn half(wrapping<i32> left, wrapping<i32> right) → bool {
+    return (left + right) / 2 ≺ left
+}
+
+@ kernel
+@ public
+fn apply(tensor<wrapping<i32>, [2]> c, mut tensor<i32, [2]> o) → void {
+    for from c at [i] thread lane let x {
+        if half(x, x) {
+            o[[i]] ← 1
+        } else {
+            o[[i]] ← 0
+        }
+    }
+}
+
+main {
+    mut tensor<wrapping<i32>, [2]> c ← tensor<wrapping<i32>, [2]> {}
+    c[[0]] ← 2000000000
+    c[[1]] ← 5
+    mut tensor<i32, [2]> o ← ti32[2] {}
+    apply(c, mut o)
+    print o[[0]], o[[1]]
+}
+"#,
+    )
+    .expect("write kernel program");
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        eprintln!(
+            "SKIP wrapping_exact: no Metal device ({})",
+            metal.stderr.trim()
+        );
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "{metal:?}");
+    assert_eq!(String::from_utf8_lossy(&metal.stdout), "0 0\n", "{metal:?}");
+}
+
+/// Softmax, RMSNorm and LayerNorm at literal shapes run on the device and match an f64 host
+/// oracle within the kernel tolerance, at widths no SIMD group divides (40), that SIMD groups
+/// divide (96), and that the 128-lane workgroup divides (384, 2048); and with one SIMD group per
+/// row, for a wide row no SIMD group divides (3 x 2049) and for many wide rows (1024 x 1024). A
+/// literal shape takes the same bodies a run-time width gets, and a literal RMSNorm takes the
+/// one-workgroup-per-row launch. Each line prints the out-of-tolerance counts for the returned
+/// softmax, the softmax copied into a `mut` output, RMSNorm and LayerNorm.
+#[test]
+fn literal_shaped_row_ops_run_on_metal() {
+    let source = r#"@ kernel
+@ public
+fn fill<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [h, c] thread lane let old {
+        f[[h, c]] ← (((h * 7 + c * 3) % 11) ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn weights<size C>(mut tensor<f32, [C]> w, mut tensor<f32, [C]> b) → void {
+    for from w at [c] thread lane let old {
+        w[[c]] ← ((c % 5) ↦ f32) * 0.25 + 0.5
+        b[[c]] ← ((c % 3) ↦ f32) * 0.125 - 0.125
+    }
+}
+
+@ kernel
+@ public
+fn rows<size R, size C>(tensor<f32, [R, C]> s) → tensor<f32, [R, C]> {
+    return s.softmax()
+}
+
+@ kernel
+@ public
+fn rows_into<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ s.softmax()
+}
+
+@ kernel
+@ public
+fn rms<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w) → tensor<f32, [R, C]> {
+    return s.norm_rms(axis 1, 0.00001, w)
+}
+
+@ kernel
+@ public
+fn lay<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w, tensor<f32, [C]> b) → tensor<f32, [R, C]> {
+    return s.norm_layer(axis 1, 0.00001, w, b)
+}
+
+fn score(int h, int c) → f64 {
+    return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+        return 1
+    }
+    return 0
+}
+
+fn check_softmax<size R, size C>(int rows, int width, tensor<f32, [R, C]> p) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 m ← score(h, 0)
+        for range 0 ‥ width let c {
+            if score(h, c) ≻ m {
+                m ← score(h, c)
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ width let c {
+            total ← total + (score(h, c) - m).exp()
+        }
+        for range 0 ‥ width let c {
+            bad ← bad + outside(p[[h, c]] ↦ f64, (score(h, c) - m).exp() / total)
+        }
+    }
+    return bad
+}
+
+fn check_rms<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 sq ← 0.0
+        for range 0 ‥ width let c {
+            sq ← sq + score(h, c) * score(h, c)
+        }
+        let f64 scale ← 1.0 / (sq / (width ↦ f64) + 0.00001).sqrt()
+        for range 0 ‥ width let c {
+            let f64 w ← ((c % 5) ↦ f64) * 0.25 + 0.5
+            bad ← bad + outside(y[[h, c]] ↦ f64, score(h, c) * scale * w)
+        }
+    }
+    return bad
+}
+
+fn check_layer<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
+    mut int bad ← 0
+    for range 0 ‥ rows let h {
+        mut f64 sum ← 0.0
+        for range 0 ‥ width let c {
+            sum ← sum + score(h, c)
+        }
+        let f64 mean ← sum / (width ↦ f64)
+        mut f64 var ← 0.0
+        for range 0 ‥ width let c {
+            var ← var + (score(h, c) - mean) * (score(h, c) - mean)
+        }
+        let f64 scale ← 1.0 / (var / (width ↦ f64) + 0.00001).sqrt()
+        for range 0 ‥ width let c {
+            let f64 w ← ((c % 5) ↦ f64) * 0.25 + 0.5
+            let f64 b ← ((c % 3) ↦ f64) * 0.125 - 0.125
+            bad ← bad + outside(y[[h, c]] ↦ f64, (score(h, c) - mean) * scale * w + b)
+        }
+    }
+    return bad
+}
+
+main {
+    mut tensor<f32, [3, 40]> s40 ← tf32[3, 40] {}
+    mut tensor<f32, [3, 40]> o40 ← tf32[3, 40] {}
+    mut tensor<f32, [40]> w40 ← tf32[40] {}
+    mut tensor<f32, [40]> b40 ← tf32[40] {}
+    fill(mut s40)
+    weights(mut w40, mut b40)
+    rows_into(s40, mut o40)
+    print check_softmax(3, 40, rows(s40)), check_softmax(3, 40, o40), check_rms(3, 40, rms(s40, w40)), check_layer(3, 40, lay(s40, w40, b40))
+
+    mut tensor<f32, [3, 96]> s96 ← tf32[3, 96] {}
+    mut tensor<f32, [3, 96]> o96 ← tf32[3, 96] {}
+    mut tensor<f32, [96]> w96 ← tf32[96] {}
+    mut tensor<f32, [96]> b96 ← tf32[96] {}
+    fill(mut s96)
+    weights(mut w96, mut b96)
+    rows_into(s96, mut o96)
+    print check_softmax(3, 96, rows(s96)), check_softmax(3, 96, o96), check_rms(3, 96, rms(s96, w96)), check_layer(3, 96, lay(s96, w96, b96))
+
+    mut tensor<f32, [2, 384]> s384 ← tf32[2, 384] {}
+    mut tensor<f32, [2, 384]> o384 ← tf32[2, 384] {}
+    mut tensor<f32, [384]> w384 ← tf32[384] {}
+    mut tensor<f32, [384]> b384 ← tf32[384] {}
+    fill(mut s384)
+    weights(mut w384, mut b384)
+    rows_into(s384, mut o384)
+    print check_softmax(2, 384, rows(s384)), check_softmax(2, 384, o384), check_rms(2, 384, rms(s384, w384)), check_layer(2, 384, lay(s384, w384, b384))
+
+    mut tensor<f32, [15, 2048]> s2k ← tf32[15, 2048] {}
+    mut tensor<f32, [15, 2048]> o2k ← tf32[15, 2048] {}
+    mut tensor<f32, [2048]> w2k ← tf32[2048] {}
+    mut tensor<f32, [2048]> b2k ← tf32[2048] {}
+    fill(mut s2k)
+    weights(mut w2k, mut b2k)
+    rows_into(s2k, mut o2k)
+    print check_softmax(15, 2048, rows(s2k)), check_softmax(15, 2048, o2k), check_rms(15, 2048, rms(s2k, w2k)), check_layer(15, 2048, lay(s2k, w2k, b2k))
+    mut tensor<f32, [3, 2049]> s2049 ← tf32[3, 2049] {}
+    mut tensor<f32, [3, 2049]> o2049 ← tf32[3, 2049] {}
+    mut tensor<f32, [2049]> w2049 ← tf32[2049] {}
+    mut tensor<f32, [2049]> b2049 ← tf32[2049] {}
+    fill(mut s2049)
+    weights(mut w2049, mut b2049)
+    rows_into(s2049, mut o2049)
+    print check_softmax(3, 2049, rows(s2049)), check_softmax(3, 2049, o2049), check_rms(3, 2049, rms(s2049, w2049)), check_layer(3, 2049, lay(s2049, w2049, b2049))
+
+    mut tensor<f32, [1024, 1024]> s1k ← tf32[1024, 1024] {}
+    mut tensor<f32, [1024, 1024]> o1k ← tf32[1024, 1024] {}
+    mut tensor<f32, [1024]> w1k ← tf32[1024] {}
+    mut tensor<f32, [1024]> b1k ← tf32[1024] {}
+    fill(mut s1k)
+    weights(mut w1k, mut b1k)
+    rows_into(s1k, mut o1k)
+    print check_softmax(1024, 1024, rows(s1k)), check_softmax(1024, 1024, o1k), check_rms(1024, 1024, rms(s1k, w1k)), check_layer(1024, 1024, lay(s1k, w1k, b1k))
+}
+"#;
+    let stdout = assert_strict_metal_jit_matches_reference(source, "literal_row_ops");
+    assert_eq!(String::from_utf8_lossy(&stdout), "0 0 0 0\n".repeat(6));
+}
+
+/// A row softmax over a tensor whose shape is known only at run time (`let size`) runs on the
+/// device: its fresh result takes the source's run-time shape. The host checks every probability
+/// against an f64 softmax within the kernel tolerance, at widths that are not multiples of the
+/// 32-lane SIMD group (each invocation walks its row), that are (a SIMD group reduces its row), and
+/// that are multiples of the 128-lane workgroup (the workgroup's SIMD groups share one row's
+/// statistics through threadgroup memory; 384 and 2048 span several workgroups per row).
+#[test]
+fn a_run_time_shaped_row_softmax_runs_on_metal() {
+    let source = r#"@ kernel
+@ public
+fn fill<size C>(mut tensor<f32, [3, C]> f) → void {
+    for from f at [h, c] thread lane let old {
+        f[[h, c]] ← (((h * 7 + c * 3) % 11) ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn rows<size C>(tensor<f32, [3, C]> s) → tensor<f32, [3, C]> {
+    return s.softmax()
+}
+
+fn score(int h, int c) → f64 {
+    return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
+}
+
+fn check(int width) → int {
+    let size C ← width
+    mut tensor<f32, [3, size C]> s ← tf32[3, size C] {}
+    fill(mut s)
+    let tensor<f32, [3, size C]> p ← rows(s)
+    mut int bad ← 0
+    for range 0 ‥ 3 let h {
+        mut f64 m ← score(h, 0)
+        for range 0 ‥ width let c {
+            if score(h, c) ≻ m {
+                m ← score(h, c)
+            }
+        }
+        mut f64 total ← 0.0
+        for range 0 ‥ width let c {
+            total ← total + (score(h, c) - m).exp()
+        }
+        for range 0 ‥ width let c {
+            let f64 want ← (score(h, c) - m).exp() / total
+            let f64 got ← p[[h, c]] ↦ f64
+            if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+    return bad
+}
+
+main {
+    print check(40)
+    print check(64)
+    print check(96)
+    print check(1000)
+    print check(128)
+    print check(384)
+    print check(2048)
+}
+"#;
+    let stdout = assert_strict_metal_jit_matches_reference(source, "runtime_row_softmax");
+    assert_eq!(String::from_utf8_lossy(&stdout), "0\n0\n0\n0\n0\n0\n0\n");
 }
