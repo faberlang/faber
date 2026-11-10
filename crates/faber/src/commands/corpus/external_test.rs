@@ -930,6 +930,7 @@ fn stdout_line_replacements_preserve_unmapped_lines_and_invalid_bytes() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
     use std::os::unix::fs::PermissionsExt;
 

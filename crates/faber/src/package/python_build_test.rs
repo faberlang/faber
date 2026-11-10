@@ -27,6 +27,7 @@ fn build(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_multi_module_package_builds_and_runs() {
     // The regio shape: a sibling that declares `module geometry`, imported by
     // the entry with the default binding. The build must write the
@@ -120,6 +121,7 @@ main {
 /// `from … import`, and an aliased namespace import keeps its alias. The
 /// entry runs and prints, proving the set is a working Python package.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_aligns_nested_selective_and_aliased_imports() {
     let dir = test_temp_dir("python-align-imports");
     fs::create_dir_all(dir.join("src/sub")).expect("src/sub");
@@ -241,6 +243,7 @@ main {
 /// (a renamed unit cannot linger and shadow the new set), and never touches a
 /// `.py` the record does not name — the output can be a user `--out-dir`.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_build_cleanup_removes_only_owned_files() {
     let dir = test_temp_dir("python-owned-cleanup");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -338,6 +341,7 @@ main {
 /// renamed unit's stale module still goes.
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_cleanup_cannot_leave_the_output_root() {
     use std::os::unix::fs::symlink;
 
@@ -494,6 +498,7 @@ fn python_cleanup_rejects_a_symlinked_parent_even_when_file_target_is_inside() {
 /// stale name symlinked out of the output root still deletes nothing.
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_cleanup_unlinks_a_symlinked_stale_name_never_its_target() {
     use std::os::unix::fs::symlink;
 
@@ -747,6 +752,7 @@ main {
 /// is caught by the entry's handler, because every unit imports the class
 /// from the shared `_faber_error` module instead of defining its own.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_catches_a_failure_raised_in_a_sibling() {
     let dir = test_temp_dir("python-cross-module-error");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -831,6 +837,7 @@ main {
 /// named `enumerate.fab` is written `enumerate_.py` and every reference
 /// spells `enumerate_.next`, never the raw `enumerate` (Python's builtin).
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_spells_sanitized_sibling_names() {
     let dir = test_temp_dir("python-sanitized-sibling");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -895,6 +902,7 @@ main {
 /// `Circle as Orb` and every constructor reference spells the alias, so the
 /// generated package runs.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_keeps_a_renamed_selective_nominal() {
     let dir = test_temp_dir("python-renamed-nominal");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -963,6 +971,7 @@ main {
 /// file `import sub` resolves; spelling it `sub.py` would shadow the `sub`
 /// package directory its flat siblings need.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_writes_a_directory_module_as_init() {
     let dir = test_temp_dir("python-directory-module");
     fs::create_dir_all(dir.join("src/sub")).expect("src/sub");
@@ -1117,6 +1126,7 @@ main {
 /// (argument class, parser, help) the single-file path emits, and running it
 /// with an operand reaches the imported sibling.
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn python_package_builds_a_cli_entry() {
     let dir = test_temp_dir("python-cli-package");
     fs::create_dir_all(dir.join("src")).expect("src");
