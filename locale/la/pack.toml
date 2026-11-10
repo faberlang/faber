@@ -4545,6 +4545,26 @@ help = "write `per [i, j]` with the keys spelled out; a list held in a variable 
 message = "a grouped reduction with N keys produces a result tensor of rank N"
 help = "make the expected result tensor's rank equal the number of keys, or drop a key"
 
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "fons reductionis intervalli coordinatas non accipit"
+help = "clausulam `{apud}` omitte: ligamen iam valorem intervalli singulis passibus tenet"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "reductio intervalli in greges dividi non potest"
+help = "intervallum greges non habet; tensoris reductionem gregatim fac, aut intervallum in unum resultatum redige"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "fons reductionis intervalli clausulam `{filum}` non accipit"
+help = "clausulam `{filum}` omitte: ansa exterior per lineas currit, et unaquaeque linea intervallum ordine reducit"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "argmaxima, argminima et prima super intervallum non admittuntur"
+help = "super intervallum locus electus ipse valor ligaminis est; eum potius cum maxima, minima aut numeratione redige"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "reductio intervalli corpus termini requirit"
+help = "valorem intervalli liga et terminum redde: `{reducta} {via} … {ex} a ‥ b {sit} k {{ {redde} … }`"
+
 [diagnostics.SEM057.issues.axis_marker_required]
 message = "this argument is an `axis` argument and must be written with the `axis` marker"
 help = "write the marker at the call as the signature declares it, for example `f(axis 1)`"

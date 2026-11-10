@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::handle_table_guard;
+use crate::test_support::{handle_table_guard, reserve_temp_file};
 use crate::value::{Arg, Reply};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,11 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 fn temp_database(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "faber-db1-{label}-{}-{}.sqlite",
-        std::process::id(),
-        label.len()
-    ))
+    reserve_temp_file("faber-db1", label, "sqlite")
 }
 
 fn invoke(route: &str, args: &[Arg]) -> Result<Reply, LeafError> {

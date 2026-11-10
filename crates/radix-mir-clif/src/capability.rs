@@ -475,7 +475,7 @@ impl<'a> ClifCapability<'a> {
             // A vector element of dense scalar lanes is also carried (boxed vectors), so a
             // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
-                (crate::lower::dense_kind_code(self.types, *element).is_none()
+                (crate::lower::tensor_kind_code(self.types, *element).is_none()
                     && crate::lower::dense_vector_lanes(self.types, *element).is_none())
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
@@ -1378,6 +1378,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
                         | MirCollectionOp::TensorAdd

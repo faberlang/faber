@@ -63,6 +63,7 @@ fn cli_field_modifier_codemod_modes_conflict() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn field_modifier_codemod_default_writes_nothing_and_exits_1_on_drift() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -87,6 +88,7 @@ fn field_modifier_codemod_default_writes_nothing_and_exits_1_on_drift() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn field_modifier_codemod_default_exits_0_when_nothing_would_change() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("done.fab");
@@ -101,6 +103,7 @@ fn field_modifier_codemod_default_exits_0_when_nothing_would_change() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn field_modifier_codemod_write_changes_only_files_that_drift() {
     let dir = tempfile::tempdir().expect("create scratch");
     let drift = dir.path().join("drift.fab");
@@ -130,6 +133,7 @@ fn field_modifier_codemod_write_changes_only_files_that_drift() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn field_modifier_codemod_counts_refused_files_and_never_writes_them() {
     let dir = tempfile::tempdir().expect("create scratch");
     // A lexically broken file the span rewriter refuses.
@@ -171,6 +175,7 @@ fn field_modifier_codemod_counts_refused_files_and_never_writes_them() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn field_modifier_codemod_stdout_prints_one_document_and_writes_nothing() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");

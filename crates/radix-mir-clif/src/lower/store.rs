@@ -426,7 +426,7 @@ impl FunctionLower<'_, '_> {
         } else {
             stored
         };
-        self.builder.def_var(variable, stored);
+        self.define_slot(variable, stored);
         Ok(())
     }
 

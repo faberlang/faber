@@ -288,6 +288,7 @@ fn assert_exact(label: &str, found: &[String], known: &[(&str, &str)]) {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps faber-reemit"]
 fn corpus_reemit_keeps_meaning_and_authored_witnesses() {
     let survey = survey_corpus();
     assert!(

@@ -95,6 +95,7 @@ fn assert_zero_forms(output: &str, size: &str) {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_optional_ranged_list_keeps_authored_bounds_and_is_idempotent() {
     let output = format_idempotent(
         "faber-optional-ranged-list-en.fab",
@@ -107,6 +108,7 @@ fn format_optional_ranged_list_keeps_authored_bounds_and_is_idempotent() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_en_typed_zero_is_idempotent() {
     let output = format_idempotent("faber-typed-zero-en.fab", EN_SOURCE);
     assert_zero_forms(&output, "size");
@@ -123,6 +125,7 @@ fn format_en_typed_zero_is_idempotent() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_la_typed_zero_is_idempotent() {
     let output = format_idempotent("faber-typed-zero-la.fab", LA_SOURCE);
     assert_zero_forms(&output, "magnitudo");
@@ -139,6 +142,7 @@ fn format_la_typed_zero_is_idempotent() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_en_to_la_preserves_typed_zero() {
     let fixture = temp_fixture("faber-typed-zero-convert.fab", EN_SOURCE);
     let fixture_arg = fixture.to_str().expect("utf8 path");

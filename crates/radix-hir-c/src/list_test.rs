@@ -14,6 +14,30 @@ fn a_saturating_word_run_fixture_emits_the_width_list_family() {
 }
 
 #[test]
+fn effectful_receiver_runs_before_the_callback_factory_for_map_and_keyed_sort() {
+    let code = emitted(
+        "fn source() → list<int> {\n    print \"receiver\"\n    return [1, 2]\n}\nfn make_mapper() → (int) → int {\n    print \"callback\"\n    return int x → int ∴ x * 2\n}\nmain {\n    let list<int> mapped ← source().map(make_mapper())\n    source().sort(make_mapper())\n    print mapped\n}",
+    );
+    let main = code
+        .split("int main(void)")
+        .nth(1)
+        .expect("emitted entry point");
+    let receivers: Vec<_> = main
+        .match_indices("f_source(")
+        .map(|(index, _)| index)
+        .collect();
+    let callbacks: Vec<_> = main
+        .match_indices("f_make_mapper(")
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(receivers.len(), 2, "{main}");
+    assert_eq!(callbacks.len(), 2, "{main}");
+    for (receiver, callback) in receivers.into_iter().zip(callbacks) {
+        assert!(receiver < callback, "receiver must run first:\n{main}");
+    }
+}
+
+#[test]
 fn keyed_sort_caches_keys_and_preserves_ties_in_both_directions() {
     let code = emitted(
         "class Person {\n    mut string name\n    mut int age\n}\nmain {\n    let list<Person> people ← [Person { name = \"Livia\", age = 30 }, Person { name = \"Marcus\", age = 30 }, Person { name = \"Aulus\", age = 25 }]\n    let list<Person> young ← sort via asc from people let p {\n        return p.age\n    }\n    let list<Person> old ← sort via desc from people let p {\n        return p.age\n    }\n    for from young let p { print p.name }\n    for from old let p { print p.name }\n}",
@@ -308,7 +332,8 @@ fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optiona
         code.contains("faber_ho_result = faber_ho_e; break;"),
         "{code}"
     );
-    assert!(code.contains("faber_ho_src = l_xs"), "{code}");
+    assert!(code.contains("faber_ho_receiver = (l_xs)"), "{code}");
+    assert!(code.contains("faber_ho_src = faber_ho_receiver"), "{code}");
 }
 
 #[test]

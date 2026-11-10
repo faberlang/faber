@@ -3202,10 +3202,10 @@ main {
 
 /// A reverse-mode backward companion takes a unit residual, `(params…, residual, upstream)`,
 /// and the host passes `nil()` for it; the companion returns its gradients as a tuple. The
-/// strict JIT host must carry the unit argument to the device call (the bridge's unit cell)
-/// and take the tuple back, instead of declining the whole host half, and print the
-/// interpreter host's gradients. A generic AD kernel needs a package, so this runs the corpus
-/// package `kernel-generic-backward` (exact small-integer data).
+/// corpus package keeps one tuple live while repeated calls create fresh gradient tuples, forcing
+/// the registry to collect before the original tuple is extracted. The strict JIT host must carry
+/// the unit argument to the device call and retain the tuple's tensors across collecting calls.
+/// It must still print the interpreter host's gradients.
 #[test]
 fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     let package = root().join("corpus/product/kernel-generic-backward");
@@ -3221,7 +3221,7 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     );
     let metal = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
+            .args(["run", "--strict-engine", "--debug", "--device", "metal"])
             .arg(&package),
     );
     if !metal
@@ -3244,4 +3244,44 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
         metal.stdout, reference.stdout,
         "Metal gradients differ from --device reference"
     );
+    let freed = metal
+        .stderr
+        .lines()
+        .find(|line| line.starts_with("debug: device bridge tensors: "))
+        .and_then(|line| line.split(", ").nth(1))
+        .and_then(|field| field.strip_prefix("freed "))
+        .and_then(|count| count.parse::<usize>().ok())
+        .expect("the debug receipt reports freed tensor handles");
+    assert!(freed > 0, "gradient tuples must be collectible: {metal:?}");
+}
+
+/// The mixed BF16/F32 GEMV must run on the strict native host route, including the second
+/// launch after host writes and an output poison fill. Compare every cell with the corpus
+/// oracle, not just a successful launch or a zero checksum.
+#[test]
+fn strict_jit_metal_bf16_gemv_prints_the_corpus_oracle() {
+    let case = root().join("corpus/reference/kernel/middle-dot/glyph-gemv-bf16-proof.fab");
+    let source = fs::read_to_string(&case).expect("BF16 GEMV corpus case");
+    let expected = source
+        .split_once("+++ text stdout\n")
+        .expect("stdout oracle")
+        .1;
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&case));
+    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
+    assert_eq!(
+        reference.stdout,
+        expected.as_bytes(),
+        "reference: {reference:?}"
+    );
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&case),
+    );
+    if metal.status != Some(0) && !cfg!(target_os = "macos") {
+        eprintln!("SKIP BF16 GEMV: no Metal host ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "strict Metal: {metal:?}");
+    assert_eq!(metal.stdout, expected.as_bytes(), "strict Metal: {metal:?}");
 }

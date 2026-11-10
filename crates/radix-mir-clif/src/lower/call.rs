@@ -282,7 +282,7 @@ impl FunctionLower<'_, '_> {
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(*result, result_rep, slot_rep)?;
             let result = self.pattern_result(destination, result);
-            self.builder.def_var(variable, result);
+            self.define_slot(variable, result);
         }
         Ok(())
     }
@@ -410,7 +410,7 @@ impl FunctionLower<'_, '_> {
             };
             if place.projections.is_empty() {
                 let (variable, _) = self.place_slot(place)?;
-                self.builder.def_var(variable, value);
+                self.define_slot(variable, value);
             } else {
                 self.write_projected(place, value, rep)?;
             }
@@ -438,7 +438,7 @@ impl FunctionLower<'_, '_> {
                 .expect("list get returns bits");
             let value = self.element_value(bits, rep);
             let (variable, _) = self.place_slot(destination)?;
-            self.builder.def_var(variable, value);
+            self.define_slot(variable, value);
         }
         Ok(())
     }
@@ -562,7 +562,7 @@ impl FunctionLower<'_, '_> {
             };
             if place.projections.is_empty() {
                 let (variable, _) = self.place_slot(place)?;
-                self.builder.def_var(variable, value);
+                self.define_slot(variable, value);
             } else {
                 self.write_projected(place, value, rep)?;
             }
@@ -611,7 +611,7 @@ impl FunctionLower<'_, '_> {
                 .expect("list get returns bits");
             let value = self.element_value(bits, result_rep);
             let (variable, _) = self.place_slot(destination)?;
-            self.builder.def_var(variable, value);
+            self.define_slot(variable, value);
         }
         self.builder.ins().jump(ok_target, &[]);
 
@@ -622,7 +622,7 @@ impl FunctionLower<'_, '_> {
         let error = self.element_value(bits, error_rep);
         let (variable, slot_rep) = self.place_slot(error_place)?;
         let error = self.coerce(error, error_rep, slot_rep)?;
-        self.builder.def_var(variable, error);
+        self.define_slot(variable, error);
         self.builder.ins().jump(error_target, &[]);
         Ok(())
     }
@@ -700,7 +700,7 @@ impl FunctionLower<'_, '_> {
         if slot_rep != Rep::List {
             return Err(Decline::new("cursor stream destination"));
         }
-        self.builder.def_var(variable, list);
+        self.define_slot(variable, list);
         Ok(())
     }
 
@@ -722,7 +722,7 @@ impl FunctionLower<'_, '_> {
         {
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
-            self.builder.def_var(variable, result);
+            self.define_slot(variable, result);
         }
         Ok(())
     }
@@ -790,7 +790,7 @@ impl FunctionLower<'_, '_> {
             let (variable, slot_rep) = self.place_slot(error_place)?;
             let error = self.coerce(shape_error, Rep::Text, error_rep)?;
             let error = self.coerce(error, error_rep, slot_rep)?;
-            self.builder.def_var(variable, error);
+            self.define_slot(variable, error);
             self.builder.ins().jump(error_target, &[]);
         } else {
             self.builder.ins().jump(call_block, &[]);
@@ -831,7 +831,7 @@ impl FunctionLower<'_, '_> {
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
             let result = self.pattern_result(destination, result);
-            self.builder.def_var(variable, result);
+            self.define_slot(variable, result);
         }
         self.builder.ins().jump(ok_target, &[]);
 
@@ -840,7 +840,7 @@ impl FunctionLower<'_, '_> {
         let (variable, slot_rep) = self.place_slot(error_place)?;
         let error = self.element_value(payload, error_rep);
         let error = self.coerce(error, error_rep, slot_rep)?;
-        self.builder.def_var(variable, error);
+        self.define_slot(variable, error);
         self.builder.ins().jump(error_target, &[]);
         Ok(())
     }
@@ -1036,6 +1036,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorFromFlat
                 | MirCollectionOp::TensorGet
                 | MirCollectionOp::TensorSet
+                | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
@@ -1319,14 +1320,14 @@ impl FunctionLower<'_, '_> {
                     let (variable, _) = self.place_slot(place)?;
                     let wide = self.wide_slots.contains(&Self::base_slot(place));
                     let value = self.fit_int(value, wide && *rep == Rep::Int)?;
-                    self.builder.def_var(variable, value);
+                    self.define_slot(variable, value);
                 }
                 MirOperand::Place(place) => self.write_projected(place, value, *rep)?,
                 MirOperand::Temp(id) => {
                     let (variable, _) = self.slot(Slot::Temp(*id))?;
                     let wide = self.wide_slots.contains(&Slot::Temp(*id));
                     let value = self.fit_int(value, wide && *rep == Rep::Int)?;
-                    self.builder.def_var(variable, value);
+                    self.define_slot(variable, value);
                 }
                 _ => return Err(Decline::new("reference argument")),
             }

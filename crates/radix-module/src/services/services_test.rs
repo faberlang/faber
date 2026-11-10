@@ -1427,6 +1427,7 @@ fn shader_contract_source_vertex_entry_emits_wgsl_contract() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn shader_contract_source_vertex_entry_validates_with_naga() {
     let result = compile_shader_contract_source_fixture();
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -1441,6 +1442,7 @@ fn shader_contract_source_vertex_entry_validates_with_naga() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn shader_contract_source_vertex_entry_emits_validated_wgsl_through_cli_path() {
     let result = compile_shader_contract_source_fixture();
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -2273,6 +2275,7 @@ fn assert_wgsl_body_reads_uv(fixture: &str, name: &str, source: &str) {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn wgsl_text_fragment_body_reads_uv() {
     assert_wgsl_body_reads_uv(
         "shader-contract-fragment-uv",
@@ -2283,6 +2286,7 @@ fn wgsl_text_fragment_body_reads_uv() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn wgsl_text_vertex_body_reads_uv() {
     assert_wgsl_body_reads_uv(
         "shader-contract-vertex-uv",

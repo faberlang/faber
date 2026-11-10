@@ -131,6 +131,7 @@ fn report_row<'a>(stdout: &'a str, name: &str) -> Option<&'a str> {
 /// budget 64; (b) unannotated impure fn → WOULD-REJECT with own-body rule
 /// ids and line spans; (c) no numeric/tensor signature → NOT-A-TARGET.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn air_report_renders_three_verdicts() {
     let (_dir, path) = write_fixture(MIXED_SOURCE);
     let output = run_faber(&["check", "--air", path.to_str().expect("utf8 path")]);
@@ -183,6 +184,7 @@ fn air_report_renders_three_verdicts() {
 /// Annotated functions appear with their real-gate verdict and the annotated
 /// marker.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn air_report_marks_annotated_functions() {
     let output = run_faber_stdin(ANNOTATED_IMPURE, true);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -199,6 +201,7 @@ fn air_report_marks_annotated_functions() {
 /// ADMISSIBLE-KERNEL when annotated and ADMISSIBLE-ONE-AWAY when not (the
 /// unannotated pure fixture is `computus_gyrum` in MIXED_SOURCE).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn air_report_splits_admissible_by_annotation() {
     let output = run_faber_stdin(ANNOTATED_PURE, true);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -243,6 +246,7 @@ fn census_label_maps_verdict_and_annotation_to_four_tiers() {
 /// (d) annotated fn plain-check diagnostics are byte-identical with and
 /// without `--air` (the report goes to stdout, never stderr).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn annotated_diagnostics_byte_identical_with_and_without_air() {
     let plain = run_faber_stdin(ANNOTATED_IMPURE, false);
     let air = run_faber_stdin(ANNOTATED_IMPURE, true);
@@ -261,6 +265,7 @@ fn annotated_diagnostics_byte_identical_with_and_without_air() {
 
 /// (e) `--air` exit code equals plain check on the same source.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn air_exit_parity_with_plain_check() {
     for (source, label) in [(MIXED_SOURCE, "clean"), (ANNOTATED_IMPURE, "gate-failing")] {
         let plain = run_faber_stdin(source, false);
@@ -275,6 +280,7 @@ fn air_exit_parity_with_plain_check() {
 
 /// (f) default `check` output is unchanged when the flag is absent.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn default_check_output_unchanged_without_flag() {
     let plain = run_faber_stdin(MIXED_SOURCE, false);
     let stdout = String::from_utf8_lossy(&plain.stdout);
@@ -414,6 +420,7 @@ functio caller(numerus x) → numerus {
 /// Package-shaped input (directory or manifest) with `--air` prints an
 /// explicit unsupported message.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn package_shaped_input_with_air_is_unsupported() {
     let root = tempfile::tempdir().expect("create package fixture root");
     std::fs::write(

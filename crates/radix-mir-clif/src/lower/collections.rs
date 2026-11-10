@@ -3,7 +3,7 @@ use super::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
     MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
     MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
-    TypeTable, Value, abi, convert, dense_kind_code, dense_vector_lanes, lift, rep_of, resolve,
+    TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve, tensor_kind_code,
     trap_text, types,
 };
 
@@ -102,7 +102,7 @@ impl FunctionLower<'_, '_> {
         if slot_rep != Rep::Tuple {
             return Err(Decline::new("tuple destination representation"));
         }
-        self.builder.def_var(variable, list);
+        self.define_slot(variable, list);
         Ok(())
     }
 
@@ -400,7 +400,7 @@ impl FunctionLower<'_, '_> {
                 if Self::element_is_decimal(self.state.input.types, element) {
                     return Err(Decline::new("decimal tensor sum"));
                 }
-                let kind = dense_kind_code(self.state.input.types, element)
+                let kind = tensor_kind_code(self.state.input.types, element)
                     .ok_or_else(|| Decline::new("tensor sum element"))?;
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let bits = self
@@ -2073,7 +2073,7 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// The dense kind code a flat list and a tensor of `element` exchange cells under, or a named
+    /// The bridge storage code a flat list and a tensor of `element` exchange cells under, or a named
     /// decline. A `u64` element can exceed the integer cell, so it stays declined, and a `d64`
     /// element stays declined because the flat-list exchange moves decimal handles while the
     /// tensor moves raw carriers.
@@ -2081,7 +2081,7 @@ impl FunctionLower<'_, '_> {
         if Self::element_is_decimal(self.state.input.types, element) {
             return Err(Decline::new(format!("decimal {what} element")));
         }
-        match dense_kind_code(self.state.input.types, element) {
+        match tensor_kind_code(self.state.input.types, element) {
             Some(kind) if kind != abi::device::DENSE_KIND_U64 => Ok(kind),
             _ => Err(Decline::new(format!("{what} element"))),
         }
@@ -2149,7 +2149,7 @@ impl FunctionLower<'_, '_> {
         }
         // A vector element of dense scalar lanes flattens into a list of lane lists: the
         // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
-        if dense_kind_code(self.state.input.types, element).is_none() {
+        if tensor_kind_code(self.state.input.types, element).is_none() {
             dense_vector_lanes(self.state.input.types, element)
                 .ok_or_else(|| Decline::new("tensor flatten element"))?;
             let list_tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
@@ -2383,7 +2383,7 @@ impl FunctionLower<'_, '_> {
                 // A vector element of dense scalar lanes repeats its fill vector per cell
                 // through the lanes-aware bridge symbol; the storage keeps boxed vectors,
                 // as the interpreter's own construction does.
-                if dense_kind_code(self.state.input.types, *element).is_none() {
+                if tensor_kind_code(self.state.input.types, *element).is_none() {
                     let (lane_kind, lanes) =
                         dense_vector_lanes(self.state.input.types, *element)
                             .ok_or_else(|| Decline::new("tensor create element"))?;
@@ -2401,7 +2401,7 @@ impl FunctionLower<'_, '_> {
                         .expect("tensor create returns a handle");
                     return self.define_result(destination, Some(handle), Rep::Tensor);
                 }
-                let kind = dense_kind_code(self.state.input.types, *element)
+                let kind = tensor_kind_code(self.state.input.types, *element)
                     .ok_or_else(|| Decline::new("tensor create element"))?;
                 let element_ty = MirType::semantic(*element);
                 let (fill, rep) = self.element_operand(fill, element_ty)?;
@@ -2472,6 +2472,36 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::device::TENSOR_SET, &[handle, index, tag, bits])?;
                 Ok(())
             }
+            MirCollectionOp::TensorFill => {
+                let [receiver, fill] = args else {
+                    return Err(Decline::new("tensor fill arity"));
+                };
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                if handle_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor fill receiver"));
+                }
+                if matches!(
+                    resolve(
+                        self.state.input.types,
+                        self.operand_type(fill)?.semantic_id()
+                    ),
+                    Type::Tensor(..) | Type::Vector(..)
+                ) {
+                    return Err(Decline::new("tensor fill broadcast or vector element"));
+                }
+                let element = self.tensor_element_type(receiver)?;
+                let element_ty = MirType::semantic(element);
+                let (value, rep) = self.element_operand(fill, element_ty)?;
+                let (tag, bits) =
+                    self.tensor_cell(value, rep, element_ty, element, "tensor fill")?;
+                let copy = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(destination.is_some()));
+                let filled =
+                    self.call_runtime(&abi::device::TENSOR_FILL, &[handle, tag, bits, copy])?;
+                self.finish_collection(destination, (filled, Rep::Tensor))
+            }
             MirCollectionOp::TensorFlatten => {
                 let ([receiver], Some(destination)) = (args, destination) else {
                     return Err(Decline::new("tensor flatten shape"));
@@ -2508,7 +2538,7 @@ impl FunctionLower<'_, '_> {
                 // exact-count contract matches the scalar symbol, including the recoverable
                 // count mismatch. A padded fill cannot carry a vector cell, so that form
                 // declines by name.
-                if dense_kind_code(self.state.input.types, *element).is_none() {
+                if tensor_kind_code(self.state.input.types, *element).is_none() {
                     let (lane_kind, lanes) =
                         dense_vector_lanes(self.state.input.types, *element)
                             .ok_or_else(|| Decline::new("tensor from flat element"))?;
@@ -2739,7 +2769,7 @@ impl FunctionLower<'_, '_> {
         else {
             return Err(Decline::new("tensor result type"));
         };
-        dense_kind_code(self.state.input.types, *element)
+        tensor_kind_code(self.state.input.types, *element)
             .ok_or_else(|| Decline::new("tensor result element"))
     }
 }

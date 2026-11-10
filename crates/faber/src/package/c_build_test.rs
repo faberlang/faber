@@ -67,6 +67,7 @@ fn runner_stdout(entry: &Path) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn two_file_package_binary_output_matches_the_runner() {
     if host_c_compiler().is_none() {
         return; // no host C compiler: the build refuses by name instead
@@ -115,6 +116,7 @@ fn two_file_package_binary_output_matches_the_runner() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn same_width_list_conversion_evaluates_a_call_source_once() {
     if host_c_compiler().is_none() {
         return;
@@ -206,6 +208,7 @@ fn a_const_data_member_import_stays_a_named_refusal() {
 /// the export's. The built binary must match the package-MIR runner — the
 /// import call runs the imported body, the private call the local one.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn a_private_function_sharing_an_imported_name_runs_the_imported_body() {
     if host_c_compiler().is_none() {
         return; // no host C compiler: the build refuses by name instead
@@ -328,6 +331,7 @@ fn a_path_without_a_c_compiler_refuses_by_name() {
 /// A successful compile step's warnings are returned, not discarded: the C
 /// compiler's stderr reaches the user.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn a_successful_compile_step_returns_its_warnings() {
     let Some(compiler) = host_c_compiler() else {
         return; // no host C compiler: nothing to capture warnings from

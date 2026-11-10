@@ -95,6 +95,7 @@ fn go_mod(code: &str) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns go; run with scripta/toolchain-tests"]
 fn go_prints_the_runner_verdicts() {
     let code = emitted(Target::HirGo);
     if !tool_present("go", "version") {
@@ -113,6 +114,7 @@ fn go_prints_the_runner_verdicts() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns swiftc; run with scripta/toolchain-tests"]
 fn swift_prints_the_runner_verdicts() {
     let code = emitted(Target::HirSwift);
     if !tool_present("swiftc", "--version") {

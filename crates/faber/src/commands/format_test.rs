@@ -423,6 +423,7 @@ pub(crate) const EN_TYPES_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber
 /// Need: `faber format --stdout` on an en-frontmatter source must
 /// keep English type spellings (the author engine relatinized them).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_en_source_keeps_english_types() {
     let fixture = std::env::temp_dir().join("faber-format-en-types-cli.fab");
     fs::write(&fixture, EN_TYPES_SOURCE).expect("write en types fixture");
@@ -453,6 +454,7 @@ fn format_cli_en_source_keeps_english_types() {
 
 /// Surface-faithful the other way: la source stays la through the CLI.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_la_source_stays_latin() {
     let fixture = std::env::temp_dir().join("faber-format-la-types-cli.fab");
     fs::write(&fixture, VALID_BLOCK_SOURCE).expect("write la fixture");
@@ -477,6 +479,7 @@ fn format_cli_la_source_stays_latin() {
 
 /// CLI format is idempotent: format(format(x)) is byte-identical to format(x).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_en_source_is_idempotent() {
     let fixture = std::env::temp_dir().join("faber-format-en-idempotent.fab");
     fs::write(&fixture, EN_TYPES_SOURCE).expect("write en fixture");
@@ -492,6 +495,7 @@ fn format_cli_en_source_is_idempotent() {
 
 /// Verification plan step 5: CLI `format --stdout` on comment fixture re-parses.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_comment_fixture_reparses() {
     let fixture = std::env::temp_dir().join("faber-format-comment-unit.fab");
     fs::write(
@@ -518,6 +522,7 @@ fn format_cli_comment_fixture_reparses() {
 /// formatted result to stdout — byte-identical to `--stdout` on the same
 /// source (the same canonical pipeline, different input mode).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_roundtrip_matches_canonical_pipeline() {
     let source = "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {\n  nota \"ok\"\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-stdin-roundtrip.fab");
@@ -542,6 +547,7 @@ fn format_stdin_roundtrip_matches_canonical_pipeline() {
 /// path; otherwise the canonical emitter falls back to Latin and cannot parse
 /// the English source at all.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_en_source_keeps_english_surface() {
     let (stdout, stderr, success) = run_faber_format_stdin(EN_TYPES_SOURCE);
     assert!(
@@ -586,6 +592,7 @@ fn assert_format_fixed_point(source: &str, what: &str) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_preserves_named_tuple_labels_and_label_access() {
     let formatted = assert_format_fixed_point(NAMED_TUPLE_LABEL_PROBE, "the named-tuple probe");
     for needle in ["tuple<gx: int, gw: int>", "pair.gw"] {
@@ -601,6 +608,7 @@ fn format_stdin_preserves_named_tuple_labels_and_label_access() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_preserves_gradus_shaped_generic_tuple_labels() {
     let formatted =
         assert_format_fixed_point(GRADUS_SHAPED_TUPLE_LABEL_PROBE, "the Gradus-shaped probe");
@@ -628,6 +636,7 @@ fn format_stdin_preserves_gradus_shaped_generic_tuple_labels() {
 /// legal initializer sites are a module constant, a block-level constant and a
 /// class field default. Each source is canonical, so it must format to itself.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_preserves_comments_in_expression_owned_blocks() {
     const FRONT: &str = "+++ toml\nlocale = \"la\"\n\n+++ faber\n";
     const BODIES: [(&str, &str, &str); 3] = [
@@ -730,6 +739,7 @@ fn run_faber_format_stdin(source: &str) -> (String, String, bool) {
 /// `--stdout` is tightened to EXACTLY ONE input file — multiple files now
 /// fail clearly instead of printing `=== path ===` separators.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdout_rejects_multiple_files() {
     let first = std::env::temp_dir().join("faber-format-multi-a.fab");
     let second = std::env::temp_dir().join("faber-format-multi-b.fab");
@@ -776,6 +786,7 @@ fn format_stdout_rejects_multiple_files() {
 /// `--write` writes the formatted source back to the file, byte-identical to
 /// what `--stdout` would print for the same file.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_write_flag_writes_in_place() {
     let fixture = std::env::temp_dir().join("faber-format-write-flag.fab");
     let unformatted = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n  print \"ok\"\n}\n";
@@ -805,6 +816,7 @@ fn format_write_flag_writes_in_place() {
 /// A leftover `[format]` table is an unknown manifest table (zero adopters;
 /// D-A). Fail closed; do not silently ignore.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_legacy_format_table_fails_as_unknown_table() {
     let root = std::env::temp_dir().join("faber-format-legacy-format-table");
     let _ = fs::remove_dir_all(&root);
@@ -931,6 +943,7 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
 /// byte-identical through the write splice; their programs are designed to be
 /// refused by analysis, so the splice — not a full format run — is the proof.
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps reject-oracle-headers"]
 fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut files = Vec::new();
     collect_fab_files(&example_path("."), &mut files);
@@ -1136,6 +1149,7 @@ fn assert_suite_hooks_present(source: &str) {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_preserves_suite_hooks_in_every_mode() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("hooks.fab");
@@ -1195,6 +1209,7 @@ fn format_preserves_suite_hooks_in_every_mode() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_refuses_hook_loss() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("hook-only.fab");
@@ -1240,6 +1255,7 @@ fn format_refuses_hook_loss() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_refuses_top_level_statement_loss() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("beside.fab");
@@ -1289,6 +1305,7 @@ fn format_refuses_top_level_statement_loss() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_control_file_unchanged() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("control.fab");
@@ -1315,6 +1332,7 @@ fn format_control_file_unchanged() {
 /// a compound receiver (which re-emits parenthesized), and never rewrites it
 /// to the `.transpose()` method form.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_transpose_glyph() {
     let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b)ᵀ.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli.fab");
@@ -1343,6 +1361,7 @@ fn format_cli_keeps_the_transpose_glyph() {
 /// exactly as authored in both code locales: the output equals the input and
 /// re-parses.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_round_trips_rounding_and_transpose_glyphs() {
     let english = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n\nmain {\n    let float half ← 2.5\n    print ⌊half⌋\n    print ⌈half⌉\n    print ⌊half⌉\n}\n";
     let latin = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio versa(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    redde aᵀ.materialize()\n}\n\nincipit {\n    sit fractus dimidium ← 2.5\n    nota ⌊dimidium⌋\n    nota ⌈dimidium⌉\n    nota ⌊dimidium⌉\n}\n";
@@ -1370,6 +1389,7 @@ fn format_cli_round_trips_rounding_and_transpose_glyphs() {
 /// Need: `faber format` keeps an authored in-place numeric twin
 /// (`a.add(2)`) instead of respelling it as the desugared `a ← a + 2`.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_in_place_numeric_twin() {
     let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    mut int a ← 1\n    a.add(2)\n    a.negate()\n    print a\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-numeric-twin-cli.fab");
@@ -1430,6 +1450,7 @@ fn backdate(path: &Path) -> std::time::SystemTime {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_default_reports_drift_and_writes_nothing() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -1463,6 +1484,7 @@ fn format_default_reports_drift_and_writes_nothing() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_default_on_formatted_file_exits_zero() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("clean.fab");
@@ -1474,6 +1496,7 @@ fn format_default_on_formatted_file_exits_zero() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_write_writes_only_changed_files() {
     let dir = tempfile::tempdir().expect("create scratch");
     let drift = dir.path().join("a-drift.fab");
@@ -1511,6 +1534,7 @@ fn format_write_writes_only_changed_files() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_without_paths_reports_the_current_directory() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -1529,6 +1553,7 @@ fn format_without_paths_reports_the_current_directory() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_text_modes_print_no_summary() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -1552,6 +1577,7 @@ fn format_text_modes_print_no_summary() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn format_usage_errors_exit_sixty_four() {
     let output = run_faber_capture(&["format", "--write", "--check", "x.fab"], None);
     assert_eq!(output.status.code(), Some(64));
@@ -1562,6 +1588,7 @@ fn format_usage_errors_exit_sixty_four() {
 const MEMBERSHIP_EN_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    if 1 ∈ xs {\n        print \"in\"\n    }\n    if 3 ∉ xs {\n        print \"out\"\n    }\n    if 5 ∉ 0 ‥ 10 {\n        print \"outside\"\n    }\n}\n";
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_keeps_membership_glyphs_at_the_source_locale() {
     let (stdout, stderr, success) = run_faber_format_stdin(MEMBERSHIP_EN_SOURCE);
     assert!(success, "faber format --stdin must accept ∈/∉: {stderr}");
@@ -1585,6 +1612,7 @@ fn format_stdin_keeps_membership_glyphs_at_the_source_locale() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_keeps_a_negated_glyph_membership_as_a_negation() {
     // `not (x ∈ xs)` is a unary not over `∈`: the glyph is printed and the
     // negation stays a negation (no `∉` is invented).
@@ -1595,6 +1623,7 @@ fn format_stdin_keeps_a_negated_glyph_membership_as_a_negation() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_keeps_membership_glyphs_across_locales() {
     let (stdout, stderr, success) = run_faber_capture_stdout(
         &["convert", "--from", "en", "--to", "la", "--stdin"],
@@ -1644,6 +1673,7 @@ fn max_line(text: &str) -> usize {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_width_precedence_flag_then_manifest_then_none() {
     let with_key = width_package("\n[format]\nwidth = 50\n");
     let path = with_key.path().join("main.fab");
@@ -1681,6 +1711,7 @@ fn format_width_precedence_flag_then_manifest_then_none() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn format_width_invalid_manifest_value_is_refused() {
     let dir = width_package("\n[format]\nwidth = 0\n");
     let path = dir.path().join("main.fab");
@@ -1693,6 +1724,7 @@ fn format_width_invalid_manifest_value_is_refused() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_width_stdin_uses_only_the_flag() {
     // Stdin has no package, so the source names its own locale.
     let source = format!("+++ toml\nlocale = \"la\"\n\n+++ faber\n{WIDTH_SOURCE}");
@@ -1758,6 +1790,7 @@ fn format_resolves_import_locale_through_loader_without_root() {
 /// package-root walk and a direct source-file input. Every in-place mode must
 /// accept the issue's import and keep it in the source after formatting.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_resolves_norma_text_import_for_packages_and_single_files() {
     const SOURCE: &str = r#"import from "norma:text" text
 
@@ -2039,6 +2072,7 @@ fn run_format_in(cwd: &Path, args: &[&str]) -> std::process::Output {
 /// format: check/default report, `--stdout` text, and a `--write` whose
 /// second pass is byte-idempotent.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_formats_valid_imported_mut_call() {
     let root = tempfile::tempdir().expect("create scratch");
     let package = write_imported_call_package(
@@ -2116,6 +2150,7 @@ fn format_cli_formats_valid_imported_mut_call() {
 /// The mirror refusal: a genuinely read-only imported parameter still rejects
 /// the `mut` argument in every mode, and no mode writes the refused file.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_still_refuses_read_only_imported_argument() {
     let root = tempfile::tempdir().expect("create scratch");
     let package = write_imported_call_package(
@@ -2161,6 +2196,7 @@ fn format_cli_still_refuses_read_only_imported_argument() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_reindents_a_program_section_and_keeps_every_other_section() {
     // Shape of a program extracted from an embedded Rust test: indented code after `+++ faber`.
     let header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n\n";
@@ -2209,6 +2245,7 @@ fn rewrite_tally_header_only_alone_reports_data_error() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_preserves_inline_comments_idempotently() {
     let dir = tempfile::tempdir().expect("create inline-comment fixture root");
     let path = dir.path().join("inline-comment.fab");
@@ -2232,6 +2269,7 @@ fn format_cli_preserves_inline_comments_idempotently() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn inline_comment_corpus_case_passes_format_check() {
     let path = example_path("reference/feature/functio/inline-comment-statement.fab");
     let output = run_faber_capture(
@@ -2246,6 +2284,7 @@ fn inline_comment_corpus_case_passes_format_check() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_write_counts_refused_files() {
     let dir = tempfile::tempdir().expect("create scratch");
     let refused = dir.path().join("a-lossy.fab");
@@ -2300,6 +2339,7 @@ fn format_write_counts_refused_files() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_check_resolves_a_package_files_import_templates() {
     // A file inside a package formats with the manifest [paths] import
     // templates: the isolated per-file analysis must not reject `§name/…`

@@ -709,6 +709,7 @@ fn build_diagnostics_locale_builds_stdin_after_the_shape_gate() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn build_reader_locale_accepts_direct_entry_file_input() {
     let source = write_single_file(
         "build-reader-locale-single-file",

@@ -91,12 +91,16 @@ impl ModuleState<'_> {
 
 impl FunctionLower<'_, '_> {
     /// Use a dummy `i8` for unit so slot lookups remain total.
-    pub(super) fn declare(&mut self, slot: Slot, rep: Rep) {
+    pub(super) fn declare(&mut self, slot: Slot, rep: Rep, ty: MirType) {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.insert(slot, (variable, rep));
             if rep == Rep::Tensor {
                 self.tensor_slots.push(slot);
+            } else if rep == Rep::Tuple
+                && super::device::tuple_tensor_payload(self.state.input.types, ty.semantic_id())
+            {
+                self.tuple_slots.push(variable);
             }
         } else {
             let variable = self.builder.declare_var(types::I8);

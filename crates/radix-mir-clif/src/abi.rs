@@ -1598,8 +1598,9 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// plain `i64` carrier of a tensor value inside generated code.
 ///
 /// Element kinds are small non-negative codes over the dense backing kinds a tensor cell
-/// can carry, in the order documented on [`DENSE_KIND_*`]. They select storage only; the
-/// numerics law (rounding at boundaries) belongs to the bridge implementation.
+/// can carry, in the order documented on `DENSE_KIND_*`, plus boxed BF16 cells. They select
+/// host storage, not device byte widths; lowering applies scalar store rounding and the
+/// device transport owns the packed wire layout.
 pub mod device {
     use super::{F64, I32, I64, Ptr, RuntimeSymbol};
 
@@ -1619,6 +1620,9 @@ pub mod device {
     pub const DENSE_KIND_U64: i64 = 6;
     /// Dense backing kind code: boolean byte, exactly zero or one.
     pub const DENSE_KIND_BOOL: i64 = 7;
+
+    /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
+    pub const TENSOR_KIND_BF16: i64 = 8;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1657,6 +1661,13 @@ pub mod device {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
         ret: None,
+    };
+    /// Scalar fill (handle, value tag, value bits, copy flag) -> handle. A dropped-result
+    /// statement writes existing storage through view strides; a bound result is a fresh tensor.
+    pub const TENSOR_FILL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_fill",
+        params: &[I64, I32, I64, I32],
+        ret: Some(I64),
     };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and
@@ -1828,10 +1839,14 @@ pub mod device {
         params: &[],
         ret: None,
     };
+    /// Sign bit tagging an arena list pointer in a published root word. Tensor registry handles
+    /// are nonnegative, and supported hosts' userspace pointers have this bit clear. One tagged
+    /// word roots a tuple without a separate marker store before every collecting call.
+    pub const AGGREGATE_ROOT_TAG: i64 = i64::MIN;
+
     /// Open a root frame for one generated function: (word count) -> the address of that many
-    /// zeroed words. The function stores the handle of each tensor it holds there before any
-    /// call that can collect, so the registry sees every tensor the generated code still names.
-    /// The frame stack is the collector's only view of tensors held in registers and variables.
+    /// zeroed words. The function updates marked tuple-list pointers on assignment and stores
+    /// tensor handles before collecting calls. The frame stack is the collector's root view.
     pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_frame_enter",
         params: &[I64],
@@ -1843,9 +1858,8 @@ pub mod device {
         params: &[Ptr],
         ret: None,
     };
-    /// Make a tensor live for the rest of the run: (handle). A handle written into a runtime
-    /// aggregate (a list, record, map, option box or closure cell) is reachable from memory the
-    /// collector does not scan, and the arena that holds the aggregate is never freed either.
+    /// Keep a tensor for the rest of the run only when a value is stored in an aggregate the
+    /// collector cannot scan. Tuple results instead publish their list pointers in root frames.
     pub const TENSOR_PIN: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_pin",
         params: &[I64],

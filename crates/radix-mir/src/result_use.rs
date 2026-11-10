@@ -1,4 +1,4 @@
-//! Syntactic result-use checks for row-wise kernel mappings.
+//! Syntactic result-use checks for tensor fill posture and row-wise kernel mappings.
 //!
 //! A recipe that lets one thread write a whole row cannot have an ordinary same-kernel consumer
 //! read its per-element result: other threads may read before the row owner writes. These
@@ -292,6 +292,82 @@ impl MirVisitor for BaseReads<'_> {
         };
         self.found |= reads;
         walk_operand(self, operand);
+    }
+}
+
+/// Whether the tensor-fill result is dropped: the statement posture of
+/// `t.fill(v);`. The MIR lowering gives every value-returning call a temp
+/// destination, so the posture is read off the temp's uses: a destination the
+/// rest of the block never reads (and the terminator never consumes) is the
+/// discarded fill, and the documented mutation statement applies. The scan is
+/// conservative within the block: any later read keeps the bound fresh-result
+/// posture. It is a same-block scan, not whole-function liveness: a read of the
+/// temp from another block is not seen, and this treats the fill as dropped.
+#[must_use]
+pub fn tensor_fill_result_is_dropped(
+    statement: &crate::MirStatement,
+    block: &crate::MirBlock,
+    index: usize,
+) -> bool {
+    let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
+        return false;
+    };
+    if !matches!(
+        &call.intrinsic,
+        crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill)
+    ) {
+        return false;
+    }
+    let Some(place) = destination else {
+        return true;
+    };
+    // A named local or projected destination is a real binding.
+    let MirPlaceBase::Temp(dest) = place.base else {
+        return false;
+    };
+    if !place.projections.is_empty() {
+        return false;
+    }
+    let mut reads = TempReads {
+        temp: dest,
+        found: false,
+    };
+    for later in block.statements.iter().skip(index + 1) {
+        crate::visit::walk_stmt(&mut reads, later);
+    }
+    crate::visit::walk_terminator(&mut reads, &block.terminator);
+    !reads.found
+}
+
+/// Finds any read of one temp. It rides the exhaustive MIR visitor rather than
+/// re-listing every operand-bearing node: the hand-rolled predecessor skipped
+/// `Option`/`Closure` values, so a bound fill stored into a nullable binding
+/// (`Some(temp)`) was misread as a dropped statement and mutated its source.
+struct TempReads {
+    temp: crate::MirTempId,
+    found: bool,
+}
+
+impl crate::visit::MirVisitor for TempReads {
+    fn visit_operand(&mut self, operand: &MirOperand) {
+        let reads_temp = match operand {
+            MirOperand::Temp(id) => *id == self.temp,
+            MirOperand::Place(place) => {
+                matches!(place.base, MirPlaceBase::Temp(id) if id == self.temp)
+            }
+            MirOperand::Value(_) | MirOperand::Constant(_) => false,
+        };
+        self.found |= reads_temp;
+        crate::visit::walk_operand(self, operand);
+    }
+
+    fn visit_place(&mut self, place: &MirPlace) {
+        // A plain destination write is not a read, but a projected write
+        // (`temp[i] ← x`) mutates the temp's own storage.
+        let writes_through = !place.projections.is_empty()
+            && matches!(place.base, MirPlaceBase::Temp(id) if id == self.temp);
+        self.found |= writes_through;
+        crate::visit::walk_place(self, place);
     }
 }
 

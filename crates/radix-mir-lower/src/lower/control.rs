@@ -288,9 +288,17 @@ struct RangeIteraLowering<'a> {
     end: &'a HirExpression,
     /// Absent selects a unit stride whose sign comes from the bounds.
     step: Option<&'a HirExpression>,
+    /// An optional reduction identity evaluated after the authored bounds and stride.
+    identity: Option<&'a HirExpression>,
     kind: HirRangeKind,
     body: &'a HirBlock,
     span: Span,
+}
+
+/// Materialized result of a range walk setup, preserving its evaluated identity when present.
+pub(super) struct RangeIteraOutcome {
+    /// Value evaluated between source bounds/stride and the loop body.
+    pub(super) identity: Option<MirOperand>,
 }
 
 /// One materialized Cartesian axis; all storage IDs are local to this function.
@@ -655,6 +663,7 @@ impl FunctionBuilder<'_> {
                         start,
                         end,
                         step: step.as_deref(),
+                        identity: None,
                         kind: *kind,
                         body,
                         span: expr.span,

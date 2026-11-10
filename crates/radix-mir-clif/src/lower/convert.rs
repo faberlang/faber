@@ -2363,8 +2363,7 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
-                // Non-F64 targets currently use an f32 round trip, including F16/BF16;
-                // this path does not implement those formats' distinct slot rounding.
+                // BF16 uses its own store width; F16 still uses the existing F32 round trip.
                 (self.round_float_width(value, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),

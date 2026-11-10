@@ -2,6 +2,6 @@ mixed_pair_identifiers = 214
 # The export omits private backend and generator trees, so these identifiers are
 # intentionally absent there while the private-workspace ceiling remains intact.
 mixed_pair_identifiers_public_floor = 110
-rowless_latin_identifiers = 359
-rowless_latin_identifiers_public_floor = 221
+rowless_latin_identifiers = 356
+rowless_latin_identifiers_public_floor = 218
 en_message_strings = 143

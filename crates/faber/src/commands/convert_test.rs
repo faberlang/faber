@@ -13,6 +13,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_imported_mutable_output_from_latin_to_english() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");
@@ -82,6 +83,7 @@ fn convert_imported_mutable_output_from_latin_to_english() {
 /// Package-directory conversion must retain imported mutable parameter modes
 /// while processing its source files, then produce a package that checks.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_batch_and_legacy_all_identity_between_english_and_latin() {
     let root = tempfile::tempdir().expect("create conversion fixture root");
     let english_path = root.path().join("fac-modifiers-en.fab");
@@ -142,6 +144,7 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_batch_and_legacy_all_identity_between_english_and_vietnamese() {
     let root = tempfile::tempdir().expect("create conversion fixture root");
     let english_path = root.path().join("fac-modifiers-en.fab");
@@ -202,6 +205,7 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_multi_file_kernel_package_then_check_converted_package() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");
@@ -276,6 +280,7 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_generic_class_revalidates_constructor_fields() {
     let converted = convert_corpus_fixture_to_latin("reference/concept/generic-class/class.fab");
     assert!(converted.contains("redde Pair<B, A> { a = ego.b, b = ego.a }"));
@@ -283,6 +288,7 @@ fn convert_generic_class_revalidates_constructor_fields() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_implet_orderable_revalidates_in_latin() {
     let converted =
         convert_corpus_fixture_to_latin("reference/keyword/implet/implet-orderable.fab");
@@ -292,6 +298,7 @@ fn convert_implet_orderable_revalidates_in_latin() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_canonicalizes_type_range_spacing_in_latin() {
     let root = tempfile::tempdir().expect("create tight-range source");
     let source = root.path().join("ranges.fab");
@@ -325,12 +332,14 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_interval_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
     assert!(converted.contains("intervallum<numerus, 3> stepped"));
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_interval_stepped_value_revalidates_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/intervallum/stepped-value.fab");
     assert!(converted.contains("intervallum<numerus, 2> evens"));
@@ -365,6 +374,7 @@ fn convert_corpus_fixture_to_latin(relative: &str) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_resolves_imports_in_corpus_fixture() {
     let fixture = example_path("reference/keyword/importa/default-minimal.fab");
     let mut child = Command::new(faber_binary())
@@ -400,6 +410,7 @@ fn convert_resolves_imports_in_corpus_fixture() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_thai_localizes_surface() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -467,6 +478,7 @@ fn convert_thai_localizes_surface() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_la_emits_latin_surface() {
     let path = example_path("reference/keyword/incipit/salve-munde.fab");
 
@@ -485,6 +497,7 @@ fn convert_la_emits_latin_surface() {
 /// `convert --stdin` must install the requested target pack. The old virtual
 /// source branch silently fell back to Latin, making `--to en` a no-op.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_stdin_to_english_localizes_latin_source() {
     let source = super::super::format_test::VALID_BLOCK_SOURCE;
     let (stdout, stderr, success) = run_faber_convert_stdin("en", source);
@@ -503,6 +516,7 @@ fn convert_stdin_to_english_localizes_latin_source() {
 /// is Latin. The source has no frontmatter, so `--to la` must not become the
 /// source reader pack.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_untagged_english_stdin_to_latin_without_from() {
     let source =
         radix::module::driver::split_frontmatter(super::super::format_test::EN_TYPES_SOURCE)
@@ -532,6 +546,7 @@ fn convert_untagged_english_stdin_to_latin_without_from() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_directory_resolves_each_source_locale_before_emitting_one_target() {
     let root = tempfile::tempdir().expect("create mixed-locale directory");
     let english = root.path().join("english.fab");
@@ -566,6 +581,7 @@ fn convert_directory_resolves_each_source_locale_before_emitting_one_target() {
 /// Conversion rewrites the frontmatter locale with the emitted body so the
 /// result can be formatted again under its own declared surface.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_rewrites_frontmatter_to_target_locale() {
     let fixture = std::env::temp_dir().join("faber-convert-frontmatter-locale.fab");
     let source = super::super::format_test::VALID_BLOCK_SOURCE;
@@ -590,6 +606,7 @@ fn convert_rewrites_frontmatter_to_target_locale() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_rewrites_locale_preserves_other_frontmatter_and_reparses() {
     let fixture = std::env::temp_dir().join("faber-convert-frontmatter-preservation.fab");
     let source = super::super::format_test::VALID_BLOCK_SOURCE.replace(
@@ -621,6 +638,7 @@ fn convert_rewrites_locale_preserves_other_frontmatter_and_reparses() {
 
 /// `--from` selects the source reader pack when frontmatter is stale.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_from_override_reads_mislabeled_english_source() {
     let fixture = std::env::temp_dir().join("faber-convert-from-override.fab");
     let source =
@@ -696,6 +714,7 @@ fn forms() → int {
 "#;
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_authored_type_forms_en_to_la() {
     let fixture = std::env::temp_dir().join("faber-convert-authored-type-forms.fab");
     fs::write(&fixture, AUTHORED_TYPE_FORMS_SOURCE).expect("write authored-type fixture");
@@ -767,6 +786,7 @@ fn convert_preserves_authored_type_forms_en_to_la() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_three_way_list_forms_en_to_la() {
     let fixture = std::env::temp_dir().join("faber-convert-three-way-list-forms.fab");
     fs::write(
@@ -810,6 +830,7 @@ fn lists() → int {
 /// `trapping<u8>` (la `exactus<u8>`), bare `u8`, and the long `int<u8>` are
 /// one type but three spellings, and each survives a locale round trip.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_trapping_policy_word_spelling() {
     let fixture = std::env::temp_dir().join("faber-convert-trapping-policy-word.fab");
     fs::write(
@@ -872,6 +893,7 @@ main {
 "#;
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_keeps_hints_in_the_via_clause() {
     let fixture = std::env::temp_dir().join("faber-convert-via-hint-rewrite.fab");
     fs::write(&fixture, VIA_HINT_SOURCE).expect("write via fixture");
@@ -907,6 +929,7 @@ fn convert_keeps_hints_in_the_via_clause() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_of_the_via_clause_is_a_fixpoint() {
     let fixture = std::env::temp_dir().join("faber-format-via-hint-fixpoint.fab");
     fs::write(&fixture, VIA_HINT_SOURCE).expect("write via fixture");
@@ -919,6 +942,7 @@ fn format_of_the_via_clause_is_a_fixpoint() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_spells_the_via_clause_in_each_pack_and_reads_it_back() {
     let fixture = std::env::temp_dir().join("faber-convert-via-hint-packs.fab");
     fs::write(&fixture, VIA_HINT_SOURCE).expect("write via fixture");
@@ -950,6 +974,7 @@ fn convert_spells_the_via_clause_in_each_pack_and_reads_it_back() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause() {
     // The wrapped numeric head is rejected whole (N7d), so its hint spelling
     // is the wrapper diagnostic; the `char` head keeps the hint diagnostic.
@@ -973,6 +998,7 @@ fn convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_template_application_sugar() {
     // Reader-locale packs re-render the same semantic program with different
     // keyword spellings while retaining glyph shapes. The `"…"(args)` template-
@@ -1011,6 +1037,7 @@ fn convert_preserves_template_application_sugar() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_localizes() {
     // `convert --to <X>` selects the HIR-backed re-emit path with the
     // localized surface.
@@ -1047,6 +1074,7 @@ fn convert_localizes() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_check_passes_on_braced_future_annotation_example() {
     let path = example_path("reference/annotation/futura/futura-braced.fab");
     let mut child = Command::new(faber_binary())
@@ -1084,6 +1112,7 @@ fn convert_check_passes_on_braced_future_annotation_example() {
 /// emitted text, and the re-check loses the registry row so the `↦` and `⇥`
 /// use-sites stop checking (`failable_call_conversion_absent`).
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_round_trip_retains_named_conversion_fn_en_la_en() {
     let root = tempfile::tempdir().expect("create round-trip fixture root");
     let package = root.path().join("ctr11roundtrip");
@@ -1299,6 +1328,7 @@ fn convert_preserves_suite_hooks() {
 
 /// The CLI's report, stdout, and write routes all preserve the suite hook.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_preserves_suite_hooks_in_each_output_mode() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("hooks.fab");
@@ -1400,6 +1430,7 @@ fn cli_convert_modes_conflict() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_default_writes_nothing_and_exits_1_on_drift() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -1427,6 +1458,7 @@ fn convert_default_writes_nothing_and_exits_1_on_drift() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_default_exits_0_when_nothing_would_change() {
     let dir = tempfile::tempdir().expect("create scratch");
     let (path, source) = already_converted(dir.path());
@@ -1440,6 +1472,7 @@ fn convert_default_exits_0_when_nothing_would_change() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_write_changes_only_files_that_drift() {
     let dir = tempfile::tempdir().expect("create scratch");
     let drift = dir.path().join("drift.fab");
@@ -1471,6 +1504,7 @@ fn convert_write_changes_only_files_that_drift() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_counts_refused_files_and_never_writes_them() {
     const INVALID_HEADER: &str = "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n";
 
@@ -1523,6 +1557,7 @@ fn convert_counts_refused_files_and_never_writes_them() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_en_to_la_to_en_preserves_inline_comments() {
     let dir = tempfile::tempdir().expect("create inline-comment fixture root");
     let path = dir.path().join("inline-comment.fab");
