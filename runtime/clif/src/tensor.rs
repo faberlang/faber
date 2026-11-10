@@ -33,9 +33,9 @@
 
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK,
-    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
-    tensor_shape_element_count,
+    ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION,
+    ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
+    tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
@@ -1190,42 +1190,85 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             values(right),
         )
     };
-    if left_shape.len() != 2 {
+    // The interpreter's batched rules: a rank-two-to-four receiver, an argument
+    // whose batch axes are a receiver prefix (a vector only beside rank two),
+    // and agreeing contracted extents.
+    if !(2..=4).contains(&left_shape.len()) {
         exit_trap(ERR_MATMUL_RECEIVER_RANK, TrapKind::ProgramLogic);
     }
-    let (rows, inner) = (left_shape[0], left_shape[1]);
-    let (columns, vector_rhs) = match right_shape.len() {
-        1 => {
-            if right_shape[0] != inner {
-                exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
-            }
-            (1, true)
-        }
-        2 => {
-            if right_shape[0] != inner {
-                exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
-            }
-            (right_shape[1], false)
-        }
-        _ => exit_trap(ERR_MATMUL_ARGUMENT_RANK, TrapKind::ProgramLogic),
+    let vector_rhs = right_shape.len() == 1 && left_shape.len() == 2;
+    if !vector_rhs && !(2..=left_shape.len()).contains(&right_shape.len()) {
+        exit_trap(ERR_MATMUL_ARGUMENT_RANK, TrapKind::ProgramLogic);
+    }
+    let left_batch = &left_shape[..left_shape.len() - 2];
+    let right_batch: &[i64] = if vector_rhs {
+        &[]
+    } else {
+        &right_shape[..right_shape.len() - 2]
+    };
+    if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
+        exit_trap(ERR_MATMUL_BATCH_DIMENSION, TrapKind::ProgramLogic);
+    }
+    let rows = left_shape[left_shape.len() - 2];
+    let inner = left_shape[left_shape.len() - 1];
+    let inner_right = if vector_rhs {
+        right_shape[0]
+    } else {
+        right_shape[right_shape.len() - 2]
+    };
+    if inner != inner_right {
+        exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
+    }
+    let columns = if vector_rhs {
+        1
+    } else {
+        right_shape[right_shape.len() - 1]
+    };
+    let matrices = left_batch
+        .iter()
+        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    // The right's batch axes are a prefix: its matrices broadcast across the
+    // left's remaining trailing axes, so one right matrix serves a block of
+    // `trailing_repeat` left batches.
+    let trailing_repeat = left_batch[right_batch.len()..]
+        .iter()
+        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
+    let plan = BatchPlan {
+        matrices,
+        trailing_repeat,
+        rows,
+        inner,
+        columns,
+        vector_rhs,
+        left_stride: (rows * inner) as usize,
+        right_stride: if vector_rhs {
+            inner as usize
+        } else {
+            (inner * columns) as usize
+        },
     };
     let cells: Vec<u64> = match (&left_values, &right_values) {
         (Either::Float(left), Either::Float(right)) => {
-            matmul_float(left, right, rows, inner, columns, vector_rhs, kind)
+            batched(left, right, &plan, kind, matmul_float)
         }
         (Either::Signed(left), Either::Signed(right)) => {
-            matmul_signed(left, right, rows, inner, columns, vector_rhs, kind)
+            batched(left, right, &plan, kind, matmul_signed)
         }
         (Either::Unsigned(left), Either::Unsigned(right)) => {
-            matmul_unsigned(left, right, rows, inner, columns, vector_rhs)
+            batched(left, right, &plan, kind, matmul_unsigned)
         }
         _ => exit_trap("tensor matmul element type", TrapKind::ProgramLogic),
     };
-    let shape = if vector_rhs {
-        vec![rows]
+    let mut shape = left_batch.to_vec();
+    if vector_rhs {
+        shape.push(rows);
     } else {
-        vec![rows, columns]
-    };
+        shape.push(rows);
+        shape.push(columns);
+    }
     // SAFETY: live arena; the operand handles are extra roots for the collection.
     unsafe {
         register(
@@ -1246,6 +1289,75 @@ enum Either {
     Float(Vec<f64>),
     Signed(Vec<i128>),
     Unsigned(Vec<u128>),
+}
+
+/// One matrix kernel: (left matrix, right matrix, rows, inner, columns,
+/// vector right, result kind) -> raw result cells.
+type MatrixKernel<T> = fn(&[T], &[T], i64, i64, i64, bool, DenseKind) -> Vec<u64>;
+
+/// The batch geometry one product runs over: the matrix count, how the right
+/// operand's matrices broadcast across the left's trailing batch axes, the
+/// matrix extents, and each operand's per-matrix stride.
+struct BatchPlan {
+    /// Left-batch matrix count.
+    matrices: i64,
+    /// Left batches served by one right matrix.
+    trailing_repeat: i64,
+    /// Receiver rows.
+    rows: i64,
+    /// Contracted extent.
+    inner: i64,
+    /// Argument columns.
+    columns: i64,
+    /// A vector argument contributes one column.
+    vector_rhs: bool,
+    /// Left per-matrix stride: rows x inner.
+    left_stride: usize,
+    /// Right per-matrix stride: inner x columns, or just inner beside a vector.
+    right_stride: usize,
+}
+
+/// Run one matrix kernel over each batch slice and concatenate the results.
+fn batched<T>(
+    left: &[T],
+    right: &[T],
+    plan: &BatchPlan,
+    kind: DenseKind,
+    kernel: MatrixKernel<T>,
+) -> Vec<u64> {
+    let BatchPlan {
+        matrices,
+        trailing_repeat,
+        rows,
+        inner,
+        columns,
+        vector_rhs,
+        left_stride,
+        right_stride,
+    } = *plan;
+    let cells = rows
+        .checked_mul(columns)
+        .and_then(|cells| cells.checked_mul(matrices))
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    let mut out = Vec::with_capacity(cells as usize);
+    for matrix in 0..matrices {
+        let left_base = matrix as usize * left_stride;
+        let rhs_matrix = matrix / trailing_repeat.max(1);
+        let right_base = rhs_matrix as usize * right_stride;
+        if right_base + right_stride > right.len() {
+            exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
+        }
+        out.extend(kernel(
+            &left[left_base..left_base + left_stride],
+            &right[right_base..right_base + right_stride],
+            rows,
+            inner,
+            columns,
+            vector_rhs,
+            kind,
+        ));
+    }
+    out
 }
 
 /// Float product in i/k/j order; a binary32 result rounds from the accumulated dot.
@@ -1327,6 +1439,7 @@ fn matmul_unsigned(
     inner: i64,
     columns: i64,
     vector_rhs: bool,
+    _kind: DenseKind,
 ) -> Vec<u64> {
     let mut out = vec![0_u128; (rows * columns) as usize];
     for i in 0..rows {
@@ -1658,6 +1771,72 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_size(
         Ok(extent) => extent as f64,
         Err(message) => exit_trap(&message, TrapKind::ProgramLogic),
     }
+}
+
+/// Scalar fill: (handle, value tag, value bits, copy flag) -> handle. A bound
+/// result (flag set) is a fresh tensor of the receiver's shape; a dropped
+/// result writes the receiver's existing storage and returns its handle.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; the handle names a registry tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
+    arena: *const Arena,
+    handle: i64,
+    value_tag: i32,
+    value_bits: i64,
+    copy: i32,
+) -> i64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let (kind, shape, length) = {
+        let tensor = unsafe { host(arena) }.get(handle);
+        (tensor.kind, tensor.shape.clone(), tensor.logical_len())
+    };
+    let cell = Tensor::store_cell(kind, (value_tag, value_bits))
+        .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
+    if copy != 0 {
+        // SAFETY: live arena for the call.
+        unsafe {
+            register(
+                arena,
+                Tensor {
+                    kind,
+                    shape,
+                    cells: vec![cell; length],
+                    lanes: None,
+                },
+                &[handle],
+            )
+        }
+    } else {
+        // SAFETY: live arena; the handle names the same registry tensor.
+        let tensor = unsafe { host(arena) }.get_mut(handle);
+        tensor.cells.fill(cell);
+        handle
+    }
+}
+
+/// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
+/// storage, so writes through one name never cross the other.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; the handle names a registry tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_duplicate(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let copy = {
+        let tensor = unsafe { host(arena) }.get(handle);
+        Tensor {
+            kind: tensor.kind,
+            shape: tensor.shape.clone(),
+            cells: tensor.cells.clone(),
+            lanes: tensor.lanes.clone(),
+        }
+    };
+    // SAFETY: live arena; the source handle is an extra root for the collection.
+    unsafe { register(arena, copy, &[handle]) }
 }
 
 /// Open a root frame of `words` zeroed words for the calling function.

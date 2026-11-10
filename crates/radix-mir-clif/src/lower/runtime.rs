@@ -55,7 +55,11 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("duplicate shape"));
         };
         let (value, rep) = self.scalar(argument)?;
-        let copied = if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
+        let copied = if rep == Rep::Tensor {
+            // A copied tensor is independent storage: a plain handle copy would
+            // alias every element write through the other name.
+            self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?
+        } else if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
             let tag = self
                 .builder
                 .ins()

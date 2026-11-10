@@ -1669,6 +1669,13 @@ pub mod device {
         params: &[I64, I32, I64, I32],
         ret: Some(I64),
     };
+    /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
+    /// storage, so writes through one name never cross the other.
+    pub const TENSOR_DUPLICATE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_duplicate",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and
     /// routes each write through tensor residency so a subsequent device call uploads them.
@@ -1906,6 +1913,7 @@ pub mod device {
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
             TENSOR_MATMUL.name,
+            TENSOR_DUPLICATE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]
@@ -2224,6 +2232,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_FROM_FLAT,
     device::TENSOR_FLAT_FAILURE,
     device::TENSOR_FROM_BYTES,
+    device::TENSOR_FILL,
+    device::TENSOR_DUPLICATE,
     device::TENSOR_CREATE_LANES,
     device::TENSOR_SHAPE_CHECK,
     device::TENSOR_SHAPE_SIZE,

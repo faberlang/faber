@@ -1,9 +1,9 @@
 //! Behavior proofs for the host-tensor registry, collector and arithmetic.
 
 use super::{
-    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_lift,
-    __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum,
-    DenseKind, TAG_FLOAT, TAG_INT, Tensor, TensorHost, host,
+    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_set,
+    __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor, TensorHost, host,
 };
 use crate::{Arena, List, list_new_from, test_arena_ptr};
 
@@ -210,8 +210,8 @@ fn tensor_sum_is_exact_dyadic() {
         let index = list_new_from(arena, &cells);
         // SAFETY: live arena and handles; the store is a float cell.
         unsafe {
-            __faber_clif_v1_tensor_set(arena, tensor, index, TAG_FLOAT, term.to_bits() as i64)
-        };
+            __faber_clif_v1_tensor_set(arena, tensor, index, TAG_FLOAT, term.to_bits() as i64);
+        }
     }
     // SAFETY: live arena; the handle names a registry tensor.
     let bits = unsafe { __faber_clif_v1_tensor_sum(arena, tensor, 1) };
@@ -220,4 +220,51 @@ fn tensor_sum_is_exact_dyadic() {
         2.0,
         "exact dyadic sum keeps the lost ones"
     );
+}
+
+/// A copy binding is independent storage: writes through one name never cross.
+#[test]
+fn tensor_duplicate_keeps_stores_independent() {
+    let arena = arena();
+    let source = f64_tensor(arena, 1.5, &[4]);
+    // SAFETY: live arena; the handle names a registry tensor.
+    let copy = unsafe { __faber_clif_v1_tensor_duplicate(arena, source) };
+    let cells: Vec<(i32, i64)> = vec![(TAG_INT, 0)];
+    let index = list_new_from(arena, &cells);
+    // SAFETY: live arena and handles; the store is a float cell.
+    unsafe { __faber_clif_v1_tensor_set(arena, copy, index, TAG_FLOAT, f64::to_bits(9.0) as i64) };
+    assert_eq!(element(arena, source, &[0]), 1.5, "source keeps its value");
+    assert_eq!(element(arena, copy, &[0]), 9.0, "copy takes the store");
+}
+
+/// Batched matmul with a prefix right operand broadcasts the right's matrices
+/// across the left's trailing batch axis, and each batch's values stay
+/// independent. Two batches, distinct rights, distinct expected dots.
+#[test]
+fn batched_matmul_broadcasts_the_prefix_right() {
+    let arena = arena();
+    // left: two batches of [[1, 2]] (shape [2, 1, 2]); right: one rank-two
+    // matrix [[3], [5]] (shape [2, 1], no batch axes) broadcast to both batches.
+    let left = f64_tensor(arena, 0.0, &[2, 1, 2]);
+    let right = f64_tensor(arena, 0.0, &[2, 1]);
+    let set = |handle: i64, index: &[i64], value: f64| {
+        let cells: Vec<(i32, i64)> = index.iter().map(|&i| (TAG_INT, i)).collect();
+        let index = list_new_from(arena, &cells);
+        // SAFETY: live arena and handles; the store is a float cell.
+        unsafe {
+            __faber_clif_v1_tensor_set(arena, handle, index, TAG_FLOAT, f64::to_bits(value) as i64);
+        }
+    };
+    // Batch zero: [[1, 2]]; batch one: [[10, 20]].
+    set(left, &[0, 0, 0], 1.0);
+    set(left, &[0, 0, 1], 2.0);
+    set(left, &[1, 0, 0], 10.0);
+    set(left, &[1, 0, 1], 20.0);
+    set(right, &[0, 0], 3.0);
+    set(right, &[1, 0], 5.0);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    // Batch zero: 1*3 + 2*5 = 13; batch one: 10*3 + 20*5 = 130.
+    assert_eq!(element(arena, product, &[0, 0, 0]), 13.0);
+    assert_eq!(element(arena, product, &[1, 0, 0]), 130.0);
 }
