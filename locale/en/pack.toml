@@ -3491,8 +3491,8 @@ message = "dynamic receiver does not accept method type arguments"
 help = "remove the explicit type argument list"
 
 [diagnostics.SEM011.issues.failable_call_requires_handler]
-message = "failable call requires a ⇥ declaring context, a local handler, or a {capta} trap"
-help = "handle the call with {fac}/{cape}, capture its error with {capta}, or declare the caller's error channel with `⇥ E`"
+message = "failable call requires `do {{ } catch err {{ }`, a `⊥ default`, or an enclosing `⇥ E`"
+help = "handle the call with `do {{ } catch err {{ }`, use `⊥ default`, or declare the caller's error channel with `⇥ E`"
 
 [diagnostics.SEM011.issues.failable_conversio_requires_handler]
 message = "failable conversion from {source} to {target} requires a '⊥' default, a ⇥ declaring context, a local handler, or a {capta} trap"
