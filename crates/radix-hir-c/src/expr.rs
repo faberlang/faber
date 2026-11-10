@@ -340,6 +340,19 @@ impl Emitter<'_> {
             }
             HirExpressionKind::Conversio {
                 source,
+                target: HirConversioTarget::Type(target),
+                route: Some(radix_hir::HirConversioRoute::Function { failable, .. }),
+                recovery,
+                ..
+            } => {
+                if classify(self.types, *target)? == Ty::Regex && *failable {
+                    self.regex_conversion(source, recovery.as_deref())
+                } else {
+                    Err(unsupported("registered conversion function"))
+                }
+            }
+            HirExpressionKind::Conversio {
+                source,
                 target: HirConversioTarget::Type(_),
                 recovery,
                 route: Some(radix_hir::HirConversioRoute::Ordo { row, members }),
