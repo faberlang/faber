@@ -1,6 +1,7 @@
 +++ toml
 term = "generic scratch class"
 kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "generic_param", "size_param", "annotation", "annotation_name", "kernel_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "itera_stmt", "block_stmt", "assignment", "place", "incipit_stmt", "varia_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "argument", "redde_stmt", "expression", "literal", "primary", "nota_stmt"]
 category = "generic"
 canonical = false
 summary = "Size-generic classes group caller-owned tensors whose fields are passed mut to lane kernels."
