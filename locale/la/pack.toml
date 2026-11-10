@@ -1098,6 +1098,10 @@ help = "put '⊥' right after the call or conversion it defaults; use {capta} to
 message = "expected expression"
 help = "provide a valid expression in this position"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "keyword '{keyword}' is not declared on this reader surface"
+help = "use '{expected}' for this file's reader locale"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad must not have a block"
 help = "use ad 'route' (opener) ↦ T without a block"

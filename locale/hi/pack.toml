@@ -862,6 +862,10 @@ help = "संकेत को लक्ष्य के बाद via उपव
 message = "अभिव्यक्ति अपेक्षित है"
 help = "इस स्थान पर मान्य अभिव्यक्ति दें"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "कीवर्ड '{keyword}' इस पाठक सतह पर घोषित नहीं है"
+help = "इस फ़ाइल की पाठक भाषा के लिए '{expected}' लिखें"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad में ब्लॉक नहीं होना चाहिए"
 help = "ब्लॉक के बिना ad 'route' (opener) ↦ T उपयोग करें"

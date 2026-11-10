@@ -898,6 +898,10 @@ help = "viết hint thành mệnh đề via sau đích: `{lista}<b8, {magnitudo}
 message = "cần biểu thức"
 help = "cung cấp một biểu thức hợp lệ ở vị trí này"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "từ khóa '{keyword}' không được khai báo trên bề mặt trình đọc này"
+help = "dùng '{expected}' theo ngôn ngữ đọc của tệp này"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "ad dạng biểu thức không được có khối"
 help = "dùng ad 'route' (mở đầu) ↦ T mà không có khối"

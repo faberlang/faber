@@ -906,6 +906,10 @@ help = "把提示写成目标之后的 via 子句：`{lista}<b8, {magnitudo} 16>
 message = "需要表达式"
 help = "在此位置提供有效表达式"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "关键字“{keyword}”未在此读取器界面中声明"
+help = "在此文件的读取器语言中使用“{expected}”"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "表达式形式 ad 不能有代码块"
 help = "使用没有代码块的 ad 'route' (opener) ↦ T"

@@ -343,6 +343,7 @@ impl<'a> Lexer<'a> {
             reader_type_surfaces: self.reader_type_surfaces,
             reader_math_prefix_keys: self.reader_math_prefix_keys,
             has_latin_fallback: self.has_latin_fallback,
+            reader_pack_id: self.locale_pack.map(|pack| pack.pack_id().to_owned()),
             keyword_surface: self.keyword_surface,
             interner: self.interner,
         }

@@ -862,6 +862,10 @@ help = "اكتب التلميح كجملة via بعد الهدف: `{lista}<b8, {
 message = "تعبير مطلوب"
 help = "قدم تعبيرا صالحا في هذا الموضع"
 
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "الكلمة المفتاحية '{keyword}' غير معرّفة على سطح القارئ هذا"
+help = "استخدم '{expected}' للغة القارئ الخاصة بهذا الملف"
+
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "صيغة {ad} التعبيرية يجب ألا تحتوي على كتلة"
 help = "استخدم {ad} 'route' (opener) ↦ T بلا كتلة"

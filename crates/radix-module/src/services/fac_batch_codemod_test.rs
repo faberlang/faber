@@ -62,3 +62,9 @@ fn codemod_is_idempotent_and_refuses_parse_errors() {
     assert_eq!(twice.source, once.source);
     assert!(rewrite_fac_batch_modifiers(&pack("la"), "fac omnia {\n").is_err());
 }
+
+#[test]
+fn english_keyword_slot_failure_still_refuses_the_rewrite() {
+    let source = "do all { for ex xs let x {} }";
+    assert!(rewrite_fac_batch_modifiers(&pack("en"), source).is_err());
+}
