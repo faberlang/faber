@@ -1,7 +1,7 @@
 +++ toml
 term = "tensor"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "vacua_expr", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "primary", "additive_expr", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
 summary = "Elementwise tensor arithmetic requires equal shapes; unequal shapes or a rank extension is a named decline, never a broadcast."
