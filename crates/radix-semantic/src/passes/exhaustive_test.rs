@@ -8,6 +8,7 @@
 //! `omnia` alignment through the enum-shaped HIR they lower to — see the probe
 //! note in the union section below.
 
+use super::coverage::{Coverage, coverage};
 use super::exhaustive::{check, collect_enum_variants, discerne_definitely_covered};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
@@ -158,6 +159,24 @@ fn program_with_match(enum_def: DefId, match_expr: HirExpression) -> HirModule {
 }
 
 #[test]
+fn empty_or_pattern_is_unchecked_for_coverage() {
+    let mut types = TypeTable::new();
+    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bivalens));
+    let mut scrutinee = lit_expr(1);
+    scrutinee.ty = Some(bool_ty);
+    let arms = [HirCasuArm {
+        patterns: vec![HirPattern::Or(Vec::new())],
+        body: lit_expr(2),
+        span: test_span(),
+    }];
+
+    assert!(matches!(
+        coverage(&[scrutinee], &arms, &types, &FxHashMap::default()),
+        Coverage::Unchecked
+    ));
+}
+
+#[test]
 fn reports_non_exhaustive_match() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
@@ -233,6 +252,36 @@ fn counts_all_alternative_patterns_in_single_scrutinee_arm() {
         None,
     );
     assert!(result.is_ok());
+}
+
+#[test]
+fn reports_duplicate_literal_through_alias_patterns() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(crate::Primitive::Numerus);
+    let alias =
+        |def_id, inner| HirPattern::Alias(def_id, radix_lexer::Symbol(def_id.0), Box::new(inner));
+    let match_expr = match_expr(
+        number,
+        vec![
+            alias(DefId(10), HirPattern::Literal(HirLiteral::Int(1))),
+            alias(DefId(11), HirPattern::Literal(HirLiteral::Int(1))),
+        ],
+    );
+    let program = program_with_bare_match(match_expr);
+
+    let errors = check(
+        &program,
+        &types,
+        &FxHashMap::default(),
+        &FxHashSet::default(),
+        None,
+    )
+    .unwrap_err();
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::PatternDuplicate,
+        &[("issue", "duplicate_literal"), ("value", "1")],
+    );
 }
 
 #[test]

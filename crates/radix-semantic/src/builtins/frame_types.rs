@@ -535,7 +535,7 @@ pub fn directional_view_payload_type_id(
 ///
 /// The program and interner must belong to the same parse. Source is not mutated, and no
 /// diagnostic is emitted. Returns `true` on the first match or on an incomplete depth-limited
-/// walk; the refused depth is kept locally and is not exposed by this boolean API. Returns
+/// walk; the scan retains only that a depth refusal occurred, not its details. Returns
 /// `false` only when the scan finishes without a recognized use or depth refusal.
 #[must_use]
 ///
@@ -562,8 +562,8 @@ pub fn program_needs_frame_types(
         interner: &'a Interner,
         locale_pack: Option<&'a crate::locale::LocalePack>,
         found: bool,
-        /// Depth the walker refused to enter, if it stopped short.
-        depth_exceeded: Option<DepthExceeded>,
+        /// Whether the walker refused to enter a depth-limited node.
+        depth_exceeded: bool,
     }
 
     impl FrameUsageVisitor<'_> {
@@ -579,8 +579,8 @@ pub fn program_needs_frame_types(
     }
 
     impl Visitor for FrameUsageVisitor<'_> {
-        fn on_depth_exceeded(&mut self, exceeded: DepthExceeded) {
-            self.depth_exceeded = Some(exceeded);
+        fn on_depth_exceeded(&mut self, _exceeded: DepthExceeded) {
+            self.depth_exceeded = true;
         }
 
         fn visit_stmt(&mut self, stmt: &radix_syntax::Stmt) {
@@ -664,10 +664,10 @@ pub fn program_needs_frame_types(
         interner,
         locale_pack,
         found: false,
-        depth_exceeded: None,
+        depth_exceeded: false,
     };
     visitor.scan(program);
-    visitor.found || visitor.depth_exceeded.is_some()
+    visitor.found || visitor.depth_exceeded
 }
 
 /// Append HIR declarations for registered frame types, without running a usage scan.

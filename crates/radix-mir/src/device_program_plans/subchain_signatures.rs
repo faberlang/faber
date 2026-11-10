@@ -577,9 +577,11 @@ pub fn contract_shape_signature(
             };
         }
         CollectionOpContract::BatchedAttention {
+            kind,
             kv_heads,
             seq,
             head_dim,
+            hidden,
             output_elements,
             ..
         } => {
@@ -595,12 +597,30 @@ pub fn contract_shape_signature(
                     function.id.0
                 ))
             })?;
-            // Attention's resolved contract is literal-only. Preserve that refusal before
-            // attempting to materialize launch-axis channels, whose u32 carrier may be absent.
-            for &local in &operands {
+            // Only projection input row counts have a runtime-shaped batched-attention path.
+            // All other attention data operands remain literal-only; the projection contract
+            // separately checks rank two, the static hidden width, and the runtime output row.
+            let runtime_projection = matches!(
+                kind,
+                crate::kernel_plan::BatchedAttentionKind::ProjectionQ
+                    | crate::kernel_plan::BatchedAttentionKind::ProjectionK
+                    | crate::kernel_plan::BatchedAttentionKind::ProjectionV
+            );
+            for (ordinal, &local) in operands.iter().enumerate() {
                 let ty = function_local_ty(function, local)?;
-                crate::tensor_type::tensor_literal_dims(ty, validation)
+                let dims = crate::tensor_type::tensor_dims(ty, validation)
                     .map_err(PlanMappingError::mapping)?;
+                let runtime_projection_rows = runtime_projection
+                    && ordinal == 0
+                    && matches!(
+                        dims.as_slice(),
+                        [crate::tensor_type::Dim::Runtime, crate::tensor_type::Dim::Literal(width)]
+                            if *width == hidden
+                    );
+                if !runtime_projection_rows {
+                    crate::tensor_type::tensor_literal_dims(ty, validation)
+                        .map_err(PlanMappingError::mapping)?;
+                }
             }
             let (element_ty, _) = data_flow_element_ty_and_count_or_runtime(
                 function_local_ty(function, *first)?,
@@ -1640,8 +1660,11 @@ fn apply_transformer_union_dispatch(signature: &mut MirKernelSignature) {
 /// Append data-flow parameters, move the recipe output binding, then append extra outputs.
 ///
 /// `bound` lists already-bound recipe locals; the primary output local is also excluded from
-/// input discovery. Existing axis-extent resources are excluded from storage-input counting
-/// but are not renumbered here. `outputs[0]` is ignored because the recipe owns the primary;
+/// input discovery. Existing axis-extent resources are excluded from storage-input counting and
+/// renumbered after the last output, keeping their order: the data-flow inputs and the moved
+/// output take the bindings after the recipe's own operands, which an extent appended earlier
+/// may already hold (a run-time `norm_layer`'s weight and bias did). `outputs[0]` is ignored
+/// because the recipe owns the primary;
 /// an empty list still keeps it. No binding-uniqueness validation occurs in this helper.
 ///
 /// A matching original `source` supplies direct `SumAxis` producer counts/projections for
@@ -1656,8 +1679,8 @@ fn finish_subchain_emission_signature(
     bound: &[MirLocalId],
     source: Option<&MirFunction>,
 ) -> Result<(), PlanMappingError> {
-    // Count storage operands, not axis metadata, when locating the data-flow tail.
-    // Existing extent-resource bindings are retained; only the output binding is moved below.
+    // Count data-flow operands and non-axis channels, but not tensor-axis metadata,
+    // when locating the data-flow tail.
     let operand_inputs = signature
         .extra_inputs
         .iter()
@@ -1711,6 +1734,18 @@ fn finish_subchain_emission_signature(
             output,
         ));
         next_binding = next_binding.saturating_add(1);
+    }
+    // Runtime-axis resources were attached to the recipe's initial input/output slots, before
+    // data-flow peers were appended. Move the tensor-axis channels after the final storage
+    // bindings so an affine peer cannot collide with an input extent or moved output.
+    for resource in &mut signature.extra_inputs {
+        if matches!(
+            resource.kind,
+            MirKernelResourceKind::TensorAxisExtent { .. }
+        ) {
+            resource.binding = next_binding;
+            next_binding = next_binding.saturating_add(1);
+        }
     }
     Ok(())
 }
@@ -1910,9 +1945,7 @@ fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, Plan
     // Decomposition folds a leading elementwise op into the adjacent recipe
     // subchain; those prefix operands are data-flow inputs, not the recipe.
     let Some((call, _)) = first_collection_call(function, is_contract_recipe_op) else {
-        return Err(PlanMappingError::mapping(
-            "subchain body has no recipe statement",
-        ));
+        return row_reduction_recipe_locals(function);
     };
     let operand_end = if matches!(
         call.intrinsic,
@@ -1955,6 +1988,24 @@ fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, Plan
             })
         })
         .collect()
+}
+
+/// Read the operands an `RMSNorm` under the `RowReduction` contract binds, in binding order: the
+/// rows, then gamma.
+///
+/// `RMSNorm` is a transformer recipe that a literal shape admits to the one-workgroup-per-row
+/// contract (`contract_shape_signature` binds the rows at zero and gamma at one), so a subchain
+/// holding it has no contract-shaped recipe for [`recipe_operand_locals`] to find. Its axis and
+/// epsilon are constants, not buffers.
+fn row_reduction_recipe_locals(
+    function: &MirFunction,
+) -> Result<Vec<MirLocalId>, PlanMappingError> {
+    let rows = transformer_operand_local(function, MirCollectionOp::TensorRmsNorm)
+        .ok_or_else(|| PlanMappingError::mapping("subchain body has no recipe statement"))?;
+    let gamma = rms_norm_gamma_local(function).ok_or_else(|| {
+        PlanMappingError::mapping("TensorRmsNorm gamma peer has no local in the subchain body")
+    })?;
+    Ok(vec![rows, gamma])
 }
 
 /// Construct a storage input whose buffer identity is the supplied function-local ID.

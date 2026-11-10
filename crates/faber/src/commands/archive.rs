@@ -18,7 +18,6 @@
 //! paths to `archive.zip!/member` labels; this does not preserve the extracted source files.
 
 use radix::module::diagnostics::Diagnostic;
-use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -345,12 +344,11 @@ fn select_package_root(archive: &Path, temp_root: &Path) -> ArchiveResult<PathBu
     ))
 }
 
-/// Sorted top-level directory names of `temp_root`. The `BTreeSet` keeps
-/// both the ordering and the "exactly one" check independent of filesystem
-/// readdir order. Reading the directory is an ordinary I/O diagnostic on
-/// failure.
+/// Top-level directory names of `temp_root`. Directory entry names are unique, and callers only
+/// care whether there is exactly one, so filesystem enumeration order is immaterial. Reading the
+/// directory is an ordinary I/O diagnostic on failure.
 fn top_level_dirs(temp_root: &Path) -> ArchiveResult<Vec<PathBuf>> {
-    let mut dirs = BTreeSet::new();
+    let mut dirs = Vec::new();
     for entry in
         fs::read_dir(temp_root).map_err(|err| Box::new(Diagnostic::io_error(temp_root, &err)))?
     {
@@ -360,8 +358,8 @@ fn top_level_dirs(temp_root: &Path) -> ArchiveResult<Vec<PathBuf>> {
             .map_err(|err| Box::new(Diagnostic::io_error(&entry.path(), &err)))?
             .is_dir()
         {
-            dirs.insert(PathBuf::from(entry.file_name()));
+            dirs.push(PathBuf::from(entry.file_name()));
         }
     }
-    Ok(dirs.into_iter().collect())
+    Ok(dirs)
 }

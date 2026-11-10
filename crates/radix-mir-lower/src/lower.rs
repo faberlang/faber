@@ -71,6 +71,7 @@ use std::sync::{Arc, Mutex};
 mod aggregate;
 mod async_surface;
 mod callable;
+mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
 
@@ -465,6 +466,11 @@ pub struct MirLoweringOptions {
     /// `Omit` serves targets unable to represent i64 edge constants. Sized integer walks use their
     /// own representable edges regardless of this option; unbounded `inf` walks need no guard.
     pub range_guard_i64_edges: RangeGuardI64Edges,
+    /// Lower AIR-lane kernel declarations as host-callable functions.
+    ///
+    /// Used by backends whose host lane executes AIR tensor operations through a runtime. Other
+    /// kernels retain device roles and go through the ordinary device-form lowering path.
+    pub air_lanes_as_host: bool,
 }
 
 /// Whether the default `numerus` (i64) range walk carries the carrier-edge
@@ -585,6 +591,7 @@ pub fn lower_analyzed_unit(
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;
+    let air_lanes_as_host = options.air_lanes_as_host;
     let mut lowerer = MirLowerer {
         unit,
         types: &types,
@@ -607,7 +614,7 @@ pub fn lower_analyzed_unit(
     if lowering_errors.is_empty() {
         let monomorphize::MonomorphizeOutput {
             monomorphizations,
-            templates: generic_templates,
+            templates: mut generic_templates,
             generic_params,
             tensor_limes_templates,
         } = lowerer.monomorphize();
@@ -643,7 +650,8 @@ pub fn lower_analyzed_unit(
                 &mut program,
                 &monomorphizations,
                 &device_function_metadata,
-                &generic_templates,
+                &mut generic_templates,
+                air_lanes_as_host,
             )?;
         } else if infer_kernel_helpers {
             kernel_eligibility_rejections.extend(kernel_eligibility::register_reference_candidates(
@@ -652,6 +660,18 @@ pub fn lower_analyzed_unit(
                 &program,
                 &mut device_function_metadata,
             ));
+        }
+        if kernel_lowering == KernelLowering::Device {
+            // Math happens without width until the store: give the intermediates the semantic
+            // pass flagged the 64-bit carrier and check where they narrow.
+            let spans: FxHashSet<(u32, u32)> = unit
+                .kernel_requirements
+                .kernels
+                .iter()
+                .flat_map(|kernel| kernel.carried_intermediates.iter())
+                .map(|span| (span.start, span.end))
+                .collect();
+            carriers::carry_flagged_intermediates(&spans, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -775,15 +795,24 @@ fn apply_device_form_lowering(
     program: &mut MirProgram,
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
-    generic_templates: &[MirFunction],
+    generic_templates: &mut [MirFunction],
+    air_lanes_as_host: bool,
 ) -> Result<(), Vec<MirError>> {
     // Composition needs all device roles, including private helpers; public entry selection is
-    // separate.
-    let roles = radix_mir::device_roles_from_hir(unit.hir);
+    // separate. AIR functions on a host-runtime lane remain ordinary host-callable functions.
+    let mut roles = radix_mir::device_roles_from_hir(unit.hir);
+    if air_lanes_as_host {
+        roles.retain(|source, _| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+    }
     // `⇇` on a device function lowers as the output-buffer store the recipes already write; the
     // host keeps the storage-preserving copy. Host kernel lowering keeps the host copy for every
-    // function.
-    for function in &mut program.functions {
+    // function. A generic device function is still a template here: a consumer package
+    // instantiates it later from this body, so the template takes the device form too.
+    for function in program
+        .functions
+        .iter_mut()
+        .chain(generic_templates.iter_mut())
+    {
         if function
             .source
             .is_some_and(|source| roles.contains_key(&source))
@@ -793,11 +822,14 @@ fn apply_device_form_lowering(
     }
     // Keep public launch entries as symbols even when called internally; prune composed private
     // helpers.
-    let launch_entries = radix_mir::device_entry_roles_from_hir(unit.hir, interner)
+    let mut launch_entries = radix_mir::device_entry_roles_from_hir(unit.hir, interner)
         .into_iter()
         .filter(|(_, role)| *role == radix_mir::MirDeviceRole::Kernel)
         .map(|(source, _)| source)
         .collect::<FxHashSet<_>>();
+    if air_lanes_as_host {
+        launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
+    }
     let layouts = MirLayoutTable::from_types(types);
     let summaries =
         radix_semantic::passes::fragment_definition::check(unit.hir, unit.resolver, types, interner).summaries;
@@ -824,7 +856,8 @@ fn apply_device_form_lowering(
         super::fragment_composition::active_budget(),
         Some(interner),
         &launch_entries,
-        generic_templates,
+        &*generic_templates,
+        Some(types),
     );
     if !composition_errors.is_empty() {
         return Err(composition_errors
@@ -1822,7 +1855,13 @@ impl<'a> MirLowerer<'a> {
             reason = "MirFunctionId is u32 by design; lowered function count is bounded by u32::MAX"
         )]
         let parent_function_id = MirFunctionId(self.functions.len() as u32);
-        let device_role = device_role_for_function(function);
+        let device_role = if self.options.air_lanes_as_host
+            && self.unit.radix_lanes.lane_for(def_id) == Some(radix_semantic::RadixLane::Air)
+        {
+            None
+        } else {
+            device_role_for_function(function)
+        };
         let CallableLoweringParts {
             params,
             locals,
@@ -2363,6 +2402,8 @@ struct ReductionFoldContext {
     group: Option<HirExpression>,
     group_dims: Vec<usize>,
     error_tensor: Option<MirOperand>,
+    /// Dynamically shaped grouped sum output; updates are scattered into this tensor at runtime.
+    dynamic_output: Option<MirOperand>,
     /// The term binder's local: the element a `First` fold stores when its predicate holds. Unused
     /// by every other operator.
     element: Option<MirLocalId>,
@@ -2826,6 +2867,9 @@ pub struct FunctionBuilder<'a> {
     size_param_sources: FxHashMap<DefId, IndexId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
+    /// Least values that enclosing `si` conditions prove for immutable bindings
+    /// while their then-blocks lower; range lowering reads them as bound facts.
+    guard_floors: Vec<(DefId, i128)>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -2896,6 +2940,7 @@ impl<'a> FunctionBuilder<'a> {
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
             lane_region: None,
+            guard_floors: Vec::new(),
         }
     }
 

@@ -6,7 +6,7 @@
 //! pattern with `=` are PARSE010 errors with named issues. The English
 //! spelling (`const T x = e`) parses to the same tree.
 
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AstMutability, BindingPattern, StmtKind, VarDecl};
@@ -84,7 +84,7 @@ fn single_issue(result: &ParseResult, issue: &str) {
 
 #[test]
 fn latin_fixum_with_equals_is_a_compile_time_local() {
-    let result = parse_ok("functio f() → vacuum { fixum numerus n = 4 * 8 }");
+    let result = parse_ok_la("functio f() → vacuum { fixum numerus n = 4 * 8 }");
     let decl = first_local(&result);
     assert!(decl.compile_time);
     assert_eq!(decl.mutability, AstMutability::Immutable);
@@ -104,19 +104,19 @@ fn english_const_with_equals_is_a_compile_time_local() {
 
 #[test]
 fn inferred_slot_is_accepted() {
-    let result = parse_ok("functio f() → vacuum { fixum _ n = 7 }");
+    let result = parse_ok_la("functio f() → vacuum { fixum _ n = 7 }");
     assert!(first_local(&result).compile_time);
 }
 
 #[test]
 fn arrow_initializer_stays_a_runtime_store() {
-    let result = parse_ok("functio f() → vacuum { sit numerus n ← 7 }");
+    let result = parse_ok_la("functio f() → vacuum { sit numerus n ← 7 }");
     assert!(!first_local(&result).compile_time);
 }
 
 #[test]
 fn varia_with_equals_is_rejected() {
-    let latin = parse_program("functio f() → vacuum { varia numerus n = 7 }");
+    let latin = parse_program_la("functio f() → vacuum { varia numerus n = 7 }");
     single_issue(&latin, "varia_compile_time_initializer");
     let english = parse_en("fn f() → void { mut int n = 7 }");
     single_issue(&english, "varia_compile_time_initializer");
@@ -124,6 +124,6 @@ fn varia_with_equals_is_rejected() {
 
 #[test]
 fn destructuring_with_equals_is_rejected() {
-    let result = parse_program("functio f(lista<numerus> xs) → vacuum { fixum [a, b] = xs }");
+    let result = parse_program_la("functio f(lista<numerus> xs) → vacuum { fixum [a, b] = xs }");
     single_issue(&result, "compile_time_requires_name");
 }

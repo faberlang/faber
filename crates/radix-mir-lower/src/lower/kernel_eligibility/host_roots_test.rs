@@ -52,8 +52,7 @@ fn local(id: DefId, init: HirExpression) -> HirLocal {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     }
 }
 
@@ -188,7 +187,7 @@ fn host_roots_callback_inner_eligible_region_restores_surrounding_state() {
     let mut calls = Calls::new(false);
     // Even an eligible region inside an unused initializer must stay inert.
     calls.visit_local(&local(DefId(43), closure(body.clone())));
-    assert!(calls.calls.is_empty());
+    assert_eq!(calls.calls, Vec::<(DefId, bool)>::new());
     calls.visit_expr(&call(path(DefId(50)), vec![closure(body)]));
     calls.visit_expr(&helper_call(DefId(44)));
     assert!(calls.calls.contains(&(inner_helper, true)));

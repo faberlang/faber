@@ -101,7 +101,7 @@ fn a_magnus_constant_types_as_inf_and_validates_only_into_inf() {
     for bounded in [u64_ty, int] {
         let errors = validate(&returning(bounded, constant.clone()), &types)
             .expect_err("a bignum constant fits no bounded integer");
-        assert!(!errors.is_empty());
+        assert_ne!(errors, [] as [std::string::String; 0]);
     }
 }
 

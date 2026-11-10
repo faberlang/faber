@@ -2542,6 +2542,7 @@ pub fn finalize_monomorphized_shapes(
         if !finalize_function_shapes(types, function, &type_bindings, &shape_bindings, &index, &mut errors) {
             continue;
         }
+        fold_literal_tensor_extents(types, function);
         if function_contains_param(types, function) {
             errors.push(MirError::validation(
                 function.span,
@@ -2566,6 +2567,100 @@ pub fn finalize_monomorphized_shapes(
         super::expand_deferred_vector_ops(types, function, &mut errors);
     }
     errors
+}
+
+/// Fold each extent read of a bare tensor local whose finalized type fixes
+/// that axis into the literal. A body generic over `size Q` reads `Q` from a
+/// witnessing tensor's extent; an instance at a literal shape (`Q` bound to
+/// 32) then reads 32, so its loop bounds and scales are constants on every
+/// backend and a device kernel needs no run-time extent for that axis. An
+/// instance at a run-time size keeps its reads.
+///
+/// An extent that reaches a runtime intrinsic's arguments (directly or
+/// through copies) stays a read: reductions and scans take their grid's
+/// extents as operands, and their plans trace them back to the tensor. A
+/// numeric conversion (`Q ↦ f32`) is an ordinary use and folds.
+fn fold_literal_tensor_extents(types: &TypeTable, function: &mut MirFunction) {
+    let operand_key = |operand: &MirOperand| match operand {
+        MirOperand::Temp(temp) => Some(PlaceKey::Temp(*temp)),
+        MirOperand::Place(place) if place.projections.is_empty() => Some(PlaceKey::of(&place.base)),
+        _ => None,
+    };
+    let mut intrinsic_fed: FxHashSet<PlaceKey> = FxHashSet::default();
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
+            && !matches!(call.intrinsic, MirIntrinsic::Convert(_))
+        {
+            intrinsic_fed.extend(call.args.iter().filter_map(operand_key));
+        }
+    }
+    loop {
+        let before = intrinsic_fed.len();
+        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+            if let MirStatementKind::Assign { place, value } = &statement.kind
+                && place.projections.is_empty()
+                && intrinsic_fed.contains(&PlaceKey::of(&place.base))
+                && let MirValueKind::Operand(source) = &value.kind
+                && let Some(source) = operand_key(source)
+            {
+                intrinsic_fed.insert(source);
+            }
+        }
+        if intrinsic_fed.len() == before {
+            break;
+        }
+    }
+    let literal_extent = |local: MirLocalId, axis: u32| -> Option<i64> {
+        let decl = function.locals.iter().find(|decl| decl.id == local)?;
+        let Type::Tensor(_, shape) = types.get(decl.ty.semantic_id()) else {
+            return None;
+        };
+        let dims = radix_types::i64s_from_literal_index(*shape, types)?;
+        dims.get(usize::try_from(axis).ok()?).copied()
+    };
+    let mut folds = Vec::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        for (statement_index, statement) in block.statements.iter().enumerate() {
+            let MirStatementKind::Assign { place, value } = &statement.kind else {
+                continue;
+            };
+            if !place.projections.is_empty() || intrinsic_fed.contains(&PlaceKey::of(&place.base)) {
+                continue;
+            }
+            let MirValueKind::TensorExtent { tensor: MirOperand::Place(tensor), axis } = &value.kind else {
+                continue;
+            };
+            let (MirPlaceBase::Local(local), []) = (&tensor.base, tensor.projections.as_slice()) else {
+                continue;
+            };
+            if let Some(extent) = literal_extent(*local, *axis) {
+                folds.push((block_index, statement_index, extent));
+            }
+        }
+    }
+    for (block_index, statement_index, extent) in folds {
+        if let MirStatementKind::Assign { value, .. } =
+            &mut function.blocks[block_index].statements[statement_index].kind
+        {
+            value.kind = MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(extent)));
+        }
+    }
+}
+
+/// A bare storage base, for following copies in `fold_literal_tensor_extents`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PlaceKey {
+    Local(MirLocalId),
+    Temp(MirTempId),
+}
+
+impl PlaceKey {
+    fn of(base: &MirPlaceBase) -> Self {
+        match base {
+            MirPlaceBase::Local(local) => Self::Local(*local),
+            MirPlaceBase::Temp(temp) => Self::Temp(*temp),
+        }
+    }
 }
 
 /// Stable fail-closed diagnostic for a shape-size scalar that survives

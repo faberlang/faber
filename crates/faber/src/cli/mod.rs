@@ -391,8 +391,12 @@ impl Command {
     #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Check(_)
-            | Self::Emit(_)
+            Self::Check(args) => {
+                args.air
+                    || args.input.is_empty()
+                    || args.input.first().is_some_and(|input| input == "-")
+            }
+            Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
@@ -1513,15 +1517,5 @@ pub struct ModelInspectArgs {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn plain_file_check_installs_embedded_library_fallback() {
-        let cli =
-            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
-        let command = cli.command.expect("check command");
-        assert!(command.installs_embedded_library_fallback());
-    }
-}
+#[path = "policy_test.rs"]
+mod policy_tests;

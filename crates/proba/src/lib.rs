@@ -707,14 +707,16 @@ pub fn run_proba_source(
     run_proba_on_analyzed_with_unit_path(
         &mut analysis,
         Path::new(name),
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
+        &CaseRunOptions {
+            selection,
+            harness_filter,
+            exact,
+            include_ignored,
+            default_timeout_secs,
+            collect_stats,
+            kernels: CaseKernels::Runner(kernel_policy),
+        },
         kernel_lowering,
-        kernel_policy,
     )
 }
 
@@ -744,31 +746,37 @@ pub fn run_proba_on_analyzed(
     run_proba_on_analyzed_with_unit_path(
         unit,
         Path::new(""),
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
+        &CaseRunOptions {
+            selection,
+            harness_filter,
+            exact,
+            include_ignored,
+            default_timeout_secs,
+            collect_stats,
+            kernels: CaseKernels::Runner(RunnerKernelPolicy::Refuse),
+        },
         KernelLowering::Device,
-        RunnerKernelPolicy::Refuse,
     )
 }
 
-/// Preserve inventory IDs before lowering, then keep the validated token and its context alive
-/// for the whole run. Lower before filtering so selection cannot mask a whole-unit lowering error.
-#[allow(clippy::too_many_arguments)]
-fn run_proba_on_analyzed_with_unit_path(
-    unit: &mut AnalyzedModule,
-    unit_path: &Path,
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
+/// Options shared by the internal case-selection and execution pipeline.
+struct CaseRunOptions<'a> {
+    selection: &'a TestSelection,
+    harness_filter: Option<&'a str>,
     exact: bool,
     include_ignored: bool,
     default_timeout_secs: Option<u64>,
     collect_stats: bool,
+    kernels: CaseKernels<'a>,
+}
+
+/// Preserve inventory IDs before lowering, then keep the validated token and its context alive
+/// for the whole run. Lower before filtering so selection cannot mask a whole-unit lowering error.
+fn run_proba_on_analyzed_with_unit_path(
+    unit: &mut AnalyzedModule,
+    unit_path: &Path,
+    options: &CaseRunOptions<'_>,
     kernel_lowering: KernelLowering,
-    kernel_policy: RunnerKernelPolicy,
 ) -> Result<ProbaReport, RunSourceError> {
     let cases = inventory_cases(&unit.hir, &unit.interner);
     let lowered = lower_analyzed_unit(
@@ -783,13 +791,7 @@ fn run_proba_on_analyzed_with_unit_path(
         &lowered.validated,
         unit_path,
         &cases,
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
-        kernel_policy,
+        options,
     ))
 }
 
@@ -850,13 +852,15 @@ pub fn run_proba_on_validated(
         validated,
         Path::new(""),
         cases,
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
-        kernel_policy,
+        &CaseRunOptions {
+            selection,
+            harness_filter,
+            exact,
+            include_ignored,
+            default_timeout_secs,
+            collect_stats,
+            kernels: CaseKernels::Runner(kernel_policy),
+        },
     )
 }
 
@@ -865,27 +869,11 @@ fn run_proba_on_validated_with_unit_path(
     validated: &ValidatedMir<'_>,
     unit_path: &Path,
     cases: &[ProbaCase],
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-    kernel_policy: RunnerKernelPolicy,
+    options: &CaseRunOptions<'_>,
 ) -> ProbaReport {
-    run_proba_cases(
-        validated,
-        unit_path,
-        cases,
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
-        CaseKernels::Runner(kernel_policy),
-        |case| mir_function_id_from_def(validated, case.def_id),
-    )
+    run_proba_cases(validated, unit_path, cases, options, |case| {
+        mir_function_id_from_def(validated, case.def_id)
+    })
 }
 
 /// Execute one source module's cases against a linked, validated MIR program.
@@ -927,13 +915,15 @@ pub fn run_proba_on_validated_with_function_ids(
         validated,
         &module_path,
         cases,
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
-        kernels,
+        &CaseRunOptions {
+            selection,
+            harness_filter,
+            exact,
+            include_ignored,
+            default_timeout_secs,
+            collect_stats,
+            kernels,
+        },
         |case| {
             function_ids
                 .get(&(module_path.clone(), case.def_id))
@@ -949,20 +939,23 @@ fn run_proba_cases(
     validated: &ValidatedMir<'_>,
     unit_path: &Path,
     cases: &[ProbaCase],
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-    kernels: CaseKernels<'_>,
+    options: &CaseRunOptions<'_>,
     function_id_for_case: impl Fn(&ProbaCase) -> Option<MirFunctionId>,
 ) -> ProbaReport {
+    let CaseRunOptions {
+        selection,
+        harness_filter,
+        exact,
+        include_ignored,
+        default_timeout_secs,
+        collect_stats,
+        kernels,
+    } = options;
     let has_solum = has_solum_cases(cases);
     let mut results = Vec::with_capacity(cases.len());
 
     for case in cases {
-        if !is_harness_filter_match(case, harness_filter, exact) {
+        if !is_harness_filter_match(case, *harness_filter, *exact) {
             continue;
         }
 
@@ -970,7 +963,7 @@ fn run_proba_cases(
             // Selection skips are omitted from the report (not counted as skipped)
             // unless include_ignored is set — matching language-level selection,
             // not Cargo's “ignored suite”.
-            if include_ignored {
+            if *include_ignored {
                 results.push(skipped_result(unit_path, case, reason));
             }
             continue;
@@ -981,7 +974,7 @@ fn run_proba_cases(
             continue;
         }
 
-        let execution = match execution_plan(&case.modifiers, default_timeout_secs) {
+        let execution = match execution_plan(&case.modifiers, *default_timeout_secs) {
             ExecutionPlan::Reject { reason } => {
                 CaseExecution::without_output(CaseOutcome::Failed { message: reason })
             }
@@ -999,8 +992,8 @@ fn run_proba_cases(
                     timeout_secs,
                     repeats,
                     erratur,
-                    collect_stats,
-                    kernels,
+                    *collect_stats,
+                    *kernels,
                 ),
                 None => CaseExecution::without_output(CaseOutcome::Blocked {
                     reason: format!(

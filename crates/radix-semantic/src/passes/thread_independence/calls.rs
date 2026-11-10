@@ -220,7 +220,7 @@ fn add_helper<'a>(
         // nothing to look through.
         return;
     };
-    if !is_inlinable_kernel(function) && !(allow_ordinary && is_inlinable_ordinary(function)) {
+    if !(is_inlinable_kernel(function) || allow_ordinary && is_inlinable_ordinary(function)) {
         return;
     }
     let mut owned = Owned::default();

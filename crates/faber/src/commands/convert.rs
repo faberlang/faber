@@ -90,7 +90,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
         }
         super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
-        match convert_single_doc(
+        match super::format::convert_single_doc(
             path,
             &command.to,
             command.from.as_deref(),
@@ -146,7 +146,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
         // admission; otherwise the embedded table would be extracted for an unreadable input.
         faber_cli::library::reconfigure_library_home_for_input(path, true);
 
-        let converted = match convert_single_doc(
+        let converted = match super::format::convert_single_doc(
             path,
             &command.to,
             command.from.as_deref(),
@@ -228,64 +228,10 @@ fn validate_target_locale(locale: &str) {
     exit_status::exit_usage();
 }
 
-/// Convert one complete document without writing it, or refuse without the `hir-faber` feature.
-///
-/// `path` is the diagnostic name and supplies filesystem context when it names an existing file;
-/// stdin uses `<stdin>`. `source` is authoritative text. `to` has already passed embedded-pack
-/// validation; `from == None` delegates source-locale selection to `format::format_session`.
-/// Success includes reconstructed locale frontmatter, not merely the emitted body. The shared
-/// helper retains imported parameter access markers during analysis so mutable call arguments are
-/// checked against the imported declaration, as in formatting and check.
-///
-/// # Errors
-///
-/// `Err(status)` means a diagnostic has already been printed to stderr. A feature-disabled build
-/// returns `UNAVAILABLE`; otherwise session/pack failures carry classified statuses and missing
-/// emission output or frontmatter reconstruction failures return `DATA_ERROR`. No partial
-/// replacement document is returned.
-fn convert_single_doc(
-    path: &Path,
-    to: &str,
-    from: Option<&str>,
-    source: &str,
-    diagnostic_mode: radix::services::DiagnosticMode,
-    normalize_kernel_heads: bool,
-) -> Result<String, i32> {
-    #[cfg(not(feature = "hir-faber"))]
-    {
-        // Consume the parameters so the signature stays identical across
-        // feature sets; the refusal below is the whole contract of this
-        // build.
-        drop((
-            path,
-            to,
-            from,
-            source,
-            diagnostic_mode,
-            normalize_kernel_heads,
-        ));
-        eprintln!(
-            "error: reader-locale conversion requires a faber build with feature `hir-faber`"
-        );
-        Err(exit_status::UNAVAILABLE)
-    }
-    #[cfg(feature = "hir-faber")]
-    {
-        super::format::convert_single_doc(
-            path,
-            to,
-            from,
-            source,
-            diagnostic_mode,
-            normalize_kernel_heads,
-        )
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "convert_test.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "convert_inf_test.rs"]
 mod inf_tests;

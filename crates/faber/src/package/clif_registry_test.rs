@@ -211,6 +211,10 @@ fn frames_open_zeroed_close_with_their_callees_and_report_their_words() {
     assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9, 0, 0, 0]);
     // SAFETY: three words.
     unsafe { inner.write(11) };
+    // An interior address is not a frame base and must not discard published roots.
+    let interior = unsafe { outer.add(1) };
+    stack.leave(interior);
+    assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9, 11, 0, 0]);
     stack.leave(inner);
     assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9]);
     // A frame reopened over a closed one starts zeroed, not with the callee's stale words.

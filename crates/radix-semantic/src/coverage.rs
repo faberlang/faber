@@ -32,7 +32,7 @@ use radix_types::{CapabilityGap, Lowerability};
 /// all MIR targets are outside it. Variants may be classified without their emitter compiled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HirCoverageTarget {
-    /// Rust policy: arena-wide rejection of half-precision float and atomic types.
+    /// Rust policy: arena-wide rejection of half-precision float types.
     Rust,
     /// TypeScript policy: currently no checks, so always classified as capable.
     TypeScript,
@@ -147,7 +147,7 @@ pub fn classify_hir_coverage(
 // Rust classifier
 // ---------------------------------------------------------------------------
 
-/// Report every half-precision float or atomic entry in the supplied type arena.
+/// Report every half-precision float entry in the supplied type arena.
 ///
 /// This policy intentionally ignores HIR reachability: even unused interned entries contribute
 /// gaps. It is a local coverage rule, not a proof that all other Rust emission checks will pass.
@@ -172,12 +172,6 @@ fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
                 gaps.push(CapabilityGap::TargetPolicyRejection {
                     shape: "bf16".to_owned(),
                     slug: "rust_target_fractus_bf16_unsupported",
-                });
-            }
-            Type::Atomic(_) => {
-                gaps.push(CapabilityGap::TargetPolicyRejection {
-                    shape: "atomic type".to_owned(),
-                    slug: "rust_target_atomic_unsupported",
                 });
             }
             _ => {}

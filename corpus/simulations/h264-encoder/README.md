@@ -68,8 +68,8 @@ This workload is native CPU work, not a device workload. Its
 bitstream and reconstructed pixels are deterministic across supported worker
 counts. The format is a deliberately limited experiment, not an x264
 replacement: it implements constrained-baseline syntax, one macroblock per
-slice, integer-pixel P16x16 search, and no CABAC, B pictures, rate control or
-fractional motion.
+slice, chroma DC-plus-AC residual coding, integer-pixel P16x16 search, and no
+CABAC, B pictures, rate control or fractional motion.
 
 ## Reference implementations and benchmark
 

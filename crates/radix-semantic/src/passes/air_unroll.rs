@@ -1025,7 +1025,7 @@ fn static_length(
             Some(interner.resolve(*sym).len())
         }
         HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
-            radix_lexer::octeti_literal::decode_octeti_hex(interner.resolve(*sym))
+            radix_lexer::octeti_literal::decode_hex_bytes(interner.resolve(*sym))
                 .ok()
                 .map(|bytes| bytes.len())
         }
@@ -1516,10 +1516,20 @@ fn classify_ex_loop(
         );
     }
 
+    // Reject oversized coordinate grids before allocating their per-lane tuples. The ready
+    // helper repeats this check, but coordinate recipes must not materialize a huge table first.
+    let charge = lane_count.saturating_mul(multiplicity);
+    if charge > UNROLL_BUDGET.saturating_sub(*emitted_lanes) {
+        return UnrollPlan::Decline {
+            span,
+            causa: CAUSA_BUDGET,
+        };
+    }
+
     // Flat positions enumerate the Cartesian grid; decomposing from the final axis makes
     // the first coordinate vary slowest. A zero extent makes lane_count zero, so the
-    // remainder/division operations are never reached with a zero divisor. This table is
-    // materialized before classify_ex_tensor_ready checks the expansion budget.
+    // remainder/division operations are never reached with a zero divisor. The budget check
+    // above bounds this table to at most `UNROLL_BUDGET` entries.
     let coordinate_defs = coordinates.iter().map(|(def, _)| *def).collect();
     let mut lane_coordinates = Vec::with_capacity(lane_count);
     for lane in 0..lane_count {
@@ -2083,8 +2093,7 @@ fn emit_unrolled_lanes(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             };
             out.push(HirStatement {
                 id: ids.next_hir(),
@@ -2144,8 +2153,7 @@ fn emit_coordinate_bindings(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             };
             out.push(HirStatement {
                 id: ids.next_hir(),
@@ -2282,8 +2290,7 @@ fn ssa_local(
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: radix_hir::HirLocalSize::None,
         }),
         span,
     }

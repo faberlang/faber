@@ -448,14 +448,18 @@ struct SexpFieldDraft<'a> {
     binding: radix_lexer::Symbol,
     spelling: String,
     ty: &'a CliType,
-    flag: bool,
+    kind: SexpFieldKind,
     default: Option<&'a CliDefault>,
     short: Option<&'a str>,
     long: Option<&'a str>,
     description: Option<&'a str>,
     global: bool,
-    operand: bool,
-    rest: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SexpFieldKind {
+    Option { flag: bool },
+    Operand { rest: bool },
 }
 
 /// Build the s-expression target's argv plan from an admitted CLI program.
@@ -466,6 +470,12 @@ struct SexpFieldDraft<'a> {
 /// same order the lowered record construction lists. Surfaces beyond the
 /// slice — `octeti`/`ignotum` values, expression-valued defaults, mounted
 /// commands — refuse with the target's stable issue slugs.
+///
+/// # Errors
+///
+/// Returns an error when a field uses an unsupported type or expression-valued
+/// default, or when the program contains a mounted command unsupported by the
+/// s-expression CLI target.
 #[cfg(feature = "mir-sexp")]
 pub fn build_sexp_cli_plan(
     program: &CliProgram,
@@ -498,18 +508,22 @@ pub fn build_sexp_cli_plan(
                 return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_default(&draft.spelling));
             }
         };
+        let (flag, operand, rest) = match draft.kind {
+            SexpFieldKind::Option { flag } => (flag, false, false),
+            SexpFieldKind::Operand { rest } => (false, true, rest),
+        };
         Ok(SexpCliField {
             binding: draft.binding,
             spelling: draft.spelling.clone(),
             ty,
-            flag: draft.flag,
+            flag,
             global: draft.global,
             default,
             short: draft.short.map(str::to_owned),
             long: draft.long.map(str::to_owned),
             description: draft.description.map(str::to_owned),
-            operand: draft.operand,
-            rest: draft.rest,
+            operand,
+            rest,
         })
     };
     let option_field = |option: &CliOption| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
@@ -517,14 +531,12 @@ pub fn build_sexp_cli_plan(
             binding: option.binding_symbol,
             spelling: spelling(option.binding_symbol),
             ty: &option.ty,
-            flag: option.flag,
+            kind: SexpFieldKind::Option { flag: option.flag },
             default: option.default.as_ref(),
             short: option.short.as_deref(),
             long: option.long.as_deref(),
             description: option.description.as_deref(),
             global: option.global,
-            operand: false,
-            rest: false,
         })
     };
     let operand_field = |operand: &CliOperand| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
@@ -532,14 +544,12 @@ pub fn build_sexp_cli_plan(
             binding: operand.binding_symbol,
             spelling: spelling(operand.binding_symbol),
             ty: &operand.ty,
-            flag: false,
+            kind: SexpFieldKind::Operand { rest: operand.rest },
             default: operand.default.as_ref(),
             short: None,
             long: None,
             description: operand.description.as_deref(),
             global: operand.global,
-            operand: true,
-            rest: operand.rest,
         })
     };
     let mut entry_fields = Vec::new();

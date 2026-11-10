@@ -272,6 +272,38 @@ fn container_element_aliases_the_listed_place() {
 }
 
 #[test]
+fn bound_container_element_aliases_the_listed_place() {
+    assert_rejects(
+        "    mut list<tf32[2, 2]> xs ← [g]\n    let tf32[2, 2] e ← xs[0]\n    mut_ref(mut g, e)",
+        "shared_borrow_conflict",
+    );
+    assert_rejects(
+        "    mut list<tf32[2, 2]> xs ← [g]\n    mut tf32[2, 2] e ← xs[0]\n    mut_ref(mut g, e)",
+        "shared_borrow_conflict",
+    );
+}
+
+#[test]
+fn container_element_read_method_aliases_the_listed_place() {
+    assert_rejects(
+        "    mut list<tf32[2, 2]> xs ← [g]\n    mut_ref(mut g, xs.at(0))",
+        "shared_borrow_conflict",
+    );
+    assert_rejects(
+        "    mut list<tf32[2, 2]> xs ← [g]\n    mut_read(mut g, xs.at(0))",
+        "use_while_mutably_borrowed",
+    );
+}
+
+#[test]
+fn bound_container_element_read_read_stays_legal() {
+    let found = errors(
+        "    mut list<tf32[2, 2]> xs ← [g]\n    let tf32[2, 2] e ← xs[0]\n    read_read(g, e)",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn container_element_matches_the_direct_spelling() {
     assert_rejects("    mut_ref(mut g, g)", "shared_borrow_conflict");
     assert_rejects(

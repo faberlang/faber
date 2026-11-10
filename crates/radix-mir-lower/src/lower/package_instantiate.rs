@@ -573,7 +573,7 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
                 })
                 .map(|(source, _)| *source),
         );
-        let composition_errors = crate::fragment_composition::compose_with_metadata(
+        let composition_errors = crate::fragment_composition::compose_with_metadata_and_types(
             &mut program.functions,
             &state.monomorphizations,
             &device_roles,
@@ -581,6 +581,7 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
             crate::fragment_composition::active_budget(),
             Some(interner),
             &launch_entries,
+            &*state.types,
         );
         if !composition_errors.is_empty() {
             return Err(composition_errors

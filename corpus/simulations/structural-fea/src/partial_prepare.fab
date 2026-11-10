@@ -51,12 +51,6 @@ fn padded_samples(int samples) → int {
 }
 
 @ public
-fn component_domain() → tensor<f32, [6]> ⇥ string {
-    let list<f32> values ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    return values ↦ tensor<f32, [6]>
-}
-
-@ public
 fn gradient_tensor(mesh.Mesh model) → tensor<f32, [9, 8, 3]> ⇥ string {
     let f64 gauss ← 1.0 / √ 3.0
     let list<f64> points ← [-gauss, gauss]

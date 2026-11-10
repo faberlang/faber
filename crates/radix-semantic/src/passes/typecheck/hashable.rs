@@ -129,7 +129,7 @@ impl TypeChecker<'_> {
         if !seen.insert(ty) {
             return true;
         }
-        match self.types.get(ty).clone() {
+        match self.types.get(ty) {
             Type::Primitive(
                 Primitive::Fractus
                 | Primitive::Valor
@@ -159,15 +159,15 @@ impl TypeChecker<'_> {
             | Type::PromissumFailable(_, _)
             | Type::Func(_) => false,
             Type::Option(inner) | Type::Ref(_, inner) | Type::Alias(_, inner) => {
-                self.is_hashable(inner, seen)
+                self.is_hashable(*inner, seen)
             }
             Type::Tuple(parts) | Type::Union(parts) => {
                 parts.iter().all(|part| self.is_hashable(*part, seen))
             }
-            Type::Struct(def_id) => self.nominal_fields_hashable(def_id, seen),
-            Type::Enum(def_id) => self.variant_fields_hashable(def_id, seen),
+            Type::Struct(def_id) => self.nominal_fields_hashable(*def_id, seen),
+            Type::Enum(def_id) => self.variant_fields_hashable(*def_id, seen),
             Type::Applied(base, args) => {
-                self.is_hashable(base, seen)
+                self.is_hashable(*base, seen)
                     && args.iter().all(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => self.is_hashable(*id, seen),
                         radix_types::AppliedArg::Size(_) => true,

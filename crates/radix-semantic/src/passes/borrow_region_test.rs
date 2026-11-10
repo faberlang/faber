@@ -41,12 +41,81 @@ fn assert_region_accepted(source: &str, label: &str) {
 
 /// The tensor-view fixtures are written in the English surface.
 fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
-    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    analyze_en_for_target(source, radix_target::Target::HirRust)
+}
+
+fn analyze_en_for_target(
+    source: &str,
+    target: radix_target::Target,
+) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(target);
     config.locale_pack = Some(
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
     analyze_source_with_config(source, config)
+}
+
+const DEVICE_RANGE_ACCEPTANCE_SOURCE: &str = r#"@ public
+kernel advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x · w
+    for range 0 ‥ 3 let k {
+        acc ← acc · w
+    }
+    return acc.transpose()
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [2.0, 1.0, 0.0, 1.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> w ← wd ↦ tensor<f32, [2, 2]>
+    let _ y ← advance(x, w)
+    print y[[0, 0]] coalesce 0.0
+    print y[[0, 1]] coalesce 0.0
+    print y[[1, 0]] coalesce 0.0
+    print y[[1, 1]] coalesce 0.0
+}
+"#;
+
+fn device_range_acceptance_source() -> &'static str {
+    DEVICE_RANGE_ACCEPTANCE_SOURCE
+}
+
+#[test]
+fn kernel_range_return_materializes_a_local_tensor_view() {
+    let source = device_range_acceptance_source();
+    for target in [radix_target::Target::HirRust, radix_target::Target::MirFmir] {
+        let result = analyze_en_for_target(source, target);
+        assert!(
+            result.is_ok(),
+            "device range fixture must accept its materialized kernel output on {target:?}; diagnostics: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == SemanticErrorKind::ModeMismatch
+                    && issue(diagnostic) == Some("tensor_view_escape")
+            }),
+            "kernel output view must not escape as a borrowed local on {target:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn host_range_return_still_rejects_a_local_tensor_view() {
+    let source = device_range_acceptance_source()
+        .replace("@ public\nkernel advance", "@ public\nfn advance");
+    let result = analyze_en_for_target(&source, radix_target::Target::HirRust);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == SemanticErrorKind::ModeMismatch
+                && issue(diagnostic) == Some("tensor_view_escape")
+        }),
+        "ordinary host return must continue rejecting a local tensor view: {:?}",
+        result.diagnostics
+    );
 }
 
 const TENSOR_VIEW_LAST_USE_SOURCE: &str = r"
@@ -1309,8 +1378,7 @@ fn nested_control_expression_in_value_position_gets_cfg_nodes() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     let bind = hand_statement(2, radix_hir::HirStatementKind::Local(borrow_local));
     let use_of_borrow = hand_statement(
@@ -1584,8 +1652,7 @@ fn unlocated_borrow_start_fails_closed_with_the_named_diagnostic() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     let module = module_with_entry(HirBlock {
         statements: vec![hand_statement(

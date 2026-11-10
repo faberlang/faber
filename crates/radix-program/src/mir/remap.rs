@@ -9,9 +9,9 @@
 //!
 //! There are two current coverage limits. `Interner::intern` applies identifier NFKC normalization
 //! even to literal/regex payloads; byte-exact preservation of unnormalized payloads is not
-//! established by this walker. `TensorShapeCheck` visits relation endpoints, but not the shape
-//! expressions in size-binding witnesses. Callers must not infer complete text translation from
-//! successful traversal alone.
+//! established by this walker. `TensorShapeCheck` remaps relation endpoints and size-binding
+//! witnesses, but does not alter argument positions or tensor axes. Callers must not infer complete
+//! semantic validation from successful traversal alone.
 //!
 //! Only program text is handled here. Definition, type, function, and positional IDs are not
 //! symbols and stay unchanged. `lower` separately remaps arenas, templates, and validation
@@ -289,9 +289,8 @@ pub(super) fn remap_callee_text_symbols(
 /// Translate intrinsic-owned text as well as ordinary call arguments.
 ///
 /// Includes nested conversion defaults/recovery operands, reduction term statements, and shape
-/// field paths in relations and shape-size expressions. Size-binding witnesses within a shape
-/// check are currently untouched. Semantic types are untouched. Every visited symbol must resolve
-/// in `source` or lookup panics; `target` may grow even if a later lookup fails.
+/// field paths in relations and size-binding witnesses. Semantic types are untouched. Every visited
+/// symbol must resolve in `source` or lookup panics; `target` may grow even if a later lookup fails.
 pub(super) fn remap_runtime_call_text_symbols(
     call: &mut MirRuntimeCall,
     source: &Interner,
@@ -331,6 +330,9 @@ pub(super) fn remap_runtime_call_text_symbols(
             for relation in &mut check.relations {
                 remap_shape_expr_text_symbols(&mut relation.left, source, target);
                 remap_shape_expr_text_symbols(&mut relation.right, source, target);
+            }
+            for binding in &mut check.size_bindings {
+                remap_shape_expr_text_symbols(&mut binding.witness, source, target);
             }
         }
         MirIntrinsic::TensorShapeSize(expression) => {

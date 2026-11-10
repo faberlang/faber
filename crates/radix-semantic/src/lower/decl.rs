@@ -118,7 +118,10 @@ impl Lowerer<'_> {
                 value,
                 mutable: false,
                 is_await: false,
-                statica: Some(radix_hir::HirStatic { authored: None }),
+                statica: Some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: true,
+                }),
             }),
             span: stmt.span,
         })
@@ -408,8 +411,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -533,8 +535,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -610,7 +611,10 @@ impl Lowerer<'_> {
                 value,
                 mutable: decl.mutability == AstMutability::Mutable,
                 is_await: decl.is_await(),
-                statica: is_constant.then_some(radix_hir::HirStatic { authored: None }),
+                statica: is_constant.then_some(radix_hir::HirStatic {
+                    authored: None,
+                    size_decl: false,
+                }),
             }),
             span: stmt.span,
         })
@@ -673,7 +677,9 @@ impl Lowerer<'_> {
                 true,
                 Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
             );
-            self.bind_local(lowered.name, lowered.def_id);
+            if self.interner.resolve(lowered.name) != "?" {
+                self.bind_local(lowered.name, lowered.def_id);
+            }
             self.parameter_ordinals
                 .insert(lowered.def_id, u32::try_from(ordinal).unwrap_or(u32::MAX));
             params.push(lowered);
@@ -707,6 +713,9 @@ impl Lowerer<'_> {
             )
         });
         self.signature_type_nesting -= 1;
+        if let Some(ret_ty) = ret_ty {
+            self.destructure_callable_returns.insert(def_id, ret_ty);
+        }
         let modifier_locals = self.bind_modifier_locals(&decl.modifiers);
 
         let is_vertex = stmt
@@ -960,6 +969,23 @@ impl Lowerer<'_> {
             implements,
         };
 
+        self.destructure_struct_shapes.insert(
+            def_id,
+            super::DestructureStructShape {
+                fields: struct_item
+                    .fields
+                    .iter()
+                    .filter(|field| !field.is_static())
+                    .map(|field| (field.name, field.ty))
+                    .collect(),
+                type_params: struct_item
+                    .type_params
+                    .iter()
+                    .map(|param| (param.name, param.kind))
+                    .collect(),
+            },
+        );
+
         Some(HirItem {
             annotations,
             id: self.next_hir_id(),
@@ -1012,7 +1038,9 @@ impl Lowerer<'_> {
         // order so earlier parameters can appear in later dependent signature positions.
         self.push_scope();
         for param in &params {
-            self.bind_local(param.name, param.def_id);
+            if self.interner.resolve(param.name) != "?" {
+                self.bind_local(param.name, param.def_id);
+            }
         }
         let prev_ego = self.current_ego_struct;
         self.current_ego_struct = Some(struct_def_id);
