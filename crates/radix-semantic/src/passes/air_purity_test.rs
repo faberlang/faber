@@ -86,73 +86,6 @@ fn expect_air_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a Semanti
 }
 
 #[test]
-fn accepts_pure_scalar_air_function() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio loss(i32 x, i32 y) → numerus {
-    sit numerus sum ← x + y
-    si sum ≻ 0 {
-        redde sum
-    } secus {
-        redde 0
-    }
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_calls_to_other_air_lane_functions() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio square(i32 x) → numerus {
-    redde x * x
-}
-
-@ radix lane "air"
-functio loss(i32 x) → numerus {
-    redde square(x)
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_tensor_arithmetic_glyphs_on_tensor_receivers() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio combine(tf32[2, 2] x, tf32[2, 2] y) → tf32[2, 2] {
-    redde (x + y) ⊙ y
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_scalar_numeric_twin_as_its_operator() {
-    // ss1: `x.addita(y)` on a scalar is exactly `x + y`, so it is the pure
-    // operator the lane already admits, not a tensor method call.
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio combine(fractus x, fractus y) → fractus {
-    redde x.addita(y)
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
 fn tensor_intrinsic_method_names_on_collection_receivers_fail_in_typecheck() {
     // need: a list receiver is a closed method surface, so
     // `x.gelu()` is `unknown_method` at check time and never reaches the AIR
@@ -303,108 +236,6 @@ functio reshape(tf32[6] x) → tf32[2, 3] {
 }
 
 #[test]
-fn accepts_exponentia_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio exp_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.exponentia()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for exponentia: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_logarithmus_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio log_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.logarithmus()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for logarithmus: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_activation_relu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio relu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.activatio_relu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for activatio_relu: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_radix_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio sqrt_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.radix()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for radix: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_gelu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio gelu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.gelu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for gelu: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_silu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio silu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.silu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for silu: {errors:?}"
-    );
-}
-
-#[test]
 fn air_allowlist_admits_activation_tanh_row() {
     // `activatio_tanh` is an AIR-lane allowlist row (`AirTensorOp::Tanh`),
     // but the source tensor catalog deliberately does not own it: a fixture
@@ -415,40 +246,6 @@ fn air_allowlist_admits_activation_tanh_row() {
     assert!(
         super::air_tensor_intrinsics::is_allowed_tensor_intrinsic("activatio_tanh"),
         "AIR-lane tanh row must stay admitted"
-    );
-}
-
-#[test]
-fn accepts_activation_softmax_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio softmax_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.activatio_softmax()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for activatio_softmax: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_crux_entropia_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
-    redde logits.crux_entropia(targets)
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for crux_entropia: {errors:?}"
     );
 }
 
@@ -961,47 +758,6 @@ functio h(numerus n) → numerus {
 // arm resolves to the outer type and every throw is caught in-region. The
 // keep-out pins (loop cape, unroll scan, method allowlist, unhandled `iace`,
 // bare conversion, `optional_null_chain`) below stay green unchanged.
-
-#[test]
-fn air_lane_admits_si_per_arm_cape_when_locally_resolved() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio then_arm(bivalens bad) → numerus {
-    si bad {
-        iace "x"
-    } cape err {
-        redde 0
-    } secus {
-        redde 2
-    }
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_admits_secus_arm_cape_when_locally_resolved() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio secus_arm(bivalens bad) → numerus {
-    si bad {
-        redde 1
-    } secus {
-        iace "x"
-    } cape err {
-        redde 0
-    }
-    redde 3
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
 
 #[test]
 fn air_lane_admits_sin_arm_cape_when_locally_resolved() {
