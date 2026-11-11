@@ -480,13 +480,13 @@ pub struct LaunchId(pub u32);
 
 /// One launch occurrence selecting a kernel declaration by index.
 ///
-/// The constructor orders launch rows over retained value-flow and host-order precedences. If
-/// caller-scoped host orders form a cycle when unioned, the serialized list uses a deterministic
-/// acyclic subset; its enumeration is not the graph: adjacency does not create an edge, and
-/// independent launches need no relative execution order. Precedences live in
-/// `crate::device_semantics::DeviceSemantics`; registry writer/reader pairs are only candidates.
-/// Base program validation checks indices and unique IDs, not graph ordering. Each occurrence uses
-/// the selected [`KernelUnit`]'s static geometry.
+/// The constructor orders launch rows over retained value-flow precedences and, when there is one
+/// caller scope, its host-order precedences. Different callers may have incompatible local orders;
+/// their facts remain separately available in `DeviceSemantics`, and scoped region/scheduling
+/// consumers must select the relevant caller. Enumeration is not itself a dependency graph:
+/// adjacency never creates an edge. Registry writer/reader pairs are candidates only. Base program
+/// validation checks indices and unique IDs, not graph ordering. Each occurrence uses the selected
+/// [`KernelUnit`]'s static geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchUnit {
     /// Program-unique launch id.

@@ -1929,15 +1929,19 @@ pub(super) fn dependency_ordered_launches(
             .or_insert(*edge);
         ordering_edges.insert((edge.producer, edge.consumer));
     }
-    // A later host call may overwrite a value an earlier call read even when
-    // no produced value connects the two launches. Preserve every retained
-    // caller-scoped order as a semantic order dependency. The serialized launch
-    // list is linear, so add only constraints that do not close a cycle with
-    // retained value flows or earlier host-order constraints.
+    // A flat launch vector has no caller context. Retain a global order only when the hazard
+    // facts belong to at most one caller; a union cycle across callers is not a contradiction and
+    // must not erase or partially linearize the caller-scoped facts used by scoped consumers.
     let host_order_dependencies = retained_host_order_dependencies(program, wiring);
-    for dependency in &host_order_dependencies {
-        if !ordering_path_exists(&ordering_edges, dependency.after, dependency.before) {
-            ordering_edges.insert((dependency.before, dependency.after));
+    let caller_scopes: BTreeSet<MirFunctionId> = host_order_dependencies
+        .iter()
+        .map(|dependency| dependency.caller)
+        .collect();
+    if caller_scopes.len() <= 1 {
+        for dependency in &host_order_dependencies {
+            if !ordering_path_exists(&ordering_edges, dependency.after, dependency.before) {
+                ordering_edges.insert((dependency.before, dependency.after));
+            }
         }
     }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
@@ -2010,15 +2014,21 @@ pub(super) fn retained_host_order_dependencies(
         .collect();
     host_order_candidate_pairs(program)
         .into_iter()
-        .filter_map(|(before, after)| {
+        .flat_map(|(before, after)| {
             let (Some(&before_function), Some(&after_function)) =
                 (launch_functions.get(&before), launch_functions.get(&after))
             else {
-                return None;
+                return Vec::new();
             };
             wiring
-                .is_before_unopposed(before_function, after_function)
-                .then_some(LaunchOrderDependency { before, after })
+                .unopposed_callers(before_function, after_function)
+                .into_iter()
+                .map(move |caller| LaunchOrderDependency {
+                    caller,
+                    before,
+                    after,
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }

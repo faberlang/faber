@@ -49,6 +49,29 @@ fn lossless_entry(primal: u32, companion: u32) -> LosslessMirCompanionEntry {
 // ── F1: same-name non-aliasing ──────────────────────────────────────────
 
 #[test]
+fn identical_order_hazards_from_distinct_callers_keep_separate_scopes() {
+    let semantics = DeviceSemantics {
+        roots: vec![LaunchId(1), LaunchId(2)],
+        ordering_dependencies: vec![
+            LaunchOrderDependency {
+                caller: MirFunctionId(10),
+                before: LaunchId(1),
+                after: LaunchId(2),
+            },
+            LaunchOrderDependency {
+                caller: MirFunctionId(11),
+                before: LaunchId(1),
+                after: LaunchId(2),
+            },
+        ],
+        ..DeviceSemantics::default()
+    };
+    semantics
+        .validate(&[LaunchId(1), LaunchId(2)])
+        .expect("the same precedence in two callers is not a duplicate fact");
+}
+
+#[test]
 fn same_name_same_shape_values_with_distinct_origins_do_not_alias() {
     // Two unrelated values with the SAME name and SAME shape but different
     // carried origins are distinct: identity is by origin, never by name or
