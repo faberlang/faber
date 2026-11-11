@@ -1066,6 +1066,9 @@ impl Emitter<'_> {
                 self.need_class(Ty::List(v));
             }
             Ty::Func(id) => {
+                // Every function value uses the shared `faber_fn` carrier, even when its
+                // signature has no classifiable parameters or result (for example `() → void`).
+                self.support.need(crate::helpers::Helper::Types);
                 if let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) {
                     for param in &sig.params {
                         if let Ok(class) = crate::ty::classify(self.types, param.ty) {

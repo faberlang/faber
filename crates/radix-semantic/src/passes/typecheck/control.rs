@@ -103,6 +103,8 @@ pub(super) enum FactKey {
     /// symbols in root-to-leaf order; producers use `Binding` for an empty
     /// path. This key stores names, not resolved field-definition IDs.
     Field { base: DefId, path: Vec<Symbol> },
+    /// The live lengths of two immutable collection bindings are equal.
+    EqualLengths { left: DefId, right: DefId },
 }
 
 /// `(then_facts, else_facts)` for a whole condition, including the compound
@@ -724,6 +726,14 @@ impl TypeChecker<'_> {
                 let (then_fact, else_fact) = self.leaf_refinement(cond);
                 let mut then_facts: Facts = then_fact.into_iter().collect();
                 let mut else_facts: Facts = else_fact.into_iter().collect();
+                if let Some((left, right, equality_on_true)) = self.equal_length_guard(cond) {
+                    let fact = (FactKey::EqualLengths { left, right }, FactValue::default());
+                    if equality_on_true {
+                        then_facts.push(fact);
+                    } else {
+                        else_facts.push(fact);
+                    }
+                }
                 // An effect inside the leaf itself (`i ≺ f(mut xs)`) runs
                 // after the operands the fact was read from.
                 self.drop_ranges_killed_by(&mut then_facts, cond);
@@ -731,6 +741,40 @@ impl TypeChecker<'_> {
                 (then_facts, else_facts)
             }
         }
+    }
+
+    /// Extract an equality fact from a direct comparison of two immutable
+    /// collection-length calls. The bool says whether equality holds on the
+    /// condition's true edge; `≢` proves it on the false edge.
+    fn equal_length_guard(&self, cond: &HirExpression) -> Option<(DefId, DefId, bool)> {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return None;
+        };
+        let equality_on_true = match op {
+            HirBinOp::Eq | HirBinOp::StrictEq => true,
+            HirBinOp::NotEq | HirBinOp::StrictNotEq => false,
+            _ => return None,
+        };
+        let left = self.immutable_length_source(lhs)?;
+        let right = self.immutable_length_source(rhs)?;
+        (left != right).then_some((left, right, equality_on_true))
+    }
+
+    /// Return a direct immutable list binding used by a zero-argument
+    /// collection `length()` call; projections and computed sources are not
+    /// accepted as flow-equality identities.
+    fn immutable_length_source(&self, expr: &HirExpression) -> Option<DefId> {
+        let HirExpressionKind::MethodCall(receiver, name, _, args, _) = &expr.kind else {
+            return None;
+        };
+        if !args.is_empty() || !self.is_pure_length_call(receiver, *name, args) {
+            return None;
+        }
+        let HirExpressionKind::Path(def_id) = &receiver.kind else {
+            return None;
+        };
+        (!self.path_binding_is_mutable(receiver) && self.length_source(receiver).is_some())
+            .then_some(*def_id)
     }
 
     /// Strip interval halves that the effects in `later` can invalidate.
@@ -743,7 +787,11 @@ impl TypeChecker<'_> {
     /// but narrowed type halves survive.
     /// No checker flow state is mutated by this filtering step.
     fn drop_ranges_killed_by(&self, facts: &mut Facts, later: &HirExpression) {
-        if facts.iter().all(|(_, value)| value.range.is_none()) {
+        let has_ranges = facts.iter().any(|(_, value)| value.range.is_some());
+        let has_equalities = facts
+            .iter()
+            .any(|(key, _)| matches!(key, FactKey::EqualLengths { .. }));
+        if !has_ranges && !has_equalities {
             return;
         }
         let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
@@ -757,11 +805,33 @@ impl TypeChecker<'_> {
         if effects.targets.is_empty() && !effects.kills_ranges {
             return;
         }
+        if has_equalities && effects.kills_ranges {
+            facts.retain(|(key, _)| !matches!(key, FactKey::EqualLengths { .. }));
+        }
         let is_mutable = |def_id: DefId| {
             self.binding_shadow
                 .get(&def_id)
                 .is_none_or(|info| info.mutable)
         };
+        let mut sources: Vec<DefId> = facts
+            .iter()
+            .filter_map(|(key, _)| match key {
+                FactKey::EqualLengths { left, right } => Some([*left, *right]),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        sources.sort_by_key(|def_id| def_id.0);
+        sources.dedup();
+        for source in sources {
+            if effects.targets.contains(&source)
+                || (effects.kills_ranges && (is_mutable(source) || self.is_list_source(source)))
+            {
+                facts.retain(|(key, _)| {
+                    !matches!(key, FactKey::EqualLengths { left, right } if *left == source || *right == source)
+                });
+            }
+        }
         for (key, value) in facts.iter_mut() {
             let Some(range) = value.range.take() else {
                 continue;
@@ -791,7 +861,11 @@ impl TypeChecker<'_> {
                 value.range = Some(range);
             }
         }
-        facts.retain(|(_, value)| value.ty.is_some() || value.range.is_some());
+        facts.retain(|(key, value)| {
+            matches!(key, FactKey::EqualLengths { .. })
+                || value.ty.is_some()
+                || value.range.is_some()
+        });
     }
 
     /// Derive one leaf's edge facts, trying integer guards before null/member
@@ -1080,6 +1154,7 @@ impl TypeChecker<'_> {
                     self.field_facts.insert((base, path.clone()), ty);
                     field_saved.push((base, path));
                 }
+                FactKey::EqualLengths { .. } => {}
             }
         }
 
@@ -1393,7 +1468,9 @@ impl TypeChecker<'_> {
         let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
         let mut range_undo = Vec::new();
         for (key, value) in facts {
-            if let Some(undo) = self.assume_range_fact(&key, &value) {
+            if !matches!(&key, FactKey::EqualLengths { .. })
+                && let Some(undo) = self.assume_range_fact(&key, &value)
+            {
                 range_undo.push(undo);
             }
             // Field facts do not join across the short-circuit edge: only
@@ -1602,6 +1679,10 @@ impl TypeChecker<'_> {
         key: &FactKey,
         value: &FactValue,
     ) -> Option<(DefId, super::flow_range::RangeUndo)> {
+        if let FactKey::EqualLengths { left, right } = key {
+            self.range_flow.assume_equal_length(*left, *right);
+            return None;
+        }
         let (FactKey::Binding(def_id), Some(range)) = (key, &value.range) else {
             return None;
         };

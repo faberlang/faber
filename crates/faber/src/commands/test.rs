@@ -356,12 +356,12 @@ fn cpu_session_route(selection: DeviceSelection, route: package::TestInputRoute)
 }
 
 /// The fail-closed message for a device selection `faber test` does not serve
-/// (`metal` / `cuda`), or `None` for `reference`, `cpu` and `auto`. This checks route policy,
+/// (`metal` / `cuda` / `amd`), or `None` for `reference`, `cpu` and `auto`. This checks route policy,
 /// not whether the host has a compatible device; CPU kernel dispatch is selected separately.
 fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
         DeviceSelection::Reference | DeviceSelection::Cpu | DeviceSelection::Auto => None,
-        DeviceSelection::Metal | DeviceSelection::Cuda => Some(
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => Some(
             "error: faber test runs cases on the MIR runner; `--device` accepts `reference` or `cpu` (kernels in host form) or `auto`; device dispatch of proba cases is a follow-on"
                 .to_owned(),
         ),

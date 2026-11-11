@@ -1427,3 +1427,28 @@ fn tree_reduction_grid_past_u32_is_an_extent_overflow() {
         Err(GEOMETRY_EXTENT_OVERFLOW)
     );
 }
+
+#[test]
+fn direct_gemv_effective_launch_keeps_64_lanes_and_retiles_rows() {
+    for m in [2, 3, 4, 7, 320, 960, 1023] {
+        let mut unit = matmul();
+        let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+            unreachable!()
+        };
+        plan.m = m;
+        plan.k = 37;
+        plan.n = 1;
+        plan.dims = MatMulDims::Literal { m, k: 37, n: 1 };
+        unit.launch.workgroup = MirWorkgroupSize { x: 16, y: 4, z: 1 };
+        let shapes = [vec![m, 37], vec![37, 1], vec![m, 1]];
+        let geometry = geometry_for_call(&unit, &shapes).expect("four-row GEMV");
+        assert_eq!(geometry.grid, [1, m.div_ceil(4) as u32, 1]);
+        assert_eq!(geometry.block, [16, 4, 1]);
+        let mut wrong = shapes;
+        wrong[0][0] += 1;
+        assert_eq!(
+            geometry_for_call(&unit, &wrong).unwrap_err().code,
+            GEOMETRY_SHAPE_NOT_COVERED
+        );
+    }
+}

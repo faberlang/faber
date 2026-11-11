@@ -2,7 +2,20 @@
 //! (code plus environment). A closure over immutable enclosing bindings copies them into an
 //! environment; one over a mutable binding is refused by name.
 
-use crate::test_support::{emitted, rejected};
+use crate::test_support::{emitted, program, rejected};
+
+#[test]
+fn a_nullary_void_closure_requests_the_runtime_header() {
+    let code = program(
+        "nullary-void-closure.fab",
+        &crate::test_support::inline(
+            "main {\n    let () → void ping ← () → void ∴ do {}\n    ping()\n}",
+        ),
+    );
+    assert!(code.contains("((faber_fn){"), "{code}");
+    assert!(code.contains(", NULL}"), "{code}");
+    assert!(code.contains("#include \"faber.h\""), "{code}");
+}
 
 #[test]
 fn a_non_capturing_closure_is_a_top_level_function() {

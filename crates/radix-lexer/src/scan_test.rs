@@ -1604,7 +1604,7 @@ fn verte_alias_spellings_lex_as_identifiers() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn lexes_proba_header_keywords() {
+fn lexes_annotation_header_keywords() {
     let result = lex(r#"proba "case" omitte "blocked""#);
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
@@ -1616,7 +1616,7 @@ fn lexes_proba_header_keywords() {
 }
 
 #[test]
-fn lexes_proba_scheduling_keywords() {
+fn lexes_annotation_scheduling_keywords() {
     let result = lex(r#"futurum "later" solum tag "focus" temporis 5"#);
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
@@ -1631,7 +1631,7 @@ fn lexes_proba_scheduling_keywords() {
 }
 
 #[test]
-fn lexes_proba_metrics_keywords() {
+fn lexes_annotation_metrics_keywords() {
     let result = lex("metior repete 2 fragilis 1");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
@@ -1698,7 +1698,7 @@ fn lexes_reice_statement_keyword() {
 }
 
 #[test]
-fn lexes_proba_block_braces() {
+fn lexes_annotation_block_braces() {
     let result = lex("{}");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
@@ -2166,7 +2166,7 @@ mod line_start_comment {
     }
 
     #[test]
-    fn hash_inside_backtick_forma_literal_is_not_a_comment() {
+    fn hash_inside_backtick_format_literal_is_not_a_comment() {
         let result = lex("`hello # world`");
         assert!(result.success(), "{:?}", result.errors);
         assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));

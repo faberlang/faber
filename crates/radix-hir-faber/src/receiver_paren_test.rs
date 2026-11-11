@@ -89,8 +89,15 @@ impl Ctx {
     }
 
     fn render(&self, expr: &HirExpression) -> String {
+        self.render_with_glyph_ids(expr, &[])
+    }
+
+    fn render_with_glyph_ids(&self, expr: &HirExpression, glyph_ids: &[HirId]) -> String {
         let types = TypeTable::new();
-        let codegen = crate::FaberCodegen::new(&types, &self.interner);
+        let mut codegen = crate::FaberCodegen::new(&types, &self.interner);
+        for id in glyph_ids {
+            codegen.glyph_ids.insert(*id);
+        }
         let mut writer = CodeWriter::new();
         codegen.write_expr(expr, &self.names, &TestSurface, &mut writer);
         writer.finish()
@@ -103,6 +110,27 @@ fn sum(lhs: HirExpression, rhs: HirExpression) -> HirExpression {
         Box::new(lhs),
         Box::new(rhs),
     ))
+}
+
+#[test]
+fn math_prefix_receiver_is_parenthesized_before_postfix_method() {
+    let mut ctx = Ctx::new();
+    let x = ctx.path("x");
+    let sin = ctx.method(x, "sin");
+    let sin = HirExpression {
+        id: HirId(2),
+        ..sin
+    };
+    let cos = ctx.method(sin, "cos");
+    let cos = HirExpression {
+        id: HirId(3),
+        ..cos
+    };
+
+    assert_eq!(
+        ctx.render_with_glyph_ids(&cos, &[HirId(2)]),
+        "(sin x).cos()"
+    );
 }
 
 #[test]

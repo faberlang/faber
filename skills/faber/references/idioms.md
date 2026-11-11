@@ -375,13 +375,20 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Lockstep walk of N aligned lists → `for from a and b let x and y`
   (la `itera ex a et b sit x et y`). N sources carry N positional name slots;
   use `?` for any element you do not need, and `let` may be omitted from the
-  `for` head. An optional shared `at [i]` names the common index and never grows
-  with N. Lengths must be equal — statically known lengths are compared at check and
-  dynamic lengths abort before the first body visit (fail-closed, never
-  truncated to the shorter list). Patterns stay on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
-  `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
-  `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
-  counter — the lockstep series exists exactly for that index-free shape.
+  `for` head. An optional shared `at [i]` names the common index and never
+  grows with N. An equal-length proof may be an exact static length, a common
+  immutable source binding, a dominating `require a.length() ≡ b.length()` or
+  `reject a.length() ≢ b.length()` on immutable bindings, or the adjacent
+  windows `X[0 ‥ n - 1]` and `X[1 ‥ n]` of one immutable list. The guard itself
+  remains in the program; lockstep adds no runtime length check. Calls or stores
+  that can mutate an aliased list invalidate a flow equality. Lengths must be
+  equal — statically known mismatches are refused at check and unproven lengths
+  are refused (fail-closed, never truncated to the shorter list). Patterns stay
+  on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
+  `lockstep-n3.fab`, `lockstep-at-index.fab`, and
+  `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
+  aligned lists together with a hand-written counter — the lockstep series
+  exists exactly for that index-free shape.
 - **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
