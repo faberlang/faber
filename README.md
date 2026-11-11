@@ -447,7 +447,10 @@ Notes:
   emit; a target missing from the build is rejected with
   `PKG001 target_not_in_this_build`.
 - The table is generated from the corpus suite at release time, not edited by
-  hand.
+  hand. TypeScript's integer-carrier capability is tracked separately: `i64`,
+  `u64` and default-width `int` use `number` in the safe-integer interval and
+  `bigint` outside it, while narrower widths remain `number`; see the
+  [numeric model](../../docs/design/numeric-model.md).
 
 ## What is in this repository
 
