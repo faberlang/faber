@@ -1307,6 +1307,7 @@ impl Emitter<'_> {
                 // scalar optional is a value struct.
                 Inner::Text
                 | Inner::Regex
+                | Inner::Match
                 | Inner::Int
                 | Inner::Bool
                 | Inner::Float

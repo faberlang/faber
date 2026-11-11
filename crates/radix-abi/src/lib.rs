@@ -268,6 +268,27 @@ abi_string_family! {
         SYMBOL_TEXT_I64 = "__faber_rt_v1_text_i64",
         SYMBOL_TEXT_F64 = "__faber_rt_v1_text_f64",
         SYMBOL_TEXT_I1 = "__faber_rt_v1_text_i1",
+        // Transcendental scalar operations are host calls because core Wasm has no math ABI.
+        // Float operands and results use the f64 carrier; an f32 result is rounded in the emitter.
+        SYMBOL_SCALAR_MATH_ABS = "__faber_rt_v1_scalar_math_abs",
+        SYMBOL_SCALAR_MATH_SQRT = "__faber_rt_v1_scalar_math_sqrt",
+        SYMBOL_SCALAR_MATH_CBRT = "__faber_rt_v1_scalar_math_cbrt",
+        SYMBOL_SCALAR_MATH_EXP = "__faber_rt_v1_scalar_math_exp",
+        SYMBOL_SCALAR_MATH_LN = "__faber_rt_v1_scalar_math_ln",
+        SYMBOL_SCALAR_MATH_LOG10 = "__faber_rt_v1_scalar_math_log10",
+        SYMBOL_SCALAR_MATH_SIN = "__faber_rt_v1_scalar_math_sin",
+        SYMBOL_SCALAR_MATH_COS = "__faber_rt_v1_scalar_math_cos",
+        SYMBOL_SCALAR_MATH_TAN = "__faber_rt_v1_scalar_math_tan",
+        SYMBOL_SCALAR_MATH_ASIN = "__faber_rt_v1_scalar_math_asin",
+        SYMBOL_SCALAR_MATH_ACOS = "__faber_rt_v1_scalar_math_acos",
+        SYMBOL_SCALAR_MATH_ATAN = "__faber_rt_v1_scalar_math_atan",
+        SYMBOL_SCALAR_MATH_SINH = "__faber_rt_v1_scalar_math_sinh",
+        SYMBOL_SCALAR_MATH_COSH = "__faber_rt_v1_scalar_math_cosh",
+        SYMBOL_SCALAR_MATH_TANH = "__faber_rt_v1_scalar_math_tanh",
+        SYMBOL_SCALAR_MATH_ASINH = "__faber_rt_v1_scalar_math_asinh",
+        SYMBOL_SCALAR_MATH_ACOSH = "__faber_rt_v1_scalar_math_acosh",
+        SYMBOL_SCALAR_MATH_ATANH = "__faber_rt_v1_scalar_math_atanh",
+        SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
         // Filesystem effects belong to the host. Returned text, line arrays, and byte sequences are
         // different carriers even when their source is the same file.

@@ -695,10 +695,11 @@ fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
         result.stdout.is_empty(),
         "the kernel package never ran: {result:?}"
     );
-    assert_eq!(
-        first_error_code(&result.stderr),
-        Some("PKG001"),
-        "{result:?}"
+    assert!(
+        result.stderr.contains(
+            "`--device reference` has no device session for kernel packages on `--target clif-jit`"
+        ),
+        "the unsupported selection is named: {result:?}"
     );
 }
 

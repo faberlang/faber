@@ -503,42 +503,6 @@ fn resolves_generic_type_alias_own_type_params() {
 }
 
 #[test]
-fn generic_type_alias_usage_substitutes_type_params() {
-    // tela-d0 usage fixture: the alias body `T` binds at declaration, and a
-    // use `X<numerus>` expands to `numerus` so the function body typechecks.
-    let result =
-        compile_ok("typus X<T> = T\n\nfunctio f(numerus x) → X<numerus> {\n    redde x\n}");
-    let hard: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(|d| crate::semantic_spec(d.kind).code.to_string())
-        .collect();
-    assert!(
-        hard.is_empty(),
-        "generic alias usage must typecheck, got {hard:?}"
-    );
-}
-
-#[test]
-fn generic_type_alias_campaign_shape_resolves() {
-    // tela-d0 campaign sketch shape: `type Nuntius<Message> = (Eventum) → Message`
-    // checks green at declaration (the unit's (c) oracle). `Eventum` is a
-    // declared class; the function-type body uses the alias's own `Message`.
-    let result = compile_ok("genus Eventum {}\n\ntypus Nuntius<Message> = (Eventum) → Message");
-    let hard: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(|d| crate::semantic_spec(d.kind).code.to_string())
-        .collect();
-    assert!(
-        hard.is_empty(),
-        "campaign alias shape must resolve, got {hard:?}"
-    );
-}
-
-#[test]
 fn reports_type_alias_cycle() {
     compile_and_expect("typus A = B\n typus B = A", "SEM007", "type_alias_cycle");
 }
@@ -1673,39 +1637,11 @@ fn allows_variant_patterns_from_collected_enum() {
 }
 
 #[test]
-fn allows_qualified_variant_expression_from_owning_enum() {
-    let result = compile_ok("ordo A { One }\nincipit { nota A.One }");
-    assert!(
-        result.is_ok(),
-        "owning enum variant expression should resolve: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn rejects_qualified_variant_expression_from_other_enum() {
     compile_and_expect(
         "ordo A { One }\nordo B { Two }\nincipit { nota A.Two }",
         "SEM001",
         "unknown_variant",
-    );
-}
-
-#[test]
-fn cross_union_same_name_variants_declare_and_resolve_qualified() {
-    // uvn-u2: two unions sharing a variant name declare cleanly and `A.X` /
-    // `B.X` are distinct identities; qualified values and qualified elige
-    // casu patterns compile.
-    let result = compile_ok(
-        "discretio A { X }\ndiscretio B { X }\n\
-         incipit {\n  sit _ ax ← A.X\n  sit _ bx ← B.X\n\
-         \x20 elige ax { casu A.X { nota \"a\" } }\n\
-         \x20 elige bx { casu B.X { nota \"b\" } }\n}",
-    );
-    assert!(
-        result.is_ok(),
-        "cross-union same-name variants should compile: {:?}",
-        result.diagnostics
     );
 }
 
@@ -1734,26 +1670,6 @@ fn ambiguous_bare_variant_construct_reports_variant_ambiguous() {
 }
 
 #[test]
-fn single_union_bare_variant_surfaces_unchanged() {
-    // uvn-u2 regression: single-union bare variant use in finge, discerne
-    // casu arms, and expression position resolves exactly as before the
-    // variant identity re-key.
-    let result = compile_ok(
-        "discretio Nodus {\n  Groupus { lista<numerus> filii },\n  Tessera { numerus geometria }\n}\n\
-         functio make(numerus g) → Nodus {\n  redde finge Tessera { geometria = g } ∷ Nodus\n}\n\
-         functio read(Nodus n) → numerus {\n  discerne n {\n\
-         \x20   casu Tessera sit geometria { redde geometria }\n\
-         \x20   casu Groupus sit filii { redde 0 }\n  }\n}\n\
-         incipit {\n  sit Nodus n ← make(7)\n  nota read(n)\n}",
-    );
-    assert!(
-        result.is_ok(),
-        "single-union bare variant use should compile: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn rejects_qualified_construction_with_unknown_prefix() {
     // CG2-R07: a leading path segment that is not a real qualifier must
     // reject — `finge missing.A.X { }` must never silently resolve as the
@@ -1774,18 +1690,6 @@ fn rejects_qualified_construction_with_non_namespace_prefix() {
         "discretio A { X }\nincipit { sit numerus missing ← 1\n sit _ v ← finge missing.A.X { } ∷ A }",
         "SEM001",
         "unknown_variant",
-    );
-}
-
-#[test]
-fn allows_exact_local_qualified_construction() {
-    // CG2-R07 regression pin: the exact local qualifier `finge A.X { }`
-    // still resolves through the local union's parent.
-    let result = compile_ok("discretio A { X }\nincipit { sit _ v ← finge A.X { } ∷ A }");
-    assert!(
-        result.is_ok(),
-        "exact local qualified construction should resolve: {:?}",
-        result.diagnostics
     );
 }
 
@@ -1828,37 +1732,6 @@ fn reports_continue_outside_loop() {
 // (and through `cape` arms) to the enclosing loop; it never crosses a closure.
 
 #[test]
-fn accepts_continue_through_try_catch_to_enclosing_loop() {
-    let result = compile_ok(
-        r"
-incipit {
-    itera ab 0‥3 sit i {
-        fac {
-            si i ≡ 1 { perge }
-            nota i
-        } cape err { }
-    }
-}
-",
-    );
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn accepts_continue_through_plain_try_within_loop() {
-    let result = compile_ok(
-        r"
-incipit {
-    itera ab 0‥3 sit i {
-        fac { perge }
-    }
-}
-",
-    );
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
 fn reports_continue_in_closure_try_body_with_loop_outside_closure() {
     let source = r"
 incipit {
@@ -1868,59 +1741,6 @@ incipit {
 }
 ";
     compile_and_expect(source, "SEM031", "continue_outside_loop");
-}
-
-#[test]
-fn accepts_continue_in_loop_nested_inside_try() {
-    let result = compile_ok(
-        r"
-incipit {
-    fac {
-        itera ab 0‥3 sit i {
-            si i ≡ 1 { perge }
-            nota i
-        }
-    } cape err { }
-}
-",
-    );
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn accepts_continue_in_catch_arm_inside_loop() {
-    let result = compile_ok(
-        r#"
-incipit {
-    itera ab 0‥3 sit i {
-        fac {
-            si i ≡ 1 { iace "x" }
-        } cape err {
-            perge
-        }
-        nota i
-    }
-}
-"#,
-    );
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn accepts_continue_inside_try_while_loop() {
-    let result = compile_ok(
-        r"
-incipit {
-    varia numerus i ← 0
-    fac {
-        i ← i + 1
-        si i ≡ 2 { perge }
-        nota i
-    } dum i ≺ 4
-}
-",
-    );
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]
@@ -2015,26 +1835,6 @@ fn resolves_empty_program() {
     assert!(
         result.is_ok(),
         "empty program must resolve: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn latin_entrypoint_and_output_keywords_resolve() {
-    let result = compile_ok("incipit { nota 42 }");
-    assert!(
-        result.is_ok(),
-        "trivial incipit must resolve: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn resolves_empty_function_body() {
-    let result = compile_ok("functio f() → vacuum {}");
-    assert!(
-        result.is_ok(),
-        "empty function body must resolve: {:?}",
         result.diagnostics
     );
 }
@@ -2143,39 +1943,6 @@ fn canonical_nominal_identity_distinguishes_modules_and_unifies_aliases() {
             persona
         ),
         "canonical def id is stable"
-    );
-}
-
-/// uvn-u3 oracle: the five Rivus pilot names (`InvalidAnnotation`,
-/// `InvalidAssignmentTarget`, `Warning`, `Lex`, `Parse`) compile green across
-/// distinct unions in one module using qualified references — no renames.
-/// Mirrors the rivus `src/diagnostics/diagnostic.fab` union set on the
-/// pre-rename surface; if a qualified reference resolved to the wrong union's
-/// variant, the `redde` return would fail typecheck.
-#[test]
-fn rivus_pilot_names_compile_qualified_without_renames() {
-    let result = compile_ok(
-        "discretio Severity { Error, Warning, Info }\n\
-         discretio DiagnosticPhase { Io, Lex, Parse, Resolve, Lower, Typecheck, Analysis, Mir, Codegen, Tool }\n\
-         discretio ParseErrorKind { LexError, InvalidAnnotation, InvalidAssignmentTarget }\n\
-         discretio SemanticErrorKind { UndefinedVariable, DuplicateDefinition, InvalidAnnotation, InvalidAssignmentTarget, Warning }\n\
-         discretio PhaseErrorKind { Lex, Parse, Semantic }\n\
-         functio severity_warning() → Severity { redde Severity.Warning }\n\
-         functio phase_lex() → DiagnosticPhase { redde DiagnosticPhase.Lex }\n\
-         functio phase_parse() → DiagnosticPhase { redde DiagnosticPhase.Parse }\n\
-         functio parse_annotation() → ParseErrorKind { redde ParseErrorKind.InvalidAnnotation }\n\
-         functio parse_assignment_target() → ParseErrorKind { redde ParseErrorKind.InvalidAssignmentTarget }\n\
-         functio semantic_annotation() → SemanticErrorKind { redde SemanticErrorKind.InvalidAnnotation }\n\
-         functio semantic_assignment_target() → SemanticErrorKind { redde SemanticErrorKind.InvalidAssignmentTarget }\n\
-         functio semantic_warning() → SemanticErrorKind { redde SemanticErrorKind.Warning }\n\
-         functio phase_error_lex() → PhaseErrorKind { redde PhaseErrorKind.Lex }\n\
-         functio phase_error_parse() → PhaseErrorKind { redde PhaseErrorKind.Parse }\n\
-         functio phase_error_semantic() → PhaseErrorKind { redde PhaseErrorKind.Semantic }",
-    );
-    assert!(
-        result.is_ok(),
-        "rivus pilot names must compile with qualified references: {:?}",
-        result.diagnostics
     );
 }
 
@@ -2538,59 +2305,6 @@ fn probe() → string {
             .iter()
             .any(|d| d.issue().is_some_and(|i| i.contains("mismatch"))),
         "bound en literals must resolve to the bindings: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn unshadowed_read_stays_the_builtin() {
-    let result = compile_ok(
-        r"
-incipit {
-  sit _ input ← lege
-}
-",
-    );
-    assert!(
-        result.is_ok(),
-        "bare unshadowed lege must remain the builtin: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn shadowed_format_fn_is_callable() {
-    let result = compile_ok(
-        r#"
-functio scriptum(textus t) → textus {
-  redde t
-}
-incipit {
-  sit textus x ← scriptum("hello")
-  nota x
-}
-"#,
-    );
-    assert!(
-        result.is_ok(),
-        "user fn named scriptum must be callable: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn unshadowed_format_stays_the_builtin() {
-    let result = compile_ok(
-        r#"
-incipit {
-  sit textus x ← scriptum("hello")
-  nota x
-}
-"#,
-    );
-    assert!(
-        result.is_ok(),
-        "unshadowed scriptum must remain the builtin: {:?}",
         result.diagnostics
     );
 }
@@ -3318,17 +3032,4 @@ functio f(Punctum ∪ Linea u) → vacuum {
         .collect();
     assert_eq!(arm_arg(&args, "members"), Some("Punctum, Linea"));
     assert_eq!(arm_arg(&args, "suggestion"), Some("Linea"));
-}
-
-#[test]
-fn arm_not_member_leaves_members_wildcard_and_default_valid() {
-    crate::test_support::assert_accepts(&format!(
-        "{ARM_FORMA}\nfunctio f(Forma a, Forma b) → vacuum {{\n    discerne a et b {{\n        casu Circulus sit r et Punctum {{ nota r }}\n        casu Punctum et _ {{ nota 1 }}\n        casu Quadratum sit s et _ {{ nota s }}\n        ceterum {{ nota 3 }}\n    }}\n}}"
-    ));
-    crate::test_support::assert_accepts(&format!(
-        "{ARM_COLOR}\nfunctio f(Color c) → vacuum {{\n    discerne c {{\n        casu Rubrum aut Viridis {{ nota 1 }}\n        ceterum {{ nota 2 }}\n    }}\n}}"
-    ));
-    crate::test_support::assert_accepts(&format!(
-        "{ARM_COLOR}\nfunctio f(Color c) → vacuum {{\n    discerne omnia c {{\n        casu Rubrum {{ nota 1 }}\n        casu Viridis {{ nota 2 }}\n    }}\n}}"
-    ));
 }

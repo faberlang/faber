@@ -108,6 +108,8 @@ pub(crate) enum Inner {
     Text,
     /// Nullable regex carrier pointer.
     Regex,
+    /// Nullable regex match pointer retained by `find` or borrowed by replacement.
+    Match,
     /// Truth value in `faber_opt_bool`.
     Bool,
     /// Binary64 payload in `faber_opt_f64`.
@@ -138,6 +140,7 @@ impl Inner {
             Inner::Int => Ty::Int,
             Inner::Text => Ty::Text,
             Inner::Regex => Ty::Regex,
+            Inner::Match => Ty::Match,
             Inner::Bool => Ty::Bool,
             Inner::Float => Ty::Float,
             Inner::Float32 => Ty::Float32,
@@ -159,6 +162,7 @@ impl Inner {
             Ty::Int => Some(Inner::Int),
             Ty::Text => Some(Inner::Text),
             Ty::Regex => Some(Inner::Regex),
+            Ty::Match => Some(Inner::Match),
             Ty::Bool => Some(Inner::Bool),
             Ty::Float => Some(Inner::Float),
             Ty::Float32 => Some(Inner::Float32),
@@ -175,7 +179,6 @@ impl Inner {
             | Ty::None
             | Ty::Decimal
             | Ty::Valor
-            | Ty::Match
             | Ty::Tensor(_)
             | Ty::Vector(..)
             | Ty::Set(_)
@@ -190,7 +193,12 @@ impl Inner {
     pub(crate) fn is_pointer(self) -> bool {
         matches!(
             self,
-            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..)
+            Inner::Text
+                | Inner::Regex
+                | Inner::Match
+                | Inner::List(_)
+                | Inner::Genus(_)
+                | Inner::Map(..)
         )
     }
 
@@ -204,7 +212,12 @@ impl Inner {
             Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
             Inner::Bool => Some("faber_opt_bool"),
             Inner::Float | Inner::Float32 => Some("faber_opt_f64"),
-            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..) => None,
+            Inner::Text
+            | Inner::Regex
+            | Inner::Match
+            | Inner::List(_)
+            | Inner::Genus(_)
+            | Inner::Map(..) => None,
         }
     }
 }
