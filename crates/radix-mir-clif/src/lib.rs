@@ -32,6 +32,8 @@ pub mod abi;
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.
 pub mod capability;
 mod emit;
+/// The KIR printer seam for the CPU device (not implemented; refuses by name).
+pub mod kir;
 /// Cranelift lane kernels for the CPU device (native chunk executors).
 pub mod kernel;
 mod lower;
@@ -52,6 +54,9 @@ pub use lower::{JitProgram, StructMeta};
 
 #[cfg(test)]
 mod capability_test;
+#[cfg(test)]
+#[path = "kir_test.rs"]
+mod kir_test;
 
 use cranelift_codegen::ir::AbiParam;
 use cranelift_codegen::ir::InstBuilder;

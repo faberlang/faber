@@ -40,7 +40,7 @@ pub mod abi;
 #[cfg(feature = "device")]
 /// Optional device analysis, differentiation, and MIR bridge APIs.
 pub mod air;
-#[cfg(feature = "device")]
+#[cfg(feature = "kir")]
 /// The kernel IR (KIR) between MIR and the device printers: types, validator, target table.
 pub use radix_kir as kir;
 /// Single-quoted ASCII literal payload decoding, owned by `radix-lexer`.
