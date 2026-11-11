@@ -322,17 +322,47 @@ pub fn geometry_for_call(
                 grid: [
                     1,
                     u32::try_from(
-                        plan.tiles().ok_or_else(|| {
-                            GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new())
-                        })?,
+                        plan.tiles_for_rows(
+                            if unit.launch.workgroup == (MirWorkgroupSize { x: 16, y: 4, z: 1 }) {
+                                4
+                            } else {
+                                8
+                            },
+                        )
+                        .ok_or_else(|| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?,
                     )
                     .map_err(|_| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?,
                     1,
                 ],
-                block: [8, 8, 1],
+                block: if unit.launch.workgroup == (MirWorkgroupSize { x: 16, y: 4, z: 1 }) {
+                    [16, 4, 1]
+                } else {
+                    [8, 8, 1]
+                },
             })
         }
-        CollectionKernelPlan::TiledMatMul(matmul) => tiled_matmul(matmul, shapes),
+        CollectionKernelPlan::TiledMatMul(matmul) => {
+            let mut geometry = tiled_matmul(matmul, shapes)?;
+            // A target may retile a literal direct GEMV without changing its
+            // canonical recipe. Keep the 64-lane K split, and derive the
+            // row grid from the effective launch rather than the square tile.
+            if unit.launch.workgroup == (MirWorkgroupSize { x: 16, y: 4, z: 1 })
+                && matches!(matmul.dims, MatMulDims::Literal { .. })
+                && matmul.batch == 1
+                && matmul.m > 1
+                && matmul.k > 1
+                && matmul.n == 1
+            {
+                let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
+                if extents.m != matmul.m || extents.k != matmul.k || extents.n != 1 {
+                    return Err(GeometryError::new(GEOMETRY_SHAPE_NOT_COVERED, Vec::new()));
+                }
+                geometry.grid[1] = u32::try_from(extents.m.div_ceil(4))
+                    .map_err(|_| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?;
+                geometry.block = [16, 4, 1];
+            }
+            Ok(geometry)
+        }
         CollectionKernelPlan::Transpose(transpose) => {
             let input = first_input(unit, &counts)?;
             let workgroup = MirWorkgroupSize {

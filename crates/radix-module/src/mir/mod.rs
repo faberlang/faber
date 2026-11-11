@@ -180,10 +180,10 @@ pub use lower::{
     instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
 };
-/// Metal shader source/reflection API exposed by the feature-gated text adapter.
+/// Metal shader source/reflection and launch-fill APIs exposed by the feature-gated adapter.
 #[cfg(feature = "mir-metal")]
 pub use metal_text::{
-    MirMetalTextProbeError, MirMetalTextProbeOutput, emit_metal_text_probe_with_device_roles,
+    MirMetalTextProbeError, MirMetalTextProbeOutput, apply_metal_gemv_fill, emit_metal_text_probe_with_device_roles,
     emit_metal_text_probe_with_reflection_and_device_roles,
 };
 /// Host boundary ABI validation and prepared-region carriers owned by `radix_mir::boundary_abi`.
