@@ -760,21 +760,47 @@ static inline int64_t faber_match_end(const faber_match *match) {
 
 /* Faber indexes only source captures; POSIX also numbers groups synthesized
    from noncapturing and scoped-flag groups by the scanner. */
-static inline size_t faber_regex_capture_slot(const faber_regex *regex,
+static inline size_t faber_regex_capture_slot(faber_arena *arena, const faber_regex *regex,
                                                size_t capture_index, const char *name) {
     const char *pattern = regex->pattern;
     size_t length = strlen(pattern), i = 0, captures = 0, slots = 0;
+    size_t depth = 0, stack_count = faber_collection_size_add(length, 1);
+    unsigned bits = 0;
+    unsigned *flag_stack = faber_alloc(
+        arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
     bool in_class = false;
+    for (i = 0; regex->flags[i] != '\0'; ++i) {
+        switch (regex->flags[i]) {
+        case 'i': bits |= FABER_REGEX_CASE_INSENSITIVE; break;
+        case 'm': bits |= FABER_REGEX_MULTILINE; break;
+        case 's': bits |= FABER_REGEX_DOTALL; break;
+        case 'x': bits |= FABER_REGEX_VERBOSE; break;
+        default: break; /* The scanner has already rejected unsupported flags. */
+        }
+    }
+    i = 0;
     while (i < length) {
         if (pattern[i] == '\\') {
             i += i + 1 < length ? 2 : 1;
             continue;
         }
+        if ((bits & FABER_REGEX_VERBOSE) != 0 && pattern[i] == '#') {
+            while (i < length && pattern[i] != '\n') ++i;
+            continue;
+        }
         if (pattern[i] == '[') { in_class = true; ++i; continue; }
         if (pattern[i] == ']' && in_class) { in_class = false; ++i; continue; }
-        if (in_class || pattern[i] != '(') { ++i; continue; }
+        if (in_class) { ++i; continue; }
+
+        if (pattern[i] == ')') {
+            if (depth != 0) bits = flag_stack[--depth];
+            ++i;
+            continue;
+        }
+        if (pattern[i] != '(') { ++i; continue; }
 
         if (i + 1 >= length || pattern[i + 1] != '?') {
+            flag_stack[depth++] = bits;
             ++captures;
             ++slots;
             if (name == NULL && captures == capture_index) return slots;
@@ -783,6 +809,7 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
         }
 
         if (i + 2 < length && pattern[i + 2] == ':') {
+            flag_stack[depth++] = bits;
             ++slots;
             i += 3;
             continue;
@@ -797,6 +824,7 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
             }
             if (name_start != 0) {
                 size_t end = name_start;
+                flag_stack[depth++] = bits;
                 ++captures;
                 ++slots;
                 while (end < length && pattern[end] != '>') ++end;
@@ -807,12 +835,37 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
                 continue;
             }
         }
-        /* Inline flags without a colon change the current scope but introduce
-           no POSIX group. Scoped flags lower to a POSIX capture. */
+        /* Inline flags without a colon change the current scope. Scoped flags
+           lower to a POSIX capture and restore the previous options at ')'. */
         {
             size_t end = i + 2;
-            while (end < length && pattern[end] != ')' && pattern[end] != ':') ++end;
-            if (end < length && pattern[end] == ':') ++slots;
+            unsigned local = bits;
+            bool negated = false;
+            while (end < length && pattern[end] != ')' && pattern[end] != ':') {
+                unsigned flag;
+                if (pattern[end] == '-') {
+                    negated = true;
+                    ++end;
+                    continue;
+                }
+                switch (pattern[end]) {
+                case 'i': flag = FABER_REGEX_CASE_INSENSITIVE; break;
+                case 'm': flag = FABER_REGEX_MULTILINE; break;
+                case 's': flag = FABER_REGEX_DOTALL; break;
+                case 'x': flag = FABER_REGEX_VERBOSE; break;
+                default: flag = 0; break;
+                }
+                if (negated) local &= ~flag;
+                else local |= flag;
+                ++end;
+            }
+            if (end < length && pattern[end] == ':') {
+                flag_stack[depth++] = bits;
+                bits = local;
+                ++slots;
+            } else {
+                bits = local;
+            }
             i = end < length ? end + 1 : length;
         }
     }
@@ -838,18 +891,19 @@ static inline faber_text faber_match_group(faber_arena *arena, const faber_match
     size_t slot;
     if (index < 0) return NULL;
     if (index == 0) return faber_match_posix_group(arena, match, 0);
-    slot = faber_regex_capture_slot(match->regex, (size_t)index, NULL);
+    slot = faber_regex_capture_slot(arena, match->regex, (size_t)index, NULL);
     if (slot == SIZE_MAX) return NULL;
     return faber_match_posix_group(arena, match, slot);
 }
 
-static inline size_t faber_regex_named_group(const faber_regex *regex, const char *name) {
-    return faber_regex_capture_slot(regex, 0, name);
+static inline size_t faber_regex_named_group(faber_arena *arena, const faber_regex *regex,
+                                              const char *name) {
+    return faber_regex_capture_slot(arena, regex, 0, name);
 }
 
 static inline faber_text faber_match_named(faber_arena *arena, const faber_regex *regex,
                                             const faber_match *match, const char *name) {
-    size_t slot = faber_regex_named_group(regex, name);
+    size_t slot = faber_regex_named_group(arena, regex, name);
     if (slot == SIZE_MAX) return NULL;
     return faber_match_posix_group(arena, match, slot);
 }

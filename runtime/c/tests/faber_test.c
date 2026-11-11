@@ -438,10 +438,17 @@ int main(int argc, char **argv) {
     {
         faber_regex *synthetic = faber_regex_literal(&arena, "(?:a)(?P<x>b)", "");
         faber_regex *scoped = faber_regex_literal(&arena, "(?i:a)(?<x>b)", "");
+        faber_regex *verbose_comment = faber_regex_literal(&arena, "(?x)#(?:ignored)\n(a)", "");
+        faber_regex *scoped_verbose_comment = faber_regex_literal(
+            &arena, "(?x:#(?:ignored)\n)(a)", "");
         faber_match *synthetic_match = faber_regex_find(
             &arena, synthetic, faber_text_make(&arena, "ab", 2, 2));
         faber_match *scoped_match = faber_regex_find(
             &arena, scoped, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *verbose_match = faber_regex_find(
+            &arena, verbose_comment, faber_text_make(&arena, "a", 1, 1));
+        faber_match *scoped_verbose_match = faber_regex_find(
+            &arena, scoped_verbose_comment, faber_text_make(&arena, "a", 1, 1));
         check_text("regex group after noncapturing group",
                    faber_match_group(&arena, synthetic_match, 1), "b");
         check_text("regex named group after noncapturing group",
@@ -450,6 +457,30 @@ int main(int argc, char **argv) {
                    faber_match_group(&arena, scoped_match, 1), "b");
         check_text("regex named group after scoped flags",
                    faber_match_named(&arena, scoped, scoped_match, "x"), "b");
+        if (verbose_match == NULL || verbose_match->group_count != 2) {
+            fprintf(stderr, "FAIL regex verbose comment contains no POSIX captures\n");
+            failures++;
+        } else {
+            faber_text verbose_capture = faber_match_group(&arena, verbose_match, 1);
+            if (verbose_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after verbose-mode comment", verbose_capture, "a");
+            }
+        }
+        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 3) {
+            fprintf(stderr, "FAIL regex scoped verbose comment capture slots\n");
+            failures++;
+        } else {
+            faber_text scoped_capture = faber_match_group(&arena, scoped_verbose_match, 1);
+            if (scoped_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after scoped verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after scoped verbose-mode comment", scoped_capture, "a");
+            }
+        }
     }
 
     /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
