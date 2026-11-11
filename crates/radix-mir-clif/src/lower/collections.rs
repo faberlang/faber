@@ -2158,14 +2158,19 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("tensor flatten result"))?;
             return self.define_result(destination, Some(list), Rep::List);
         }
+        let list = self.dense_tensor_list(handle, element)?;
+        self.define_result(destination, Some(list), Rep::List)
+    }
+
+    /// Read dense scalar cells in logical row-major order, retaining each element's display
+    /// tag (notably binary32 and bool). Unsupported cell exchanges decline before execution.
+    pub(super) fn dense_tensor_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
         self.flat_kind(element, "tensor flatten")?;
         let element_ty = MirType::semantic(element);
         let rep = rep_of(self.state.input.types, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
-        let list = self
-            .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
-            .ok_or_else(|| Decline::new("tensor flatten result"))?;
-        self.define_result(destination, Some(list), Rep::List)
+        self.call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
+            .ok_or_else(|| Decline::new("tensor flatten result"))
     }
 
     /// The element type of a tensor-typed operand's storage, or a named decline.
