@@ -19,6 +19,7 @@ are ignored.
 
 usage: python3 reference/refcheck_compare.py <refcheck-output|-> <python-dump>
 """
+import math
 import sys
 
 LIMIT = 1e-9
@@ -58,6 +59,12 @@ def main():
         print(f"FAIL: cell sets differ ({len(faber)} faber vs {len(ref)} reference;"
               f" {only_faber} faber-only, {only_ref} reference-only)")
         return 1
+    for cell, faber_depth in faber.items():
+        reference_depth = ref[cell]
+        if not math.isfinite(faber_depth) or not math.isfinite(reference_depth):
+            print(f"FAIL: non-finite depth at cell {cell} "
+                  f"(faber {faber_depth}, reference {reference_depth})")
+            return 1
     worst = max(faber, key=lambda k: abs(faber[k] - ref[k]))
     worst_dh = abs(faber[worst] - ref[worst])
     print(f"refcheck: {len(faber)} interior cells compared after 20 steps of the flip")
