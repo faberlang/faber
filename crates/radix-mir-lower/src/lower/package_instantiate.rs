@@ -1616,7 +1616,7 @@ impl PackageInstantiate<'_> {
     /// and definition-callee type arguments. Direct function-ID callees are not specialized here.
     /// Marked size arguments remain symbolic for the later call rewrite's parent-shape lookup.
     ///
-    /// The type arena's contents are unchanged by this helper. A well-formed instantiation absent
+    /// Byte-index metadata is ensured before substitution. A well-formed instantiation absent
     /// from the arena is left unchanged for shape-aware finalization to intern, so `true` does not
     /// establish that all generic parameters are gone. Neither validation nor constant folding
     /// occurs. Traversed structural types must be acyclic. Reconstructed types have semantic
@@ -1634,6 +1634,11 @@ impl PackageInstantiate<'_> {
         bindings: &MirGenericBindings,
         span: Span,
     ) -> bool {
+        super::bounded_byte_instantiation::ensure_byte_index_type(self.types);
+        if let Err(error) = super::bounded_byte_instantiation::preserve_index_results(self.types, function, bindings) {
+            self.errors.push(error);
+            return false;
+        }
         for param in &mut function.params {
             param.ty = match self.substitute_ty(param.ty, bindings, span) {
                 Some(ty) => ty,

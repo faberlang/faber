@@ -1641,6 +1641,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// partial mutation on failure, and missing interned types can remain
     /// deferred even on success; finalization must complete them before use.
     fn substitute_function(&mut self, function: &mut MirFunction, bindings: &MirGenericBindings, span: Span) -> bool {
+        if let Err(error) =
+            super::bounded_byte_instantiation::preserve_index_results(self.lowerer.types, function, bindings)
+        {
+            self.lowerer.errors.push(error);
+            return false;
+        }
         for param in &mut function.params {
             if !self.substitute_ty_in_place(&mut param.ty, bindings, span) {
                 return false;
