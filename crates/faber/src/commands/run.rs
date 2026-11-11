@@ -1294,7 +1294,8 @@ fn ensure_partitions_cpu_route(
                     "`--device amd` does not support `--partitions {count}`: spanning one logical device across several AMD GPUs is not built; use one partition"
                 ))
                 .with_arg("issue", "E_AMD_PARTITIONS")
-                .with_arg("device", "amd"),
+                .with_arg("device", "amd")
+                .with_arg("partitions", count.to_string()),
             )),
             _ => Ok(()),
         };

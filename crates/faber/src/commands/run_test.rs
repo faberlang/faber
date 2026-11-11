@@ -522,8 +522,8 @@ fn run_partitions_on_amd_accept_one_and_refuse_more_by_name() {
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir).expect_err("amd spanning is not built");
     assert_eq!(err.issue(), Some("E_AMD_PARTITIONS"));
-    assert!(err.message.contains("--device amd"), "{}", err.message);
-    assert!(err.message.contains("--partitions 2"), "{}", err.message);
+    assert!(err.args.contains(&DiagnosticArg::new("device", "amd")));
+    assert!(err.args.contains(&DiagnosticArg::new("partitions", "2")));
 }
 
 #[test]
