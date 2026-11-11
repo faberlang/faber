@@ -62,7 +62,7 @@ fn shape_closers_preserve_their_grammar_context() {
         ("[2", "shape_dimensions_end"),
         ("(2", "shape_parenthesis_end"),
     ] {
-        let error = parser(source).parse_figura().expect_err(source);
+        let error = parser(source).parse_shape().expect_err(source);
         assert_issue(&error, issue);
     }
 }
