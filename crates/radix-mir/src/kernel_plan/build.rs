@@ -212,6 +212,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch,
                     right_batch,
+                    right_transposed: false,
                 }))
             }
             // Runtime dimensions are unavailable during recipe construction. Start with
@@ -245,6 +246,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch: 1,
                     right_batch: 1,
+                    right_transposed: false,
                 }))
             }
             CollectionOpContract::Transpose { m, n } => {

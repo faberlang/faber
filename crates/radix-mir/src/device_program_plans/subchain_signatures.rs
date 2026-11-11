@@ -53,11 +53,20 @@ fn find_collection_call<'a, T>(
     function: &'a MirFunction,
     mut visit: impl FnMut(MirCollectionOp, &'a MirRuntimeCall, Option<&'a crate::MirPlace>) -> Option<T>,
 ) -> Option<T> {
+    // A resident transpose shares its product's slice as the out-major right operand; it is
+    // never the slice's recipe, so the scans below do not see it.
+    let residents = crate::resident_transpose::structural_resident_transposes(function);
     for block in &function.blocks {
         for statement in &block.statements {
             let Some(op) = crate::collection_ops::statement_collection_op(statement) else {
                 continue;
             };
+            if residents
+                .iter()
+                .any(|resident| resident.is_view_statement(statement))
+            {
+                continue;
+            }
             let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
                 continue;
             };
@@ -435,10 +444,21 @@ pub fn contract_shape_signature(
                 y: crate::kernel_plan::MATMUL_TILE,
                 z: 1,
             };
+            // A resident transposed right operand binds the physical `[N, K]` source, so its
+            // run-time axis channels name the source's axes in reversed order.
+            let right_transposed =
+                first_collection_call(function, |op| op == MirCollectionOp::TensorMatMul)
+                    .and_then(|(call, _)| call.args.get(1))
+                    .is_some_and(|right| {
+                        crate::resident_transpose::structural_resident_transposes(function)
+                            .iter()
+                            .any(|resident| resident.is_view_operand(right))
+                    });
             crate::abi::append_matmul_runtime_extent_resources(
                 &mut signature,
                 &left_dims,
                 &right_dims,
+                right_transposed,
                 validation,
             )?;
         }
@@ -2016,11 +2036,20 @@ fn recipe_operand_locals(function: &MirFunction) -> Result<Vec<MirLocalId>, Plan
     } else {
         call.args.len()
     };
+    // A resident transposed view binds its source parameter: the product reads that physical
+    // buffer out-major, and the view itself has no storage.
+    let residents = crate::resident_transpose::structural_resident_transposes(function);
     call.args
         .get(..operand_end)
         .unwrap_or_default()
         .iter()
         .map(|arg| {
+            if let Some(resident) = residents
+                .iter()
+                .find(|resident| resident.is_view_operand(arg))
+            {
+                return Ok(resident.source);
+            }
             crate::read_analysis::operand_local(arg).ok_or_else(|| {
                 PlanMappingError::mapping("recipe operand must reference a tensor local")
             })

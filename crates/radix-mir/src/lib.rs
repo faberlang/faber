@@ -64,6 +64,7 @@ pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
 pub mod reduce_fusion;
+pub mod resident_transpose;
 pub mod result_use;
 pub mod shader_contract;
 pub mod static_shape_fold;
@@ -225,7 +226,7 @@ pub use inference_blocker_matrix::{
 // Fusion-group decomposition of multi-recipe kernel bodies.
 pub use kernel_decomposition::{
     KernelDecomposition, KernelSubchain, decompose_kernel_function,
-    decompose_kernel_function_with_limit,
+    decompose_kernel_function_with_limit, decompose_kernel_function_with_options,
 };
 // Collection kernel plans: matmul, reduction, quantized, transpose recipes.
 pub use kernel_plan::{

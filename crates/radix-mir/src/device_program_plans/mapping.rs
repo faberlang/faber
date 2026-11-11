@@ -147,6 +147,39 @@ pub fn kernel_plan_for_function_with_limit(
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
 ) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
+    kernel_plan_for_function_with_options(function, signature, validation, limit, false)
+}
+
+/// [`kernel_plan_for_function`] for a function whose program folds resident transposes
+/// (`crate::device_program::DeviceProgram::function_folds_resident_transposes`): a resident
+/// transpose (`crate::resident_transpose`) leaves the recipe census and the product's plan
+/// carries `MatMulPlan::right_transposed`. Without the fold the body mixes two recipes and is
+/// refused, as [`kernel_plan_for_function`] refuses it.
+///
+/// # Errors
+/// As [`kernel_plan_for_function_with_limit`].
+pub fn kernel_plan_for_function_with_resident_transposes(
+    function: &MirFunction,
+    signature: &MirKernelSignature,
+    validation: &MirValidationContext<'_>,
+    resident_transposes: bool,
+) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
+    kernel_plan_for_function_with_options(
+        function,
+        signature,
+        validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        resident_transposes,
+    )
+}
+
+fn kernel_plan_for_function_with_options(
+    function: &MirFunction,
+    signature: &MirKernelSignature,
+    validation: &MirValidationContext<'_>,
+    limit: StorageBufferLimitRecord,
+    resident_transposes: bool,
+) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
     // Static expansion is a typed barrier: every `TensorExpand` statement
     // must resolve an exact compatible static tensor witness before any
     // recipe is considered. A body whose expansion has no witness has no
@@ -252,7 +285,14 @@ pub fn kernel_plan_for_function_with_limit(
     // stay with the scan below, whose `adopt_recipe` owns the pinned
     // "conflicting recipes" diagnostic.
     let stability_max_dead = crate::abi::stability_max_is_dead(function);
-    let live_recipes = live_recipe_statements(function, stability_max_dead);
+    // A folded resident transpose is the matmul's out-major right operand, not a recipe of
+    // its own: its call and forward copy leave the census.
+    let residents = if resident_transposes {
+        crate::resident_transpose::resident_transposes(function, validation)
+    } else {
+        Vec::new()
+    };
+    let live_recipes = live_recipe_statements(function, stability_max_dead, &residents);
     if live_recipes.len() > 1 && live_recipes.iter().all(|op| *op == live_recipes[0]) {
         return Err(PlanMappingError::mapping(format!(
             "kernel body carries {} live {:?} recipe statements \
@@ -263,7 +303,10 @@ pub fn kernel_plan_for_function_with_limit(
     }
     // Scan ALL statements: the kernel body's plan is decided by its complete
     // collection-op set, never by the first matching statement.
-    let ops = crate::collection_ops::collection_ops_for_function(function);
+    let mut ops = crate::collection_ops::collection_ops_for_function(function);
+    if !residents.is_empty() && !live_recipes.contains(&MirCollectionOp::TensorTranspose) {
+        ops.retain(|op| *op != MirCollectionOp::TensorTranspose);
+    }
     if ops.is_empty() {
         return Ok(None);
     }
@@ -284,7 +327,7 @@ pub fn kernel_plan_for_function_with_limit(
     } else {
         kernel_matmul_shapes(function, validation)?
     };
-    resolve_recipe_for_ops(
+    let recipe = resolve_recipe_for_ops(
         ops,
         signature,
         function,
@@ -292,7 +335,21 @@ pub fn kernel_plan_for_function_with_limit(
         contract,
         matmul_shapes,
         stability_max_dead,
-    )
+    )?;
+    if residents.is_empty() {
+        return Ok(recipe);
+    }
+    match recipe {
+        Some(CollectionKernelPlan::TiledMatMul(mut plan))
+            if plan.batch == 1 && plan.right_batch == 1 =>
+        {
+            plan.right_transposed = true;
+            Ok(Some(CollectionKernelPlan::TiledMatMul(plan)))
+        }
+        other => Err(PlanMappingError::mapping(format!(
+            "a resident transpose needs an unbatched matmul recipe, but the body resolves to {other:?}"
+        ))),
+    }
 }
 
 /// Fold the body's (deduplicated) collection-op set into the single recipe
@@ -379,6 +436,7 @@ fn resolve_recipe_for_ops(
 fn live_recipe_statements(
     function: &MirFunction,
     stability_max_dead: bool,
+    residents: &[crate::resident_transpose::ResidentTranspose],
 ) -> Vec<MirCollectionOp> {
     let mut recipes = Vec::new();
     for block in &function.blocks {
@@ -394,7 +452,11 @@ fn live_recipe_statements(
             {
                 continue;
             }
-            if !is_recipe_op(op) {
+            if !is_recipe_op(op)
+                || residents
+                    .iter()
+                    .any(|resident| resident.is_view_statement(statement))
+            {
                 continue;
             }
             if destination

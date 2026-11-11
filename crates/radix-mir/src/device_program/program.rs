@@ -29,6 +29,22 @@ use crate::abi::MirKernelResourceAccess;
 use crate::device_semantics::DeviceSemantics;
 
 impl DeviceProgram {
+    /// Whether `function`'s kernels were built with resident transposes folded into their
+    /// products (`build_device_program_with_resident_transposes`): some kernel of it carries a
+    /// `MatMulPlan::right_transposed`. An emitter re-deriving that function's decomposition passes
+    /// this to `decompose_kernel_function_with_options` so its slices match the carried ones.
+    #[must_use]
+    pub fn function_folds_resident_transposes(&self, function: crate::MirFunctionId) -> bool {
+        self.kernels.iter().any(|kernel| {
+            kernel.function == function
+                && matches!(
+                    &kernel.plan,
+                    crate::kernel_plan::CollectionKernelPlan::TiledMatMul(plan)
+                        if plan.right_transposed
+                )
+        })
+    }
+
     /// Create an empty assembly container with the caller's execution-lifetime regime.
     ///
     /// Kernels, launches, and results start empty. This is not yet a valid nonempty device program:

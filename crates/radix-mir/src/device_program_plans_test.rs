@@ -2979,6 +2979,7 @@ fn matmul_kernel_descriptor_reports_tiled_matmul_recipe() {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     };
     let kernel = KernelUnit {
         function: MirFunctionId(0),

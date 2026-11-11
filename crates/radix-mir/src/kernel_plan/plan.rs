@@ -760,6 +760,11 @@ pub struct MatMulPlan {
     /// derives counts from signature resources. The right axes form a prefix of the left axes for
     /// grouped-query sharing; static validation checks counts, not that axis prefix.
     pub right_batch: u64,
+    /// The right operand is a resident transposed view (`crate::resident_transpose`): the
+    /// kernel binds the source parameter's physical `[N, K]` buffer and reads it out-major, so
+    /// the call-site shape of that resource is the logical `[K, N]` reversed. Only a rank-2,
+    /// unbatched product carries it; an emitter without an out-major right read must refuse it.
+    pub right_transposed: bool,
 }
 
 /// Extent source and body class of a [`MatMulPlan`].
