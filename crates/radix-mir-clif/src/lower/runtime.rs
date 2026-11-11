@@ -12,11 +12,6 @@ impl FunctionLower<'_, '_> {
         if let Some(error) = self.pending_shape_error.take() {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
-            let failing = self.builder.create_block();
-            self.builder.set_cold_block(failing);
-            let next = self.builder.create_block();
-            self.builder.ins().brif(failed, failing, &[], next, &[]);
-            self.builder.switch_to_block(failing);
             self.trap_with_text(error)?;
             self.builder.switch_to_block(next);
         }
@@ -133,6 +128,15 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("result representation mismatch"));
         }
         if let Some(value) = value {
+            // Integer runtime ABIs return I64 unless they explicitly supply both halves.
+            // Collection sums can retain an exact I128 destination; adapt the carrier at
+            // that boundary without changing the reduction or narrowing a wide result.
+            let value =
+                if rep == Rep::Int && self.wide_slots.contains(&Self::base_slot(destination)) {
+                    self.widen(value)
+                } else {
+                    value
+                };
             self.define_slot(variable, value);
         }
         Ok(())

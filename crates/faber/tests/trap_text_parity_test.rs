@@ -2,10 +2,11 @@
 //! byte-identical trap text and exit with the same status.
 //!
 //! The words come from `radix_runtime_contract::trap::text`, shared by both
-//! lanes. Each program here traps through a different collection check; the
-//! test runs it on the runner (`faber run --device reference`) and as a clif
-//! native binary (`faber build -t clif`, which builds the `runtime/clif`
-//! archive on first use) and compares the two.
+//! lanes. Programs cover collection checks, arithmetic, checked stores,
+//! runtime shape checks and a package-raised trap. The test runs each on the
+//! runner (`faber run --device reference`) and as a clif native binary
+//! (`faber build -t clif`, which builds the `runtime/clif` archive on first use).
+//! It compares all program stderr bytes, removing only the runner's route receipt.
 //!
 //! Every child runs in its own process group under a hard per-child budget,
 //! and the whole executable holds a self-budget just under the stage-4b
@@ -115,6 +116,21 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
     };
     vec![
         (
+            "integer_zero_divisor",
+            "main { mut int zero ← 0\n    print 1 / zero\n}\n".to_owned(),
+            "error: numerus division failed",
+        ),
+        (
+            "word_zero_divisor",
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit { varia modulus<u8> a ← 7\n    varia modulus<u8> b ← 0\n    nota a ÷ b\n}\n".to_owned(),
+            "error: modulus division failed",
+        ),
+        (
+            "checked_declaration_store",
+            "main { let u8 x ← 200\n    let u8 y ← x * 3 / 2\n    print y\n}\n".to_owned(),
+            "error: 300 does not fit in `u8` (declaration of `y`)",
+        ),
+        (
             "list_window_past_end",
             list("print xs[0‥n]"),
             "error: list range 0‥9 outside 0‥3",
@@ -161,16 +177,6 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
             "error: tabula missing key",
         ),
     ]
-}
-
-fn first_stderr_line(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .find(|line| {
-            !line.starts_with("warning") && !line.starts_with("  ") && !line.starts_with("engine:")
-        })
-        .unwrap_or_default()
-        .to_owned()
 }
 
 #[cfg(unix)]
@@ -361,7 +367,7 @@ fn spawn_in_own_group(command: &mut Command) {
 #[cfg(not(unix))]
 fn spawn_in_own_group(_command: &mut Command) {}
 
-fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, String) {
+fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, Vec<u8>) {
     let output = run_bounded(
         Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["run", "--device", "reference"])
@@ -378,11 +384,11 @@ fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, St
     );
     (
         output.status.code(),
-        first_stderr_line(stderr[receipt.len()..].as_bytes()),
+        output.stderr[receipt.len()..].to_vec(),
     )
 }
 
-fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Option<i32>, String) {
+fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Option<i32>, Vec<u8>) {
     let out_dir = dir.join(format!("{name}-out"));
     let build = run_bounded(
         Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -400,7 +406,7 @@ fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Optio
     );
     let binary = out_dir.join(source.file_stem().expect("source stem"));
     let output = run_bounded(&mut Command::new(&binary), name, "native run", budget);
-    (output.status.code(), first_stderr_line(&output.stderr))
+    (output.status.code(), output.stderr)
 }
 
 #[cfg(unix)]
@@ -452,7 +458,7 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
     let budget = Budget::start();
     let dir = tempfile::tempdir().expect("scratch");
     let cases = cases();
-    let fixtures = cases
+    let mut fixtures = cases
         .iter()
         .map(|(name, text, expected)| {
             let source = dir.path().join(format!("{name}.fab"));
@@ -460,6 +466,29 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
             (*name, source, *expected)
         })
         .collect::<Vec<_>>();
+    fixtures.push((
+        "package_math_shift_overflow",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/norma/trap-messages/math-shift-overflow"),
+        "error: numerus overflow",
+    ));
+
+    fixtures.extend([
+        (
+            "negative_conversion_extent",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/conversio-runtime/negative-size-lift-is-a-named-run-time-error/main.fab",
+            ),
+            "error: size lift must be non-negative: -3",
+        ),
+        (
+            "negative_shape_scalar",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/slot-lift/a-negative-runtime-size-lift-is-a-named-run-time-error/main.fab",
+            ),
+            "error: tensor shape scalar is negative",
+        ),
+    ]);
 
     // Fixtures are independent, but unrestricted parallelism would multiply
     // compiler memory use. Three at a time removes the serial subprocess cost
@@ -486,7 +515,11 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
                 .collect::<Vec<_>>()
         });
         for (name, expected, runner, clif) in results {
-            assert_eq!(runner, (Some(70), expected.to_owned()), "{name}: runner");
+            assert_eq!(
+                runner,
+                (Some(70), format!("{expected}\n").into_bytes()),
+                "{name}: runner"
+            );
             assert_eq!(clif, runner, "{name}: clif differs from the runner");
         }
     }

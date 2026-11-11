@@ -38,7 +38,9 @@ use radix_runtime_contract::tensor::{
     tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
-use radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+use radix_runtime_contract::trap::text::{
+    NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
+};
 
 use crate::arena_region::{
     RegionAllocator, RegionVec, append_copy, clone_copy, collect, from_fn, repeated,
@@ -808,8 +810,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     flags: i32,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    // SAFETY: live list handles for the call.
-    let shape = unsafe { index_list(shape) };
+    // Conversion extents have their own negative-size trap, not a coordinate-read failure.
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { list_ref(shape).items.as_slice() }
+        .iter()
+        .map(|&(tag, extent)| match (tag, extent) {
+            (TAG_INT, extent) if extent >= 0 => extent,
+            (TAG_INT, extent) => exit_trap(&size_lift_negative(extent), TrapKind::ProgramLogic),
+            _ => exit_trap(
+                "tensor shape element is not numerus",
+                TrapKind::ProgramLogic,
+            ),
+        })
+        .collect::<Vec<_>>();
+    // SAFETY: live flat list handle for the call.
     let mut cells = unsafe { cells_of(flat) };
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
@@ -1667,7 +1681,7 @@ fn shape_value(
         ShapeExpr::Literal(value) => Ok(*value),
         ShapeExpr::ScalarArgument(argument) => match arguments.get(*argument as usize) {
             Some(ShapeArgument::Scalar(value)) => {
-                u64::try_from(*value).map_err(|_| "tensor shape scalar is negative".to_owned())
+                u64::try_from(*value).map_err(|_| TENSOR_SHAPE_SCALAR_NEGATIVE.to_owned())
             }
             Some(_) => Err("tensor shape scalar argument is not an integer".to_owned()),
             None => Err("tensor shape expression argument is out of range".to_owned()),

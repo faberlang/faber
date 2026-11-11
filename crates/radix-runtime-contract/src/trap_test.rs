@@ -237,3 +237,17 @@ fn a_window_is_inside_only_when_it_fits_the_length() {
     assert_eq!(window_inside(2, 1, 3), None);
     assert_eq!(window_inside(-1, 2, 3), None);
 }
+
+#[test]
+fn negative_tensor_shapes_keep_the_reference_trap_text() {
+    assert_eq!(
+        trap_line(text::TENSOR_SHAPE_SCALAR_NEGATIVE),
+        "error: tensor shape scalar is negative",
+    );
+    for value in [-1, -3, i64::MIN] {
+        assert_eq!(
+            trap_line(&text::size_lift_negative(value)),
+            format!("error: size lift must be non-negative: {value}"),
+        );
+    }
+}

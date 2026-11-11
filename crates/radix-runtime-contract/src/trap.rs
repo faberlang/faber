@@ -151,6 +151,15 @@ pub mod text {
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";
 
+    /// A scalar lifted into a tensor shape was negative.
+    pub const TENSOR_SHAPE_SCALAR_NEGATIVE: &str = "tensor shape scalar is negative";
+
+    /// A run-time conversion shape contains a negative extent. Keep the bad value.
+    #[must_use]
+    pub fn size_lift_negative(value: i64) -> String {
+        format!("size lift must be non-negative: {value}")
+    }
+
     /// Normalize the half-open window `start‥end` against `len` items: the
     /// `(usize, usize)` slice bounds when the window lies fully inside
     /// (`0 ≤ start ≤ end ≤ len`, with `end == len` allowed), `None`
