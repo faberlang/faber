@@ -1,9 +1,11 @@
 #ifndef FABER_REGEX_H
 #define FABER_REGEX_H
 
-/* Regex values are carriers only: this header preserves the Faber pattern and
-   flags and scans the dialect into a matcher-ready spelling. It deliberately
-   does not implement matching. Include after faber.h for the arena and traps. */
+#include <regex.h>
+
+/* Regex values are carriers and a deliberately small POSIX-ERE matcher. The
+   shared scanner owns Faber dialect validation/translation; POSIX supplies the
+   execution engine for the subset whose behavior agrees with the reference. */
 
 typedef struct faber_regex {
     const char *pattern;
@@ -606,11 +608,53 @@ static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char 
     value->translated = translated;
     /* Compilation is deferred until a matcher consumes the carrier. Keeping
        scanner diagnostics here lets a text conversion remain a value even when
-       the source pattern is malformed; the C target does not expose matching
-       operations yet. */
+       the source pattern is malformed. */
     value->error = translated == NULL ? error : NULL;
     value->options = options;
     return value;
+}
+
+static inline void faber_regex_compile(const faber_regex *value, regex_t *compiled) {
+    int options = REG_EXTENDED;
+    if (value == NULL) faber_trap("regex matcher received none");
+    if (value->error != NULL || value->translated == NULL) faber_trap("regex pattern is not supported by the C matcher");
+    if ((value->options & FABER_REGEX_CASE_INSENSITIVE) != 0) options |= REG_ICASE;
+#ifdef REG_NEWLINE
+    if ((value->options & FABER_REGEX_MULTILINE) != 0) options |= REG_NEWLINE;
+#endif
+    if (regcomp(compiled, value->translated, options) != 0) {
+        faber_trap("regex pattern is not supported by the C matcher");
+    }
+}
+
+static inline bool faber_regex_matches(const faber_regex *value, const char *text) {
+    regex_t compiled;
+    int status;
+    faber_regex_compile(value, &compiled);
+    status = regexec(&compiled, text, 0, NULL, 0);
+    regfree(&compiled);
+    if (status == 0) return true;
+    if (status == REG_NOMATCH) return false;
+    faber_trap("regex matcher failed");
+}
+
+/* A C Match is represented by the runner-compatible counted text of the full
+   match. This supports Match.text(); offsets, groups and named captures remain
+   outside this backend subset. */
+static inline faber_text faber_regex_find(faber_arena *arena, const faber_regex *value,
+                                          faber_text text) {
+    regex_t compiled;
+    regmatch_t match;
+    int status;
+    faber_regex_compile(value, &compiled);
+    status = regexec(&compiled, text, 1, &match, 0);
+    regfree(&compiled);
+    if (status == REG_NOMATCH) return NULL;
+    if (status != 0 || match.rm_so < 0 || match.rm_eo < match.rm_so) {
+        faber_trap("regex matcher failed");
+    }
+    return faber_text_copy(arena, text + (size_t)match.rm_so,
+                           (size_t)(match.rm_eo - match.rm_so));
 }
 
 #endif /* FABER_REGEX_H */

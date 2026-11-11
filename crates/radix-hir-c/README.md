@@ -13,7 +13,7 @@ it); `scripta/diffcheck` builds the emitted program and runs the built binary, a
 with `--run` whether each exemplar that emits builds and matches its expected
 output.
 
-The runtime is the header-only `runtime/c/faber.h` plus narrowly selected sibling headers such as `runtime/c/faber_regex.h`, all `static inline` and arena-backed. The `faber` binary embeds these in-tree runtime headers like the other targets. A generated program using the common runtime starts with `#include "faber.h"`; feature headers follow it when requested (regex values add `#include "faber_regex.h"`) and builds with `-I <runtime>/c`; a program needing nothing from them includes nothing. `runtime/c/tests/faber_test.c` checks the shared runtime and regex carrier/scanner on their own.
+The runtime is the header-only `runtime/c/faber.h` plus narrowly selected sibling headers such as `runtime/c/faber_regex.h`, all `static inline` and arena-backed. The `faber` binary embeds these in-tree runtime headers like the other targets. A generated program using the common runtime starts with `#include "faber.h"`; feature headers follow it when requested (regex values add `#include "faber_regex.h"`) and builds with `-I <runtime>/c`; a program needing nothing from them includes nothing. `runtime/c/tests/faber_test.c` checks the shared runtime and regex carrier/scanner plus its POSIX matching subset on their own.
 
 The output needs GCC or Clang: it uses `__int128`, the `__builtin_*_overflow`
 family and statement expressions.
@@ -80,7 +80,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 | list position `for from xs at [i] let x` | the walk's index as `const int64_t l_i` |
 | lockstep `for from a and b let x and y` (and the three-source form) | every source evaluated once into a local; if any length differs the program aborts `itera lockstep sources must have equal length` and as the runner does; then one index walk binds the aligned element of each source and with the optional `apud [i]` coordinate as `const int64_t l_i` |
 | `debug` and `warn` | `fprintf(stderr, …)`, the same format as `print`; `write` is a stdout line like `print` |
-| regex literals, text/ascii `↦ regex`, and display | `faber_regex *` points to an arena carrier holding the original pattern, original flags, translated spelling, scanner diagnostic (if any), and option bits. Literals preserve raw pattern text and keep scanner diagnostics on the carrier for check/display-only uses; explicit text conversions route scanner rejection through Faber's failable error channel with a stable construct id. Display prints the original pattern like the runner. The scanner handles `i/m/s/x`, global and scoped inline flags, non-capturing and named groups, basic classes, `\\d/\\w/\\s`, `\\x` escapes, and anchor/dot normalization; it names lookaround, backreference, recursion, property, and other unsupported forms. Matching, captures, replacement, and `match` values are still refused by name.
+| regex literals, text/ascii `↦ regex`, and display | `faber_regex *` points to an arena carrier holding the original pattern, original flags, translated spelling, scanner diagnostic (if any), and option bits. Literals preserve raw pattern text and keep scanner diagnostics on the carrier for check/display-only uses; explicit text conversions route scanner rejection through Faber's failable error channel with a stable construct id. Display prints the original pattern like the runner. The scanner handles `i/m/s/x`, global and scoped inline flags, non-capturing and named groups, basic classes, `\\d/\\w/\\s`, `\\x` escapes, and anchor/dot normalization; it names lookaround, backreference, recursion, property, and other unsupported forms. The POSIX ERE runtime compiles the scanned subset for `matches` and `find`; `find` carries the full match as counted text, so `Match.text()` works. Captures, offsets, split, and replacement remain refused by name. |
 | `test "…" { … }` blocks | not emitted: `faber run` runs the entry block only, so the program is the same without them (`faber test` is another route) |
 | `main args xs` | `int main(int argc, char **argv)`, and `xs` is a `list<string>` of `argv[1..]` (`faber_argv_text`) |
 | `c ✓ a ✗ b` and `if` in value position | C's `?:`; each arm is a block holding only its value, and only the arm taken runs |
@@ -126,8 +126,7 @@ contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
 generic functions, async functions (including `@ futura`), async entries, device,
 error-channel and command functions, parameter access markers, capturing closures,
-the other collections, tensors, annotations, imports, `match` values, regex
-matching operations, and every other expression and statement kind. Each is an
+the other collections, tensors, annotations, imports, `match` values, regex match captures, offsets, split and replacement, and every other expression and statement kind. Each is an
 `unsupported(<construct>)` site; async posture is refused as `futura annotation`
 or `async entry`, and the construct name tables are in `expr.rs` and `ty.rs`.
 

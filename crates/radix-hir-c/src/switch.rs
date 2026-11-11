@@ -107,6 +107,7 @@ impl Emitter<'_> {
                 Value::Text => Ty::Text,
                 Value::Valor => return Err(unsupported("switch over a valor value")),
                 Value::Regex => return Err(unsupported("switch over a regex value")),
+                Value::Match => return Err(unsupported("switch over a regex match")),
                 Value::Truth => Ty::Bool,
                 Value::Float => Ty::Float,
                 Value::Float32 => Ty::Float32,

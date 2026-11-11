@@ -1013,7 +1013,7 @@ impl Emitter<'_> {
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
-            Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Text | Ty::Genus(_) | Ty::Match | Ty::None => {}
             Ty::Record(id) => {
                 let fields = match self.types.get(radix_types::TypeId(id)) {
                     radix_types::Type::Record(fields) => {

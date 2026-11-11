@@ -75,6 +75,8 @@ pub(crate) enum Value {
     Valor,
     /// An arena-owned regex carrier pointer.
     Regex,
+    /// The matched text as a counted-text pointer.
+    Match,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -135,6 +137,7 @@ impl From<Ty> for Value {
             Ty::Text => Value::Text,
             Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
+            Ty::Match => Value::Match,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
@@ -760,11 +763,133 @@ impl Emitter<'_> {
             return self.map_method(receiver, method, args);
         }
         if let Some(Ty::Regex) = class {
-            return Err(unsupported(
-                "regex operation requiring a matcher (C backend does not implement a regex matcher)",
-            ));
+            let Some(receiver_ty) = receiver.ty else {
+                return Err(unsupported("regex receiver without a resolved type"));
+            };
+            return self.regex_method(receiver, receiver_ty, method, args);
+        }
+        if let Some(Ty::Match) = class {
+            let Some(receiver_ty) = receiver.ty else {
+                return Err(unsupported("match receiver without a resolved type"));
+            };
+            return self.match_method(receiver, receiver_ty, method, args);
         }
         self.list_method(expr.ty, receiver, method, args)
+    }
+
+    /// Emit the regex operations implemented by the C POSIX matcher.
+    ///
+    /// The C runtime supports only `matches` and `find`; capture access and the
+    /// rest of the regex surface remain named refusals. Regex patterns are
+    /// translated by the shared C dialect scanner before reaching POSIX ERE.
+    fn regex_method(
+        &mut self,
+        receiver: &HirExpression,
+        receiver_ty: radix_types::TypeId,
+        method: radix_lexer::Symbol,
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let name = self.names.resolve_symbol(method).to_owned();
+        let Some(entry) =
+            radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
+        else {
+            return Err(unsupported(
+                "regex operation requiring an unsupported matcher feature",
+            ));
+        };
+        let operation = match entry.mir_kind {
+            radix_intrinsics::IntrinsicMirKind::Collection(
+                radix_types::MirCollectionOp::RegexMatches,
+            ) => radix_types::MirCollectionOp::RegexMatches,
+            radix_intrinsics::IntrinsicMirKind::Collection(
+                radix_types::MirCollectionOp::RegexFind,
+            ) => radix_types::MirCollectionOp::RegexFind,
+            _ => {
+                return Err(unsupported(
+                    "regex operation requiring an unsupported matcher feature",
+                ));
+            }
+        };
+        if args
+            .iter()
+            .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
+        {
+            return Err(unsupported("named, spread, or marked regex argument"));
+        }
+        let mut operands = vec![self.expr(receiver)?];
+        operands.extend(
+            args.iter()
+                .map(|arg| self.expr(&arg.expr))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        if operands.len() != 2
+            || operands[0].value != Value::Regex
+            || operands[1].value != Value::Text
+        {
+            return Err(unsupported("regex matcher argument classes"));
+        }
+        self.support.need(Helper::Regex);
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let [pattern, text] = [&operands[0].text, &operands[1].text];
+        match operation {
+            radix_types::MirCollectionOp::RegexMatches => Ok(Operand::new(
+                wrap(
+                    &prelude,
+                    &format!("(faber_regex_matches({pattern}, {text}))"),
+                ),
+                Value::Truth,
+            )
+            .with_effect(effect)),
+            radix_types::MirCollectionOp::RegexFind => {
+                if entry.return_kind != radix_intrinsics::IntrinsicReturnKind::OptionMatch {
+                    return Err(unsupported("regex find return type"));
+                }
+                let mut value = Operand::new(
+                    wrap(
+                        &prelude,
+                        &format!("faber_regex_find(faber_a, {pattern}, {text})"),
+                    ),
+                    Value::Opt(Inner::Match),
+                )
+                .with_effect(effect);
+                value.stored = Some(Ty::Opt(Inner::Match));
+                Ok(value)
+            }
+            _ => Err(unsupported(
+                "regex operation requiring an unsupported matcher feature",
+            )),
+        }
+    }
+
+    /// Read the text of a match. The C match carrier is the counted text itself;
+    /// offset and capture accessors intentionally remain unsupported.
+    fn match_method(
+        &mut self,
+        receiver: &HirExpression,
+        receiver_ty: radix_types::TypeId,
+        method: radix_lexer::Symbol,
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let name = self.names.resolve_symbol(method).to_owned();
+        let Some(entry) =
+            radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
+        else {
+            return Err(unsupported("regex match accessor outside the C subset"));
+        };
+        if entry.mir_kind
+            != radix_intrinsics::IntrinsicMirKind::Collection(
+                radix_types::MirCollectionOp::MatchText,
+            )
+            || !args.is_empty()
+        {
+            return Err(unsupported("regex match accessor outside the C subset"));
+        }
+        let value = self.expr(receiver)?;
+        if value.value != Value::Match {
+            return Err(unsupported("regex match receiver"));
+        }
+        Ok(Operand::new(value.text, Value::Text).with_effect(value.effect))
     }
 
     /// Emit a conditional value using C's lazy `?:` expression.
@@ -1696,7 +1821,7 @@ impl Emitter<'_> {
             Value::None => "int ".to_owned(),
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
-            Value::Text => "const char *".to_owned(),
+            Value::Text | Value::Match => "const char *".to_owned(),
             Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
@@ -3147,8 +3272,8 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
             (Ty::Regex, Value::Regex)
-            | (Ty::Int, Value::Int)
-            | (Ty::Char, Value::Int)
+            | (Ty::Match, Value::Match)
+            | (Ty::Int | Ty::Char, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)

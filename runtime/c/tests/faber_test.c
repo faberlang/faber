@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
+    /* Regex carrier, dialect scanner, and the POSIX execution subset. */
     {
         const char *error = NULL;
         unsigned options = 0;
@@ -339,6 +339,23 @@ int main(int argc, char **argv) {
                 failures++;
             }
         }
+    }
+
+    /* Regex execution preserves the scanned subset's expected byte matches. */
+    {
+        faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
+        faber_regex *fold = faber_regex_literal(&arena, "(?i)[a-z]+", "");
+        faber_regex *slash = faber_regex_literal(&arena, "a\\/b", "");
+        faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
+        faber_text shout = faber_text_make(&arena, "HELLO there", 11, 11);
+        faber_text hit = faber_regex_find(&arena, digits, order);
+        if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing") ||
+            !faber_regex_matches(slash, "a/b")) {
+            fprintf(stderr, "FAIL regex matching");
+            failures++;
+        }
+        check_text("regex find text", hit, "42");
+        check_text("regex case-insensitive find", faber_regex_find(&arena, fold, shout), "HELLO");
     }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
