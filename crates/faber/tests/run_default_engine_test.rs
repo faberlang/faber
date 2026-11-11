@@ -169,18 +169,15 @@ fn plain_run_with_shuffle_seed_is_refused_naming_the_interpreter_reason() {
     let plain = outcome(faber().args(["run", "--shuffle-seed", "0"]).arg(&source));
     assert_eq!(plain.status, Some(69), "{plain:?}");
     assert!(plain.stdout.is_empty(), "{plain:?}");
+    let refusal = plain
+        .stderr
+        .lines()
+        .find(|line| line.starts_with("error[ENGINE001:refused]"))
+        .expect("the CLI refusal diagnostic");
     assert!(
-        has_diagnostic_identity(&plain.stderr, "error[ENGINE001:refused]"),
-        "{}",
-        plain.stderr
+        refusal.contains("--shuffle-seed needs the interpreter"),
+        "{plain:?}"
     );
-    let reason = faber_cli::engine_route::HostFallback::ShuffleSeed;
-    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
-    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
-    assert_eq!(diagnostic.issue(), Some("refused"));
-    assert!(diagnostic.args.iter().any(|arg| {
-        arg.name == "detail" && arg.value == "--shuffle-seed needs the interpreter"
-    }));
     let runner = outcome(
         faber()
             .args(["run", "--device", "reference", "--shuffle-seed", "0"])
