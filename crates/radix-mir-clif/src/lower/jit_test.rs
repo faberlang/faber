@@ -8,7 +8,7 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use radix_lexer::Interner;
+use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
     MirTerminator, MirTerminatorKind, MirType,
@@ -16,7 +16,7 @@ use radix_mir::{
 use radix_types::{Primitive, TypeTable};
 
 /// Ten integer returns overflow every host's integer return-register budget
-/// (x86-64 SystemV returns in two, arm64 in eight), so the callee hands them
+/// (x86-64 `SystemV` returns in two, arm64 in eight), so the callee hands them
 /// back through the hidden return area the flag installs. Without the flag
 /// the same module fails to compile with "Too many return values to fit in
 /// registers", the x86-64 failure this guards against: the flag is what lets
@@ -77,7 +77,10 @@ fn compile_position_independent_object(values: &[i64]) {
         let call = function.ins().call(reference, &[]);
         let mut weighted = function.ins().iconst(types::I64, 0);
         for (index, result) in function.inst_results(call).to_vec().into_iter().enumerate() {
-            let weight = function.ins().iconst(types::I64, (index + 1) as i64);
+            let weight = function.ins().iconst(
+                types::I64,
+                i64::try_from(index + 1).expect("fixture return index fits i64"),
+            );
             let term = function.ins().imul(result, weight);
             weighted = function.ins().iadd(weighted, term);
         }
@@ -89,7 +92,7 @@ fn compile_position_independent_object(values: &[i64]) {
         .define_function(entry, &mut context)
         .expect("define entry");
     let bytes = module.finish().emit().expect("emit PIC object");
-    assert!(!bytes.is_empty());
+    assert_ne!(bytes.len(), 0);
 }
 
 /// A failable scalar MIR body lowers to status, result, and error-payload returns. Unlike the
@@ -114,16 +117,16 @@ fn failable_mir_multi_return_lowers_through_the_production_path() {
                     kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
                         42,
                     )))),
-                    span: Default::default(),
+                    span: Span::default(),
                 },
-                span: Default::default(),
+                span: Span::default(),
             }],
             return_ty: integer,
             error_ty: Some(integer),
             is_async: false,
             is_generator: false,
             shader_stage: None,
-            span: Default::default(),
+            span: Span::default(),
         }],
     };
     let interner = Interner::new();
@@ -139,7 +142,7 @@ fn failable_mir_multi_return_lowers_through_the_production_path() {
     };
 
     let object = lower_program(&input).expect("failable MIR compiles with its three-value ABI");
-    assert!(!object.is_empty());
+    assert_ne!(object.len(), 0);
 }
 
 #[test]
@@ -208,7 +211,10 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
         let reference = module.declare_func_in_func(inner, function.func);
         let call = function.ins().call(reference, &[]);
         for (index, result) in function.inst_results(call).to_vec().into_iter().enumerate() {
-            let address = function.ins().iadd_imm_s(output, (index * 8) as i64);
+            let address = function.ins().iadd_imm_s(
+                output,
+                i64::try_from(index * 8).expect("fixture output offset fits i64"),
+            );
             function.ins().store(
                 cranelift_codegen::ir::MemFlagsData::new(),
                 result,

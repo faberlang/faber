@@ -914,6 +914,16 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) trace_kernels: bool,
 }
 
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+impl AdmittedDeviceSession {
+    /// Ask the driver to time every launch on the GPU, as the interpreted device route does when
+    /// run statistics were requested. Takes effect for launches encoded after the call; a driver
+    /// without timestamp support ignores it.
+    pub(crate) fn arm_gpu_timing(&mut self, enabled: bool) {
+        self.session.set_gpu_timing(enabled);
+    }
+}
+
 /// Open the selected device and print its discovery receipt before package preparation.
 ///
 /// Consumes an admitted runtime from `registry`; opening errors can also change the registry.
@@ -1142,7 +1152,6 @@ pub(crate) fn session_dispatcher(
                 diagnostics
             },
         )?;
-    eprintln!("DEBUG omitted {omitted:?}");
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {
@@ -1223,13 +1232,20 @@ on the CPU device",
         .collect();
     // The CPU lane image must resolve before the session compiles its token.
     if let Some(cpu) = &image.cpu {
-        super::device::CpuLaneEngine::shared().install(cpu);
-        // A kernel the native compiler declined runs on the slower interpreted lane engine:
-        // say so once per kernel, or refuse the run under strict engine mode.
-        #[cfg(feature = "mir-clif")]
-        for (kernel, reason) in &cpu.native_declines {
-            crate::engine_route::note_lane_interpreter(kernel, reason)?;
+        // The CPU device runs lane kernels only natively: a kernel without a native executor is
+        // refused by name before the session runs (operator rule, 2026-11-10: no interpreted lane
+        // fallback).
+        let refused: Vec<Diagnostic> = cpu
+            .interpreted_kernels()
+            .iter()
+            .map(|(kernel, reason)| {
+                crate::engine_route::lane_interpreter_diagnostic(kernel, reason)
+            })
+            .collect();
+        if !refused.is_empty() {
+            return Err(refused);
         }
+        super::device::CpuLaneEngine::shared().install(cpu);
     }
     let extents = image.extents;
     let empty_reductions = image.empty_reductions;
@@ -1237,6 +1253,7 @@ on the CPU device",
     let fault_sites = image.fault_sites;
     let backward = std::mem::take(&mut image.backward);
     let param_buffers = std::mem::take(&mut image.param_buffers);
+    let mut_params = std::mem::take(&mut image.mut_params);
     let result_buffers = std::mem::take(&mut image.result_buffers);
     let refusals: Vec<(radix_mir::MirFunctionId, String)> = std::mem::take(&mut image.refused)
         .into_iter()
@@ -1292,6 +1309,7 @@ on the CPU device",
             .map(|(function, row)| (function, row.into_iter().map(|id| id.0).collect()))
             .collect(),
     );
+    dispatcher.borrow_mut().set_mut_params(mut_params);
     dispatcher.borrow_mut().set_param_buffers(
         param_buffers
             .into_iter()

@@ -1,4 +1,5 @@
 version = 1
 cases_dir = "."
+known_results = "../known-results.json"
 embedded_only = true
 

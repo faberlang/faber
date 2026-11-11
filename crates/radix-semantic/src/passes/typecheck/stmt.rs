@@ -789,7 +789,8 @@ impl TypeChecker<'_> {
     /// selected type and name are installed even after a diagnostic. With no initializer,
     /// the awaited payload is `error_type`; an authored annotation is still retained as the
     /// local's type. Only the integer/container narrowing probe sets `await_store`; this path
-    /// does not run all the ordinary expression-store rules or ordinary-local const tracking.
+    /// does not run all the ordinary expression-store rules, but immutable await bindings still
+    /// participate in deep-const alias checks.
     fn check_await_local(&mut self, local: &mut HirLocal) {
         if !self.current_await_context {
             let span = Self::local_init_span(local);
@@ -839,6 +840,9 @@ impl TypeChecker<'_> {
             .is_some_and(|init| self.is_provably_single_scalar_text(init));
         self.record_binding_name(local.def_id, local.name);
         self.insert_binding_with_scalar(local.def_id, local_ty, scalar_text, local.mutable);
+        if !local.mutable {
+            self.const_locals.insert(local.def_id);
+        }
     }
 
     /// The success payload of a promissum type, reporting `issue` when the

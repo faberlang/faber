@@ -75,13 +75,12 @@ impl HirVisitorMut for SyntheticCalleeTypePass<'_> {
     }
 }
 
-/// Link direct calls of selectively imported functions to the namespace's synthetic targets.
+/// Link paths of selectively imported functions to the namespace's synthetic targets.
 ///
-/// A bare `Path(import_item_def)` callee has no namespace receiver, so the ordinary namespace-call
-/// walk cannot recognize it. The linker registers exports under each import item definition in
-/// `links.calls`; that definition and the declared member name select the synthetic target. Only
-/// the path changes. In particular, the callee keeps its analyzed interface function type so a
-/// failable call keeps its error edge. Function-value references outside calls are not rewritten.
+/// A bare selective import has no namespace receiver. Rewriting every expression path lets the
+/// imported function act as either a direct callee or a first-class value; the replacement keeps
+/// the analyzed interface function type so failable-call edges and function-value signatures are
+/// preserved.
 struct SelectiveMemberCallRewriter<'a> {
     /// Caller import-item definition to package synthetic function definition.
     synthetic: &'a HashMap<DefId, DefId>,
@@ -89,8 +88,7 @@ struct SelectiveMemberCallRewriter<'a> {
 
 impl HirVisitorMut for SelectiveMemberCallRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut radix_module::hir::HirExpression) {
-        if let HirExpressionKind::Call(callee, ..) = &mut expr.kind
-            && let HirExpressionKind::Path(def_id) = &mut callee.kind
+        if let HirExpressionKind::Path(def_id) = &mut expr.kind
             && let Some(target) = self.synthetic.get(def_id).copied()
         {
             *def_id = target;
@@ -102,8 +100,7 @@ impl HirVisitorMut for SelectiveMemberCallRewriter<'_> {
 /// Build selective-function import-item to synthetic-target mappings for this caller.
 ///
 /// Lookup uses the declared imported name, not the local alias. Consts, types, and members without
-/// a function target are absent. An empty result means no selective import has a linked function;
-/// the consuming rewriter changes direct calls only, not references to function values.
+/// a function target are absent. The consuming rewriter updates both calls and function values.
 fn selective_member_targets(
     unit_path: &Path,
     analysis: &radix_module::driver::AnalyzedModule,
@@ -303,7 +300,15 @@ fn synthetic_namespace_function_types(
     {
         for import_item in &import.items {
             let binding = import_item.alias.unwrap_or(import_item.name);
-            let exports = analysis.resolver.namespace_file_function_exports(binding);
+            let mut exports = analysis.resolver.namespace_file_function_exports(binding);
+            // Resolver exports come from a hash map. Interning in their returned order would make
+            // caller type IDs, and therefore emitted MIR metadata, depend on the hash seed.
+            exports.sort_by(|(left, _), (right, _)| {
+                analysis
+                    .interner
+                    .resolve(*left)
+                    .cmp(analysis.interner.resolve(*right))
+            });
             if exports.is_empty() {
                 continue;
             }
@@ -903,12 +908,11 @@ fn link_library_import_site(
                     links.next_synthetic += 1;
                     def_id
                 });
-            // Preserve the distinction between missing metadata and a real parameter list.
-            // Generated companions have no HIR parameter declarations, so an empty vector cannot
-            // describe their ABI. Installing it would make argument lowering discard supplied
-            // arguments. Zero-parameter declarations also omit the entry on this library path;
-            // sibling linking records their empty lists instead.
-            if !function.params.is_empty() {
+            // Preserve the distinction between a missing declaration and a real zero-parameter
+            // function. Generated companions have no HIR item, while an explicitly declared
+            // function with no parameters still needs metadata so function-value lowering can
+            // recognize its linked definition.
+            if function.has_hir_item {
                 links
                     .imported_function_params
                     .entry(synthetic)
@@ -995,6 +999,7 @@ fn collect_library_functions(
             Some(TopLevelFunction {
                 name: analysis.interner.resolve(function.name).to_owned(),
                 def_id: item.def_id,
+                has_hir_item: true,
                 params: function
                     .params
                     .iter()
@@ -1030,6 +1035,7 @@ fn collect_library_functions(
         functions.push(TopLevelFunction {
             name,
             def_id: backward.companion_def_id,
+            has_hir_item: false,
             params: Vec::new(),
         });
     }
@@ -1386,13 +1392,16 @@ pub(super) fn push_companion_unresolved(
 
 /// Source function identity and argument-omission metadata before synthetic ID allocation.
 ///
-/// This is not a callable signature: defaults still belong to the defining analysis. For generated
-/// companions, an empty `params` vector means no HIR metadata, not necessarily a zero-argument ABI.
+/// This is not a callable signature: defaults still belong to the defining analysis. An empty
+/// `params` vector is a known zero-parameter ABI when `has_hir_item` is true; generated companions
+/// have no HIR metadata and are distinguished by the flag.
 pub(super) struct TopLevelFunction {
     /// Source-interner spelling copied into an owned name for export matching.
     name: String,
     /// Definition in the source analysis; meaningful across modules only with its source path.
     def_id: DefId,
+    /// Whether this function has a source HIR declaration. Generated companions do not.
+    has_hir_item: bool,
     /// Source-order parameter metadata; empty for zero-parameter declarations or generated
     /// companions.
     params: Vec<ImportedParamMeta>,
@@ -1415,6 +1424,7 @@ pub(super) fn top_level_functions(unit: &AnalyzedProgramNode) -> Vec<TopLevelFun
             Some(TopLevelFunction {
                 name,
                 def_id: item.def_id,
+                has_hir_item: true,
                 params: function
                     .params
                     .iter()
@@ -2080,9 +2090,9 @@ pub(super) fn rewrite_expr(
             }
         }
         HirExpressionKind::Field(object, field) => {
-            // A namespace const is a value reference, not a call. Leave its analyzed type on the
-            // replacement path: MIR lowering uses it for contextual aggregate/index types. The
-            // value is not available until `lower.rs` transplants the source const's initializer.
+            // A namespace const or function is a value reference, not a call. Const initializers
+            // are transplanted before lowering; function paths resolve through the linked source
+            // definition when MIR assembles the package.
             if let Some(target_def) = namespace_data_member_target(
                 unit_path,
                 object,
@@ -2090,6 +2100,12 @@ pub(super) fn rewrite_expr(
                 interner,
                 data_member_targets,
             ) {
+                expr.kind = HirExpressionKind::Path(target_def);
+                return;
+            }
+            if let Some(target_def) =
+                namespace_call_target(unit_path, object, *field, interner, targets)
+            {
                 expr.kind = HirExpressionKind::Path(target_def);
                 return;
             }

@@ -119,7 +119,7 @@ fn literal_generic_and_scalar_parameter_bounds_accepted() {
 }
 
 #[test]
-fn range_clause_inside_a_lane_is_named_until_nested_lowering_is_added() {
+fn nested_range_clause_reaches_lane_checks() {
     let result = analyze_source_la(&kernel(
         "varia f32 acc ← 0.0
         itera ab 0‥n, ab 0‥n sit a, b {
@@ -128,11 +128,11 @@ fn range_clause_inside_a_lane_is_named_until_nested_lowering_is_added() {
         out[[i]] ← acc",
     ));
     assert!(
-        result
+        !result
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
+        "nested clauses must reach later checks: {:?}",
         result.diagnostics
     );
 }
@@ -266,7 +266,7 @@ fn bound_reading_the_lanes_own_written_cell_rejected() {
 }
 
 #[test]
-fn nested_range_bound_is_named_before_lane_independence_check() {
+fn nested_range_bound_reaches_lane_independence_check() {
     let result = analyze_source_la(&kernel(
         "lens[[i]] ← 2
         itera ab 0‥n, ab 0‥lens[[i]] sit a, b {
@@ -274,11 +274,11 @@ fn nested_range_bound_is_named_before_lane_independence_check() {
         }",
     ));
     assert!(
-        result
+        !result
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
+        "nested clauses must reach later checks: {:?}",
         result.diagnostics
     );
 }

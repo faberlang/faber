@@ -222,6 +222,44 @@ impl FunctionLower<'_, '_> {
         {
             return self.struct_json_convert(conversion, value, variable);
         }
+        // An open-data document decoded as a struct: one field walk with the interpreter's
+        // missing-field policy.
+        if rep == Rep::Opt
+            && slot_rep == Rep::Record
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Struct(_)
+            )
+        {
+            let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
+            let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
+            // Keep the dedicated valor collection decoder on its original path: it implements
+            // collection-valued defaults and validates matching collection tags in the source map.
+            if matches!(source, Type::Primitive(Primitive::Valor))
+                && let Type::Struct(def) = target
+                && self
+                    .state
+                    .input
+                    .structs
+                    .fields
+                    .get(def)
+                    .is_some_and(|fields| {
+                        fields.values().all(|field_ty| {
+                            matches!(
+                                resolve(self.state.input.types, field_ty.semantic_id()),
+                                Type::Array(_) | Type::Map(..) | Type::Set(_)
+                            )
+                        })
+                    })
+            {
+                return self.valor_struct_convert(conversion, value, variable);
+            }
+            return self.struct_json_decode(conversion, value, variable);
+        }
         // The operand carrier, not its declared open-data type, selects the payload tag.
         if rep != Rep::Opt
             && slot_rep == Rep::Opt
@@ -388,7 +426,7 @@ impl FunctionLower<'_, '_> {
         } else {
             stored
         };
-        self.builder.def_var(variable, stored);
+        self.define_slot(variable, stored);
         Ok(())
     }
 

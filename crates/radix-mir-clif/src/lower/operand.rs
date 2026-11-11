@@ -3,9 +3,10 @@
 //! `optional.rs`.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCaptureMode, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind, NumericWidth, Primitive, Rep,
-    Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text, types,
+    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode,
+    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind,
+    NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -99,17 +100,49 @@ impl FunctionLower<'_, '_> {
 
     /// Round only narrow semantic float cells.
     pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Value {
-        if rounds_f32(self.state.input.types, ty) {
+        if matches!(
+            resolve(self.state.input.types, ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
+        ) {
+            self.round_bf16(value)
+        } else if rounds_f32(self.state.input.types, ty) {
             self.round_f32(value)
         } else {
             value
         }
     }
 
-    /// Keep `f64`; other declared float widths use binary32.
+    /// BF16 nearest-even store, matching the runner: binary32 first, then retain its high
+    /// sixteen bits with a ties-to-even bias. Quiet NaNs explicitly so rounding their payload
+    /// cannot carry into an infinity or lose the NaN, and preserve signed zero/infinities.
+    fn round_bf16(&mut self, value: Value) -> Value {
+        let narrow = self.builder.ins().fdemote(types::F32, value);
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), narrow);
+        let high = self.builder.ins().ushr_imm_u(bits, 16);
+        let odd = self.builder.ins().band_imm_u(high, 1);
+        let increment = self.builder.ins().iadd_imm_s(odd, 0x7fff);
+        let rounded = self.builder.ins().iadd(bits, increment);
+        let rounded = self.builder.ins().band_imm_s(rounded, -65536);
+        let quiet = self.builder.ins().bor_imm_u(bits, 0x0040_0000);
+        let quiet = self.builder.ins().band_imm_s(quiet, -65536);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, narrow, narrow);
+        let stored = self.builder.ins().select(nan, quiet, rounded);
+        let stored = self
+            .builder
+            .ins()
+            .bitcast(types::F32, MemFlagsData::new(), stored);
+        self.builder.ins().fpromote(types::F64, stored)
+    }
+
+    /// Keep `f64`; BF16 rounds at its own width, other narrow widths use binary32.
     pub(super) fn round_float_width(&mut self, value: Value, width: NumericWidth) -> Value {
         if width == NumericWidth::F64 {
             value
+        } else if width == NumericWidth::BF16 {
+            self.round_bf16(value)
         } else {
             self.round_f32(value)
         }
@@ -246,5 +279,47 @@ impl FunctionLower<'_, '_> {
     /// exact value needs a zero extension.
     pub(super) fn u64_word_operand(&self, operand: &MirOperand) -> bool {
         self.operand_word_width(operand) == Some(NumericWidth::U64)
+    }
+
+    /// Read storage/constants/prior values; unit gives `None`.
+    pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
+        match operand {
+            MirOperand::Constant(constant) => self.constant(constant),
+            MirOperand::Place(place) if !place.projections.is_empty() => {
+                let (value, rep) = self.read_projected(place)?;
+                Ok((Some(value), rep))
+            }
+            MirOperand::Place(place) => {
+                let (variable, rep) = self.place_slot(place)?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                let value = self.builder.use_var(variable);
+                // EDGE: MIR types an optional parameter's local by its plain declared type and
+                // reads it as that type once narrowed; the slot holds the box, so an ordinary
+                // read unwraps it (none traps, as using none as a value does in the runner).
+                // Option operations read the box itself.
+                if let MirPlaceBase::Local(id) = place.base
+                    && !self.raw_optional_read
+                    && let Some(declared) = self.optional_param_locals.get(&id).copied()
+                {
+                    let want = rep_of(self.state.input.types, declared)?;
+                    return Ok((Some(self.coerce(value, rep, want)?), want));
+                }
+                Ok((Some(value), rep))
+            }
+            MirOperand::Temp(id) => {
+                let (variable, rep) = self.slot(Slot::Temp(*id))?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                Ok((Some(self.builder.use_var(variable)), rep))
+            }
+            MirOperand::Value(id) => self
+                .values
+                .get(id)
+                .copied()
+                .ok_or_else(|| Decline::new("value used before definition")),
+        }
     }
 }

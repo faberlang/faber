@@ -3380,6 +3380,7 @@ pub(crate) fn validate_referential_integrity(
                 }
                 radix_types::IndexExpr::Runtime(source) => match source {
                     radix_types::RuntimeExtentId::ScalarBinding(binding)
+                    | radix_types::RuntimeExtentId::TensorBindingElementAxis { binding, .. }
                     | radix_types::RuntimeExtentId::TensorBindingAxis { binding, .. } => {
                         checks.check_def(*binding)?;
                     }
@@ -3413,6 +3414,8 @@ pub(crate) fn validate_referential_integrity(
                     }
                     radix_types::RuntimeExtentId::ScalarParameter { .. }
                     | radix_types::RuntimeExtentId::CallArgumentAxis { .. }
+                    | radix_types::RuntimeExtentId::CallArgumentElementAxis { .. }
+                    | radix_types::RuntimeExtentId::FunctionParameterElementAxis { .. }
                     | radix_types::RuntimeExtentId::FunctionParameterAxis { .. } => {}
                 },
                 radix_types::IndexExpr::Literal(_)
@@ -3672,10 +3675,12 @@ pub(crate) fn validate_referential_integrity(
                     | crate::artifact::KernelRequirementFailureWire::TensorEdgePolicyDeferred {
                         ..
                     }
-                    | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
+                    | crate::artifact::KernelRequirementFailureWire::CheckedStoreLoweringUnsupported {
                         ..
                     }
-                    | crate::artifact::KernelRequirementFailureWire::OptionFRequired { .. } => {}
+                    | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
+                        ..
+                    } => {}
                 }
             }
         }

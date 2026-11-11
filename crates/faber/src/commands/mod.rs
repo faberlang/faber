@@ -346,9 +346,15 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
 pub fn run() {
     let cli = exit_status::parse_cli::<crate::cli::Cli>();
     #[cfg(feature = "runner")]
-    if let Some(source) = cli.eval_source {
-        cmd_eval(&source, cli.eval_args);
-        return;
+    {
+        // Zero interpreter fallback (operator rule, 2026-11-10): no command may run a program on
+        // the MIR interpreter unless it explicitly asked for it. Close the runner's execution gate
+        // for the whole process; only an explicit `--device reference` request opens it again.
+        run::close_interpreter();
+        if let Some(source) = cli.eval_source {
+            cmd_eval(&source, cli.device, cli.eval_args);
+            return;
+        }
     }
     #[cfg(not(feature = "runner"))]
     if cli.eval_source.is_some() {

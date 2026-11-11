@@ -136,6 +136,12 @@ pub const ERR_DIVIDE_ZERO_DENOMINATOR: &str = "tensor division denominator must 
 /// infinity for the width).
 pub const ERR_DIVIDE_NON_FINITE_RESULT: &str = "tensor division result must be finite";
 
+/// A `lista`-to-tensor conversion supplied the wrong number of flat elements.
+#[must_use]
+pub fn tensor_conversion_count_mismatch(expected: usize, actual: usize) -> String {
+    format!("tensor conversion expected {expected} elements, got {actual}")
+}
+
 /// Whether a shape dimension is in the allowed range: zero or more. The
 /// failure text for a violation is [`ERR_NEGATIVE_DIM`]. Zero is legal (an
 /// empty axis), so this is a sign check, not a positivity check.

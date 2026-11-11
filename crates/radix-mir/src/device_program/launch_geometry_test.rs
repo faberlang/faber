@@ -105,6 +105,7 @@ fn matmul() -> KernelUnit {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     });
     unit(
         plan,
@@ -294,9 +295,10 @@ fn rowop_runtime_geometry() {
 
     // A single run-time plan handles different row counts and widths on successive calls.
     for (rows, width) in [(3, 960), (5, 2560)] {
+        // Layer normalization takes the widened generic block.
         let layer_expected = Ok(CallGeometry {
-            grid: [(rows * width) as u32, 1, 1],
-            block: [1, 1, 1],
+            grid: [(rows * width as u64).div_ceil(128) as u32, 1, 1],
+            block: [128, 1, 1],
         });
         let row_expected = Ok(CallGeometry {
             grid: [rows as u32, 1, 1],
@@ -428,10 +430,10 @@ fn layer_normalization_geometry_tracks_the_per_element_or_row_mapped_body() {
     ];
     let shapes = [vec![3, 512], vec![3, 512]];
     // The stale 32-lane signature cannot choose a workgroup-reduction geometry for this
-    // per-element body. The flat launch retains one lane per output and the conservative block.
+    // per-element body. The flat launch covers one lane per output in the widened generic block.
     let expected = CallGeometry {
-        grid: [1536, 1, 1],
-        block: [1, 1, 1],
+        grid: [12, 1, 1],
+        block: [128, 1, 1],
     };
 
     let mut stale_row_signature = unit(plan.clone(), resources.clone());
@@ -467,6 +469,40 @@ fn tiled_matmul_geometry_is_the_verbatim_tile_grid() {
     );
     // Inner dimensions that disagree are not covered.
     let shapes = vec![vec![8, 8], vec![9, 8], vec![8, 8]];
+    assert_eq!(
+        geometry_for_call(&matmul(), &shapes),
+        Err(error(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            &[("reason", "matmul inner dimensions differ")]
+        ))
+    );
+}
+
+#[test]
+fn resident_transposed_right_operand_reads_its_physical_shape_reversed() {
+    // The right resource is bound as the `[N, K]` source of a resident transposed view; the
+    // operand law and the grid read it as the logical `[K, N]`.
+    let mut unit = matmul();
+    let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+        panic!("matmul fixture carries a tiled matmul plan");
+    };
+    plan.right_transposed = true;
+    let shapes = vec![vec![10, 16], vec![20, 16], vec![10, 20]];
+    assert_eq!(
+        geometry_for_call(&unit, &shapes),
+        Ok(CallGeometry {
+            grid: [3, 2, 1],
+            block: [8, 8, 1]
+        })
+    );
+    let CollectionKernelPlan::TiledMatMul(plan) = &unit.plan else {
+        unreachable!();
+    };
+    assert_eq!(
+        matmul_operand_shapes(plan, &shapes).as_ref(),
+        [vec![10, 16], vec![16, 20], vec![10, 20]].as_slice()
+    );
+    // The same physical shape without the flag disagrees on K.
     assert_eq!(
         geometry_for_call(&matmul(), &shapes),
         Err(error(
@@ -575,8 +611,8 @@ fn rms_normalization_generic_body_has_flat_output_geometry() {
     assert_eq!(
         geometry_for_call(&unit, &[vec![3, 4], vec![4], vec![3, 4]]),
         Ok(CallGeometry {
-            grid: [12, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 }
@@ -623,8 +659,8 @@ fn layer_normalization_generic_geometry_uses_flat_output_count() {
     assert_eq!(
         geometry_for_call(&unit, &[vec![4], vec![4]]),
         Ok(CallGeometry {
-            grid: [4, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 }

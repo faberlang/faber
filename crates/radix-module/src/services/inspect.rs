@@ -213,7 +213,12 @@ fn ident_fields_json(result: &crate::lexer::LexResult, kind: &crate::lexer::Toke
 fn token_kind_display(kind: &crate::lexer::TokenKind) -> String {
     let kind = format!("{kind:?}");
     if kind.len() > 60 {
-        format!("{}...", &kind[..57])
+        let end = kind
+            .char_indices()
+            .take_while(|(index, _)| *index <= 57)
+            .last()
+            .map_or(0, |(index, _)| index);
+        format!("{}...", &kind[..end])
     } else {
         kind
     }

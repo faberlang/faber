@@ -709,6 +709,7 @@ fn build_diagnostics_locale_builds_stdin_after_the_shape_gate() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn build_reader_locale_accepts_direct_entry_file_input() {
     let source = write_single_file(
         "build-reader-locale-single-file",
@@ -1022,6 +1023,8 @@ fn reader_locale_accepts_direct_entry_file_input() {
 
     let (stdout, stderr, ok) = run_faber(&[
         "test",
+        "--device",
+        "reference",
         "--locale",
         "zh-Hans",
         source.to_str().expect("utf8 source path"),
@@ -1052,6 +1055,8 @@ fn reader_locale_accepts_manifest_file_input() {
 
     let (stdout, stderr, ok) = run_faber(&[
         "test",
+        "--device",
+        "reference",
         "--locale",
         "zh-Hans",
         manifest.to_str().expect("utf8 manifest path"),
@@ -1066,7 +1071,14 @@ fn reader_locale_accepts_manifest_file_input() {
 
 #[test]
 fn reader_locale_missing_package_path_surfaces_missing_path_error() {
-    let (stdout, stderr, ok) = run_faber(&["test", "--locale", "th-TH", "missing-package"]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "test",
+        "--device",
+        "reference",
+        "--locale",
+        "th-TH",
+        "missing-package",
+    ]);
 
     assert!(!ok, "missing package path should fail");
     assert!(
@@ -1094,6 +1106,8 @@ fn reader_locale_rejects_existing_non_package_file() {
 
     let (stdout, stderr, ok) = run_faber(&[
         "test",
+        "--device",
+        "reference",
         "--locale",
         "th-TH",
         plain.to_str().expect("plain path"),
@@ -1115,7 +1129,8 @@ fn reader_locale_rejects_existing_non_package_file() {
 
 #[test]
 fn reader_locale_rejects_stdin_input() {
-    let (stdout, stderr, ok) = run_faber(&["test", "--locale", "zh-Hans", "-"]);
+    let (stdout, stderr, ok) =
+        run_faber(&["test", "--device", "reference", "--locale", "zh-Hans", "-"]);
 
     assert!(!ok, "test should reject stdin reader-locale input");
     assert!(
@@ -3284,7 +3299,7 @@ fn assert_host_jit_declined_before_execution(
     // The subprocess boundary exposes rendered stderr only. Pin the underlying diagnostic
     // contract structurally here; engine_route's unit tests exercise the same producer.
     let reason = faber_cli::engine_route::HostFallback::JitDeclined("decline detail".to_owned());
-    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
     assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
     assert_eq!(diagnostic.issue(), Some("refused"));
     assert!(
@@ -3292,10 +3307,8 @@ fn assert_host_jit_declined_before_execution(
             arg.name == "detail" && arg.value == "clif-jit declined: decline detail"
         })
     );
-    assert!(diagnostic.args.iter().any(|arg| {
-        arg.name == "guidance"
-            && arg.value == "; use `--device reference` to run on the interpreter"
-    }));
+    // The help wording is the renderer's contract (engine_route's render tests); here the
+    // refusal is identified by its code, issue and detail arg above.
 }
 
 #[cfg(feature = "device-runtime")]
@@ -3717,14 +3730,13 @@ fn without_case_times(report: &str) -> String {
         .join("\n")
 }
 
-/// `faber test --device cpu` (gpu-reset rule 16.9) runs the package's kernels
-/// on the CPU device session, with the manifest worker count or `--threads`,
-/// and reports exactly what `--device reference` reports. The kernel is
-/// dispatched, never run on the MIR runner: the runner's statistics carry a
-/// `twice` row on the reference route and none on the device.
+/// `faber test` runs every test on the MIR interpreter, so it runs only when asked for by name:
+/// `--device reference` runs the package's kernels in host form on the runner (its statistics
+/// carry a `twice` row), and any other selection, `--device cpu` included, is refused with
+/// `ENGINE001` before a test runs (zero interpreter fallback, 2026-11-10).
 #[cfg(feature = "device-runtime")]
 #[test]
-fn cpu_test_kernels_run_on_cpu_and_match_the_reference() {
+fn faber_test_runs_only_on_an_explicit_reference_device() {
     let path = cpu_test_kernel_package();
     let (reference, stderr, ok) =
         run_faber(&["test", "--device", "reference", "--nocapture", &path]);
@@ -3734,18 +3746,20 @@ fn cpu_test_kernels_run_on_cpu_and_match_the_reference() {
         "every case passes on the reference route:\n{reference}"
     );
     for flags in [
+        &[][..],
         &["--device", "cpu"][..],
         &["--device", "cpu", "--threads", "3"][..],
+        &["--device", "auto"][..],
     ] {
         let mut args = vec!["test"];
         args.extend_from_slice(flags);
         args.extend_from_slice(&["--nocapture", &path]);
-        let (stdout, stderr, ok) = run_faber(&args);
-        assert!(ok, "{flags:?}: cpu proba run failed:\n{stderr}");
-        assert_eq!(
-            without_case_times(&stdout),
-            without_case_times(&reference),
-            "{flags:?}: the cpu report differs from the reference"
+        let (stdout, stderr, status) = run_faber_status(&args);
+        assert_eq!(status.code(), Some(69), "{flags:?}: {stdout}\n{stderr}");
+        assert!(stdout.is_empty(), "{flags:?}: no test ran: {stdout}");
+        assert!(
+            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device reference"),
+            "{flags:?}: {stderr}"
         );
     }
 
@@ -3755,13 +3769,6 @@ fn cpu_test_kernels_run_on_cpu_and_match_the_reference() {
     assert!(
         stdout.contains(kernel_row),
         "the reference route runs the kernel on the runner:\n{stdout}"
-    );
-    let (stdout, stderr, ok) = run_faber(&["test", "--device", "cpu", "--stats", &path]);
-    assert!(ok, "cpu stats run failed:\n{stderr}");
-    assert!(stdout.contains("\"passed\":3"), "{stdout}");
-    assert!(
-        !stdout.contains(kernel_row),
-        "the cpu device dispatches the kernel instead of running it:\n{stdout}"
     );
 }
 
@@ -4177,7 +4184,7 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
             .expect("stats file is JSON");
     assert_eq!(artifact["run"]["exit"], 70, "{artifact}");
     assert_eq!(
-        artifact["device"]["runtime"]["launch_count"], 1,
+        artifact["device"]["runtime"]["gpu_launch_count"], 1,
         "the kernel launched exactly once:\n{artifact}"
     );
     // Per-entry rows come from GPU timer samples. Metal devices without a GPU timer report the

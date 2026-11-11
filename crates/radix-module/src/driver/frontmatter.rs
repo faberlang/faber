@@ -532,7 +532,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
     } else {
         if !source[..first.start].trim().is_empty() {
             // EDGE: code before the first marker is the program; a later `+++ faber` duplicates it.
-            split.program = Some((0, content_end(source, 0, first.start), 1));
+            split.program = Some((0, content_end(source, 0, first.start)));
         }
         &markers[..]
     };
@@ -549,8 +549,8 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
 struct SectionCollector<'a> {
     source: &'a str,
     frontmatter_text: Option<&'a str>,
-    /// Program start, end, and the one-based line its marker sits on (1 for code-first).
-    program: Option<(usize, usize, usize)>,
+    /// Program start and end; the program may precede other sections.
+    program: Option<(usize, usize)>,
     test: Option<TestSection<'a>>,
     sections: Vec<StreamSection<'a>>,
     warnings: Vec<SectionWarning>,
@@ -606,7 +606,7 @@ impl<'a> SectionCollector<'a> {
         if self.source[marker.after_line..end].trim().is_empty() {
             return Err(FrontmatterError::EmptyProgram { line: marker.line });
         }
-        self.program = Some((marker.after_line, end, marker.line));
+        self.program = Some((marker.after_line, end));
         Ok(())
     }
 
@@ -667,7 +667,7 @@ impl<'a> SectionCollector<'a> {
         // Markers require at least one Faber section, program or test: a test-only file
         // (its first line is the `+++ faber test` marker) is a complete file.
         let (body, body_byte_offset) = match self.program {
-            Some((start, end, _)) => {
+            Some((start, end)) => {
                 let offset = u32::try_from(start).map_err(|_| FrontmatterError::SourceTooLarge)?;
                 (&self.source[start..end], offset)
             }

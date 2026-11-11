@@ -594,6 +594,14 @@ impl WorkerState {
         if entries.is_empty() {
             return Err("portable image admits no CPU entries".to_owned());
         }
+        // Portable images carry no native chunk executors, and the CPU device has no interpreted
+        // lane fallback: refuse the image by its first kernel rather than run it interpreted.
+        if let Some((kernel, reason)) = image.interpreted_kernels().into_iter().next() {
+            return Err(format!(
+                "{}: refusing to run kernel `{kernel}` on the interpreted lane engine: {reason}",
+                crate::engine_route::LANE_INTERPRETER_CODE
+            ));
+        }
         self.engine.install(&image);
         let source = ModuleSource::new(image.artifact(), entries.clone());
         let mut modules = BTreeMap::new();

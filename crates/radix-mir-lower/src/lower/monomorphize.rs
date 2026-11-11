@@ -43,7 +43,8 @@
 use super::*;
 use radix_mir::generic::{
     ExistingTypeIndex, MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index,
-    function_contains_shape_size, instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
+    function_contains_shape_size, instantiate_existing_generic_type_with_index,
+    instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
     substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::ty::index_projection_result_ty;
@@ -237,7 +238,9 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     matches!(
         types.get_index(witness),
         IndexExpr::Runtime(
-            RuntimeExtentId::FunctionParameterAxis { .. } | RuntimeExtentId::FunctionParameterFieldAxis { .. }
+            RuntimeExtentId::FunctionParameterAxis { .. }
+                | RuntimeExtentId::FunctionParameterElementAxis { .. }
+                | RuntimeExtentId::FunctionParameterFieldAxis { .. }
         )
     )
 }
@@ -380,6 +383,8 @@ struct MonomorphizationState<'lowerer, 'unit> {
     generic_param_order: FxHashMap<DefId, Vec<OrderedParam>>,
     /// Field witnesses retained from the earlier context-building pass.
     struct_fields: Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>,
+    /// Reuse semantic/index lookups when substituting applied field witnesses.
+    type_index: ExistingTypeIndex,
     /// Published generic keys only; also supplies parent shape environments.
     monomorphizations: Vec<MirMonomorphization>,
     /// Reuses a function for an identical source/type/shape key within this run.
@@ -475,9 +480,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         ) {
             contract_methods.insert(contract, compare);
         }
+        let type_index = ExistingTypeIndex::build(lowerer.types);
         Self {
             lowerer,
             templates,
+            type_index,
             generic_param_order,
             struct_fields,
             monomorphizations: Vec::new(),
@@ -1634,6 +1641,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// partial mutation on failure, and missing interned types can remain
     /// deferred even on success; finalization must complete them before use.
     fn substitute_function(&mut self, function: &mut MirFunction, bindings: &MirGenericBindings, span: Span) -> bool {
+        if let Err(error) =
+            super::bounded_byte_instantiation::preserve_index_results(self.lowerer.types, function, bindings)
+        {
+            self.lowerer.errors.push(error);
+            return false;
+        }
         for param in &mut function.params {
             if !self.substitute_ty_in_place(&mut param.ty, bindings, span) {
                 return false;
@@ -2048,9 +2061,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         }
     }
 
-    /// Read retained struct-field metadata, following aliases only. Unknown
-    /// fields and non-struct bases are diagnosed; applied types and references
-    /// are not implicitly normalized by this lookup.
+    /// Read retained struct-field metadata, following aliases and substituting
+    /// applied type and size arguments. Unknown fields and non-struct bases are
+    /// diagnosed; references are not implicitly normalized by this lookup.
     ///
     /// WHY: structural records are a deliberate non-goal in this witness
     /// lookup. Validation accepts record field projection, so record reads in
@@ -2072,6 +2085,56 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         .push(MirError::validation(span, format!("unknown struct field symbol #{}", field.0)));
                     None
                 }),
+            Type::Applied(base, args) => {
+                let Type::Struct(def_id) = self.types().get(*base) else {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field base is not a struct",
+                    ));
+                    return None;
+                };
+                let Some(params) = self.lowerer.struct_type_params.get(def_id) else {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field is missing parameters",
+                    ));
+                    return None;
+                };
+                if params.len() != args.len() {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization applied field argument count mismatch",
+                    ));
+                    return None;
+                }
+                let mut type_bindings = MirGenericBindings::default();
+                let mut shape_bindings = MirShapeBindings::default();
+                for (param, arg) in params.iter().zip(args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(ty) => {
+                            type_bindings.insert(*param, MirType::semantic(*ty));
+                        }
+                        radix_types::AppliedArg::Size(index) => {
+                            shape_bindings.insert(*param, *index);
+                        }
+                    }
+                }
+                let raw_ty = self.field_projection_ty(MirType::semantic(*base), field, span)?;
+                instantiate_existing_generic_type_with_index(
+                    self.types(),
+                    raw_ty,
+                    &type_bindings,
+                    &shape_bindings,
+                    span,
+                    &self.type_index,
+                )
+                .map_err(|error| {
+                    self.lowerer
+                        .errors
+                        .push(MirError::validation(error.span, error.message));
+                })
+                .ok()
+            }
             Type::Alias(_, target) => self.field_projection_ty(MirType::semantic(*target), field, span),
             _ => {
                 self.lowerer.errors.push(MirError::validation(
@@ -2542,6 +2605,7 @@ pub fn finalize_monomorphized_shapes(
         if !finalize_function_shapes(types, function, &type_bindings, &shape_bindings, &index, &mut errors) {
             continue;
         }
+        fold_literal_tensor_extents(types, function);
         if function_contains_param(types, function) {
             errors.push(MirError::validation(
                 function.span,
@@ -2566,6 +2630,100 @@ pub fn finalize_monomorphized_shapes(
         super::expand_deferred_vector_ops(types, function, &mut errors);
     }
     errors
+}
+
+/// Fold each extent read of a bare tensor local whose finalized type fixes
+/// that axis into the literal. A body generic over `size Q` reads `Q` from a
+/// witnessing tensor's extent; an instance at a literal shape (`Q` bound to
+/// 32) then reads 32, so its loop bounds and scales are constants on every
+/// backend and a device kernel needs no run-time extent for that axis. An
+/// instance at a run-time size keeps its reads.
+///
+/// An extent that reaches a runtime intrinsic's arguments (directly or
+/// through copies) stays a read: reductions and scans take their grid's
+/// extents as operands, and their plans trace them back to the tensor. A
+/// numeric conversion (`Q ↦ f32`) is an ordinary use and folds.
+fn fold_literal_tensor_extents(types: &TypeTable, function: &mut MirFunction) {
+    let operand_key = |operand: &MirOperand| match operand {
+        MirOperand::Temp(temp) => Some(PlaceKey::Temp(*temp)),
+        MirOperand::Place(place) if place.projections.is_empty() => Some(PlaceKey::of(&place.base)),
+        _ => None,
+    };
+    let mut intrinsic_fed: FxHashSet<PlaceKey> = FxHashSet::default();
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
+            && !matches!(call.intrinsic, MirIntrinsic::Convert(_))
+        {
+            intrinsic_fed.extend(call.args.iter().filter_map(operand_key));
+        }
+    }
+    loop {
+        let before = intrinsic_fed.len();
+        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+            if let MirStatementKind::Assign { place, value } = &statement.kind
+                && place.projections.is_empty()
+                && intrinsic_fed.contains(&PlaceKey::of(&place.base))
+                && let MirValueKind::Operand(source) = &value.kind
+                && let Some(source) = operand_key(source)
+            {
+                intrinsic_fed.insert(source);
+            }
+        }
+        if intrinsic_fed.len() == before {
+            break;
+        }
+    }
+    let literal_extent = |local: MirLocalId, axis: u32| -> Option<i64> {
+        let decl = function.locals.iter().find(|decl| decl.id == local)?;
+        let Type::Tensor(_, shape) = types.get(decl.ty.semantic_id()) else {
+            return None;
+        };
+        let dims = radix_types::i64s_from_literal_index(*shape, types)?;
+        dims.get(usize::try_from(axis).ok()?).copied()
+    };
+    let mut folds = Vec::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        for (statement_index, statement) in block.statements.iter().enumerate() {
+            let MirStatementKind::Assign { place, value } = &statement.kind else {
+                continue;
+            };
+            if !place.projections.is_empty() || intrinsic_fed.contains(&PlaceKey::of(&place.base)) {
+                continue;
+            }
+            let MirValueKind::TensorExtent { tensor: MirOperand::Place(tensor), axis } = &value.kind else {
+                continue;
+            };
+            let (MirPlaceBase::Local(local), []) = (&tensor.base, tensor.projections.as_slice()) else {
+                continue;
+            };
+            if let Some(extent) = literal_extent(*local, *axis) {
+                folds.push((block_index, statement_index, extent));
+            }
+        }
+    }
+    for (block_index, statement_index, extent) in folds {
+        if let MirStatementKind::Assign { value, .. } =
+            &mut function.blocks[block_index].statements[statement_index].kind
+        {
+            value.kind = MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(extent)));
+        }
+    }
+}
+
+/// A bare storage base, for following copies in `fold_literal_tensor_extents`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PlaceKey {
+    Local(MirLocalId),
+    Temp(MirTempId),
+}
+
+impl PlaceKey {
+    fn of(base: &MirPlaceBase) -> Self {
+        match base {
+            MirPlaceBase::Local(local) => Self::Local(*local),
+            MirPlaceBase::Temp(temp) => Self::Temp(*temp),
+        }
+    }
 }
 
 /// Stable fail-closed diagnostic for a shape-size scalar that survives

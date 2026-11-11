@@ -151,7 +151,7 @@ impl Checker<'_> {
     fn binding(&mut self, pattern: &BindingPattern, kind: DeclarationKind) {
         match pattern {
             BindingPattern::Ident(ident) => self.ident(ident, kind),
-            BindingPattern::Wildcard(_) => {}
+            BindingPattern::Wildcard(_) | BindingPattern::NameHole(_) => {}
             BindingPattern::Array {
                 elements, is_rest, ..
             } => {

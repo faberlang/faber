@@ -1981,10 +1981,10 @@ pub enum HirExpressionKind {
     /// Lockstep `itera ex` walk over N >= 2 aligned collections.
     ///
     /// N == 1 lowers through [`HirExpressionKind::Itera`] unchanged; this node
-    /// exists only for the comma-separated source series with its matching
-    /// name-binder series. Length equality is a fail-closed law: statically
-    /// known lengths are compared at typecheck, dynamic lengths are guarded at
-    /// the MIR walk admission — the walk never truncates to the minimum.
+    /// exists only for same-clause source and binder series. Typecheck requires
+    /// exact equal-length evidence (or repeated use of one immutable binding),
+    /// and MIR retains a defensive admission guard. The walk never truncates to
+    /// the minimum length.
     IteraLockstep {
         /// Aligned source expressions, one per binder.
         sources: Vec<HirExpression>,

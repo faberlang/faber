@@ -102,7 +102,11 @@ fn collect_blocks(region: &Region, out: &mut Vec<MirBlockId>) {
             collect_blocks(else_region, out);
         }
         Region::Loop { body } => collect_blocks(body, out),
-        Region::Return(_) | Region::Fault(_) | Region::Break | Region::Continue => {}
+        Region::Return(_)
+        | Region::Fault(_)
+        | Region::Unreachable
+        | Region::Break
+        | Region::Continue => {}
     }
 }
 
@@ -121,7 +125,11 @@ fn collect_duplicated_blocks(region: &Region, seen: &mut Vec<MirBlockId>) {
             collect_duplicated_blocks(else_region, seen);
         }
         Region::Loop { body } => collect_duplicated_blocks(body, seen),
-        Region::Return(_) | Region::Fault(_) | Region::Break | Region::Continue => {}
+        Region::Return(_)
+        | Region::Fault(_)
+        | Region::Unreachable
+        | Region::Break
+        | Region::Continue => {}
     }
 }
 
@@ -140,7 +148,11 @@ fn collect_fault_ordinals(region: &Region, out: &mut Vec<u32>) {
         }
         Region::Loop { body } => collect_fault_ordinals(body, out),
         Region::Fault(ordinal) => out.push(*ordinal),
-        Region::Block(_) | Region::Return(_) | Region::Break | Region::Continue => {}
+        Region::Block(_)
+        | Region::Return(_)
+        | Region::Unreachable
+        | Region::Break
+        | Region::Continue => {}
     }
 }
 
@@ -674,4 +686,26 @@ fn a_return_error_is_a_fault_region_numbered_by_block_order() {
     let mut faults = Vec::new();
     collect_fault_ordinals(&region, &mut faults);
     assert_eq!(faults, [0, 1]);
+}
+
+#[test]
+fn an_unreachable_terminator_ends_its_arm() {
+    // bb0 checks a run-time fact: bb1 is the failed check's panic block (its
+    // statements leave the function, then `Unreachable`), bb2 returns.
+    let f = function(vec![
+        branch(0, 1, 2),
+        MirTerminatorKind::Unreachable,
+        ret(None),
+    ]);
+    let region = tree(&f, &[0, 1, 2]);
+    let Region::Seq(top) = &region else {
+        panic!("top-level sequence: {region:?}");
+    };
+    let Some(Region::If { then_region, .. }) = top.last() else {
+        panic!("the check is a two-way branch: {region:?}");
+    };
+    assert_eq!(
+        **then_region,
+        Region::Seq(vec![Region::Block(bb(1)), Region::Unreachable])
+    );
 }

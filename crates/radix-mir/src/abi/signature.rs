@@ -1333,7 +1333,14 @@ fn matmul_runtime_operand_axes(
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
-            (local, false)
+            // A `let`-bound resident transposed view reads its source parameter out-major.
+            match crate::resident_transpose::resident_transposes(function, validation)
+                .into_iter()
+                .find(|resident| resident.local == Some(local))
+            {
+                Some(resident) if allow_transpose_view => (resident.source, true),
+                _ => (local, false),
+            }
         }
         MirOperand::Temp(temp) if allow_transpose_view => {
             let source = function
@@ -1514,12 +1521,19 @@ pub(crate) fn append_matmul_runtime_extent_resources(
     signature: &mut MirKernelSignature,
     left_dims: &[crate::tensor_type::Dim],
     right_dims: &[crate::tensor_type::Dim],
+    right_transposed: bool,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
     let (left_axes, right_axes) = matmul_runtime_axes(left_dims, right_dims);
     for axis in left_axes {
         push_axis_extent_resource(signature, 0, axis, validation)?;
     }
+    // A resident transposed right operand is bound as its rank-2 physical source.
+    let mut right_axes: Vec<u32> = right_axes
+        .into_iter()
+        .map(|axis| if right_transposed { 1 - axis } else { axis })
+        .collect();
+    right_axes.sort_unstable();
     for axis in right_axes {
         push_axis_extent_resource(signature, 1, axis, validation)?;
     }
@@ -1531,7 +1545,8 @@ pub(crate) fn append_matmul_runtime_extent_resources(
 /// Count channels cover distinct tensors with unproven direct indexes or reduction-helper reads.
 /// Their order follows first occurrence in the index forms, then helper captures. Fault slots
 /// cover tensor indexes, vector indexes, grouped reduction/scan keys, reduction-helper tensors,
-/// constant throws, and decimal arithmetic; the site count must agree with reflection/emission.
+/// constant throws, checked run-time sites (store traps, failable conversions, panics), and
+/// decimal arithmetic, in that order; the site count must agree with reflection/emission.
 /// Unrecognized throw discovery is treated as no throws. No discovered sites leaves the signature
 /// unchanged. Missing `u32`/tensor bindings or an unrepresentable site count returns an ABI error.
 ///
@@ -1553,11 +1568,13 @@ fn append_fault_resources(
             .and_then(|(scan, _)| scan.group.as_ref())
             .map_or(0, |group| group.axes.len());
     let helper_tensors = grid_reduce_helper_tensors(function, validation);
+    let checked = super::checked_sites(function, &validation.types).len();
     let d64 = usize::from(super::d64_fault_site(function, validation));
     if forms.is_empty()
         && vector_forms.is_empty()
         && group_axes == 0
         && throws == 0
+        && checked == 0
         && d64 == 0
         && helper_tensors.is_empty()
     {
@@ -1603,7 +1620,13 @@ fn append_fault_resources(
         next_binding += 1;
     }
     let sites = u32::try_from(
-        forms.len() + vector_forms.len() + helper_tensors.len() + group_axes + throws + d64,
+        forms.len()
+            + vector_forms.len()
+            + helper_tensors.len()
+            + group_axes
+            + throws
+            + checked
+            + d64,
     )
     .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?;
     signature.extra_inputs.push(MirKernelResource {
@@ -1864,7 +1887,11 @@ impl MirKernelSignature {
         // In-place lane storage must remain one physical slot. Other structured result forms
         // precede generic buffers: in particular, tuples must be split into distinct output
         // resources rather than rejected as an aggregate by a single-output constructor.
-        let signature = if let [field, lane] = function.params.as_slice()
+        let signature = if let Some(signature) =
+            crate::shared_gemv::signature(function, validation, interner)
+        {
+            signature
+        } else if let [field, lane] = function.params.as_slice()
             && is_lane_form(function)
             && field.mode == MirParamMode::MutRef
             && lane.mode == MirParamMode::Lane
@@ -3324,11 +3351,35 @@ impl MirKernelSignature {
             &context,
         )?;
 
-        let input = input_resources
-            .first()
-            .cloned()
-            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
-        let extra_inputs = input_resources.into_iter().skip(1).collect();
+        let mut output_resource = indexed_view_output_resource(
+            output,
+            context.output_position,
+            output_element_ty,
+            output_element_count,
+            context.interner,
+        );
+        let mut input_resources = input_resources.into_iter();
+        let input = match input_resources.next() {
+            Some(input) => input,
+            // A lane-form kernel whose tensors are all `mut` outputs
+            // (`fill(mut a, mut b)`) has no read-only input. Its first output
+            // supplies the lane domain, as in the one-`mut` in-place form, so
+            // the input and output fields alias one read-write binding and
+            // `resources()` binds it once.
+            None if is_lane_form(function)
+                && !kernel_has_collection_op(function, |_| true)
+                && grid_reduce_node(function).is_none()
+                && scan_node(function).is_none() =>
+            {
+                output_resource.access = MirKernelResourceAccess::ReadWrite;
+                MirKernelResource {
+                    role: MirKernelResourceRole::Input,
+                    ..output_resource.clone()
+                }
+            }
+            None => return Err(MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT)),
+        };
+        let extra_inputs = input_resources.collect();
 
         // Further `mut` outputs of a lane-form kernel, each bound at its
         // declared position. The dispatch covers the largest output, so no
@@ -3366,13 +3417,7 @@ impl MirKernelSignature {
             function: function.id,
             input,
             extra_inputs,
-            output: indexed_view_output_resource(
-                output,
-                context.output_position,
-                output_element_ty,
-                output_element_count,
-                context.interner,
-            ),
+            output: output_resource,
             extra_outputs: extra_output_resources,
             accumulation_buffers: Vec::new(),
             builtin_inputs: context.builtin_inputs,

@@ -126,6 +126,7 @@ fn normalize_report(stdout: &[u8]) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn success_stats_frames_after_report_and_writes_equivalent_file() {
     let (dir, _) = write_package("ok");
     let baseline = run_faber_test(dir.path(), &[]);
@@ -218,6 +219,7 @@ fn report_comparison_collapses_only_durations() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn list_with_stats_is_refused_without_artifact() {
     let (dir, _) = write_package("list");
     let output_dir = tempfile::tempdir().expect("create stats output directory");
@@ -251,6 +253,7 @@ fn list_with_stats_is_refused_without_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn unstatsed_test_emits_no_marker() {
     let (dir, _) = write_package("plain");
     let output = run_faber_test(dir.path(), &[]);

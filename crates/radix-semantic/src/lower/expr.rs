@@ -140,7 +140,14 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
     lowerer.current_span = span;
 
     let kind = match &expr.kind {
-        ExprKind::Literal(lit) => lower_literal(lowerer, lit),
+        ExprKind::Literal(lit) => {
+            // An authored `π` / `ℯ` is recorded so Faber re-emission prints the
+            // glyph instead of its digits.
+            if matches!(lit, Literal::MathAtom { .. }) {
+                lowerer.presentation.glyph_ids.push(id);
+            }
+            lower_literal(lowerer, lit)
+        }
         ExprKind::Vacua(ident) => {
             lowerer.intern_typed_zero_crea_names();
             lowerer
@@ -713,6 +720,13 @@ impl Lowerer<'_> {
             radix_syntax::UnOp::RadicalSqrt => {
                 self.presentation.glyph_ids.push(id);
                 return self.lower_radical_glyph("radix", operand);
+            }
+            // A prefix math word (`sin x`) is sugar for its method twin, like
+            // the radicals: the intrinsic checker owns legality, and the id is
+            // recorded so Faber re-emission prints the authored word.
+            radix_syntax::UnOp::MathWord(canonical) => {
+                self.presentation.glyph_ids.push(id);
+                return self.lower_radical_glyph(canonical, operand);
             }
             radix_syntax::UnOp::RadicalCbrt => {
                 self.presentation.glyph_ids.push(id);
@@ -2267,7 +2281,9 @@ impl Lowerer<'_> {
                 default: None,
                 span: param.span,
             });
-            self.bind_local(param.name.name, def_id);
+            if self.interner.resolve(param.name.name) != "?" {
+                self.bind_local(param.name.name, def_id);
+            }
         }
 
         let body = match &closure.body {

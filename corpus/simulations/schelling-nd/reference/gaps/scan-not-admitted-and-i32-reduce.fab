@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
++++ faber
+# Bisect the clif decline: scan? reduce-min? i16 reads?
+
+@ public
+kernel only_mask<size C>(tensor<u8, [C]> colour, tensor<i16, [C]> ca, tensor<i16, [C]> cb,
+        i32 num, i32 den, mut tensor<i32, [C]> mask) → void {
+    for from colour at [y] thread lane let cv {
+        let i32 occ ← ca[y] + cb[y]
+        let i32 like ← ca[y] ↦ i32
+        if cv ≡ 1 and (occ ≡ 0 or like * den ≥ num * occ) then {
+            mask[y] ← 1
+        } else {
+            mask[y] ← 0
+        }
+    }
+}
+
+@ public
+kernel only_count<size C>(tensor<i32, [C]> mask, mut tensor<i64, [1]> out) → void {
+    out[0] ← reduce via sum from mask at [y] thread lane let v { return v }
+}
+
+@ public
+kernel only_scan<size C>(tensor<i32, [C]> mask, mut tensor<i32, [C]> prefix) → void {
+    prefix ⇇ scan via sum total exclusive from mask at [y] order asc thread lane let v { return v }
+}
+
+@ public
+kernel only_min<size C>(tensor<i32, [C]> mask, tensor<i32, [C]> prefix, i64 r,
+        mut tensor<i64, [1]> pick) → void {
+    pick[0] ← reduce via min from mask at [y] thread lane let v
+        { return (v ≡ 1 and (prefix[y] ↦ i64) ≡ r) ✓ (y ↦ i64) ✗ 9223372036854775807 } coalesce 9223372036854775807
+}
+
+main {
+    let int cells ← 64
+    let size C ← cells
+    mut tensor<u8, [C]> colour ← tensor<u8, [C]> {}
+    mut tensor<i16, [C]> ca ← tensor<i16, [C]> {}
+    mut tensor<i16, [C]> cb ← tensor<i16, [C]> {}
+    mut tensor<i32, [C]> mask ← tensor<i32, [C]> {}
+    only_mask(colour, ca, cb, 3, 8, mut mask)
+    mut tensor<i64, [1]> total ← tensor<i64, [1]> {}
+    only_count(mask, mut total)
+    print total[0]
+    mut tensor<i32, [C]> prefix ← tensor<i32, [C]> {}
+    only_scan(mask, mut prefix)
+    mut tensor<i64, [1]> pick ← tensor<i64, [1]> {}
+    only_min(mask, prefix, 0, mut pick)
+    print pick[0]
+}

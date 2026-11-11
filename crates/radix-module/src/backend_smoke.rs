@@ -48,7 +48,7 @@ fn smoke_temp_dir(label: &str) -> tempfile::TempDir {
     test_temp_dir(&format!("smoke-{label}"))
 }
 
-/// Locate the checkout-relative trace independently of Cargo target-root overrides.
+/// Locate the trace under Cargo's managed temporary root, following its override policy.
 /// The fixed path lets captures collect all helpers' evidence in one place.
 fn smoke_trace_path() -> PathBuf {
     crate::test_support::cargo_managed_temp_root().join("smoke-trace.logl")

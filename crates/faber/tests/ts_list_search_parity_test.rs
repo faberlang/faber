@@ -42,6 +42,7 @@ fn output(command: &mut Command) -> Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let root = repository();
     let runner = output(

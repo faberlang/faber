@@ -868,6 +868,7 @@ mod helper_order_device_tests;
 #[path = "sibling_generic_device_entry_test.rs"]
 mod sibling_generic_device_entry_tests;
 
+#[cfg(test)]
 #[path = "generic_device_link_test.rs"]
 mod generic_device_link_tests;
 
@@ -897,6 +898,10 @@ mod namespace_type_arg_link_tests;
 #[cfg(test)]
 #[path = "imported_failable_call_test.rs"]
 mod imported_failable_call_tests;
+
+#[cfg(test)]
+#[path = "imported_function_value_test.rs"]
+mod imported_function_value_tests;
 
 #[cfg(test)]
 #[path = "imported_optional_default_test.rs"]

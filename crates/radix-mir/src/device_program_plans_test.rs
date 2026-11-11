@@ -1890,6 +1890,62 @@ fn contract_shape_signature_output_carries_produced_local() {
     );
 }
 
+/// Recipe signatures must preserve each tensor's own element type, including
+/// the primary output when decomposition leaves no explicit output parameter.
+#[test]
+fn mixed_bf16_matmul_contract_signatures_keep_f32_right_and_output() {
+    for runtime in [false, true] {
+        for vector in [false, true] {
+            let mut types = TypeTable::new();
+            types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+            let bf16 = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+            let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+            let inner = if runtime { Err(0) } else { Ok(64) };
+            let left_f32 = rank2_tensor_ty_mixed(&mut types, [Ok(32), inner]);
+            let Type::Tensor(_, left_shape) = *types.get(left_f32.semantic_id()) else {
+                panic!("fixture is a tensor");
+            };
+            let left = MirType::semantic(types.intern(Type::Tensor(bf16, left_shape)));
+            let (right, out) = if vector {
+                let right_shape =
+                    match inner {
+                        Ok(count) => types.intern_index(IndexExpr::Literal(count)),
+                        Err(parameter) => types.intern_index(IndexExpr::Runtime(
+                            RuntimeExtentId::ScalarParameter { parameter },
+                        )),
+                    };
+                (
+                    MirType::semantic(types.intern(Type::Tensor(f32, right_shape))),
+                    tensor_ty(&mut types, 32),
+                )
+            } else {
+                (
+                    rank2_tensor_ty_mixed(&mut types, [inner, Ok(32)]),
+                    rank2_tensor_ty(&mut types, [32, 32]),
+                )
+            };
+            let function = matmul_function_over(left, right, out);
+            let validation = MirValidationContext::new(&types);
+            let contract = collection_op_contract(&function, &validation)
+                .expect("mixed matmul contract resolves")
+                .expect("matmul has a contract");
+            let shape = contract_shape_signature(&function, &contract, &validation)
+                .expect("mixed matmul recipe signature");
+            let emission = subchain_signature_for_emission(&function, &contract, &validation, &[])
+                .expect("mixed matmul emission signature");
+            for signature in [shape, emission] {
+                assert_eq!(signature.input.element_ty, MirType::semantic(bf16));
+                assert_eq!(signature.extra_inputs[0].element_ty, MirType::semantic(f32));
+                assert_eq!(signature.output.element_ty, MirType::semantic(f32));
+                assert_eq!(
+                    signature.output.element_count,
+                    if vector { 32 } else { 1024 }
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn contract_shape_signature_output_stays_synthetic_without_local_destination() {
     // A2-2b fallback: when the recipe statement's destination is not a plain
@@ -2923,6 +2979,7 @@ fn matmul_kernel_descriptor_reports_tiled_matmul_recipe() {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     };
     let kernel = KernelUnit {
         function: MirFunctionId(0),
@@ -5960,4 +6017,43 @@ fn tensor_sin_cos_have_elementwise_kernel_plans() {
     let error = kernel_plan_for_function(&function, &transformer_signature(4, 4), &validation)
         .expect_err("unimplemented tensor math remains unplannable");
     assert!(error.message.contains("TensorMath(Ln)"), "{error}");
+}
+
+#[test]
+fn folded_softmax_signature_binds_external_inputs_not_the_computed_local() {
+    let mut types = TypeTable::new();
+    let mut function = softmax_rank2_function(&mut types);
+    let tensor = function.params[0].ty;
+    let mut peer = function.params[0].clone();
+    peer.local = MirLocalId(2);
+    function.params.push(peer);
+    let mut local = function.locals[0].clone();
+    local.id = MirLocalId(3);
+    function.locals.push(local);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("softmax fixture");
+    };
+    call.args[0] = MirOperand::Place(MirPlace::local(MirLocalId(3)));
+    function.blocks[0].statements.insert(
+        0,
+        tensor_kernel_collection_call(MirCollectionOp::TensorAdd, &[0, 2], 3, tensor),
+    );
+    let validation = MirValidationContext::new(&types);
+    let signature = transformer_subchain_signature_for_emission(
+        &function,
+        MirCollectionOp::TensorSoftmax,
+        &validation,
+        &[MirLocalId(1)],
+    )
+    .expect("folded softmax signature");
+    let reads: Vec<_> = signature
+        .resources_by_binding()
+        .filter(|resource| resource.access == MirKernelResourceAccess::Read)
+        .map(|resource| resource.source_local)
+        .collect();
+    assert_eq!(reads, [Some(MirLocalId(0)), Some(MirLocalId(2))]);
+    assert_eq!(signature.output.source_local, Some(MirLocalId(1)));
+    assert_eq!(signature.output.binding, 2);
+    assert_eq!(signature.dispatch_size.x, 16);
 }

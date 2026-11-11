@@ -1,26 +1,21 @@
 +++ toml
 term = "itera"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Comma-separated loop clauses are currently refused before nested-loop lowering."
-syntax = "for range <a>‥<b> let <i>, range <c>‥<d> let <j> { } — currently rejected"
+summary = "Each nested range clause needs its own comma-separated binder group."
+syntax = "for range <a>‥<b>, range <c>‥<d> let <i>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_nested_clause_unsupported"]
+diagnostics = ["SEM008:itera_binder_clause_shape_mismatch"]
 
 [case.expect]
 check_only = true
 
 +++ faber
-
-# Nested clauses are parsed, but lowering currently declines the entire statement with the named
-# `itera_nested_clause_unsupported` diagnostic; separate nested loop statements remain supported.
-
-# Representative source — expected compile failure.
-fn nested(int m, int n) → void {
-    for range 0‥m, range 0‥n let i, j {
-        print i + j
+fn counts(int m, int n) → void {
+    for range 0‥m, range 0‥n let i {
+        print i
     }
 }

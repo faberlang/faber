@@ -4,9 +4,16 @@
 
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant,
-    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, NumericWidth, Primitive, Reduction, Rep,
-    TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
+    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, Module, NumericWidth, Primitive,
+    Reduction, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
 };
+
+fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
+    let MirOperand::Constant(MirConstant::Int(divisor)) = operand else {
+        return None;
+    };
+    (*divisor > 0 && divisor.count_ones() == 1).then(|| divisor.trailing_zeros())
+}
 
 impl FunctionLower<'_, '_> {
     /// Ignore a single NaN operand when selecting maximum.
@@ -597,6 +604,20 @@ impl FunctionLower<'_, '_> {
         }
         let exact = a_rep == Rep::Int && b_rep == Rep::Int;
         if exact && op != MirBinOp::Coalesce {
+            if !self.is_wide(a)
+                && !self.is_wide(b)
+                && let Some(shift) = positive_power_of_two_shift(rhs)
+            {
+                let computed = match op {
+                    MirBinOp::Div => self.builder.ins().sshr_imm_u(a, i64::from(shift)),
+                    MirBinOp::Mod => {
+                        let mask = self.builder.ins().iconst(types::I64, (1i64 << shift) - 1);
+                        self.builder.ins().band(a, mask)
+                    }
+                    _ => return self.int_binary(op, a, b, cap),
+                };
+                return Ok((computed, Rep::Int));
+            }
             return self.int_binary(op, a, b, cap);
         }
         if a_rep == Rep::Int {
@@ -1061,3 +1082,7 @@ impl FunctionLower<'_, '_> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "arith_test.rs"]
+mod arith_test;

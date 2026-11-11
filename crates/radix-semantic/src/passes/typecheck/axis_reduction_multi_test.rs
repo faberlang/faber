@@ -59,6 +59,29 @@ functio refused(tensor<f32, [2, 3]> t, numerus n) → tensor<f32, [2]> {
 }
 
 #[test]
+fn ordinary_return_mismatch_is_not_hidden_by_axis_reduction_refusal_handling() {
+    let result = crate::test_support::analyze_source(
+        r#"
+functio mismatched(numerus n) → tensor<f32, [2]> {
+    redde n
+}
+"#,
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|error| crate::test_support::issue(error) == Some("return_type_mismatch")),
+        "expected return_type_mismatch among {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn sum_over_two_axes_removes_both() {
     let shape = result_shape(
         r"incipit {

@@ -35,7 +35,6 @@
 use radix_hygiene::{ScanConfig, collect_production_files, scan_command_new};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -45,52 +44,22 @@ fn workspace() -> PathBuf {
         .to_path_buf()
 }
 
-/// Discover emit/lowering package roots from Cargo's workspace membership,
+/// Discover emit/lowering package roots from the workspace manifests' membership,
 /// not a second hand-maintained crate list.
 fn scanned_roots(workspace: &Path) -> (Vec<PathBuf>, usize) {
-    let output = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(workspace)
-        .output()
-        .expect("run cargo metadata to discover workspace members");
-    assert!(
-        output.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("parse cargo metadata JSON");
-    let members = metadata["workspace_members"]
-        .as_array()
-        .expect("cargo metadata workspace_members array");
-    let packages = metadata["packages"]
-        .as_array()
-        .expect("cargo metadata packages array");
-    let member_ids: std::collections::HashSet<&str> = members
+    let members = radix_hygiene::workspace_members(workspace)
+        .expect("read the workspace members from the manifests");
+    let mut roots: Vec<PathBuf> = members
         .iter()
-        .map(|id| id.as_str().expect("workspace member package ID"))
-        .collect();
-
-    let mut roots: Vec<PathBuf> = packages
-        .iter()
-        .filter(|package| {
-            let id = package["id"].as_str().expect("package ID");
-            if !member_ids.contains(id) {
-                return false;
-            }
-            let name = package["name"].as_str().expect("package name");
+        .filter(|member| {
+            let name = member.name.as_str();
             name == "radix-mir"
                 || name.starts_with("radix-mir-")
                 || name == "radix-hir"
                 || name.starts_with("radix-hir-")
                 || name == "radix-codegen-shared"
         })
-        .map(|package| {
-            Path::new(package["manifest_path"].as_str().expect("manifest path"))
-                .parent()
-                .expect("package manifest directory")
-                .join("src")
-        })
+        .map(|member| member.dir.join("src"))
         .collect();
     roots.push(
         workspace

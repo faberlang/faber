@@ -141,6 +141,7 @@ fn run_check(example: &Path) -> (bool, String) {
 /// Every canonical explain example compiles, except the exempla that declare an
 /// expected diagnostic and must therefore fail with that exact code.
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps explain-examples"]
 fn every_explain_example_checks() {
     let pack = ReferencePack::embedded().expect("embedded reference pack");
     let registry = pack.build_registry().expect("embedded explain registry");

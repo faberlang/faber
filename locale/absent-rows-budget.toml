@@ -1,36 +1,16 @@
-# Absent-row budgets for the translated reader packs.
-#
-# The numbers in this file may only go down. A pack that translates rows lowers
-# its number in the same change. The pack gate is exact: a count under budget
-# fails too, so the number cannot drift upward or lag behind a translation.
-#
-# A row is absent when `fields_absent_from_pack` cannot find the corresponding
-# `en` diagnostics text field in the pack's own `pack.toml`. Rows missing
-# entirely count as message plus help where `en` has help.
-#
-# Gate test:
-# `locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows`
-# in crates/radix-module/src/locale_test.rs.
-
-# The 13 device/cluster PKG001 issue rows now have message and help translations
-# in each of the six reader packs.
-#
-# 2026-11-04: +2 each (ar, vi, zh-Hans, zh-Hant) for the new
-# SEM001.test_section_module_private row (message + help) added with
-# `+++ faber test` sections; hi and th-TH translate it in the same change.
-
-# 2026-11-05: +4 each (all six packs) for the new ENGINE001 and ENGINE002 rows
-# (base and `refused` issue messages for announced engine fallbacks). The `la`
-# and `en` packs carry them; the others render the producer's English message
-# until they translate the rows.
-#
-# 2026-11-06: -2 for zh-Hans, which now translates SEM006.import_unknown_template
-# (message + help).
-
+# Rows carried by en/la while translated packs currently render the source message.
+# Budgets count absent message/help rows; reductions below reflect retired catalogue rows.
+# 2026-11-10: -24 each for ar, hi, th-TH, vi, zh-Hans and zh-Hant after
+# the merged diagnostic catalogue dropped retired rows.
+# 2026-11-10: +5 each (all six packs) for the GAS001 base row and its two
+# generic AIR provider/import issue rows. The en and la packs own these rows;
+# translated packs retain the producer message until they translate them.
+# 2026-11-10: +10 each for the five SEM010.reducta_range_source_* rows
+# (message + help each); en/la carry them, translated packs defer translation.
 [budget]
-ar = 818
-hi = 871
-"th-TH" = 871
-vi = 744
-"zh-Hans" = 877
-"zh-Hant" = 879
+ar = 811
+hi = 864
+"th-TH" = 864
+vi = 733
+"zh-Hans" = 870
+"zh-Hant" = 872

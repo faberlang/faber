@@ -1,0 +1,23 @@
++++ toml
+term = "lista"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "array_literal", "argument_list", "argument", "nota_stmt"]
+category = "list"
+canonical = false
+summary = "A list of d64 values displays its scale-eight cells as decimal values, not integer mantissas."
+syntax = "print list_of_d64"
+related = ["d64", "nota"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# lista<d64> display keeps the decimal element identity.
+# =============================================================================
+
+main {
+    let list<d64> values ← [0.1, 1.25, -2.0]
+    print values
+}
+
++++ text stdout
+[0.1, 1.25, -2]

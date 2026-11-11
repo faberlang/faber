@@ -123,7 +123,7 @@ functio genera(u64 semen, numerus id_globale, Regio lcfs) → lista<f64> ⇥ tex
     sit f64 cosine ← 1.0 - 2.0 * uniforme(semen, id_globale, 1, 0, 0)
     sit f64 azimuth ← 6.283185307179586 * uniforme(semen, id_globale, 1, 0, 1)
     sit f64 transverse ← magnitude * (1.0 - cosine * cosine).radix()
-    redde [r, 0.0, z, transverse * azimuth.cosinus(), transverse * azimuth.sinus(), magnitude * cosine]
+    redde [r, 0.0, z, transverse * azimuth.cos(), transverse * azimuth.sin(), magnitude * cosine]
 }
 
 functio finitus(f64 valor) → bivalens {

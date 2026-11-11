@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 5,
-    "analyzable": 577
+    "analyzable": 578
   },
   "terms": [
     {
@@ -547,7 +547,7 @@
       "term": "modulus<u64>",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 3
+      "analyzable": 4
     },
     {
       "term": "modulus<u8>",

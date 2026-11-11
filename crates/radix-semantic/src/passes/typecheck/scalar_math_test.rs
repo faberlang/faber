@@ -1,8 +1,8 @@
 //! A2-LIFT (gap G01): the built-in math functions are methods on a scalar
 //! float, the same set and Latin names the tensor lift (K5) applies per
 //! element. `absolutum` was already a numeric method; the other seven
-//! (`radix`, `exponentia`, `logarithmus`, `logarithmus_decimalis`, `sinus`,
-//! `cosinus`, `tangens`) are float-only rows, so an integer receiver has no
+//! (`radix`, `exponentia`, `logarithmus`, `logarithmus_decimalis`, `sin`,
+//! `cos`, `tan`) are float-only rows, so an integer receiver has no
 //! such method.
 
 use radix_types::MirMathFunction;

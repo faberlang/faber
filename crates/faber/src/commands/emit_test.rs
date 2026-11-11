@@ -58,6 +58,7 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
     feature = "mir-llvm"
 ))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_emit_outputs_are_pinned_for_direct_targets() {
     use std::process::Command;
 
@@ -74,7 +75,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "33a6bede09b09457cf8064ae6d4954e509590cc4193a9a8db02ee2f686398bfe",
+                    "4c697240aa62fb7906933aaa266f764e92116184729342ca9513d7403060160f",
                 ),
                 (
                     "metal-text",
@@ -100,7 +101,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "fhir",
-                    "7f3a61df7ccca989c99a133ebefd6d5079e18f6ee5e836109755b316a5f8ad72",
+                    "d8cd0e9700951e794741f4185f86c5318f9fd53852f40d72b7c6038f974c0eca",
                 ),
                 (
                     "metal-text",

@@ -43,6 +43,14 @@ fn err_shape_constants_have_correct_text() {
 }
 
 #[test]
+fn lista_to_tensor_count_mismatch_uses_conversion_text() {
+    assert_eq!(
+        tensor_conversion_count_mismatch(4, 3),
+        "tensor conversion expected 4 elements, got 3"
+    );
+}
+
+#[test]
 fn edge_resolution_error_is_method_neutral() {
     assert_eq!(
         ERR_TENSOR_EDGE_NOT_SHIFTED,
