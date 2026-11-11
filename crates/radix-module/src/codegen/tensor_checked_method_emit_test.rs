@@ -72,16 +72,16 @@ fn rust_tensor_method_forms_use_the_checked_carrier_call() {
 fn typescript_tensor_method_forms_use_the_checked_carrier_call() {
     let code = emit(Target::HirTypeScript);
     assert!(
-        code.contains("p_grid.accipeChecked([0, 1])"),
+        code.contains("p_grid.accipeChecked(Array.from([0, 1], Number))"),
         "an in-range literal call is unwrapped to a plain value:\n{code}"
     );
     assert!(
-        code.contains("throw { __faberFail: true, error: r.error }; } return r.value; })(p_grid.accipeChecked(p_idx))"),
+        code.contains("throw { __faberFail: true, error: r.error }; } return r.value; })(p_grid.accipeChecked(Array.from(p_idx, Number)))"),
         "a `⇥ textus` function propagates the accipe error:\n{code}"
     );
-    assert!(code.contains("p_grid.pondeChecked(p_idx, p_v)"), "{code}");
+    assert!(code.contains("p_grid.pondeChecked(Array.from(p_idx, Number), p_v)"), "{code}");
     assert!(
-        code.contains("r.ok ? r.value : d())(p_grid.accipeChecked(p_idx), () => 7)"),
+        code.contains("r.ok ? r.value : d())(p_grid.accipeChecked(Array.from(p_idx, Number)), () => 7)"),
         "the default is lazy and used only on failure:\n{code}"
     );
     assert!(
