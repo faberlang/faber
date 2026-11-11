@@ -314,7 +314,15 @@ impl FunctionLower<'_, '_> {
                     ],
                 );
             }
-            Rep::List => {
+            Rep::List | Rep::Tensor => {
+                // Tensor output has the same flat row-major display as a list. The barrier
+                // above delivers pending device faults before this readback or any output.
+                let value = if rep == Rep::Tensor {
+                    let element = self.tensor_element_type(argument)?;
+                    self.dense_tensor_list(value, element)?
+                } else {
+                    value
+                };
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_LIST)?;
                 self.builder.ins().call(
@@ -377,7 +385,6 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Func => return Err(Decline::new("function value print")),
             Rep::Tuple => return Err(Decline::new("tuple print")),
-            Rep::Tensor => return Err(Decline::new("tensor print")),
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())

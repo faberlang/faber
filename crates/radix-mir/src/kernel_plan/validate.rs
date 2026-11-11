@@ -700,6 +700,8 @@ fn validate_matmul_zero_dimension(plan: &MatMulPlan) -> Result<(), PlanValidatio
 /// format. Match the variants and their fields instead of parsing that text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanValidationError {
+    /// A shared-input GEMV has invalid extents or overlapping input/output bindings.
+    SharedInputGemvInvalid,
     /// Minimum required barrier phase coverage is missing, the first phase is wrong, or a phase
     /// belongs to another recipe. This reports schedule data, not a demonstrated MIR CFG violation.
     BarrierDominance {
@@ -887,6 +889,9 @@ impl fmt::Display for PlanValidationError {
         // Keep formatting separate from refusal policy: callers can preserve the typed predicate
         // and numeric facts without depending on this human-readable wording.
         match self {
+            Self::SharedInputGemvInvalid => {
+                write!(f, "invalid shared-input GEMV extents or bindings")
+            }
             Self::BarrierDominance {
                 phase,
                 required_count,

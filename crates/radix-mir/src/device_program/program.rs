@@ -30,7 +30,7 @@ use crate::device_semantics::DeviceSemantics;
 
 impl DeviceProgram {
     /// Whether `function`'s kernels were built with resident transposes folded into their
-    /// products (`build_device_program_with_resident_transposes`): some kernel of it carries a
+    /// products (`DeviceProgramBuildOptions::resident_transposes`): some kernel of it carries a
     /// `MatMulPlan::right_transposed`. An emitter re-deriving that function's decomposition passes
     /// this to `decompose_kernel_function_with_options` so its slices match the carried ones.
     #[must_use]

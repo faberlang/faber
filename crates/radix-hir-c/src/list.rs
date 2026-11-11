@@ -31,7 +31,7 @@ use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirParam,
-    HirParamMode, HirRangeKind, HirStatement, HirStatementKind,
+    HirParamMode, HirRangeKind, HirStatement, HirStatementKind, HirStoreKind, HirStoreSite,
 };
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
@@ -351,6 +351,18 @@ impl Emitter<'_> {
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
             Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
+            // Decimal cells are rounded to their stored scale-eight representation
+            // at the element boundary, just like scalar `d64` stores.
+            Elem::Decimal => self.store(
+                operand,
+                Ty::Decimal,
+                &HirStoreSite {
+                    kind: HirStoreKind::Element,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                },
+            )?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
             Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,

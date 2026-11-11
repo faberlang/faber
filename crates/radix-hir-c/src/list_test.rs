@@ -3,6 +3,14 @@
 use crate::test_support::{emitted, program, rejected};
 
 #[test]
+fn decimal_list_literal_keeps_decimal_cells_and_display_helper() {
+    let code = emitted("main {\n    let list<d64> values ← [0.1, 1.25, -2.0]\n    print values\n}");
+    assert!(code.contains("faber_list_d64_of(faber_a"), "{code}");
+    assert!(code.contains("faber_dec_store("), "{code}");
+    assert!(code.contains("faber_list_d64_show(faber_a"), "{code}");
+}
+
+#[test]
 fn a_saturating_word_run_fixture_emits_the_width_list_family() {
     let code = program(
         "saturating_word_list.fab",

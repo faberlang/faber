@@ -1360,6 +1360,7 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "tiled-matmul",
+        CollectionKernelPlan::SharedInputGemv(_) => "shared-input-gemv",
         CollectionKernelPlan::TreeReduction(_) => "tree-reduction",
         CollectionKernelPlan::Transpose(_) => "transpose",
         CollectionKernelPlan::AxisReduction(_) => "axis-reduction",

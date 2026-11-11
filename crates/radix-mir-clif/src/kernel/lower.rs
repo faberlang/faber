@@ -38,6 +38,9 @@ use radix_mir::{
 };
 use radix_types::{MirMathFunction, NumericWidth, Primitive, Type as SemanticType, TypeTable};
 
+#[path = "matmul_lower.rs"]
+mod matmul_lower;
+
 use super::abi::{self, PackedArgRepr};
 use super::{BindingFact, CellCodec, LaneKernelJit, LaneKernelRequest, ParamSeed};
 
@@ -639,10 +642,10 @@ struct KernelLowerer<'a, 'f> {
     /// The live grouped-reduction bucket state (null when none is live); every
     /// exit releases it.
     grouped_state: Variable,
-    /// The binding each grouped reduction's result temp is written into: the
+    /// The binding each bulk result (grouped reduction or product) is written into: the
     /// output buffer it is returned in, or the tensor parameter it is copied
     /// into. The forward or return that names the temp then moves nothing.
-    grouped_targets: FxHashMap<MirTempId, TensorBinding>,
+    bulk_targets: FxHashMap<MirTempId, TensorBinding>,
     /// The fresh output buffer of a whole-call kernel that returns a value.
     output: Option<TensorBinding>,
     /// Whether this internal helper receives the chunk's argument descriptors.
@@ -736,7 +739,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 _ => None,
             })
             .filter(|_| entry_kind == EntryKind::Chunk);
-        let grouped_targets = grouped_result_targets(function, &tensors, output.as_ref());
+        let bulk_targets = bulk_result_targets(function, &tensors, output.as_ref());
         let mut slots = FxHashMap::default();
         // Tensor parameters have no scalar slot; every other local and temp
         // gets a variable of its carrier type.
@@ -816,7 +819,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             libm,
             grouped,
             grouped_state,
-            grouped_targets,
+            bulk_targets,
             output,
             takes_args,
             faults_possible: false,
@@ -1094,11 +1097,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     fn lower_assign(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), String> {
-        // `out ⇇ reduce … per …`: the grouped reduction already wrote `out`'s
-        // storage; the forward of its result temp moves nothing.
+        // A bulk operation already wrote its proven sink's storage;
+        // forwarding its result temp moves nothing.
         if place.projections.is_empty()
             && let MirValueKind::Operand(operand) = &value.kind
-            && operand_temp(operand).is_some_and(|temp| self.grouped_targets.contains_key(&temp))
+            && operand_temp(operand).is_some_and(|temp| self.bulk_targets.contains_key(&temp))
         {
             return Ok(());
         }
@@ -2152,6 +2155,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     _ => Err("kernel extremum boolean".to_owned()),
                 }
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
+                self.lower_matmul(destination, &call.args)
+            }
             MirIntrinsic::Convert(conversion) => {
                 self.lower_convert(destination, conversion, &call.args)
             }
@@ -2687,7 +2693,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let target = destination
             .filter(|place| place.projections.is_empty())
             .and_then(|place| match place.base {
-                MirPlaceBase::Temp(temp) => self.grouped_targets.get(&temp).map(owned_binding),
+                MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp).map(owned_binding),
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("kernel grouped reduce result is not stored into a tensor binding")?;
@@ -3147,9 +3153,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     let Some(output) = self.output.as_ref().map(owned_binding) else {
                         return Err("kernel lane return value".to_owned());
                     };
-                    // A grouped reduction wrote the output buffer itself.
+                    // A bulk operation wrote the output buffer itself.
                     if !operand_temp(operand)
-                        .is_some_and(|temp| self.grouped_targets.contains_key(&temp))
+                        .is_some_and(|temp| self.bulk_targets.contains_key(&temp))
                     {
                         let value = self.eval_operand_as(operand, cell_carrier(output.codec))?;
                         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -3846,16 +3852,16 @@ fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
     }
 }
 
-/// The binding each grouped reduction's result temp ends up in: the output buffer when the
-/// temp is returned, or the tensor parameter it is forwarded into whole (`out ⇇ reduce …`).
-/// A result with neither destination is absent, and its reduction declines.
-fn grouped_result_targets(
+/// The sink each grouped reduction or product temp ends up in: the output buffer when
+/// returned, or the tensor parameter it is forwarded into whole (`out ⇇ expression`).
+/// A result with neither destination is absent, and its bulk operation declines.
+fn bulk_result_targets(
     function: &MirFunction,
     tensors: &FxHashMap<MirLocalId, TensorBinding>,
     output: Option<&TensorBinding>,
 ) -> FxHashMap<MirTempId, TensorBinding> {
     let mut targets = FxHashMap::default();
-    let grouped: Vec<MirTempId> = function
+    let bulk: Vec<MirTempId> = function
         .blocks
         .iter()
         .flat_map(|block| &block.statements)
@@ -3873,36 +3879,48 @@ fn grouped_result_targets(
                     MirPlaceBase::Local(_) => None,
                 }
             }
+            MirStatementKind::RuntimeCall {
+                destination: Some(destination),
+                call:
+                    MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                        ..
+                    },
+            } if destination.projections.is_empty() => match destination.base {
+                MirPlaceBase::Temp(temp) => Some(temp),
+                MirPlaceBase::Local(_) => None,
+            },
             _ => None,
         })
         .collect();
-    for temp in grouped {
-        let returned = function.blocks.iter().any(|block| {
-            matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(operand))
+    for temp in bulk {
+        // More than one consumer needs a materialized tensor, not a single
+        // copy-elided sink. Never skip a second forward and leave stale data.
+        let mut sinks = Vec::new();
+        for block in &function.blocks {
+            if matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(operand))
                 if operand_temp(operand) == Some(temp))
-        });
-        if returned && let Some(output) = output {
-            targets.insert(temp, owned_binding(output));
-            continue;
-        }
-        let forwarded = function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.statements)
-            .find_map(|statement| match &statement.kind {
-                MirStatementKind::Assign { place, value }
-                    if place.projections.is_empty()
-                        && matches!(&value.kind, MirValueKind::Operand(operand)
-                            if operand_temp(operand) == Some(temp)) =>
+            {
+                sinks.push(output);
+            }
+            for statement in &block.statements {
+                if let MirStatementKind::Assign { place, value } = &statement.kind
+                    && matches!(&value.kind, MirValueKind::Operand(operand)
+                        if operand_temp(operand) == Some(temp))
                 {
-                    match place.base {
-                        MirPlaceBase::Local(local) => tensors.get(&local),
-                        MirPlaceBase::Temp(_) => None,
-                    }
+                    let sink = if place.projections.is_empty() {
+                        match place.base {
+                            MirPlaceBase::Local(local) => tensors.get(&local),
+                            MirPlaceBase::Temp(_) => None,
+                        }
+                    } else {
+                        None
+                    };
+                    sinks.push(sink);
                 }
-                _ => None,
-            });
-        if let Some(binding) = forwarded {
+            }
+        }
+        if let [Some(binding)] = sinks.as_slice() {
             targets.insert(temp, owned_binding(binding));
         }
     }
