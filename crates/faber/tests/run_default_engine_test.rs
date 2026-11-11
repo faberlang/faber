@@ -1347,17 +1347,17 @@ fn a_kernel_the_native_lane_compiler_declines_is_refused_by_name() {
     );
 }
 
-/// A `⇇ ·` matrix-vector kernel has no native CPU lane executor (the lane compiler declines the
-/// whole-tensor runtime call), so `--device cpu` refuses it by name with `ENGINE002` before the
-/// program runs; `--device reference` still runs it on the interpreter, by request.
+/// A whole-tensor `.softmax()` kernel has no native CPU lane executor (the lane compiler declines
+/// the runtime call), so `--device cpu` refuses it by name with `ENGINE002` before the program
+/// runs; `--device reference` still runs it on the interpreter, by request.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn a_gemv_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
+fn a_softmax_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
     let dir = tempfile::tempdir().expect("scratch");
-    let source = dir.path().join("gemv.fab");
+    let source = dir.path().join("soft.fab");
     fs::write(
         &source,
-        "@ kernel\n@ public\nfn gemv(tensor<f32, [4, 4]> w, tensor<f32, [4]> x, mut tensor<f32, [4]> y) → void {\n    y ⇇ w · x\n}\n\nmain {\n    let tensor<f32, [4, 4]> w ← tf32[4, 4] {}\n    let tensor<f32, [4]> x ← tf32[4] {}\n    mut tensor<f32, [4]> y ← tf32[4] {}\n    gemv(w, x, mut y)\n    print y[[0]]\n}\n",
+        "@ kernel\n@ public\nfn soft(tensor<f32, [4]> x, mut tensor<f32, [4]> y) → void {\n    y ⇇ x.softmax()\n}\n\nmain {\n    let tensor<f32, [4]> x ← tf32[4] {}\n    mut tensor<f32, [4]> y ← tf32[4] {}\n    soft(x, mut y)\n    print y[[0]]\n}\n",
     )
     .expect("fixture");
     let refused = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
@@ -1365,14 +1365,14 @@ fn a_gemv_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
     assert!(refused.stdout.is_empty(), "the program never ran");
     assert!(
         has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
-            && refused.stderr.contains("`gemv`")
-            && refused.stderr.contains("kernel body runtime call"),
+            && refused.stderr.contains("`soft`")
+            && refused.stderr.contains("Collection(TensorSoftmax)"),
         "{}",
         refused.stderr
     );
     let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(reference.status, Some(0), "{reference:?}");
-    assert_eq!(reference.stdout, b"0.0\n");
+    assert_eq!(reference.stdout, b"0.25\n");
     assert!(
         !reference.stderr.contains("ENGINE00"),
         "{}",
