@@ -212,6 +212,7 @@ class FlipProfile {
     let float axis_z
     let float power
     let float k
+    let float duration_seconds
 }
 
 # Pole (-13.5, 32) as in A2. The flip duration is a run value (A2's own
@@ -246,19 +247,19 @@ fn flip_profile(float duration_hours) → FlipProfile {
     # norma:math has no acos; for a latitude in [-90, 90], acos(sin(lat)) is
     # pi/2 - lat exactly.
     let float angle ← math.PI() ÷ 2.0 - POLE_LAT * rad
-    let float duration ← duration_hours * 3600.0
-    let float core ← duration_hours * 3600.0 ÷ 3.0
-    let float delta ← (math.PI() * core ÷ (2.0 * duration)).minimum(math.PI() ÷ 2.0 - 0.000001)
+    let float duration_seconds ← duration_hours * 3600.0
+    let float core ← duration_seconds ÷ 3.0
+    let float delta ← (math.PI() * core ÷ (2.0 * duration_seconds)).minimum(math.PI() ÷ 2.0 - 0.000001)
     let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000
     mut float integral ← 0.0
     for range 0 ‥ n let i {
-        let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
-        integral ← integral + math.sin(math.PI() * s ÷ duration).power(2.0 * power)
+        let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration_seconds
+        integral ← integral + math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power)
     }
-    let float k ← angle ÷ (integral * duration ÷ (n ↦ float))
-    return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k }
+    let float k ← angle ÷ (integral * duration_seconds ÷ (n ↦ float))
+    return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k, duration_seconds = duration_seconds }
 }
 
 # The parameter block for a C`n` grid, in slot order. Unused slots are zero.
@@ -285,7 +286,7 @@ fn parameter_block(int n, FlipProfile flip) → list<f64> {
     block[PRM_SEA_LEVEL ↦ int] ← SEA_LEVEL ↦ f64
     block[PRM_OMEGA0 ↦ int] ← EARTH_OMEGA ↦ f64
     block[PRM_FLIP_START ↦ int] ← FLIP_START_HOURS * 3600.0 ↦ f64
-    block[PRM_FLIP_DURATION ↦ int] ← FLIP_DURATION_HOURS * 3600.0 ↦ f64
+    block[PRM_FLIP_DURATION ↦ int] ← flip.duration_seconds ↦ f64
     block[PRM_FLIP_POWER ↦ int] ← flip.power ↦ f64
     block[PRM_FLIP_K ↦ int] ← flip.k ↦ f64
     block[PRM_AXIS ↦ int] ← flip.axis_x ↦ f64
@@ -294,6 +295,12 @@ fn parameter_block(int n, FlipProfile flip) → list<f64> {
     block[PRM_SPIN ↦ int] ← 0.0
     block[(PRM_SPIN ↦ int) + 1] ← 0.0
     block[(PRM_SPIN ↦ int) + 2] ← 1.0
-    block[PRM_GAMMA ↦ int] ← 1.0 + LOVE_K2 - LOVE_H2 ↦ f64
+    block[PRM_GAMMA ↦ int] ← (1.0 + LOVE_K2 - LOVE_H2) ↦ f64
     return block
+}
+
++++ faber test
+test "parameter block keeps the profile duration" {
+    let list<f64> block ← parameter_block(CORPUS_N, flip_profile(12.0))
+    assert block[PRM_FLIP_DURATION ↦ int] ≡ 12.0 * 3600.0
 }
