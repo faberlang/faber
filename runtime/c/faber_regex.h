@@ -241,6 +241,78 @@ invalid:
     return false;
 }
 
+typedef struct faber_regex_alt_frame {
+    size_t branch_start;
+    size_t seen_start;
+    size_t seen_count;
+} faber_regex_alt_frame;
+
+/* Return a mandatory, plain ASCII first byte for the deliberately narrow
+   subset where POSIX longest matching and ordered alternatives agree. Unknown
+   prefixes are refused rather than guessed. */
+static inline bool faber_regex_alt_first(const char *pattern, size_t start, size_t end,
+                                         bool verbose, unsigned char *first) {
+    size_t atom = start, after_atom;
+    unsigned char c;
+    if (start >= end) return false;
+    if (pattern[atom] == '(') {
+        size_t content;
+        if (atom + 2 < end && pattern[atom + 1] == '?' && pattern[atom + 2] == ':') {
+            content = atom + 3;
+        } else if (atom + 3 < end && pattern[atom + 1] == '?' &&
+                   pattern[atom + 2] == 'P' && pattern[atom + 3] == '<') {
+            content = atom + 4;
+            while (content < end && pattern[content] != '>') ++content;
+            if (content == end) return false;
+            ++content;
+        } else if (atom + 2 < end && pattern[atom + 1] == '?' && pattern[atom + 2] == '<') {
+            content = atom + 3;
+            while (content < end && pattern[content] != '>') ++content;
+            if (content == end) return false;
+            ++content;
+        } else {
+            content = atom + 1;
+        }
+        if (content + 1 >= end || pattern[content + 1] != ')' ||
+            (unsigned char)pattern[content] >= 0x80) return false;
+        c = (unsigned char)pattern[content];
+        if (c == '\\' || c == '.' || c == '^' || c == '$' || c == '|' || c == '?' ||
+            c == '*' || c == '+' || c == '(' || c == ')' || c == '[' || c == ']' ||
+            c == '{' || c == '}' || (verbose && (c == '#' || faber_regex_space(c)))) {
+            return false;
+        }
+        after_atom = content + 2;
+        if (after_atom < end &&
+            (pattern[after_atom] == '*' || pattern[after_atom] == '?' ||
+             pattern[after_atom] == '{')) return false;
+    } else {
+        c = (unsigned char)pattern[atom];
+        if (c >= 0x80 || c == '\\' || c == '.' || c == '^' || c == '$' || c == '|' ||
+            c == '?' || c == '*' || c == '+' || c == '(' || c == ')' || c == '[' ||
+            c == ']' || c == '{' || c == '}' ||
+            (verbose && (c == '#' || faber_regex_space(c)))) return false;
+        after_atom = atom + 1;
+        if (after_atom < end &&
+            (pattern[after_atom] == '*' || pattern[after_atom] == '?' ||
+             pattern[after_atom] == '{')) return false;
+    }
+    *first = c;
+    return true;
+}
+
+static inline bool faber_regex_alt_finish(const char *pattern, size_t end,
+                                          faber_regex_alt_frame *frame,
+                                          unsigned char *seen_bytes) {
+    unsigned char first;
+    size_t index;
+    if (frame->seen_count == 0) return true;
+    if (!faber_regex_alt_first(pattern, frame->branch_start, end, false, &first)) return false;
+    for (index = 0; index < frame->seen_count; ++index) {
+        if (seen_bytes[frame->seen_start + index] == first) return false;
+    }
+    return true;
+}
+
 /* Scanner for the supported dialect subset. `translated` is a NUL-terminated
    POSIX-ERE spelling consumed by the matching helpers below. */
 static inline const char *faber_regex_scan(faber_arena *arena, const char *pattern,
@@ -252,11 +324,16 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
     char *out = faber_alloc(arena, capacity);
     unsigned *flag_stack = faber_alloc(
         arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
+    faber_regex_alt_frame *alt_stack = faber_alloc(
+        arena, faber_collection_size_mul(stack_count, sizeof *alt_stack));
+    unsigned char *alt_seen = faber_alloc(arena, stack_count);
+    size_t alt_used = 0;
     unsigned bits = 0;
     bool in_class = false, first_class = false, verbose, dotall;
     bool repeatable = false, repeated = false, lazy_repeat = false;
     out[0] = '\0';
     *error = NULL;
+    alt_stack[0] = (faber_regex_alt_frame){0, 0, 0};
     for (i = 0; i < flag_length; ++i) {
         unsigned flag;
         switch (flags[i]) {
@@ -346,6 +423,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         if (c == '(') {
             if (i + 1 < n && pattern[i + 1] == '?') {
                 if (i + 2 < n && pattern[i + 2] == ':') {
+                    alt_stack[depth + 1] = (faber_regex_alt_frame){i + 3, alt_used, 0};
                     flag_stack[depth++] = bits;
                     repeatable = false;
                     repeated = false;
@@ -381,6 +459,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                         *error = "syntax: unclosed named group";
                         return NULL;
                     }
+                    alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                     flag_stack[depth++] = bits;
                     repeatable = false;
                     repeated = false;
@@ -417,6 +496,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                             *error = "syntax: unclosed named group";
                             return NULL;
                         }
+                        alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                         flag_stack[depth++] = bits;
                         repeatable = false;
                         repeated = false;
@@ -483,6 +563,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     }
                     /* Scoped flags lower to an ordinary group and restore the
                        prior options when that group's closing parenthesis arrives. */
+                    alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                     flag_stack[depth++] = bits;
                     bits = local;
                     repeatable = false;
@@ -493,6 +574,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     continue;
                 }
             }
+            alt_stack[depth + 1] = (faber_regex_alt_frame){i + 1, alt_used, 0};
             flag_stack[depth++] = bits;
             repeatable = false;
             repeated = false;
@@ -501,8 +583,38 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
             ++i;
             continue;
         }
+        if (c == '|') {
+            faber_regex_alt_frame *frame = &alt_stack[depth];
+            unsigned char first;
+            size_t index;
+            if ((bits & (FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_VERBOSE)) != 0 ||
+                !faber_regex_alt_first(pattern, frame->branch_start, i, false, &first)) {
+                *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
+                return NULL;
+            }
+            for (index = 0; index < frame->seen_count; ++index) {
+                if (alt_seen[frame->seen_start + index] == first) {
+                    *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
+                    return NULL;
+                }
+            }
+            alt_seen[alt_used++] = first;
+            ++frame->seen_count;
+            frame->branch_start = i + 1;
+            if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
+            repeatable = false;
+            repeated = false;
+            lazy_repeat = false;
+            ++i;
+            continue;
+        }
         if (c == ')') {
             if (depth == 0) { *error = "unopened group"; return NULL; }
+            if (!faber_regex_alt_finish(pattern, i, &alt_stack[depth], alt_seen)) {
+                *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
+                return NULL;
+            }
+            alt_used = alt_stack[depth].seen_start;
             bits = flag_stack[--depth];
             if (!faber_regex_append_byte(out, capacity, &used, ')')) goto too_long;
             repeatable = true;
@@ -569,6 +681,10 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
     }
     if (in_class) { *error = "unclosed character class"; return NULL; }
     if (depth != 0) { *error = "unclosed group"; return NULL; }
+    if (!faber_regex_alt_finish(pattern, n, &alt_stack[0], alt_seen)) {
+        *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
+        return NULL;
+    }
     *options = bits;
     return out;
 too_long:
