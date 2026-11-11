@@ -1025,7 +1025,11 @@ struct DispatchValueSpecs {
 /// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
 fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
-    let tag = match table.get(ty.semantic_id()) {
+    let mut ty = ty.semantic_id();
+    while let Type::Alias(_, inner) = table.get(ty) {
+        ty = *inner;
+    }
+    let tag = match table.get(ty) {
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
         | Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,

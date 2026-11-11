@@ -14,6 +14,23 @@ use super::*;
 use crate::package::LIBRARY_CACHE_BUILDS;
 use crate::package::mir::run_package_on_cpu_device_session;
 
+#[test]
+fn genus_field_tags_resolve_scalar_alias_chains() {
+    use radix_mir::MirType;
+    use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let f32_type = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let alias = types.intern(Type::Alias(DefId(90_001), f32_type));
+    let alias_chain = types.intern(Type::Alias(DefId(90_002), alias));
+
+    assert_eq!(
+        genus_field_tag(MirType::semantic(alias_chain), &types),
+        i32::try_from(abi::TAG_FLOAT32).ok(),
+        "the bridge must tag aliased f32 fields like their scalar carrier"
+    );
+}
+
 /// A kernel program that checks its own result: it completes only if the kernel ran and the host
 /// half read its output, and it aborts on a wrong value, so no output needs capturing.
 /// The kernel is a lane kernel the native CPU lane compiler accepts, so the device session opens.
