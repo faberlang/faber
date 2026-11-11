@@ -462,6 +462,37 @@ int main(int argc, char **argv) {
         check_text("regex callback and named captures", closure, "1 22");
     }
 
+    /* Persistent find_all matches retain captures and Unicode code-point spans;
+     * split applies the same non-overlapping empty-match advancement rule. */
+    {
+        faber_regex *stars = faber_regex_literal(&arena, "a*", "");
+        faber_regex *named = faber_regex_literal(
+            &arena, "(?P<key>[a-z]+)=([0-9]+)?", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_list_match *matches = faber_regex_find_all(&arena, stars, "baaac");
+        faber_list_match *named_matches = faber_regex_find_all(&arena, named, "a=1 b= c=3");
+        faber_list_match *empty_matches = faber_regex_find_all(&arena, empty, "ab");
+        faber_list_text *pieces = faber_regex_split(&arena, stars, "baaac");
+        faber_list_text *empty_pieces = faber_regex_split(&arena, empty, "ab");
+        check_int("regex find_all empty-match count", matches->len, 3);
+        check_int("regex find_all first empty start", faber_match_start(matches->items[0]), 0);
+        check_int("regex find_all nonempty start", faber_match_start(matches->items[1]), 1);
+        check_int("regex find_all nonempty end", faber_match_end(matches->items[1]), 4);
+        check_text("regex find_all text", faber_match_text(&arena, matches->items[1]), "aaa");
+        check_int("regex find_all last empty start", faber_match_start(matches->items[2]), 5);
+        check_text("regex find_all named capture",
+                   faber_match_named(&arena, named, named_matches->items[0], "key"), "a");
+        check_text("regex find_all numeric capture",
+                   faber_match_group(&arena, named_matches->items[0], 2), "1");
+        check_int("regex find_all empty pattern count", empty_matches->len, 3);
+        check_int("regex split empty-match count", pieces->len, 4);
+        check_text("regex split leading empty", pieces->items[0], "");
+        check_text("regex split interior", pieces->items[1], "b");
+        check_text("regex split trailing empty", pieces->items[3], "");
+        check_int("regex split empty pattern count", empty_pieces->len, 4);
+        check_text("regex split first character", empty_pieces->items[1], "a");
+    }
+
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
     {
         int first = 1;

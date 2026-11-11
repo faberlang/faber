@@ -737,6 +737,12 @@ typedef struct faber_match {
     size_t group_count;
 } faber_match;
 
+typedef faber_match *faber_elem_match;
+
+/* find_all retains each match object in the result list; the pointed-to
+   carriers and capture spans are arena-owned and remain valid with the list. */
+FABER_LIST_FAMILY(match, faber_elem_match, NULL)
+
 static inline faber_text faber_match_text(faber_arena *arena, const faber_match *match) {
     size_t start = (size_t)match->groups[0].rm_so;
     size_t end = (size_t)match->groups[0].rm_eo;
@@ -925,30 +931,36 @@ static inline faber_match *faber_regex_find(faber_arena *arena, const faber_rege
 }
 
 static inline int faber_regex_exec_at(const regex_t *compiled, const char *text,
-                                      size_t start, size_t length, regmatch_t *match) {
+                                      size_t start, size_t length, size_t group_count,
+                                      regmatch_t *groups) {
 #ifdef REG_STARTEND
     if (start > length || length > (size_t)INT64_MAX) {
         faber_trap("regex text is too long for the C matcher");
     }
-    match->rm_so = (regoff_t)start;
-    match->rm_eo = (regoff_t)length;
-    return regexec(compiled, text, 1, match,
+    groups[0].rm_so = (regoff_t)start;
+    groups[0].rm_eo = (regoff_t)length;
+    return regexec(compiled, text, group_count, groups,
                    REG_STARTEND | (start == 0 ? 0 : REG_NOTBOL));
 #else
     size_t remaining;
     char *suffix;
     int status;
+    size_t index;
     if (start > length) return REG_NOMATCH;
     remaining = length - start;
     suffix = malloc(remaining + 1);
     if (suffix == NULL) faber_trap("regex matcher allocation failed");
     memcpy(suffix, text + start, remaining);
     suffix[remaining] = '\0';
-    status = regexec(compiled, suffix, 1, match, start == 0 ? 0 : REG_NOTBOL);
+    status = regexec(compiled, suffix, group_count, groups, start == 0 ? 0 : REG_NOTBOL);
     free(suffix);
     if (status == 0) {
-        match->rm_so += (regoff_t)start;
-        match->rm_eo += (regoff_t)start;
+        for (index = 0; index < group_count; ++index) {
+            if (groups[index].rm_so >= 0) {
+                groups[index].rm_so += (regoff_t)start;
+                groups[index].rm_eo += (regoff_t)start;
+            }
+        }
     }
     return status;
 #endif
@@ -963,6 +975,65 @@ static inline size_t faber_regex_next_codepoint(const char *text, size_t at, siz
     return width <= length - at ? at + width : length;
 }
 
+/* Retain every non-overlapping match and its captures in arena-owned storage.
+   Empty matches at the end of a preceding non-empty match are skipped. */
+static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
+                                                       const faber_regex *value,
+                                                       faber_text text) {
+    regex_t compiled = faber_regex_compile(value);
+    size_t group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
+    size_t group_bytes = faber_collection_size_mul(group_count, sizeof(regmatch_t));
+    regmatch_t *groups = malloc(group_bytes);
+    size_t length = strlen(text), search = 0, previous_nonempty_end = SIZE_MAX;
+    faber_list_match *matches = faber_list_match_new(arena, 0);
+    if (groups == NULL) {
+        regfree(&compiled);
+        faber_trap("regex matcher allocation failed");
+    }
+    while (search <= length) {
+        size_t start, end;
+        int status = faber_regex_exec_at(&compiled, text, search, length, group_count, groups);
+        if (status == REG_NOMATCH) break;
+        if (status != 0 || groups[0].rm_so < 0 || groups[0].rm_eo < groups[0].rm_so) {
+            free(groups);
+            regfree(&compiled);
+            faber_trap("regex matcher failed");
+        }
+        start = (size_t)groups[0].rm_so;
+        end = (size_t)groups[0].rm_eo;
+        if (start < search || end > length) {
+            free(groups);
+            regfree(&compiled);
+            faber_trap("regex matcher returned an invalid span");
+        }
+        if (start == end && start == previous_nonempty_end) {
+            if (start == length) break;
+            search = faber_regex_next_codepoint(text, start, length);
+            continue;
+        }
+        {
+            faber_match *match = faber_alloc(arena, sizeof *match);
+            match->input = text;
+            match->regex = value;
+            match->groups = faber_alloc(arena, group_bytes);
+            memcpy(match->groups, groups, group_bytes);
+            match->group_count = group_count;
+            faber_list_match_push(arena, matches, match);
+        }
+        if (start == end) {
+            previous_nonempty_end = SIZE_MAX;
+            if (end == length) break;
+            search = faber_regex_next_codepoint(text, end, length);
+        } else {
+            previous_nonempty_end = end;
+            search = end;
+        }
+    }
+    free(groups);
+    regfree(&compiled);
+    return matches;
+}
+
 /* Split keeps edge and adjacent empty pieces, ignores capture groups, and treats
    empty matches as separators only once per Unicode scalar boundary. */
 static inline faber_list_text *faber_regex_split(faber_arena *arena,
@@ -975,7 +1046,7 @@ static inline faber_list_text *faber_regex_split(faber_arena *arena,
     regmatch_t match;
     while (search <= length) {
         size_t start, end;
-        int status = faber_regex_exec_at(&compiled, text, search, length, &match);
+        int status = faber_regex_exec_at(&compiled, text, search, length, 1, &match);
         if (status == REG_NOMATCH) break;
         if (status != 0 || match.rm_so < 0 || match.rm_eo < match.rm_so) {
             regfree(&compiled);

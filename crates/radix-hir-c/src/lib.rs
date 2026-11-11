@@ -1035,6 +1035,9 @@ impl Emitter<'_> {
                     elem,
                     crate::helpers::ListOp::Struct,
                 ));
+                if elem == crate::ty::Elem::Match {
+                    self.support.need(crate::helpers::Helper::Regex);
+                }
                 if let Elem::Genus(def_id) = elem {
                     self.genus_list_elements.insert(def_id);
                 }

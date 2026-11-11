@@ -39,6 +39,7 @@ impl Emitter<'_> {
             operation,
             MirCollectionOp::RegexMatches
                 | MirCollectionOp::RegexFind
+                | MirCollectionOp::RegexFindAll
                 | MirCollectionOp::RegexSplit
                 | MirCollectionOp::RegexReplace
         ) {
@@ -80,6 +81,11 @@ impl Emitter<'_> {
             MirCollectionOp::RegexMatches if entry.return_kind == IntrinsicReturnKind::Bool => {}
             MirCollectionOp::RegexFind if entry.return_kind == IntrinsicReturnKind::OptionMatch => {
             }
+            MirCollectionOp::RegexFindAll
+                if entry.return_kind == IntrinsicReturnKind::MatchArray =>
+            {
+                self.need_class(Ty::List(Elem::Match));
+            }
             MirCollectionOp::RegexSplit
                 if entry.return_kind == IntrinsicReturnKind::TextusArray =>
             {
@@ -89,9 +95,16 @@ impl Emitter<'_> {
             _ => return Err(unsupported("regex method return type")),
         }
         self.support.need(Helper::Regex);
-        if operation == MirCollectionOp::RegexSplit {
-            self.support.need(Helper::List(Elem::Text, ListOp::New));
-            self.support.need(Helper::List(Elem::Text, ListOp::Push));
+        match operation {
+            MirCollectionOp::RegexFindAll => {
+                self.support.need(Helper::List(Elem::Match, ListOp::New));
+                self.support.need(Helper::List(Elem::Match, ListOp::Push));
+            }
+            MirCollectionOp::RegexSplit => {
+                self.support.need(Helper::List(Elem::Text, ListOp::New));
+                self.support.need(Helper::List(Elem::Text, ListOp::Push));
+            }
+            _ => {}
         }
         let effect = operands.iter().any(|operand| operand.effect);
         let prelude = self.sequence(&mut operands)?;
@@ -102,6 +115,10 @@ impl Emitter<'_> {
             ),
             MirCollectionOp::RegexFind => format!(
                 "faber_regex_find(faber_a, {}, {})",
+                operands[0].text, operands[1].text
+            ),
+            MirCollectionOp::RegexFindAll => format!(
+                "faber_regex_find_all(faber_a, {}, {})",
                 operands[0].text, operands[1].text
             ),
             MirCollectionOp::RegexSplit => format!(
@@ -124,6 +141,9 @@ impl Emitter<'_> {
                 let mut operand = Operand::new(wrap(&prelude, &call), Value::Opt(Inner::Match));
                 operand.stored = Some(Ty::Opt(Inner::Match));
                 operand
+            }
+            MirCollectionOp::RegexFindAll => {
+                Operand::new(wrap(&prelude, &call), Value::List(Elem::Match))
             }
             MirCollectionOp::RegexSplit => {
                 Operand::new(wrap(&prelude, &call), Value::List(Elem::Text))

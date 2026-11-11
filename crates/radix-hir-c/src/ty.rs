@@ -319,6 +319,8 @@ pub(crate) enum Elem {
     Float32,
     /// `d64` decimal cell and display family.
     Decimal,
+    /// A persistent regex-match pointer, used by `regex.find_all` results.
+    Match,
     /// `i8`…`u64` (`trapping<W>`): the stored cell is the plain C width and
     /// its helpers are the `i8`…`u64` list families. The element store rule
     /// is the sized store: a value outside the width traps (the runner's
@@ -367,6 +369,7 @@ impl Ord for Elem {
             Self::Float => 3,
             Self::Float32 => 4,
             Self::Decimal => 11,
+            Self::Match => 12,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -404,6 +407,7 @@ impl Elem {
             Elem::Float => Ty::Float,
             Elem::Float32 => Ty::Float32,
             Elem::Decimal => Ty::Decimal,
+            Elem::Match => Ty::Match,
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
             Elem::Saturating(width) => Ty::Saturating(width),
@@ -429,6 +433,7 @@ impl Elem {
             Self::Float => 3,
             Self::Float32 => 4,
             Self::Decimal => 11,
+            Self::Match => 12,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -510,6 +515,7 @@ impl Elem {
             9 => Elem::OptionalInt,
             10 => Elem::Genus(DefId(payload)),
             11 => Elem::Decimal,
+            12 => Elem::Match,
             _ => return None,
         };
         Some(base)
@@ -762,7 +768,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Regex => Err(unsupported("list of regex values")),
-                Ty::Match => Err(unsupported("list of regex match values")),
+                Ty::Match => Ok(Ty::List(Elem::Match)),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),

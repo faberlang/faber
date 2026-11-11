@@ -1,6 +1,6 @@
 //! Regex carrier lowering and the intentionally separate matching boundary.
 
-use crate::test_support::{inline, program, rejected_construct};
+use crate::test_support::{inline, program};
 
 #[test]
 fn literals_and_text_conversions_emit_regex_carriers() {
@@ -110,13 +110,25 @@ fn regex_matching_finding_and_split_emit_runtime_calls() {
 }
 
 #[test]
-fn unsupported_regex_methods_remain_refused_by_name() {
-    let message = "list of regex match values";
-    assert_eq!(
-        rejected_construct(
-            "regex_find_all.fab",
-            "main { let _ found ← regex /a/.find_all(\"a\") }",
+fn find_all_emits_persistent_match_list_accessors() {
+    let code = program(
+        "regex_find_all.fab",
+        &inline(
+            r#"main {
+    let regex words ← "[a-z]+" ↦ regex
+    let _ hits ← words.find_all("a b")
+    print hits.length()
+    for from hits let hit {
+        print hit.text()
+        print hit.start()
+        print hit.end()
+    }
+}"#,
         ),
-        message
     );
+    assert!(code.contains("faber_regex_find_all(faber_a"), "{code}");
+    assert!(code.contains("faber_match *const l_hit"), "{code}");
+    assert!(code.contains("faber_match_text(faber_a"), "{code}");
+    assert!(code.contains("faber_match_start("), "{code}");
+    assert!(code.contains("faber_match_end("), "{code}");
 }

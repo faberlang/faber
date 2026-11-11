@@ -828,6 +828,16 @@ impl Emitter<'_> {
         let Value::List(elem) = list.value else {
             return Err(unsupported("method call on a value that is not a list"));
         };
+        if elem == Elem::Match
+            && !matches!(
+                entry.mir_kind,
+                IntrinsicMirKind::Collection(MirCollectionOp::Length | MirCollectionOp::IsEmpty)
+            )
+        {
+            return Err(unsupported(
+                "regex match list method outside length and emptiness",
+            ));
+        }
         if matches!(elem, Elem::Genus(_))
             && !matches!(
                 entry.mir_kind,
@@ -1765,6 +1775,9 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects genus, nested, or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
+        if elem == Elem::Match {
+            return Err(unsupported("display of a list of regex matches"));
+        }
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));
         }
