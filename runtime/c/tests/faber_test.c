@@ -425,6 +425,24 @@ int main(int argc, char **argv) {
                         astral_want, sizeof astral_want / sizeof astral_want[0]);
     }
 
+    /* Capture lookup must skip POSIX-only groups inserted by the scanner. */
+    {
+        faber_regex *synthetic = faber_regex_literal(&arena, "(?:a)(?P<x>b)", "");
+        faber_regex *scoped = faber_regex_literal(&arena, "(?i:a)(?<x>b)", "");
+        faber_match *synthetic_match = faber_regex_find(
+            &arena, synthetic, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *scoped_match = faber_regex_find(
+            &arena, scoped, faber_text_make(&arena, "ab", 2, 2));
+        check_text("regex group after noncapturing group",
+                   faber_match_group(&arena, synthetic_match, 1), "b");
+        check_text("regex named group after noncapturing group",
+                   faber_match_named(&arena, synthetic, synthetic_match, "x"), "b");
+        check_text("regex group after scoped flags",
+                   faber_match_group(&arena, scoped_match, 1), "b");
+        check_text("regex named group after scoped flags",
+                   faber_match_named(&arena, scoped, scoped_match, "x"), "b");
+    }
+
     /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
     {
         faber_regex *literal = faber_regex_literal(&arena, "[a-z]+", "");
