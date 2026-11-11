@@ -1784,11 +1784,19 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("struct json map tag result"))?;
         let zero8 = self.builder.ins().iconst(types::I8, 0);
         let not_map = self.builder.ins().icmp(IntCC::Equal, is_map, zero8);
+        let has_map = self.builder.ins().icmp(IntCC::NotEqual, is_map, zero8);
         let none_bits = self.builder.ins().iconst(types::I64, 0);
         let map_bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[document, none_bits])?
             .ok_or_else(|| Decline::new("struct json map payload result"))?;
         let map = self.element_value(map_bits, Rep::Map);
+        // Keep the field walk's map handle valid even when the root document is not an object;
+        // `not_map` below still routes that input through conversion failure.
+        let empty_flag = self.builder.ins().iconst(types::I32, 0);
+        let empty_map = self
+            .call_runtime(&abi::MAP_NEW, &[empty_flag])?
+            .ok_or_else(|| Decline::new("struct json empty map result"))?;
+        let map = self.builder.ins().select(has_map, map, empty_map);
         let (record, failed) = self.struct_decode_fields(def, map, json_origin, 0)?;
         let failed = self.builder.ins().bor(not_map, failed);
         let converted = self.finish_conversion(
@@ -1861,6 +1869,7 @@ impl FunctionLower<'_, '_> {
             let (bits, tag, field_failed) = self.struct_decode_field(
                 entry,
                 absent,
+                document,
                 field_ty.semantic_id(),
                 json_origin,
                 depth,
@@ -1888,6 +1897,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         entry: Value,
         absent: Value,
+        document: Value,
         field_ty: TypeId,
         json_origin: bool,
         depth: usize,
@@ -2021,6 +2031,10 @@ impl FunctionLower<'_, '_> {
                 let map_tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
                 let (map_present, map_bits) = payload(self, map_tag)?;
                 let map = self.element_value(map_bits, Rep::Map);
+                // An absent or wrong-kind nested field has no map payload. The current document
+                // is already a valid map, and this field's failure flag below ensures the
+                // placeholder recursion cannot turn that invalid input into a successful decode.
+                let map = self.builder.ins().select(map_present, map, document);
                 let (record, inner_failed) =
                     self.struct_decode_fields(inner, map, json_origin, depth + 1)?;
                 let record_bits = self.element_bits_unpinned(record, Rep::Record);
