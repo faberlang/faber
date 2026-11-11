@@ -58,7 +58,7 @@ nonlinear stability or guarantee positivity.
 
 Device residency and transfers - was "no device-residency claim; Metal
 timing had the host on the interpreter". The Metal route now runs the whole
-process compiled (`--device metal --strict-engine` exits 0: no interpreter
+process compiled (`--device metal` exits 0: no interpreter
 landing), and the run artifact shows the transfers priced, not assumed:
 2000 launches, 2 command submits, 1 blocking wait (the final readback) for
 the 1000-step coupled run. The host loop still passes the state tensors per

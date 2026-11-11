@@ -91,7 +91,8 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let mut commands = vec![
         vec!["check", &bad],
         vec!["run", &bad],
-        vec!["test", &bad],
+        // Tests run on the MIR interpreter, which `faber test` must be asked for by name.
+        vec!["test", "--device", "reference", &bad],
         vec!["format", &bad],
         vec!["verify", &bad],
     ];
@@ -118,9 +119,16 @@ fn package_source_errors_exit_65() {
     let dir = tempfile::tempdir().expect("scratch");
     let root = package(dir.path(), "bad-package", "", BAD_SOURCE);
     let root = root.to_str().expect("utf8");
-    for command in ["check", "build", "run", "test"] {
-        let (code, stderr) = faber(&[command, root]);
-        assert_eq!(code, Some(DATA_ERROR), "{command}:\n{stderr}");
+    for command in [
+        &["check"][..],
+        &["build"][..],
+        &["run"][..],
+        &["test", "--device", "reference"][..],
+    ] {
+        let mut args = command.to_vec();
+        args.push(root);
+        let (code, stderr) = faber(&args);
+        assert_eq!(code, Some(DATA_ERROR), "{command:?}:\n{stderr}");
     }
 }
 
@@ -178,9 +186,16 @@ fn bad_manifest_key_exits_78() {
         GOOD,
     );
     let root = root.to_str().expect("utf8");
-    for command in ["check", "build", "run", "test"] {
-        let (code, stderr) = faber(&[command, root]);
-        assert_eq!(code, Some(CONFIG), "{command}:\n{stderr}");
+    for command in [
+        &["check"][..],
+        &["build"][..],
+        &["run"][..],
+        &["test", "--device", "reference"][..],
+    ] {
+        let mut args = command.to_vec();
+        args.push(root);
+        let (code, stderr) = faber(&args);
+        assert_eq!(code, Some(CONFIG), "{command:?}:\n{stderr}");
     }
 }
 
@@ -416,7 +431,15 @@ fn run_statistics_write_failure_exits_73() {
     let root = package(dir.path(), "stats-package", "", GOOD);
     let blocker = source(dir.path(), "blocker", "not a directory");
     let stats = format!("{blocker}/stats.json");
-    let (code, stderr) = faber(&["run", "--stats-file", &stats, root.to_str().expect("utf8")]);
+    // Host-only statistics are the interpreter's meter, which a kernel-free run must ask for.
+    let (code, stderr) = faber(&[
+        "run",
+        "--device",
+        "reference",
+        "--stats-file",
+        &stats,
+        root.to_str().expect("utf8"),
+    ]);
     assert_eq!(code, Some(CANT_CREATE), "{stderr}");
 }
 

@@ -4686,16 +4686,16 @@ message = "रेंज बाइंडरों की संख्या स�
 help = "हर रेंज स्रोत के लिए एक नाम बाँधें"
 
 [diagnostics.ENGINE001]
-message = 'MIR इंटरप्रेटर पर चल रहा है (धीमा): {detail}'
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'MIR इंटरप्रेटर पर चलाने से इनकार (strict engine mode): {detail}'
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'कर्नेल `{kernel}` interpreted lane engine पर चलता है (धीमा): {detail}'
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार (strict engine mode): {detail}'
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = '{adfirma} संदेश से पहले `{mori}` अपेक्षित था'

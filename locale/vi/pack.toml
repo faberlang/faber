@@ -4972,16 +4972,16 @@ message = "Số liên kết range không khớp với số nguồn"
 help = "Liên kết một tên cho mỗi nguồn range"
 
 [diagnostics.ENGINE001]
-message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+message = 'từ chối chạy trên trình thông dịch MIR: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+message = 'từ chối chạy trên trình thông dịch MIR: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = 'cần `{mori}` trước thông điệp {adfirma}'

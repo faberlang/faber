@@ -53,9 +53,7 @@ use radix_runtime_contract::tensor::{
 use super::clif_jit::{FailureRendering, run_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
-use super::mir::{
-    AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt, SessionDispatcher,
-};
+use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
 
 /// The device-bridge half of `faber run --target clif-jit`.
 ///
@@ -114,19 +112,6 @@ pub(super) fn run_if_kernel_package(
             eprintln!("compilation failed");
             crate::exit_status::exit_for_compile_failure(&diagnostics);
         }
-        DeviceJitOutcome::Interpreted(result) => match result {
-            Ok(()) => {
-                eprintln!(
-                    "error: explicit Cranelift route unexpectedly returned an interpreted run"
-                );
-                crate::exit_status::exit_software();
-            }
-            Err(diagnostics) => {
-                crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, pack.as_ref());
-                eprintln!("compilation failed");
-                crate::exit_status::exit_for_compile_failure(&diagnostics);
-            }
-        },
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
@@ -141,10 +126,9 @@ pub(super) enum DefaultKernelRoute {
     /// itself, identically: preparation, device admission or image construction. Nothing is
     /// announced, because the interpreter route fails the same way without running the program.
     Deferred,
-    /// The JIT refused the host half. The decline was announced and the interpreter has already
-    /// run the program, over the preparation and device session the attempt had built; the result
-    /// is the interpreted run's outcome, whose failure the caller reports as the device route does.
-    Interpreted(Result<(), Vec<Diagnostic>>),
+    /// The JIT refused the host half of a kernel program: the `ENGINE001` refusal, which the
+    /// caller reports. Nothing has run.
+    Refused(Vec<Diagnostic>),
     /// The JIT refused a kernel-free program prepared as a package. Nothing has run and no
     /// device session exists, so the caller announces the refusal and interprets the input.
     HostDeclined(Vec<Diagnostic>),
@@ -160,8 +144,7 @@ pub(super) enum DefaultKernelRoute {
 /// process.
 ///
 /// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
-/// before the interpreter or program effects begin. The preserved preparation is not used to retry
-/// the host program on the interpreter.
+/// before any program effects begin; the host program is never retried on the interpreter.
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -170,7 +153,6 @@ pub(super) fn run_default_kernel_package(
     shape: CpuDeviceShape,
     debug_note: bool,
     rendering: &FailureRendering,
-    before_interpreter: &dyn Fn(),
     package_prep: bool,
     stats_reporter: Option<JitStatsReporter>,
 ) -> DefaultKernelRoute {
@@ -183,7 +165,6 @@ pub(super) fn run_default_kernel_package(
         Route::Default {
             debug_note,
             rendering,
-            before_interpreter,
             stats_reporter,
         },
         package_prep,
@@ -197,10 +178,10 @@ pub(super) fn run_default_kernel_package(
         DeviceJitOutcome::HostDeclined(diagnostics) => {
             DefaultKernelRoute::HostDeclined(diagnostics)
         }
-        // Only the explicit route reports a refusal; the default route resumes on the interpreter
-        // instead. Handing the input to the interpreter's own route is the safe reading.
-        DeviceJitOutcome::Failed(_) | DeviceJitOutcome::Refused(_) => DefaultKernelRoute::Deferred,
-        DeviceJitOutcome::Interpreted(result) => DefaultKernelRoute::Interpreted(result),
+        // Admission and image failures are reported by the interpreter route's own preparation,
+        // identically, before anything runs; its execution gate stays closed.
+        DeviceJitOutcome::Failed(_) => DefaultKernelRoute::Deferred,
+        DeviceJitOutcome::Refused(diagnostics) => DefaultKernelRoute::Refused(diagnostics),
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
@@ -216,15 +197,12 @@ enum Route<'a> {
         rendering: &'a FailureRendering,
     },
     /// The default engine: admission is silent, the receipt prints just before the program runs,
-    /// and a refusal of the host half hands the run to the interpreter over the same preparation.
+    /// and a refusal of the host half is an `ENGINE001` refusal.
     Default {
         /// The run `--debug` switch: name the engine on stderr when the image is accepted.
         debug_note: bool,
         /// How a device failure the running program raises is rendered.
         rendering: &'a FailureRendering,
-        /// Product setup the interpreter route performs before it starts, run when the JIT's
-        /// refusal hands the run to the interpreter.
-        before_interpreter: &'a dyn Fn(),
         /// Optional device report emitted after the JIT host completes its final flush.
         stats_reporter: Option<JitStatsReporter>,
     },
@@ -251,14 +229,12 @@ enum DeviceJitOutcome {
     /// device admission or image construction.
     Failed(Vec<Diagnostic>),
     /// The JIT lowering refused the host half, or a shape the bridge does not carry; nothing has
-    /// executed and the diagnostics carry the refusal. Only the explicit route returns this.
+    /// executed. The explicit route carries the lowering's refusal; the default route carries the
+    /// `ENGINE001` refusal that names it.
     Refused(Vec<Diagnostic>),
     /// The JIT lowering refused the host half of a kernel-free program prepared as a package, which
     /// has no device session to continue from. Nothing has executed; the default route interprets the input.
     HostDeclined(Vec<Diagnostic>),
-    /// The default route's JIT refused the host half and the interpreter ran the entry over the
-    /// same preparation; carries that run's outcome.
-    Interpreted(Result<(), Vec<Diagnostic>>),
     /// The image ran and owns the process exit; never constructed on failure.
     Ran(Infallible),
 }
@@ -267,33 +243,8 @@ enum DeviceJitOutcome {
 enum BoundFailure {
     /// Admission or image construction; the interpreted route reports it the same.
     Failed(Vec<Diagnostic>),
-    /// A JIT refusal of the host half. The device image and dispatcher were already built for it,
-    /// so the refusal carries them for the interpreter to run over.
-    Refused {
-        /// The refusal text.
-        diagnostics: Vec<Diagnostic>,
-        /// The built session the interpreter continues from.
-        resume: Box<Resume>,
-    },
-}
-
-/// What a refused attempt keeps so the interpreter runs the same prepared unit: the live
-/// dispatcher built for the JIT attempt and the admitted session's own facts.
-struct Resume {
-    /// The device image and dispatcher the interpreter's entry run drives.
-    dispatcher: SessionDispatcher,
-    /// The device discovery line, printed before the interpreter runs.
-    receipt: String,
-    /// Kernel backend selected at admission.
-    kernel_engine: String,
-    /// CPU execution workers, or zero for a GPU backend.
-    workers: u32,
-    /// Admitted logical partitions.
-    partitions: u32,
-    /// Time spent admitting the session, in nanoseconds.
-    admit_ns: u64,
-    /// Whether the session was admitted to trace kernel calls.
-    trace_kernels: bool,
+    /// A JIT refusal of the host half; nothing has run.
+    Refused(Vec<Diagnostic>),
 }
 
 /// The JIT emission of the host half over the bridge: production uses
@@ -370,7 +321,7 @@ fn run_clif_jit_on_device_with(
         &input_path,
         &mut host,
         &crate::package::mir::faber_mir_seams(),
-        |lowered, validated, exit_code, host| {
+        |lowered, validated, exit_code, _host| {
             if !crate::package::mir::lowered_declares_kernels(lowered) {
                 if matches!(
                     &route,
@@ -445,23 +396,13 @@ fn run_clif_jit_on_device_with(
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
                 Err(BoundFailure::Failed(diagnostics)) => Ok(DeviceJitOutcome::Failed(diagnostics)),
-                Err(BoundFailure::Refused {
-                    diagnostics,
-                    resume,
-                }) => match &route {
+                Err(BoundFailure::Refused(diagnostics)) => match &route {
                     Route::Explicit { .. } => Ok(DeviceJitOutcome::Refused(diagnostics)),
-                    Route::Default {
-                        before_interpreter, ..
-                    } => Ok(DeviceJitOutcome::Interpreted(resume_on_interpreter(
-                        &input_path,
-                        *resume,
-                        &diagnostics,
-                        lowered,
-                        validated,
-                        exit_code,
-                        host,
-                        before_interpreter,
-                    ))),
+                    Route::Default { .. } => {
+                        Ok(DeviceJitOutcome::Refused(vec![host_decline_refusal(
+                            &diagnostics,
+                        )]))
+                    }
                 },
             }
         },
@@ -472,62 +413,15 @@ fn run_clif_jit_on_device_with(
     }
 }
 
-/// Continue a refused default-route attempt on the interpreter, over the preparation in hand.
-///
-/// Reports the host decline (`ENGINE001`) and, under the default policy, exits before interpreter
-/// setup or program effects. The remaining continuation is retained for error-handling paths that
-/// do not carry a `KernelHostDeclined` reason. No analysis, lowering, admission or image construction
-/// repeats. Statistics are never requested on this route.
-#[allow(clippy::too_many_arguments)]
-fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
-    input: &Path,
-    resume: Resume,
-    refusal: &[Diagnostic],
-    lowered: &radix::module::mir::LoweredMirUnit<'_>,
-    validated: &radix_mir::ValidatedMir<'_>,
-    exit_code: Option<i32>,
-    host: &mut H,
-    before_interpreter: &dyn Fn(),
-) -> Result<(), Vec<Diagnostic>> {
+/// The default route's `ENGINE001` refusal for a host half the JIT declined over the bridge.
+fn host_decline_refusal(refusal: &[Diagnostic]) -> Diagnostic {
     let reason = refusal.first().map_or_else(
         || "the JIT refused the host program".to_owned(),
         |diagnostic| diagnostic.message.clone(),
     );
-    eprintln!(
-        "engine: runner (clif-jit declined: {})",
-        crate::engine_route::one_line(&reason)
-    );
-    let fallback = crate::engine_route::HostFallback::KernelHostDeclined(reason);
-    let diagnostic = crate::engine_route::host_interpreter_diagnostic(
-        &fallback,
-        crate::engine_route::is_strict(),
-    );
-    if diagnostic.issue().is_some() {
-        // Engine refusals must be returned to the command route instead of exiting here. Besides
-        // preserving the caller's normal diagnostic handling, this keeps the refusal testable.
-        return Err(vec![diagnostic]);
-    }
-    crate::engine_route::note_host_interpreter(&fallback);
-    before_interpreter();
-    eprintln!("{}", resume.receipt);
-    eprintln!(
-        "kernels: {}, {} workers, {} partitions",
-        resume.kernel_engine, resume.workers, resume.partitions
-    );
-    crate::package::mir::run_dispatched_device_session(
-        input,
-        resume.dispatcher,
-        resume.admit_ns,
-        resume.trace_kernels,
-        lowered,
-        validated,
-        exit_code,
-        host,
-        false,
-        0,
+    crate::engine_route::host_interpreter_diagnostic(
+        &crate::engine_route::HostFallback::KernelHostDeclined(reason),
     )
-    .map(|_| ())
-    .map_err(|failure| failure.diagnostics)
 }
 
 /// Open, without printing, the device session the interpreted run route opens for `selection`.
@@ -612,8 +506,8 @@ fn run_bound_clif_jit_on_device(
                 "device run requires interner context",
             )])
         })?;
-    // The refusal is raised below, after the session is built, so the interpreter can continue
-    // from it.
+    // The refusal is raised below, after the session is built, so it is reported after the same
+    // admission and image checks as any other refusal.
     let status_refusal = constant_status_refusal(input, validated, interner, exit_code);
     // The interpreted device route refuses a unit with no entry function by name. The default
     // engine hands such a unit to it rather than JIT-run an empty program to a silent success.
@@ -642,8 +536,6 @@ fn run_bound_clif_jit_on_device(
         0
     };
     let partitions = shape.partitions.get();
-    let admit_ns = admitted.admit_ns;
-    let trace_kernels = admitted.trace_kernels;
     // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
     // the JIT host reports the same entries and timed/untimed counters.
     let mut admitted = admitted;
@@ -660,21 +552,8 @@ fn run_bound_clif_jit_on_device(
         .map_err(|diagnostics| {
         BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
     })?;
-    let refuse =
-        |diagnostics: Vec<Diagnostic>, dispatcher: SessionDispatcher| BoundFailure::Refused {
-            diagnostics,
-            resume: Box::new(Resume {
-                dispatcher,
-                receipt: receipt.clone(),
-                kernel_engine: kernel_engine.to_owned(),
-                workers,
-                partitions,
-                admit_ns,
-                trace_kernels,
-            }),
-        };
     if let Some(refusal) = status_refusal {
-        return Err(refuse(vec![refusal], dispatcher));
+        return Err(BoundFailure::Refused(vec![refusal]));
     }
     let targets = dispatcher
         .dispatcher
@@ -697,17 +576,16 @@ fn run_bound_clif_jit_on_device(
     let program = match emit(validated, interner, &symbols, &device_route) {
         Ok(program) => program,
         Err(error) => {
-            return Err(refuse(
-                vec![clif_refusal_diagnostic(input, &error)],
-                dispatcher,
-            ));
+            return Err(BoundFailure::Refused(vec![clif_refusal_diagnostic(
+                input, &error,
+            )]));
         }
     };
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
         eprintln!("engine: clif-jit");
-        // The interpreted route prints this at admission; the default route held it back so a
-        // refusal above leaves the interpreter to print it once.
+        // The interpreted route prints this at admission; the default route holds it back until
+        // the image is accepted, so a refused run prints no device receipt.
         eprintln!("{receipt}");
         if *debug_note {
             eprintln!("debug: engine: clif-jit (default, device bridge)");

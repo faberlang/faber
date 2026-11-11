@@ -12,9 +12,10 @@
 //!   interpreter, while explicit `--target clif-jit` still reports its code-generation refusal;
 //! * the fallback is decided only from the compile-time result: a program
 //!   that traps on clif-jit owns its process there and is never re-run;
-//! * explicit `--device reference` selects the MIR runner and says nothing; other eligible
-//!   interpreter landings are announced by exactly one `ENGINE001` line before the program runs,
-//!   and `--strict-engine` (or `[run] strict-engine`) refuses those landings with exit status 69;
+//! * explicit `--device reference` selects the MIR runner and says nothing; every other route to
+//!   the interpreter (`--stats` without a kernel route, `--shuffle-seed`, a zip archive, a JIT
+//!   decline) is refused with `ENGINE001` and exit status 69 before the program runs — there is
+//!   no announced fallback and no switch that allows one;
 //! * a program that declares kernels runs its host half on the JIT against the device session
 //!   `--device`, `--threads` and `--partitions` select, byte-identical to the interpreter host;
 
@@ -158,28 +159,32 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     assert_eq!(plain.stdout, b"42\n");
 }
 
-/// An interpreter-only run option skips the default JIT; the route line preserves the reason.
+/// An interpreter-only run option is refused without `--device reference`, naming the reason;
+/// with the explicit reference device it runs on the interpreter.
 #[test]
-fn plain_run_with_shuffle_seed_reports_the_interpreter_reason() {
+fn plain_run_with_shuffle_seed_is_refused_naming_the_interpreter_reason() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = dir.path().join("hello.fab");
     fs::write(&source, r#"main { print "hello" }"#).expect("fixture");
     let plain = outcome(faber().args(["run", "--shuffle-seed", "0"]).arg(&source));
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
-    assert_eq!(plain.status, Some(0), "{plain:?}");
-    assert_eq!(plain.stdout, runner.stdout);
-    assert_eq!(
-        without_engine_notes(&plain.stderr),
-        without_engine_notes(&runner.stderr)
-    );
+    assert_eq!(plain.status, Some(69), "{plain:?}");
+    assert!(plain.stdout.is_empty(), "{plain:?}");
     assert!(
-        plain
-            .stderr
-            .lines()
-            .any(|line| line == "engine: runner (--shuffle-seed needs the interpreter)"),
+        plain.stderr.starts_with("error[ENGINE001:refused]")
+            && plain
+                .stderr
+                .contains("--shuffle-seed needs the interpreter"),
         "{}",
         plain.stderr
     );
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "reference", "--shuffle-seed", "0"])
+            .arg(&source),
+    );
+    assert_eq!(runner.status, Some(0), "{runner:?}");
+    assert_eq!(runner.stdout, b"hello\n");
+    assert!(!runner.stderr.contains("ENGINE00"), "{}", runner.stderr);
 }
 
 /// A trap on clif-jit owns its process: the program's output appears once and
@@ -286,21 +291,29 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
+    // The explicit JIT on the CPU device refuses the whole-tensor `addita` kernel by name: it
+    // has no native lane executor and is never run on the interpreted lane engine.
     let jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
     );
-    assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
+    assert_eq!(jit.status, Some(69), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
+    assert!(
+        has_diagnostic_identity(&jit.stderr, "error[ENGINE002:refused]")
+            && jit.stderr.contains("`addita`"),
+        "{}",
+        jit.stderr
+    );
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 
 /// Two input shapes the JIT serves through package preparation, as the interpreter does: an
 /// `@ cli` program's options bind from the program arguments (the JIT would otherwise run them
 /// with defaults), and a lone `.fab` file that imports a sibling module links through the
-/// package route (the single-file clif compile resolves no file imports). Both run on the JIT:
-/// strict engine mode, which refuses any interpreter landing, completes with the bound values.
+/// package route (the single-file clif compile resolves no file imports). Both run on the JIT,
+/// where any interpreter landing would be refused, and complete with the bound values.
 /// Pinned end to end by `run_integration_test.rs`
 /// (`run_cli_root_*_option_executes_without_cargo_or_rust_emit`,
 /// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side statement of the
@@ -315,12 +328,7 @@ fn cli_options_and_file_imports_bind_on_the_jit() {
         "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
     )
     .expect("fixture");
-    let plain = outcome(
-        faber()
-            .args(["run", "--strict-engine"])
-            .arg(&cli)
-            .args(["--", "--verbose"]),
-    );
+    let plain = outcome(faber().args(["run"]).arg(&cli).args(["--", "--verbose"]));
     assert_eq!(plain.status, Some(0), "{plain:?}");
     assert_eq!(plain.stdout, b"true\n", "the option value must bind");
     assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
@@ -336,7 +344,7 @@ fn cli_options_and_file_imports_bind_on_the_jit() {
         "@ public\nfn answer() → int { return 42 }\n",
     )
     .expect("sibling");
-    let plain = outcome(faber().args(["run", "--strict-engine"]).arg(&imported));
+    let plain = outcome(faber().args(["run"]).arg(&imported));
     assert_eq!(plain.status, Some(0), "{plain:?}");
     assert_eq!(plain.stdout, b"42\n", "the sibling import must link");
     assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
@@ -373,10 +381,6 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
         assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
         assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
         assert!(
-            !refusal.stderr.contains("strict engine mode"),
-            "{refusal:?}"
-        );
-        assert!(
             host_notes(&refusal.stderr).is_empty(),
             "an error, not a note"
         );
@@ -411,61 +415,6 @@ fn declined_package(dir: &Path, manifest_extra: &str) -> PathBuf {
     .expect("package manifest");
     fs::write(source_dir.join("main.fab"), DECLINED_PROGRAM).expect("package entry");
     package
-}
-
-/// Interpreter reasons unrelated to a host JIT compile decline are announced by exactly one
-/// `ENGINE001` line naming them, ahead of the program's own output, and the program still runs.
-#[test]
-fn every_interpreter_landing_is_announced_once_with_its_reason() {
-    let dir = tempfile::tempdir().expect("scratch");
-    let hello = dir.path().join("hello.fab");
-    fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
-    let package = declined_package(dir.path(), "");
-
-    let cases: Vec<(&str, Outcome, &str, &[u8])> = vec![
-        (
-            "stats",
-            outcome(faber().args(["run", "--stats"]).arg(&package)),
-            "--stats",
-            b"salve\n1\nvale\n",
-        ),
-        (
-            "shuffle seed",
-            outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
-            "--shuffle-seed",
-            b"hello\n",
-        ),
-    ];
-    for (name, result, argument, stdout) in cases {
-        assert_eq!(result.status, Some(0), "{name}: {result:?}");
-        let notes = host_notes(&result.stderr);
-        assert_eq!(
-            notes.len(),
-            1,
-            "{name}: exactly one note: {}",
-            result.stderr
-        );
-        assert!(
-            notes[0].starts_with("info[ENGINE001]"),
-            "{name}: {}",
-            notes[0]
-        );
-        assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
-        assert!(
-            result
-                .stderr
-                .lines()
-                .any(|line| line.starts_with(&format!("engine: runner ({argument}"))),
-            "{name}: route summary includes the fallback cause: {}",
-            result.stderr
-        );
-        // `--stats` appends its artifact to the program's own output.
-        assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
-        assert!(
-            !String::from_utf8_lossy(&result.stdout).contains("ENGINE"),
-            "{name}: the note never reaches stdout"
-        );
-    }
 }
 
 /// `--device reference` is the interpreter by request: it prints no engine note, with or without
@@ -506,54 +455,35 @@ fn a_source_error_is_reported_without_an_engine_note() {
     );
 }
 
-/// Strict engine mode turns each announced fallback into a refusal with the same reason, exit
-/// status 69 and no program output; a run the JIT accepts is unaffected.
+/// Every route to the interpreter without `--device reference` is refused with its reason, exit
+/// status 69 and no program output (zero interpreter fallback); a run the JIT accepts is
+/// unaffected.
 #[test]
-fn strict_engine_refuses_every_fallback_with_its_reason() {
+fn every_interpreter_landing_is_refused_with_its_reason() {
     let dir = tempfile::tempdir().expect("scratch");
     let hello = dir.path().join("hello.fab");
     fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
     let declined = declined_package(dir.path(), "");
-    #[cfg(feature = "device-runtime")]
-    let manifest_strict = {
-        let manifest = dir.path().join("manifest");
-        fs::create_dir_all(&manifest).expect("manifest dir");
-        declined_package(&manifest, "\n[run]\nstrict-engine = true\n")
-    };
 
     let mut cases: Vec<(&str, Outcome, &str)> = Vec::new();
     #[cfg(feature = "device-runtime")]
     cases.push((
         "jit decline",
-        outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
+        outcome(faber().args(["run"]).arg(&declined)),
         "clif-jit",
     ));
     cases.extend([
         (
             "stats",
-            outcome(
-                faber()
-                    .args(["run", "--strict-engine", "--stats"])
-                    .arg(&declined),
-            ),
+            outcome(faber().args(["run", "--stats"]).arg(&declined)),
             "--stats",
         ),
         (
             "shuffle seed",
-            outcome(
-                faber()
-                    .args(["run", "--strict-engine", "--shuffle-seed", "3"])
-                    .arg(&hello),
-            ),
+            outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
             "--shuffle-seed",
         ),
     ]);
-    #[cfg(feature = "device-runtime")]
-    cases.push((
-        "manifest key",
-        outcome(faber().arg("run").arg(&manifest_strict)),
-        "clif-jit",
-    ));
     for (name, result, argument) in cases {
         assert_eq!(result.status, Some(69), "{name}: {result:?}");
         assert!(result.stdout.is_empty(), "{name}: the program never ran");
@@ -564,13 +494,10 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             .find(|line| line.starts_with("error[ENGINE001:refused]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
-        if name == "jit decline" {
-            assert!(refusal.contains("--device reference"), "{refusal}");
-            assert!(!refusal.contains("strict engine mode"), "{refusal}");
-        }
+        assert!(refusal.contains("--device reference"), "{name}: {refusal}");
     }
 
-    let accepted = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
+    let accepted = outcome(faber().args(["run"]).arg(&hello));
     assert_eq!(accepted.status, Some(0), "{accepted:?}");
     assert_eq!(accepted.stdout, b"hello\n");
     assert!(
@@ -578,16 +505,56 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             .stderr
             .lines()
             .any(|line| line == "engine: clif-jit"),
-        "accepted strict JIT route is named: {}",
+        "accepted JIT route is named: {}",
         accepted.stderr
     );
 }
 
+/// Command strings and the REPL run only on the MIR interpreter, so they run only with
+/// `--device reference`; without it they are refused before any source is evaluated.
+#[test]
+fn command_strings_and_the_repl_need_the_reference_device() {
+    let refused = outcome(faber().args(["-c", "print 1"]));
+    assert_eq!(refused.status, Some(69), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert!(
+        refused.stderr.starts_with("error[ENGINE001:refused]")
+            && refused.stderr.contains("--device reference"),
+        "{}",
+        refused.stderr
+    );
+    let accepted = outcome(faber().args(["--device", "reference", "-c", "print 1"]));
+    assert_eq!(accepted.status, Some(0), "{accepted:?}");
+    assert_eq!(accepted.stdout, b"1\n");
+
+    let repl = outcome(faber().arg("repl"));
+    assert_eq!(repl.status, Some(69), "{repl:?}");
+    assert!(repl.stdout.is_empty(), "{repl:?}");
+    let repl = outcome(faber().args(["repl", "--device", "reference"]));
+    assert_eq!(repl.status, Some(0), "{repl:?}");
+}
+
+/// `--strict-engine` and the `[run]` manifest table are gone: there is no policy to choose.
+#[test]
+fn the_retired_strict_engine_switches_are_rejected() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let hello = dir.path().join("hello.fab");
+    fs::write(&hello, "main {\n    print \"hello\"\n}\n").expect("fixture");
+    let flag = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
+    assert_eq!(flag.status, Some(64), "{flag:?}");
+    assert!(flag.stdout.is_empty(), "{flag:?}");
+
+    let package = declined_package(dir.path(), "\n[run]\nstrict-engine = true\n");
+    let manifest = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
+    assert_ne!(manifest.status, Some(0), "{manifest:?}");
+    assert!(manifest.stdout.is_empty(), "{manifest:?}");
+}
+
 /// A `wrapping<u64>` program (a SplitMix counter hash: constants above `i64::MAX`, wrapping
 /// multiplication and addition, unsigned shifts, a remainder taken through the unbounded integer)
-/// runs on the JIT with no fallback under the strict engine, and prints what the oracle prints.
+/// runs on the JIT with no fallback, and prints what the oracle prints.
 #[test]
-fn a_wrapping_u64_hash_runs_strict_on_the_jit_like_the_oracle() {
+fn a_wrapping_u64_hash_runs_on_the_jit_like_the_oracle() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = dir.path().join("hash.fab");
     fs::write(
@@ -626,7 +593,7 @@ main {
     .expect("fixture");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    let strict = outcome(faber().args(["run", "--strict-engine"]).arg(&source));
+    let strict = outcome(faber().args(["run"]).arg(&source));
     assert_eq!(strict.status, Some(0), "{strict:?}");
     assert_eq!(strict.stdout, oracle.stdout, "stdout");
     assert!(
@@ -635,16 +602,6 @@ main {
         strict.stderr
     );
     assert_eq!(oracle.stdout.iter().filter(|b| **b == b'\n').count(), 9);
-}
-
-/// The manifest key rejects anything but a boolean, like every other manifest key.
-#[test]
-fn the_strict_engine_manifest_key_must_be_a_boolean() {
-    let dir = tempfile::tempdir().expect("scratch");
-    let package = declined_package(dir.path(), "\n[run]\nstrict-engine = \"yes\"\n");
-    let result = outcome(faber().arg("run").arg(&package));
-    assert_ne!(result.status, Some(0), "{result:?}");
-    assert!(result.stdout.is_empty(), "{result:?}");
 }
 
 #[cfg(feature = "device-runtime")]
@@ -762,9 +719,12 @@ fn kernel_host_tensor_extents_and_argv_run_on_the_jit() {
     let shapes = dir.path().join("shapes.fab");
     fs::write(
         &shapes,
-        r#"@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
+        r#"@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
 }
 
 fn rows<size R, size C>(tensor<f32, [R, C]> grid) → int {
@@ -798,9 +758,12 @@ main {
     let arguments = dir.path().join("arguments.fab");
     fs::write(
         &arguments,
-        r#"@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
+        r#"@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
 }
 
 main args argv {
@@ -879,9 +842,12 @@ fn a_long_host_loop_holds_a_bounded_number_of_bridge_tensors() {
         // same at every length.
         let stride = passes / 4;
         format!(
-            r#"@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {{
-    output ⇇ input * factor
+            r#"@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {{
+    for from input at [i] thread lane let e {{
+        output[[i]] ← input[[i]] * factor
+    }}
 }}
 
 fn step(tf32[4] input, f32 factor) → tf32[4] {{
@@ -1014,7 +980,7 @@ main args args {{
     // Console write: the JIT host lowers it, so strict mode holds.
     let clean = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
+            .args(["run", "--device", "cpu"])
             .arg(&console)
             .args(["--", "0"]),
     );
@@ -1022,7 +988,7 @@ main args args {{
     assert_eq!(clean.stdout, b"effect\nafter\n", "{clean:?}");
     let faulted = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
+            .args(["run", "--device", "cpu"])
             .arg(&console)
             .args(["--", "5"]),
     );
@@ -1079,9 +1045,12 @@ fn byte_lists_decode_to_bridge_tensors_like_the_interpreter() {
     let source = dir.path().join("bytes.fab");
     fs::write(
         &source,
-        r#"@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
+        r#"@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
 }
 
 fn matrix<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
@@ -1263,11 +1232,7 @@ main {
         oracle.stdout.ends_with(b"before\n"),
         "the fatal mismatch ends the run: {oracle:?}"
     );
-    let result = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&source),
-    );
+    let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
     assert_eq!(result.status, oracle.status, "{result:?}");
     assert_eq!(result.stdout, oracle.stdout, "stdout");
     let error_line = |text: &str| {
@@ -1322,7 +1287,7 @@ main args args {
     // In range, the program prints both lines on the JIT route.
     let clean = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
+            .args(["run", "--device", "cpu"])
             .arg(&source)
             .args(["--", "0"]),
     );
@@ -1332,7 +1297,7 @@ main args args {
     // One past the end of `dst`, the fault stops the run at the print after the launch.
     let faulted = outcome(
         faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
+            .args(["run", "--device", "cpu"])
             .arg(&source)
             .args(["--", "5"]),
     );
@@ -1352,67 +1317,66 @@ main args args {
     );
 }
 
-/// A kernel program whose host half runs on the JIT but whose kernel the native compiler declines
-/// announces that kernel once and no host fallback, and its output is the interpreted route's.
-/// Strict mode refuses the kernel first.
+/// A kernel program whose kernel the native CPU lane compiler declines is refused before the
+/// session runs, naming that kernel (`ENGINE002`); there is no interpreted lane fallback. The
+/// reference route runs it on the interpreter by request.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
+fn a_kernel_the_native_lane_compiler_declines_is_refused_by_name() {
     let package = root().join("corpus/simulations/swarm-decimal/smoke");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert!(host_notes(&oracle.stderr).is_empty() && lane_notes(&oracle.stderr).is_empty());
 
-    let result = outcome(
+    let refused = outcome(
         faber()
             .args(["run", "--device", "cpu", "--threads", "2"])
             .arg(&package),
     );
-    assert_eq!(result.status, Some(0), "{result:?}");
-    assert_eq!(result.stdout, oracle.stdout, "stdout");
+    assert_eq!(refused.status, Some(69), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "the program never ran");
     assert!(
-        host_notes(&result.stderr).is_empty(),
-        "the host half runs on the JIT: {}",
-        result.stderr
+        lane_notes(&refused.stderr).is_empty(),
+        "a refusal, not a note"
     );
-    let lanes = lane_notes(&result.stderr);
-    assert_eq!(
-        lanes.len(),
-        1,
-        "one note per declined kernel: {}",
-        result.stderr
-    );
-    assert!(lanes[0].contains("scale_into"), "{}", lanes[0]);
-    assert_eq!(
-        result
-            .stderr
-            .lines()
-            .filter(|line| line.starts_with("device: selected backend `cpu`"))
-            .count(),
-        1,
-        "one device receipt: {}",
-        result.stderr
-    );
-
-    let strict = outcome(
-        faber()
-            .args([
-                "run",
-                "--strict-engine",
-                "--device",
-                "cpu",
-                "--threads",
-                "2",
-            ])
-            .arg(&package),
-    );
-    assert_eq!(strict.status, Some(69), "{strict:?}");
-    assert!(strict.stdout.is_empty(), "the program never ran");
     assert!(
-        has_diagnostic_identity(&strict.stderr, "error[ENGINE002:refused]")
-            && strict.stderr.contains("scale_into"),
+        has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
+            && refused.stderr.contains("scale_into"),
         "{}",
-        strict.stderr
+        refused.stderr
+    );
+}
+
+/// A whole-tensor `.softmax()` kernel has no native CPU lane executor (the lane compiler declines
+/// the runtime call), so `--device cpu` refuses it by name with `ENGINE002` before the program
+/// runs; `--device reference` still runs it on the interpreter, by request.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_softmax_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("soft.fab");
+    fs::write(
+        &source,
+        "@ kernel\n@ public\nfn soft(tensor<f32, [4]> x, mut tensor<f32, [4]> y) → void {\n    y ⇇ x.softmax()\n}\n\nmain {\n    let tensor<f32, [4]> x ← tf32[4] {}\n    mut tensor<f32, [4]> y ← tf32[4] {}\n    soft(x, mut y)\n    print y[[0]]\n}\n",
+    )
+    .expect("fixture");
+    let refused = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
+    assert_eq!(refused.status, Some(69), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "the program never ran");
+    assert!(
+        has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
+            && refused.stderr.contains("`soft`")
+            && refused.stderr.contains("Collection(TensorSoftmax)"),
+        "{}",
+        refused.stderr
+    );
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(reference.status, Some(0), "{reference:?}");
+    assert_eq!(reference.stdout, b"0.25\n");
+    assert!(
+        !reference.stderr.contains("ENGINE00"),
+        "{}",
+        reference.stderr
     );
 }
 
@@ -1503,22 +1467,6 @@ main {{
         host_notes(&result.stderr).is_empty(),
         "an error, not a note"
     );
-
-    let strict = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&source),
-    );
-    assert_eq!(strict.status, Some(69), "{strict:?}");
-    assert!(strict.stdout.is_empty(), "the program never ran");
-    assert!(!written.exists(), "nothing ran before the refusal");
-    assert!(
-        strict
-            .stderr
-            .lines()
-            .any(|line| line.starts_with("error[ENGINE001:refused]")),
-        "{strict:?}"
-    );
 }
 
 #[cfg(feature = "device-runtime")]
@@ -1556,7 +1504,7 @@ main {
 
     let result = outcome(
         faber()
-            .args(["run", "--device", "cpu", "--strict-engine", "--stats"])
+            .args(["run", "--device", "cpu", "--stats"])
             .arg(&source),
     );
     assert_eq!(result.status, Some(0), "{result:?}");
@@ -1576,11 +1524,7 @@ fn strict_cpu_kernel_run(source: &str, name: &str) -> Outcome {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));
     fs::write(&entry, source).expect("write kernel program");
-    outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&entry),
-    )
+    outcome(faber().args(["run", "--device", "cpu"]).arg(&entry))
 }
 
 fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
@@ -1693,22 +1637,14 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) -> Vec<u8
     let entry = dir.path().join(format!("{name}.fab"));
     fs::write(&entry, source).expect("write kernel program");
 
-    let reference = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "reference"])
-            .arg(&entry),
-    );
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&entry));
     assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
     assert!(
         !reference.stdout.is_empty(),
         "{name} should expose its result on stdout"
     );
 
-    let metal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
-            .arg(&entry),
-    );
+    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
     const METAL_RECEIPT: &str = "device: selected backend `metal` on ";
     if !metal
         .stderr
@@ -1837,11 +1773,7 @@ fn a_lane_kernel_with_only_mut_tensors_runs_on_the_device() {
         "@ public\nkernel fill<size C>(mut tensor<f32, [C, 4]> kc, mut tensor<f32, [C, 4]> vc) → void {\n    for from kc at [c, j] thread lane let old {\n        kc[[c, j]] ← ((c * 7 + j * 3) % 11 ↦ f32) * 0.0625\n        vc[[c, j]] ← ((c * 3 + j * 5) % 17 ↦ f32) * 0.0625\n    }\n}\n\nmain {\n    mut tensor<f32, [8, 4]> kc ← tensor<f32, [8, 4]> {}\n    mut tensor<f32, [8, 4]> vc ← tensor<f32, [8, 4]> {}\n    fill(mut kc, mut vc)\n    print kc[[1, 1]]\n    print vc[[7, 3]]\n}\n",
     )
     .expect("fixture");
-    let run = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&program),
-    );
+    let run = outcome(faber().args(["run", "--device", "cpu"]).arg(&program));
     assert_eq!(run.status, Some(0), "{run:?}");
     // kc[1, 1] = (7 + 3) % 11 / 16; vc[7, 3] = (21 + 15) % 17 / 16.
     assert_eq!(run.stdout, b"0.625\n0.125\n", "{run:?}");
@@ -1859,11 +1791,7 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
     )
     .expect("fixture");
-    let refusal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&program),
-    );
+    let refusal = outcome(faber().args(["run", "--device", "cpu"]).arg(&program));
     assert_eq!(refusal.status, Some(69), "{refusal:?}");
     assert!(
         refusal.stdout.is_empty(),
@@ -1907,11 +1835,7 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     )
     .expect("entry");
 
-    let reference = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "reference"])
-            .arg(package),
-    );
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(package));
     assert_eq!(reference.status, Some(0), "reference: {reference:?}");
     // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
     assert_eq!(
@@ -1919,11 +1843,7 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
         "{reference:?}"
     );
 
-    let metal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
-            .arg(package),
-    );
+    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(package));
     if !metal
         .stderr
         .lines()
@@ -2121,17 +2041,9 @@ main {
         let dir = tempfile::tempdir().expect("scratch");
         let entry = dir.path().join(format!("{name}.fab"));
         fs::write(&entry, source).expect("write kernel program");
-        let reference = outcome(
-            faber()
-                .args(["run", "--strict-engine", "--device", "reference"])
-                .arg(&entry),
-        );
+        let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&entry));
         assert_ne!(reference.status, Some(0), "{name} reference: {reference:?}");
-        let metal = outcome(
-            faber()
-                .args(["run", "--strict-engine", "--device", "metal"])
-                .arg(&entry),
-        );
+        let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
         if !metal
             .stderr
             .lines()
@@ -2339,23 +2251,15 @@ main {
     assert_eq!(String::from_utf8_lossy(&softmax), "0\n0\n0\n");
 }
 
-/// Run `source` on the reference interpreter and on the CPU device under `--strict-engine`,
+/// Run `source` on the reference interpreter and on the CPU device (no interpreter fallback),
 /// requiring the native CPU route to print exactly what the reference prints.
 fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));
     fs::write(&entry, source).expect("write kernel program");
-    let reference = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "reference"])
-            .arg(&entry),
-    );
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&entry));
     assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
-    let cpu = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&entry),
-    );
+    let cpu = outcome(faber().args(["run", "--device", "cpu"]).arg(&entry));
     assert_eq!(cpu.status, Some(0), "{name} strict CPU: {cpu:?}");
     assert_eq!(
         cpu.stdout, reference.stdout,
@@ -2364,7 +2268,7 @@ fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
     reference.stdout
 }
 
-/// Grouped reductions run natively on the CPU device under `--strict-engine`: `max`, `min`
+/// Grouped reductions run natively on the CPU device (no interpreter fallback): `max`, `min`
 /// (f32 and i32) and `sum`, returned or copied into a `mut` output, with and without a
 /// `thread lane` term, with keys read from a tensor or computed, and an empty bucket that takes
 /// its `coalesce` value. A float sum bucket is the exact sum rounded once, the grouped
@@ -2485,11 +2389,7 @@ main {
 "#,
     )
     .expect("write kernel program");
-    let cpu = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "cpu"])
-            .arg(&entry),
-    );
+    let cpu = outcome(faber().args(["run", "--device", "cpu"]).arg(&entry));
     assert_eq!(cpu.status, Some(0), "strict CPU: {cpu:?}");
     let stdout = cpu.stdout;
     let lines: Vec<String> = String::from_utf8_lossy(&stdout)
@@ -2940,11 +2840,7 @@ main {
 "#,
     )
     .expect("write kernel program");
-    let metal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
-            .arg(&entry),
-    );
+    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
     if !metal
         .stderr
         .lines()
@@ -3007,11 +2903,7 @@ main {
 "#,
     )
     .expect("write kernel program");
-    let metal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
-            .arg(&entry),
-    );
+    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
     if !metal
         .stderr
         .lines()
@@ -3282,11 +3174,7 @@ main {
 #[test]
 fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     let package = root().join("corpus/product/kernel-generic-backward");
-    let reference = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "reference"])
-            .arg(&package),
-    );
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
     assert_eq!(reference.status, Some(0), "reference: {reference:?}");
     assert_eq!(
         String::from_utf8_lossy(&reference.stdout),
@@ -3294,7 +3182,7 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     );
     let metal = outcome(
         faber()
-            .args(["run", "--strict-engine", "--debug", "--device", "metal"])
+            .args(["run", "--debug", "--device", "metal"])
             .arg(&package),
     );
     if !metal
@@ -3346,11 +3234,7 @@ fn strict_jit_metal_bf16_gemv_prints_the_corpus_oracle() {
         expected.as_bytes(),
         "reference: {reference:?}"
     );
-    let metal = outcome(
-        faber()
-            .args(["run", "--strict-engine", "--device", "metal"])
-            .arg(&case),
-    );
+    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&case));
     if metal.status != Some(0) && !cfg!(target_os = "macos") {
         eprintln!("SKIP BF16 GEMV: no Metal host ({})", metal.stderr.trim());
         return;

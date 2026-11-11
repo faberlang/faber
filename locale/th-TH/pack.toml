@@ -4686,16 +4686,16 @@ message = "จำนวนตัวแปรผูกช่วงไม่ตร
 help = "ผูกชื่อหนึ่งชื่อกับแต่ละแหล่งช่วง"
 
 [diagnostics.ENGINE001]
-message = 'กำลังทำงานบนตัวแปล MIR (ช้า): {detail}'
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'ปฏิเสธการทำงานบนตัวแปล MIR (โหมดเอนจินเข้มงวด): {detail}'
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'kernel `{kernel}` ทำงานบนเอนจิน lane แบบแปลภาษา (ช้า): {detail}'
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา (โหมดเอนจินเข้มงวด): {detail}'
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = 'ต้องมี `{mori}` ก่อนข้อความ {adfirma}'

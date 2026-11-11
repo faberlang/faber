@@ -23,7 +23,7 @@ release mode (`target/release/faber`): everything timed goes through it, the
 emitted rust artifact is built `--release`, and the runner row is labeled as
 the interpreter it is.
 
-With --receipt-dir, the sweep routes run under --strict-engine and preserve
+With --receipt-dir, the sweep routes run natively (no interpreter fallback) and preserve
 their raw timer samples, whole-process walls and (cpu/metal) --stats-file
 counters as receipt files, so a route's numbers can be quoted from its own
 samples instead of a summary line. The reference route gets fewer repetitions
@@ -135,11 +135,11 @@ def faber_sweep_route_receipts(faber, device, threads, mode, kernel_reps, wall_r
     from `wall_reps` processes of one launch each; the kernel samples come from
     one process of `kernel_reps` in-process launches (the sweep's own `== time`
     scope around the launch and its first readback), which also carries
-    --stats-file for cpu/metal. Every timed run passes --strict-engine. The
-    reference device is the interpreter by request and never refused by it.
+    --stats-file for cpu/metal. No timed run can land on the interpreter; the
+    reference device is the interpreter by request.
     """
     tag = f"{device}-{threads if threads else 'x'}-mode{mode}"
-    base = [faber, "run", "--strict-engine", "--device", device]
+    base = [faber, "run", "--device", device]
     if threads:
         base += ["--threads", threads]
     stats = None

@@ -395,8 +395,8 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
     }
 }
 
-/// The default engine runs a CLI entry on the JIT: strict engine mode, which refuses any
-/// interpreter fallback, completes with the bound operands.
+/// The default engine runs a CLI entry on the JIT, where any interpreter landing is refused, and
+/// completes with the bound operands.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn the_default_engine_runs_a_cli_entry_on_the_jit() {
@@ -404,7 +404,7 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
     let source = write(dir.path(), "cli_args", CLI_PROGRAM);
     let ok = outcome(
         faber()
-            .args(["run", "--strict-engine"])
+            .args(["run"])
             .arg(&source)
             .args(["--", "bob", "4", "x"]),
     );
@@ -416,12 +416,7 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
         ok.stderr
     );
     // A bad operand is the interpreter route's report, not a JIT fallback note or a default run.
-    let bad = outcome(
-        faber()
-            .args(["run", "--strict-engine"])
-            .arg(&source)
-            .args(["--", "bob"]),
-    );
+    let bad = outcome(faber().args(["run"]).arg(&source).args(["--", "bob"]));
     let runner = outcome(
         faber()
             .args(["run", "--device", "reference"])

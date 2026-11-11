@@ -4668,16 +4668,16 @@ message = "範圍繫結數量與來源數量不符"
 help = "為每個範圍來源繫結一個名稱"
 
 [diagnostics.ENGINE001]
-message = '正在 MIR 直譯器上執行（緩慢）：{detail}'
+message = '拒絕在 MIR 直譯器上執行：{detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = '拒絕在 MIR 直譯器上執行（嚴格引擎模式）：{detail}'
+message = '拒絕在 MIR 直譯器上執行：{detail}'
 
 [diagnostics.ENGINE002]
-message = '核心 `{kernel}` 正在直譯式 lane 引擎上執行（緩慢）：{detail}'
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`：{detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`（嚴格引擎模式）：{detail}'
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`：{detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = '{adfirma} 訊息前需要 `{mori}`'

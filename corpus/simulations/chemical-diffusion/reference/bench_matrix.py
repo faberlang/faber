@@ -3,7 +3,7 @@
 
 Times, per configuration and route, the same process as `bench_routes.py`,
 extended with the CPU-device partition splits, the Metal route (whole
-process compiled: `--device metal --strict-engine`), and the phase-2
+process compiled: `--device metal`, which refuses any interpreter landing), and the phase-2
 refinement rungs. Serial-Numba f64 reference columns come from the same
 implementation as `converge.py` (threshold-scaled seeds on the refined
 rungs).
@@ -164,14 +164,14 @@ def main() -> int:
                     continue
                 report(label, time_command(
                     [str(FABER), "run", "--device", "cpu", "--threads", str(threads),
-                     "--partitions", str(partitions), "--strict-engine", str(SIM), "--", *tail],
+                     "--partitions", str(partitions), str(SIM), "--", *tail],
                     args.reps,
                 ))
         if not skipped("rust-release"):
             report("rust-release", time_command([str(RUST_RELEASE), *tail], args.reps))
         if not skipped("metal"):
             report("metal-strict", time_command(
-                [str(FABER), "run", "--device", "metal", "--strict-engine", str(SIM), "--", *tail],
+                [str(FABER), "run", "--device", "metal", str(SIM), "--", *tail],
                 args.reps,
             ))
     print("window closed, load %s" % load_average())

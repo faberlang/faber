@@ -2172,7 +2172,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.builder.seal_block(dead);
                 Ok(())
             }
-            _ => Err("kernel body runtime call".to_owned()),
+            // Name the intrinsic: the CPU device refuses the kernel with this text (`ENGINE002`),
+            // so the decline must say which call has no native lane form.
+            other => Err(format!(
+                "kernel body runtime call {}",
+                intrinsic_variant_name(other)
+            )),
         }
     }
 
@@ -4067,4 +4072,19 @@ fn int_bounds_f64(width: NumericWidth) -> (f64, f64) {
         NumericWidth::I64 => (-9_223_372_036_854_775_808.0, 9_223_372_036_854_775_808.0),
         _ => (0.0, 18_446_744_073_709_551_616.0),
     }
+}
+
+/// The variant path of an intrinsic without its operands, stable across type numbering:
+/// `Collection(TensorMatMul)` stays whole, `Scan(MirScanOp { … })` becomes `Scan(MirScanOp)`.
+fn intrinsic_variant_name(intrinsic: &MirIntrinsic) -> String {
+    let text = format!("{intrinsic:?}");
+    let Some(at) = text.find(" {") else {
+        return text;
+    };
+    let head = &text[..at];
+    let open = head
+        .matches('(')
+        .count()
+        .saturating_sub(head.matches(')').count());
+    format!("{head}{}", ")".repeat(open))
 }

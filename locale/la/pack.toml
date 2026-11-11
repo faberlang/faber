@@ -5889,16 +5889,16 @@ help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis pro
 
 # Engine-route rows: see the same rows in the `en` pack.
 [diagnostics.ENGINE001]
-message = "in interprete MIR (tardo) exsequitur: {detail}"
+message = "recusatur in interprete MIR exsequi: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "recusatur in interprete MIR exsequi (modus machinae rigidus): {detail}"
+message = "recusatur in interprete MIR exsequi: {detail}; `--device reference` da ut in interprete exsequatur"
 
 [diagnostics.ENGINE002]
-message = "nucleum `{kernel}` in machina linearum interpretata (tarda) currit: {detail}"
+message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere: {detail}"
 
 [diagnostics.ENGINE002.issues.refused]
-message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere (modus machinae rigidus): {detail}"
+message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere: {detail}"
 
 
 [diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]

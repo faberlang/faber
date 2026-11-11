@@ -15,8 +15,9 @@
 //! exactly as on the runner lane.
 //!
 //! A closing stderr sentinel is treated as a compile refusal, not as executed program output.
-//! Refusals use the expected-failure policy; diagnostic pins must still match, and run-output pins
-//! cannot be satisfied by a refusal. Otherwise the parent's runner judges compare the captured
+//! A refusal is a failure unless the case's known-results pin is a diagnostic `known-fail` whose
+//! fragment the refusal carries (or a tested rejection); run-output pins cannot be satisfied by a
+//! refusal. An `ENGINE001`/`ENGINE002` interpreter refusal is judged the same way, never passed. Otherwise the parent's runner judges compare the captured
 //! result. Fixture, launch, and timeout errors fail their case rather than aborting the suite.
 //! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
@@ -288,7 +289,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 /// A refusal never returns `pass`. A diagnostic known-failure must name a fragment present on
 /// stderr; a match yields `expected-fail`, or `rejected` for a tested rejection. Missing or changed
 /// fragments fail. A run-output or run-exit failure kind fails outright because execution was not
-/// observed. Other refusals become expected failures with a short explanation, even for pass pins.
+/// observed. A refusal of a pass pin fails: only a recorded known-fail names a native gap.
 /// `None` in the returned reason means the diagnostic pin matched; it does not mean execution ran.
 fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
     let run_pinned = matches!(
@@ -328,9 +329,14 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
             )),
         );
     }
+    // A pass pin the lane refuses is a failure, not an automatic expected failure: the gap must
+    // be recorded as a known-fail pin naming it (operator rule, 2026-11-10: zero fallback).
     (
-        case.relabel_expected_fail("expected-fail"),
-        Some(refusal_reason(output)),
+        "fail",
+        Some(format!(
+            "refused where the case is pinned to pass: {}",
+            refusal_reason(output)
+        )),
     )
 }
 

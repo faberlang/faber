@@ -71,7 +71,7 @@ separate entry file with the same fourteen arguments:
 
 ```sh
 target/debug/faber run corpus/simulations/structural-fea/src/device_solver.fab \
-  --device cpu --threads 8 --strict-engine -- \
+  --device cpu --threads 8 -- \
   beam 16 4 4 1 .1 .1 7e10 .3 0 0 -1000 1e-2 3000
 ```
 

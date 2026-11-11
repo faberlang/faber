@@ -6510,24 +6510,22 @@ help = "execute resource scopes with the runner or generated Rust"
 message = "tensor lockstep sources do not have proved equal shapes"
 help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
 
-# Engine-route rows (info severity, never a fault in the program): the default
-# `faber run` engine is the Cranelift JIT. Every run that lands on a slower
-# route says so once, with the cause in `detail`. `ENGINE001` is the host half
-# on the MIR interpreter; `ENGINE002` is one device kernel on the interpreted
-# CPU lane engine (`kernel` is its name). Host JIT declines are default refusals;
-# other host reasons are notes unless strict engine mode is enabled. The
-# `refused` issue supplies the matching strict-mode context or default guidance.
+# Engine-route refusals (never a fault in the program): no program runs on an
+# interpreter unless the caller asked for it with `--device reference`. The
+# cause is in `detail`. `ENGINE001` refuses the host half on the MIR
+# interpreter; `ENGINE002` refuses one device kernel on the interpreted CPU lane
+# engine (`kernel` is its name). Both are emitted with the `refused` issue.
 [diagnostics.ENGINE001]
-message = "running on the MIR interpreter (slow): {detail}"
+message = "refusing to run on the MIR interpreter: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter{mode}: {detail}{guidance}"
+message = "refusing to run on the MIR interpreter: {detail}; pass `--device reference` to run on the interpreter"
 
 [diagnostics.ENGINE002]
-message = "kernel `{kernel}` runs on the interpreted lane engine (slow): {detail}"
+message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
 
 [diagnostics.ENGINE002.issues.refused]
-message = "refusing to run kernel `{kernel}` on the interpreted lane engine (strict engine mode): {detail}"
+message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
 
 # Stable runtime fault-code explanations.
 

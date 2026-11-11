@@ -124,12 +124,13 @@ pub fn serialized_by_backend_spec() -> DiagnosticSpec {
     }
 }
 
-/// Return `ENGINE001` for a run whose host half executes on the MIR interpreter, with no generic help.
+/// Return `ENGINE001` for a run refused because its host half would execute on the MIR interpreter,
+/// with no generic help.
 ///
-/// The default run route prefers the Cranelift JIT. A host compile-time JIT decline is refused by
-/// default; other reasons to use the interpreter are notes unless strict engine mode is enabled.
-/// The diagnostic names its cause in the `detail` fact. The code reports a routing decision; it
-/// does not describe a fault in the program.
+/// The run engine is the Cranelift JIT; only an explicit `--device reference` runs a program on
+/// the MIR interpreter. Every other route to it (a JIT decline, an interpreter-only option or
+/// input) is refused before the program runs, naming its cause in the `detail` fact. The code
+/// reports a routing decision; it does not describe a fault in the program.
 #[must_use]
 pub fn host_interpreter_spec() -> DiagnosticSpec {
     DiagnosticSpec {
@@ -138,12 +139,12 @@ pub fn host_interpreter_spec() -> DiagnosticSpec {
     }
 }
 
-/// Return `ENGINE002` for a device kernel that runs on the interpreted lane engine, with no generic help.
+/// Return `ENGINE002` for a device kernel refused because it would run on the interpreted lane
+/// engine, with no generic help.
 ///
-/// The CPU device compiles each lane kernel to native code; a kernel the compiler declines keeps
-/// the slower interpreted lane engine. The note carries the `kernel` name and the decline in its
-/// `detail` fact; the `refused` issue is the strict-engine-mode error. One note is reported per
-/// kernel per process, never per launch.
+/// The CPU device runs each lane kernel only as native code; a kernel the compiler declines has no
+/// executor and is refused before the session runs. The refusal carries the `kernel` name and the
+/// decline in its `detail` fact, with the `refused` issue.
 #[must_use]
 pub fn lane_interpreter_spec() -> DiagnosticSpec {
     DiagnosticSpec {
