@@ -2653,6 +2653,15 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
     })
 }
 
+/// Deep-copy a bridge tensor through the value API and preserve any failed residency read.
+fn duplicate_tensor_value(source: &Tensor) -> Result<Value, radix_mir_runner::RunnerError> {
+    let copied = Value::Tensor(Rc::clone(source)).deep_copy();
+    if let Some(error) = source.borrow().take_residency_error() {
+        return Err(error);
+    }
+    Ok(copied)
+}
+
 /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
 /// storage, so writes through one name never cross the other.
 ///
@@ -2665,7 +2674,8 @@ unsafe extern "C" fn tensor_duplicate(arena: *const Arena, handle: i64) -> i64 {
     let arena = unsafe { &*arena };
     with_bridge(arena, move |state| {
         let source = lookup_tensor(arena, state, handle);
-        let copied = Value::Tensor(Rc::clone(&source)).deep_copy();
+        let copied =
+            duplicate_tensor_value(&source).unwrap_or_else(|error| fail_run(arena, state, &error));
         let Value::Tensor(tensor) = copied else {
             trap(arena, "tensor duplicate result carrier");
         };

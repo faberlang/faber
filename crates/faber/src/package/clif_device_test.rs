@@ -55,6 +55,55 @@ fn entry_for(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 #[test]
+fn tensor_duplicate_propagates_residency_download_failures() {
+    use radix::module::lexer::Span;
+    use radix_mir::MirFunctionId;
+    use radix_mir_runner::dense::DenseStorage;
+    use radix_mir_runner::kernel_dispatch::{
+        DeviceToken, ElementRange, KernelDispatcher, ResidencyHook,
+    };
+    use radix_mir_runner::value::TensorValue;
+    use radix_mir_runner::{RunnerError, Value};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct FailingDownload;
+
+    impl KernelDispatcher for FailingDownload {
+        fn dispatch(
+            &mut self,
+            _function: MirFunctionId,
+            _args: &mut [Value],
+            _span: Span,
+        ) -> Result<Option<Value>, RunnerError> {
+            Ok(None)
+        }
+
+        fn make_host_current(
+            &mut self,
+            _token: DeviceToken,
+            _range: ElementRange,
+        ) -> Result<(), RunnerError> {
+            Err(RunnerError::internal_with_issue(
+                Span::default(),
+                "device fault while duplicating",
+                "stub_device_fault",
+            ))
+        }
+    }
+
+    let hook: ResidencyHook = Rc::new(RefCell::new(FailingDownload));
+    let tensor = TensorValue::try_contiguous_typed(DenseStorage::F32(vec![1.5, 2.5]), vec![2])
+        .expect("typed tensor");
+    tensor.mark_device_resident(DeviceToken(7), hook, false);
+    let source = Rc::new(RefCell::new(tensor));
+
+    let error = duplicate_tensor_value(&source).expect_err("failed read must not return a copy");
+    assert_eq!(error.issue, "stub_device_fault");
+    assert!(source.borrow().take_residency_error().is_none());
+}
+
+#[test]
 fn reference_kernel_device_unavailability_has_structured_diagnostic_identity() {
     let diagnostic = clif_jit_reference_kernel_device_unavailable();
 
