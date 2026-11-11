@@ -15,17 +15,18 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `for from` with a comma-separated source series walks N collections in
-#     lockstep — one iteration per aligned index, no hand-written counter
+#   • `for from` with sources joined by `and` walks N collections in lockstep —
+#     one iteration per aligned index, with no hand-written counter
 #   • the binder series names one binder per source, in the same order
-#   • equal lengths are a law: statically known lengths must already match at
-#     check; dynamic lengths are guarded before the walk (fail-closed, never
-#     truncated to the shorter list)
+#   • every source length must be provably equal: static mismatches fail at
+#     check and unknown lengths need a proof; the compiler adds no runtime guard
+#   • a comma starts the next loop inward; use it for nesting, not lockstep
 #
 # Common mistakes:
 #   • writing `xs[i]` with `for range` to keep two lists aligned — the
 #     lockstep series exists exactly for that index-free shape
-#   • expecting silent truncation on unequal lists — the walk fails closed
+#   • using commas between lockstep sources or expecting silent truncation —
+#     use `and` and prove equal lengths, or the head is refused
 #
 # See also: ex, apud
 # =============================================================================
