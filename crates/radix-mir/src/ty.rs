@@ -340,7 +340,7 @@ pub fn index_projection_result_ty(
         // Preserve the semantic index result rather than deriving it from byte storage:
         // bounded byte sequences, ASCII, and text have distinct element-type contracts.
         Type::BoundedOcteti { .. } => types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
+            .find_equal(&Type::Bits(radix_types::BitsWidth::B8))
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("bounded octeti element type")),
         Type::BoundedAscii { .. } => Ok(MirType::semantic(types.primitive(Primitive::Littera))),
