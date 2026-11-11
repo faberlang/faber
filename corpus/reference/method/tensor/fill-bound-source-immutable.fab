@@ -1,10 +1,10 @@
 +++ toml
 term = "tensor"
 kind = "method"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "typed_constructor", "ternary"]
 category = "tensor"
 canonical = false
-summary = "Bound tensor fill materializes a fresh tensor; the source keeps its values."
+summary = "Bound tensor fill stays fresh across a conditional argument join; the source keeps its values."
 syntax = "let _ filled ← t.fill(value)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
@@ -34,6 +34,19 @@ locale = "en"
 # receiver — a clone that shared the flat storage, so `t` was overwritten.
 # The `t` line below is the parity pin.
 
+fn consume(tf32[4] filled, int tag) → void {
+    print filled.flatten()
+    print tag
+}
+
+fn probe(bool choose) → void {
+    let tf32[4] source ← tf32[4] {}
+    # Evaluating the second argument splits control flow after the fill.
+    # The first argument is consumed only after the two arms rejoin.
+    consume(source.fill(7.0), choose ✓ 11 ✗ 22)
+    print source.flatten()
+}
+
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, 2] t ← flat ↦ tensor<f32, [2, 2]>
@@ -42,8 +55,16 @@ main {
     let list<f32> got ← filled.flatten()
     print source
     print got
+    probe(true)
+    probe(false)
 }
 
 +++ text stdout
 [1.0, 2.0, 3.0, 4.0]
+[0.0, 0.0, 0.0, 0.0]
+[7.0, 7.0, 7.0, 7.0]
+11
+[0.0, 0.0, 0.0, 0.0]
+[7.0, 7.0, 7.0, 7.0]
+22
 [0.0, 0.0, 0.0, 0.0]
