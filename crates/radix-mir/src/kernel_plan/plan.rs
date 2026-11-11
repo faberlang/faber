@@ -74,6 +74,8 @@ pub enum CollectionKernelPlan {
     Elementwise,
     /// Dense matrix contraction with cooperative operand tiles; see [`MatMulPlan`].
     TiledMatMul(MatMulPlan),
+    /// Independent dense products sharing a rank-one input, in one row-tile launch.
+    SharedInputGemv(crate::shared_gemv::SharedInputGemvPlan),
     /// Grid-stride partial fold followed by a workgroup tree; see [`ReductionPlan`].
     TreeReduction(ReductionPlan),
     /// Copy with a rank-2 index remap, optionally repeated across batches; see [`TransposePlan`].

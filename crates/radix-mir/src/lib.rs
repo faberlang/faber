@@ -67,6 +67,8 @@ pub mod reduce_fusion;
 pub mod resident_transpose;
 pub mod result_use;
 pub mod shader_contract;
+/// Shared-input GEMV admission and launch facts.
+pub mod shared_gemv;
 pub mod static_shape_fold;
 pub mod store_trap;
 pub use float_sum::ExactF64Sum;
@@ -346,3 +348,6 @@ pub use wrapping_store::{
 /// validation all compare the projected field symbol against this constant,
 /// so the spelling of the built-in field has exactly one home.
 pub const HANDLER_MESSAGE_FIELD: &str = "nuntius";
+
+#[cfg(test)]
+mod shared_gemv_test;
