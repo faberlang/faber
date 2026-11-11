@@ -728,6 +728,13 @@ impl CollectionKernelPlan {
     /// Success does not imply that a backend implements or can launch the recipe.
     pub fn validate(&self) -> Result<(), PlanValidationError> {
         match self {
+            CollectionKernelPlan::SharedInputGemv(plan) => {
+                if plan.is_valid() {
+                    Ok(())
+                } else {
+                    Err(PlanValidationError::SharedInputGemvInvalid)
+                }
+            }
             CollectionKernelPlan::TreeReduction(plan) => validate_reduction_plan(plan),
             CollectionKernelPlan::TiledMatMul(plan) => validate_matmul_plan(plan),
             CollectionKernelPlan::Transpose(plan) => validate_transpose_plan(plan),

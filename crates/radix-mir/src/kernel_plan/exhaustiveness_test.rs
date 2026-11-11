@@ -26,6 +26,7 @@ use crate::abi::{PackedStorageLayout, ReducedProjection};
 const KNOWN_VARIANTS: &[&str] = &[
     "Elementwise",
     "TiledMatMul",
+    "SharedInputGemv",
     "TreeReduction",
     "Transpose",
     "AxisReduction",
@@ -53,6 +54,7 @@ fn variant_coverage(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "Elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "TiledMatMul",
+        CollectionKernelPlan::SharedInputGemv(_) => "SharedInputGemv",
         CollectionKernelPlan::TreeReduction(_) => "TreeReduction",
         CollectionKernelPlan::Transpose(_) => "Transpose",
         CollectionKernelPlan::AxisReduction(_) => "AxisReduction",
@@ -202,6 +204,11 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
     [
         CollectionKernelPlan::Elementwise,
         CollectionKernelPlan::TiledMatMul(dummy_matmul()),
+        CollectionKernelPlan::SharedInputGemv(crate::shared_gemv::SharedInputGemvPlan {
+            input: 0,
+            width: 7,
+            products: Vec::new(),
+        }),
         CollectionKernelPlan::TreeReduction(dummy_reduction()),
         CollectionKernelPlan::Transpose(TransposePlan {
             m: 1,

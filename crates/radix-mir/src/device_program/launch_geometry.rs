@@ -286,6 +286,52 @@ pub fn geometry_for_call(
             MirKernelDispatchSize { x: 1, y: 1, z: 1 },
             MirWorkgroupSize { x: 1, y: 1, z: 1 },
         ),
+        CollectionKernelPlan::SharedInputGemv(plan) => {
+            if !plan.is_valid() {
+                return Err(GeometryError::new(
+                    GEOMETRY_SHAPE_NOT_COVERED,
+                    vec![("reason", "invalid shared-input GEMV plan".to_owned())],
+                ));
+            }
+            let check = |binding: u32, expected: &[u64]| {
+                let position = unit
+                    .resources
+                    .iter()
+                    .position(|r| r.binding.binding == binding);
+                if position
+                    .and_then(|i| shapes.get(i))
+                    .is_some_and(|s| s == expected)
+                {
+                    Ok(())
+                } else {
+                    Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![
+                            ("binding", binding.to_string()),
+                            ("expected", format!("{expected:?}")),
+                        ],
+                    ))
+                }
+            };
+            check(plan.input, &[plan.width])?;
+            for p in &plan.products {
+                check(p.weight, &[p.rows, plan.width])?;
+                check(p.output, &[p.rows])?;
+            }
+            Ok(CallGeometry {
+                grid: [
+                    1,
+                    u32::try_from(
+                        plan.tiles().ok_or_else(|| {
+                            GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new())
+                        })?,
+                    )
+                    .map_err(|_| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?,
+                    1,
+                ],
+                block: [8, 8, 1],
+            })
+        }
         CollectionKernelPlan::TiledMatMul(matmul) => tiled_matmul(matmul, shapes),
         CollectionKernelPlan::Transpose(transpose) => {
             let input = first_input(unit, &counts)?;
@@ -1165,6 +1211,7 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "Elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "TiledMatMul",
+        CollectionKernelPlan::SharedInputGemv(_) => "SharedInputGemv",
         CollectionKernelPlan::TreeReduction(_) => "TreeReduction",
         CollectionKernelPlan::Transpose(_) => "Transpose",
         CollectionKernelPlan::AxisReduction(_) => "AxisReduction",
