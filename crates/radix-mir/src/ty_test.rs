@@ -28,6 +28,19 @@ fn index_projection_result_type_resolves_through_access_markers() {
 }
 
 #[test]
+fn bounded_byte_index_projection_preserves_unsigned_byte_type() {
+    let mut types = TypeTable::new();
+    let byte = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U8);
+    let capacity = types.intern_index(IndexExpr::Literal(3));
+    let octeti = types.bounded_octeti(capacity);
+
+    assert_eq!(
+        crate::ty::index_projection_result_ty(MirType::semantic(octeti), &types),
+        Ok(MirType::semantic(byte))
+    );
+}
+
+#[test]
 fn tuple_index_projection_resolves_signed_and_unsigned_constants() {
     let (types, tuple, first, second) = tuple_fixture();
 

@@ -108,7 +108,7 @@ pub(crate) enum Inner {
     Text,
     /// Nullable regex carrier pointer.
     Regex,
-    /// Regex match text, represented by the same immutable counted-text pointer.
+    /// Nullable regex match pointer retained by `find` or borrowed by replacement.
     Match,
     /// Truth value in `faber_opt_bool`.
     Bool,
@@ -260,7 +260,7 @@ pub(crate) enum Ty {
     Valor,
     /// `regex`: a pointer to an arena-owned pattern-and-flags carrier.
     Regex,
-    /// The matched text as a counted-text pointer.
+    /// An ephemeral match borrowed from a regex replacement callback.
     Match,
     /// `bool`: C `bool` from `<stdbool.h>`.
     Bool,
@@ -566,9 +566,10 @@ impl Ty {
             Ty::Opt(inner) => inner
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
-            Ty::Text | Ty::Match => Some("const char *"),
+            Ty::Text => Some("const char *"),
             Ty::Valor => Some("faber_valor *"),
             Ty::Regex => Some("faber_regex *"),
+            Ty::Match => Some("faber_match *"),
             Ty::Bool => Some("bool"),
             Ty::Float => Some("double"),
             Ty::Float32 => Some("float"),
@@ -761,7 +762,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Regex => Err(unsupported("list of regex values")),
-                Ty::Match => Err(unsupported("list of regex matches")),
+                Ty::Match => Err(unsupported("list of regex match values")),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
@@ -793,7 +794,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Char => Err(unsupported("set of characters")),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
             Ty::Regex => Err(unsupported("set of regex values")),
-            Ty::Match => Err(unsupported("set of regex matches")),
+            Ty::Match => Err(unsupported("set of regex match values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
             Ty::Float => Ok(Ty::Set(Elem::Float)),
             Ty::Float32 => Err(unsupported("set of f32")),
@@ -929,12 +930,9 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            Ty::List(_)
-            | Ty::Genus(_)
-            | Ty::Opt(Inner::Genus(_))
-            | Ty::Text
-            | Ty::Regex
-            | Ty::Match => Ok(None),
+            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text | Ty::Regex => {
+                Ok(None)
+            }
             class => Ok(Some(class)),
         },
         _ => Ok(None),

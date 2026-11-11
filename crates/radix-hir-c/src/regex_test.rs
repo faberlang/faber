@@ -57,6 +57,38 @@ main {
 }
 
 #[test]
+fn literal_regex_replace_uses_the_runtime_matcher() {
+    let code = program(
+        "regex_replace.fab",
+        &inline(
+            r#"main {
+    let regex words ← "[a-z]+" ↦ regex
+    print words.replace("ab cd", "x")
+}"#,
+        ),
+    );
+    assert!(code.contains("#include \"faber_regex.h\""), "{code}");
+    assert!(code.contains("faber_regex_replace(faber_a"), "{code}");
+}
+
+#[test]
+fn closure_regex_replace_emits_match_accessors() {
+    let code = program(
+        "regex_replace_closure.fab",
+        &inline(
+            r#"main {
+    let regex pair ← "(?P<key>[a-z]+)=(?P<val>[0-9]+)" ↦ regex
+    print pair.replace("x=1", _ m ∴ m.text() + m.group(1) coalesce "?" + m.named("val") coalesce "?")
+}"#,
+        ),
+    );
+    assert!(code.contains("faber_regex_replace_each(faber_a"), "{code}");
+    assert!(code.contains("faber_match_text(faber_a"), "{code}");
+    assert!(code.contains("faber_match_group(faber_a"), "{code}");
+    assert!(code.contains("faber_match_named(faber_a"), "{code}");
+}
+
+#[test]
 fn regex_matching_finding_and_split_emit_runtime_calls() {
     let code = program(
         "regex_matching.fab",
@@ -74,15 +106,17 @@ fn regex_matching_finding_and_split_emit_runtime_calls() {
     assert!(code.contains("faber_regex_matches("), "{code}");
     assert!(code.contains("faber_regex_find(faber_a,"), "{code}");
     assert!(code.contains("faber_regex_split(faber_a,"), "{code}");
+    assert!(code.contains("faber_match_text(faber_a,"), "{code}");
 }
 
 #[test]
 fn unsupported_regex_methods_remain_refused_by_name() {
-    let construct = "regex operation requiring an unsupported matcher feature";
+    let construct =
+        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
     assert_eq!(
         rejected_construct(
-            "regex_replace.fab",
-            "main { let string replaced ← regex /,/.replace(\"a,b\", \"-\") }",
+            "regex_find_all.fab",
+            "main { let list<match> found ← regex /a/.find_all(\"a\") }",
         ),
         construct
     );

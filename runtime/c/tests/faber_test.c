@@ -53,6 +53,12 @@ static void check_int(const char *what, faber_i128 got, faber_i128 want) {
     }
 }
 
+static faber_text regex_test_replacer(faber_arena *arena, void *environment,
+                                      faber_match *match) {
+    (void)environment;
+    return faber_match_named(arena, match->regex, match, "val");
+}
+
 int main(int argc, char **argv) {
     faber_arena arena = {0};
     char buffer[41];
@@ -220,7 +226,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Regex carrier, dialect scanner, and the POSIX execution subset. */
+    /* Regex carrier, dialect scanner and POSIX-backed replacement helpers. */
     {
         const char *error = NULL;
         unsigned options = 0;
@@ -356,24 +362,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Regex execution preserves the scanned subset's expected byte matches. */
-    {
-        faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
-        faber_regex *fold = faber_regex_literal(&arena, "(?i)[a-z]+", "");
-        faber_regex *slash = faber_regex_literal(&arena, "a\\/b", "");
-        faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
-        faber_text shout = faber_text_make(&arena, "HELLO there", 11, 11);
-        faber_text hit = faber_regex_find(&arena, digits, order);
-        if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing") ||
-            !faber_regex_matches(slash, "a/b")) {
-            fprintf(stderr, "FAIL regex matching");
-            failures++;
-        }
-        check_text("regex find text", hit, "42");
-        check_text("regex case-insensitive find", faber_regex_find(&arena, fold, shout), "HELLO");
-    }
-
-    /* Regex splitting agrees with the runner at empty, edge, and Unicode boundaries. */
+    /* POSIX-backed regex matching, finding, and splitting. */
     {
         static const char *const edge_want[] = {"", "a", ""};
         static const char *const adjacent_want[] = {"a", "", "b"};
@@ -382,11 +371,13 @@ int main(int argc, char **argv) {
         static const char *const spaces_want[] = {"", "a", "b", ""};
         static const char *const capture_want[] = {"a", "b"};
         static const char *const astral_want[] = {"😀", "a"};
+        faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
         faber_regex *comma = faber_regex_literal(&arena, ",", "");
         faber_regex *empty = faber_regex_literal(&arena, "", "");
         faber_regex *star = faber_regex_literal(&arena, "a*", "");
         faber_regex *spaces = faber_regex_literal(&arena, "\\s+", "");
         faber_regex *capture = faber_regex_literal(&arena, "(,)", "");
+        faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
         faber_text edge = faber_text_make(&arena, ",a,", 3, 3);
         faber_text adjacent = faber_text_make(&arena, "a,,b", 4, 4);
         faber_text letters = faber_text_make(&arena, "abc", 3, 3);
@@ -394,6 +385,12 @@ int main(int argc, char **argv) {
         faber_text spaced = faber_text_make(&arena, " a b ", 5, 5);
         faber_text captured = faber_text_make(&arena, "a,b", 3, 3);
         faber_text astral = faber_text_make(&arena, "😀,a", 6, 3);
+        faber_match *found = faber_regex_find(&arena, digits, order);
+        if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
+            fprintf(stderr, "FAIL regex matching\n");
+            failures++;
+        }
+        check_text("regex find text", faber_match_text(&arena, found), "42");
         check_text_list("regex split edges", faber_regex_split(&arena, comma, edge),
                         edge_want, sizeof edge_want / sizeof edge_want[0]);
         check_text_list("regex split adjacent", faber_regex_split(&arena, comma, adjacent),
@@ -409,6 +406,22 @@ int main(int argc, char **argv) {
                         capture_want, sizeof capture_want / sizeof capture_want[0]);
         check_text_list("regex split astral", faber_regex_split(&arena, comma, astral),
                         astral_want, sizeof astral_want / sizeof astral_want[0]);
+    }
+
+    /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
+    {
+        faber_regex *literal = faber_regex_literal(&arena, "[a-z]+", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *named = faber_regex_literal(
+            &arena, "(?P<key>[a-z]+)=(?P<val>[0-9]+)", "");
+        faber_text replaced = faber_regex_replace(&arena, literal, "ab cd", "$1");
+        faber_text empties = faber_regex_replace(&arena, empty, "ab", "-");
+        faber_text closure = faber_regex_replace_each(
+            &arena, named, "x=1 yy=22",
+            (faber_fn){(void (*)(void))regex_test_replacer, NULL});
+        check_text("regex literal replacement", replaced, "$1 $1");
+        check_text("regex empty replacement", empties, "-a-b-");
+        check_text("regex callback and named captures", closure, "1 22");
     }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */

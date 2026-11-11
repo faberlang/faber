@@ -248,9 +248,7 @@ impl Emitter<'_> {
             }
             Value::List(elem) | Value::Set(elem) => self.show_list(&operand.text, elem),
             Value::Regex => Ok(format!("faber_regex_display({})", operand.text)),
-            Value::Match => Err(unsupported(
-                "showing a regex match outside its text accessor",
-            )),
+            Value::Match => Err(unsupported("showing a regex match value")),
             Value::Map(..) => Err(unsupported("showing a map")),
             Value::Tensor(_) => Err(unsupported("showing a tensor")),
             Value::Vector(element, width) => self.vector_show(operand, element, width),

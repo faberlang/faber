@@ -1696,6 +1696,7 @@ fn emit_provider_module_code(
             tensor_edge_policy_provider_impls_to_emit: Some(&provider_emit_rows),
             tensor_edge_policy_callback_identities: &callback_identities,
             module_mode: true,
+            package_borrow_plan: None,
             cli_program: None,
             imported_function_params: None,
             imported_namespace_info: Some(namespace_info),
