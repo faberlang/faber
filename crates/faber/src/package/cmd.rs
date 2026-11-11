@@ -1636,8 +1636,19 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
         DeviceChoice::Cpu => AdviceDevice::Cpu,
         DeviceChoice::Metal => AdviceDevice::Metal,
         DeviceChoice::Cuda => AdviceDevice::Cuda,
+        DeviceChoice::Amd => {
+            if request.partitions.unwrap_or(1) > 1 {
+                let refusal =
+                    super::host_factory::amd_partitions_refusal(request.partitions.unwrap_or(1));
+                eprintln!("error: {}", refusal.message);
+                crate::exit_status::exit_usage();
+            }
+            AdviceDevice::Amd
+        }
         DeviceChoice::Auto | DeviceChoice::Reference => {
-            eprintln!("error: `check --device` names the device to advise for: cpu, metal or cuda");
+            eprintln!(
+                "error: `check --device` names the device to advise for: cpu, metal, cuda or amd"
+            );
             crate::exit_status::exit_usage();
         }
     };

@@ -1,0 +1,62 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "reice_stmt", "iace_expr", "binding_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "comparison", "equality", "equality_tail", "expression", "literal", "si_stmt", "fac_stmt", "cape_clause", "nota_stmt", "redde_stmt"]
+category = "loop"
+canonical = false
+summary = "A dominating length guard and adjacent-pair windows prove lockstep list lengths."
+syntax = "require a.length() ≡ b.length() throw error; for from a and b let x and y"
+related = ["ex", "itera", "requirit", "reice"]
+locale = "en"
+
+[case.expect]
+check_only = false
+
++++ faber
+fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
+    require xs.length() ≡ keep.length() throw "lengths differ"
+    mut int n ← 0
+    for from xs and keep let x and k {
+        if k then n ← n + 1
+    }
+    return n
+}
+
+fn guarded_by_reject(list<int> xs, list<int> ys) → int ⇥ string {
+    reject xs.length() ≢ ys.length() throw "lengths differ"
+    mut int total ← 0
+    for from xs and ys let x and y {
+        total ← total + x - y
+    }
+    return total
+}
+
+fn adjacent_pairs(list<int> xs) → int {
+    let int n ← xs.length()
+    mut int total ← 0
+    for from xs[0 ‥ n - 1] and xs[1 ‥ n] let left and right {
+        total ← total + left + right
+    }
+    return total
+}
+
+main {
+    do {
+        print kept([1.0, 2.0, 3.0], [true, false, true])
+    }
+    catch err {
+        print err
+    }
+    do {
+        print guarded_by_reject([1, 4], [1, 2])
+    }
+    catch err {
+        print err
+    }
+    print adjacent_pairs([1, 4, 6])
+}
+
++++ text stdout
+2
+2
+15

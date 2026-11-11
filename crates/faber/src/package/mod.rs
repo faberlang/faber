@@ -208,7 +208,8 @@ pub use manifest::{
 #[cfg(feature = "runner")]
 /// Runner device/provider configuration resolution owned by `manifest`.
 pub use manifest::{
-    manifest_device_choice, resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
+    manifest_device_choice, resolve_amd_device_libs, resolve_cpu_threads, resolve_cuda_libdevice,
+    resolve_device_selection,
 };
 #[cfg(feature = "runner")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.

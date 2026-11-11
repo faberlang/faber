@@ -45,9 +45,18 @@ impl SharedInputGemvPlan {
     /// Each product gets whole eight-row tiles, so no tile crosses buffers.
     #[must_use]
     pub fn tiles(&self) -> Option<u64> {
+        self.tiles_for_rows(8)
+    }
+
+    /// Whole tiles at a target-selected row width, without crossing buffers.
+    #[must_use]
+    pub fn tiles_for_rows(&self, rows: u64) -> Option<u64> {
+        if rows == 0 {
+            return None;
+        }
         self.products
             .iter()
-            .try_fold(0u64, |n, p| n.checked_add(p.rows.div_ceil(8)))
+            .try_fold(0u64, |n, p| n.checked_add(p.rows.div_ceil(rows)))
     }
 
     /// Check extent and binding disjointness without consulting MIR arenas.

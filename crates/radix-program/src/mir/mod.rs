@@ -264,11 +264,13 @@ pub enum DeviceSelection {
     Metal,
     /// Explicit CUDA request; runner-only routes reject it rather than silently use the CPU.
     Cuda,
+    /// Explicit AMD request; runner-only routes reject it rather than silently use the CPU.
+    Amd,
 }
 
 impl DeviceSelection {
     /// Parse a selection from its stable spelling (`auto` / `reference` /
-    /// `cpu` / `metal` / `cuda`). Matching is exact and case-sensitive; an unknown or empty
+    /// `cpu` / `metal` / `cuda` / `amd`). Matching is exact and case-sensitive; an unknown or empty
     /// spelling returns `None`, not `Auto`. No capability probe is performed.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
@@ -278,6 +280,7 @@ impl DeviceSelection {
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
+            "amd" => Some(Self::Amd),
             _ => None,
         }
     }
@@ -292,6 +295,7 @@ impl DeviceSelection {
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
+            Self::Amd => "amd",
         }
     }
 
@@ -304,7 +308,9 @@ impl DeviceSelection {
     pub const fn kernel_lowering(self) -> radix_types::KernelLowering {
         match self {
             Self::Reference | Self::Cpu => radix_types::KernelLowering::Host,
-            Self::Auto | Self::Metal | Self::Cuda => radix_types::KernelLowering::Device,
+            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => {
+                radix_types::KernelLowering::Device
+            }
         }
     }
 
@@ -314,7 +320,7 @@ impl DeviceSelection {
     pub const fn kernel_policy(self) -> RunnerKernelPolicy {
         match self {
             Self::Reference | Self::Cpu => RunnerKernelPolicy::Execute,
-            Self::Auto | Self::Metal | Self::Cuda => RunnerKernelPolicy::Refuse,
+            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => RunnerKernelPolicy::Refuse,
         }
     }
 }
@@ -617,7 +623,7 @@ struct LibraryLinkTarget {
 impl FmirPackageImage {
     /// Resolve the stored selection, defaulting to auto only when no device section exists.
     ///
-    /// AMD and unknown wire selections return diagnostics because this route has no matching
+    /// Unknown wire selections return diagnostics because this route has no matching
     /// product backend. Representability in the format must not silently broaden execution
     /// support. Resolves the stored request only: an explicit route override bypasses this
     /// lookup, but not outer image decoding or runner admission.
@@ -629,11 +635,7 @@ impl FmirPackageImage {
             FmirDeviceSelection::Auto => Ok(DeviceSelection::Auto),
             FmirDeviceSelection::Metal => Ok(DeviceSelection::Metal),
             FmirDeviceSelection::Cuda => Ok(DeviceSelection::Cuda),
-            FmirDeviceSelection::Amd => Err(vec![mir_diag(
-                &self.diagnostic_path,
-                "device section records an explicit `amd` backend selection; faber's productized backend set is `metal` + `cuda` (AMDGPU is a compiler leaf, not a product backend — amd-gpu-target boundary); an explicit selection must name a productized backend or `auto` (never guessed, never silently remapped)"
-                    .to_owned(),
-            )]),
+            FmirDeviceSelection::Amd => Ok(DeviceSelection::Amd),
             FmirDeviceSelection::Unknown(id) => Err(vec![mir_diag(
                 &self.diagnostic_path,
                 format!(
