@@ -479,7 +479,7 @@ impl CollectionKernelPlan {
     ///
     /// Literal recipes compare flattened input/output counts, not workgroup or dispatch geometry.
     /// Sum-axis admits ranks 1-2 and a literal in-range axis. Row softmax admits literal ranks 1-4
-    /// (runtime ranks 1-2); higher literal ranks fold leading axes into rows and may carry a
+    /// (runtime ranks 1-4, unmasked); higher literal ranks fold leading axes into rows and may carry a
     /// restricted additive mask. Layer norm and RMS norm admit ranks 1-2 with a last-axis const;
     /// RMS norm also checks that its gamma local has a read-only input resource. `RoPE` admits
     /// literal ranks 1-2 and checks the explicit table operand. Causal softmax requires rank 2.
@@ -530,10 +530,13 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
-                    // Runtime row-softmax currently has no batched recipe
-                    // facts: rank-3/4 is intentionally left to the caller's
-                    // typed diagnostic until that body is supported.
-                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 2 {
+                    // A run-time row softmax runs over the contiguous rows of its
+                    // operand: the body reads the last axis as the width and the
+                    // element count from every axis, so leading head/query axes
+                    // (ranks 3-4) fold into the rows exactly as rank 2's one row
+                    // axis does. A masked (`scores + mask`) operand is a temp, which
+                    // `runtime_rowop_dims` refuses: the mask is not a run-time fact.
+                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 4 {
                         return None;
                     }
                     let dims = runtime_rowop_dims(signature, function, op)?;
