@@ -71,6 +71,8 @@ test "parked" skip "not a unit fixture" {
 fn run_faber_test(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("test")
+        // Test cases run on the MIR interpreter and now require explicit opt-in.
+        .args(["--device", "reference"])
         .args(flags)
         .arg(package)
         .output()
