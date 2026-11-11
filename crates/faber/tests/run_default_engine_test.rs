@@ -134,6 +134,55 @@ fn air_exemplar() -> PathBuf {
     root().join("corpus/reference/annotation/air-struct-literal/air-struct-literal.fab")
 }
 
+/// A refusal must not stand in for these cases' numerical results. Exercise the real JIT
+/// host bridge as well as the native CPU chunk; the in-process device tests alone do not
+/// cover tagged vector arguments crossing that bridge.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
+    let temporary = tempfile::tempdir().expect("stats directory");
+    for (name, expected, launches) in [
+        ("c4-vector-param", "40.0\n", 1),
+        ("c4-byte-vector-param", "12\n14\n33\n77\n", 4),
+    ] {
+        let package = root().join("corpus/acceptance").join(name);
+        let stats_path = temporary.path().join(format!("{name}.json"));
+        let jit = outcome(
+            faber()
+                .args(["run", "--target", "clif-jit", "--device", "cpu"])
+                .arg(&package),
+        );
+        assert_eq!(jit.status, Some(0), "{name}: {jit:?}");
+        assert_eq!(jit.stdout, expected.as_bytes(), "{name}");
+        assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
+
+        let plain = outcome(faber().args(["run", "--device", "cpu"]).arg(&package));
+        let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
+        assert_eq!(plain.status, Some(0), "{name}: {plain:?}");
+        assert_eq!(reference.status, Some(0), "{name}: {reference:?}");
+        assert_eq!(plain.stdout, jit.stdout, "default CPU route");
+        assert_eq!(reference.stdout, jit.stdout, "reference oracle");
+        assert!(plain.stderr.starts_with("engine: clif-jit\n"), "{plain:?}");
+
+        // Stats add human device receipts to stdout, so observe them in a separate run.
+        let measured = outcome(
+            faber()
+                .args(["run", "--device", "cpu", "--stats-file"])
+                .arg(&stats_path)
+                .arg(&package),
+        );
+        assert_eq!(measured.status, Some(0), "{name}: {measured:?}");
+        let stats: serde_json::Value =
+            serde_json::from_slice(&fs::read(stats_path).expect("CPU session stats"))
+                .expect("stats JSON");
+        assert_eq!(stats["device"]["runtime"]["cpu_launch_count"], launches);
+        assert_eq!(stats["device"]["runtime"]["gpu_launch_count"], 0);
+        let work = &stats["device"]["runtime"]["cpu_partitions"]["work"];
+        assert_eq!(work["native_evaluations"], launches);
+        assert_eq!(work["evaluator_invocations"], launches);
+    }
+}
+
 #[test]
 fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let source = air_exemplar();
