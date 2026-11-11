@@ -102,6 +102,7 @@ fn dummy_matmul() -> MatMulPlan {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     }
 }
 

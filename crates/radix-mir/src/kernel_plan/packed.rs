@@ -429,6 +429,7 @@ pub(super) fn tiled_matmul_from_shapes(shapes: MatMulShapes) -> CollectionKernel
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     })
 }
 

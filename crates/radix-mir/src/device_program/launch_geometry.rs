@@ -895,7 +895,7 @@ pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
 ) -> Result<crate::kernel_plan::MatMulPlan, GeometryError> {
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     let k1_refusal = || {
         GeometryError::new(
             GEOMETRY_SHAPE_NOT_COVERED,
@@ -926,6 +926,24 @@ pub fn matmul_launch_plan(
         plan.dims = MatMulDims::Runtime { class };
     }
     Ok(plan)
+}
+
+/// The call-site shapes a matmul's operand law reads: the bound resource shapes, except that a
+/// resident transposed right operand (`MatMulPlan::right_transposed`) is bound as its physical
+/// `[N, K]` source and reads here as the logical `[K, N]` view. Other plans and ranks pass through.
+#[must_use]
+pub fn matmul_operand_shapes<'a>(
+    matmul: &crate::kernel_plan::MatMulPlan,
+    shapes: &'a [Vec<u64>],
+) -> std::borrow::Cow<'a, [Vec<u64>]> {
+    match shapes.get(1) {
+        Some(right) if matmul.right_transposed && right.len() == 2 => {
+            let mut logical = shapes.to_vec();
+            logical[1] = vec![right[1], right[0]];
+            std::borrow::Cow::Owned(logical)
+        }
+        _ => std::borrow::Cow::Borrowed(shapes),
+    }
 }
 
 /// Body classes enumerated when preparing runtime-extent matmul entry points, `Tiled` first.
@@ -1049,7 +1067,7 @@ fn tiled_matmul(
     shapes: &[Vec<u64>],
 ) -> Result<CallGeometry, GeometryError> {
     let plan = matmul_launch_plan(matmul, shapes)?;
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     // A literal plan carries its batch facts; the call-site shapes must agree
     // with them (a run-time plan has no batch of its own to compare against).
     if matches!(plan.dims, MatMulDims::Literal { .. })

@@ -3,8 +3,8 @@ use crate::elementwise_plan::{ElementwiseExpr, ElementwiseOp};
 use crate::validate::ValidatedMir;
 use crate::{
     MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirFunctionId, MirLocal, MirLocalId,
-    MirOperand, MirParam, MirPlace, MirProgram, MirStatement, MirTerminator, MirValue, MirValueId,
-    MirValueKind,
+    MirOperand, MirParam, MirPlace, MirProgram, MirStatement, MirTemp, MirTempId, MirTerminator,
+    MirValue, MirValueId, MirValueKind,
 };
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
@@ -876,6 +876,118 @@ fn matmul_vjp_body_decomposes_into_transpose_plus_matmul() {
         .plan
         .validate()
         .expect("the carried matmul plan validates");
+}
+
+/// `let _ wt ← w.transpose()` then `y ← x · wt` as lowering writes it: the transpose call lands
+/// in a temp, a bare forward binds it to the local `wt`, and the product reads that local.
+fn resident_transpose_function(types: &mut TypeTable, read_view_twice: bool) -> MirFunction {
+    let x = rank2_tensor_ty(types, [8, 16]);
+    let w = rank2_tensor_ty(types, [4, 16]);
+    let wt = rank2_tensor_ty(types, [16, 4]);
+    let y = rank2_tensor_ty(types, [8, 4]);
+    let mut transpose = collection_statement(MirCollectionOp::TensorTranspose, &[1], 0, wt);
+    if let MirStatementKind::RuntimeCall { destination, .. } = &mut transpose.kind {
+        *destination = Some(MirPlace::temp(MirTempId(0)));
+    }
+    let mut statements = vec![
+        transpose,
+        assign_from_temp(2, MirTempId(0), wt),
+        collection_statement(MirCollectionOp::TensorMatMul, &[0, 2], 3, y),
+    ];
+    if read_view_twice {
+        statements.push(collection_statement(
+            MirCollectionOp::TensorMul,
+            &[2, 2],
+            4,
+            wt,
+        ));
+    }
+    let mut function = device_function(&[(0, x), (1, w)], statements, Some(3), y);
+    function.temps.push(MirTemp {
+        id: MirTempId(0),
+        ty: wt,
+        span: test_span(),
+    });
+    function
+}
+
+#[test]
+fn resident_transposed_view_rides_its_product_as_one_subchain() {
+    let mut types = TypeTable::new();
+    let function = resident_transpose_function(&mut types, false);
+    let validation = MirValidationContext::new(&types);
+    let residents = crate::resident_transpose::resident_transposes(&function, &validation);
+    assert_eq!(
+        residents,
+        vec![crate::resident_transpose::ResidentTranspose {
+            source: MirLocalId(1),
+            temp: MirTempId(0),
+            local: Some(MirLocalId(2)),
+        }]
+    );
+    // Without the fold (every consumer but an out-major reader) the transpose keeps its recipe.
+    let plain = decompose_kernel_function(&function, &validation).expect("plain body decomposes");
+    assert!(
+        matches!(
+            plain.subchains.as_slice(),
+            [first, second]
+                if matches!(first.plan, CollectionKernelPlan::Transpose(_))
+                    && matches!(&second.plan, CollectionKernelPlan::TiledMatMul(plan)
+                        if !plan.right_transposed)
+        ),
+        "{:?}",
+        plain.subchains
+    );
+    let decomposition = decompose_kernel_function_with_options(
+        &function,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        true,
+    )
+    .expect("resident body decomposes");
+    assert_eq!(
+        decomposition.subchains.len(),
+        1,
+        "the transposed view is no launch of its own: {:?}",
+        decomposition.subchains
+    );
+    let subchain = &decomposition.subchains[0];
+    assert_eq!(subchain.statements, vec![0, 1, 2]);
+    let CollectionKernelPlan::TiledMatMul(plan) = &subchain.plan else {
+        panic!("the product carries the recipe, got {:?}", subchain.plan);
+    };
+    assert!(
+        plan.right_transposed,
+        "the product reads its right operand out-major"
+    );
+    assert_eq!((plan.m, plan.k, plan.n), (8, 16, 4));
+}
+
+#[test]
+fn transposed_view_read_twice_keeps_its_own_transpose_recipe() {
+    let mut types = TypeTable::new();
+    let function = resident_transpose_function(&mut types, true);
+    let validation = MirValidationContext::new(&types);
+    assert!(crate::resident_transpose::resident_transposes(&function, &validation).is_empty());
+    let decomposition = decompose_kernel_function_with_options(
+        &function,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        true,
+    )
+    .expect("two-reader body decomposes");
+    assert!(
+        decomposition
+            .subchains
+            .iter()
+            .any(|subchain| matches!(subchain.plan, CollectionKernelPlan::Transpose(_))),
+        "a view with a second reader is materialized: {:?}",
+        decomposition.subchains
+    );
+    assert!(decomposition.subchains.iter().all(|subchain| !matches!(
+        &subchain.plan,
+        CollectionKernelPlan::TiledMatMul(plan) if plan.right_transposed
+    )));
 }
 
 // -----------------------------------------------------------------------
