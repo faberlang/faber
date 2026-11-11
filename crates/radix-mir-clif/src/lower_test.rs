@@ -280,6 +280,62 @@ fn other_list_accesses_keep_checked_get_and_set() {
 }
 
 #[test]
+fn vector_tensor_element_reads_decline_on_host() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let vector_width = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector_id = types.intern(Type::Vector(float, vector_width));
+    let vector = MirType::semantic(vector_id);
+    let tensor = MirType::semantic(types.intern(Type::Tensor(vector_id, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let optional_vector = MirType::semantic(types.intern(Type::Option(vector_id)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let route = crate::capability::DeviceRoute::default();
+    let interner = Interner::new();
+
+    for result_ty in [vector, optional_vector] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, index_list), local(2, result_ty)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                result_ty,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(
+            verdict.is_capable(),
+            "tensor and vector carriers are admitted: {verdict:?}"
+        );
+
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let error = lower_program(&input).expect_err("host vector-cell reads must decline");
+        assert_eq!(error.shape, "vector tensor element read");
+    }
+}
+
+#[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
     let element_id = types.primitive(Primitive::Fractus);
