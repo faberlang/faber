@@ -45,7 +45,7 @@ unsafe fn raw_field(
 fn sermo_handles_are_run_scoped() {
     let mut table = ConversationTable::new();
     let first_arena = crate::Arena::new();
-    let first_slot = first_arena.put(Slot {
+    let first_slot = first_arena.put_drop(Slot {
         conversation: Conversation::open("tempus:nunc"),
         fault: None,
     });
@@ -58,7 +58,7 @@ fn sermo_handles_are_run_scoped() {
     drop(first_arena);
 
     let second_arena = crate::Arena::new();
-    let second_slot = second_arena.put(Slot {
+    let second_slot = second_arena.put_drop(Slot {
         conversation: Conversation::open("tempus:monotonicum"),
         fault: None,
     });
@@ -136,8 +136,8 @@ fn a_null_valor_opener_is_nihil() {
     let handle = open(ROUTE);
     assert!(handle > 0, "open returned {handle}");
     unsafe {
-        __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, std::ptr::null())
-    };
+        __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, std::ptr::null());
+    }
 
     let mut table = CONVERSATIONS
         .lock()
@@ -275,8 +275,14 @@ fn no_fault_reports_an_empty_kind_and_path() {
         0
     );
 
-    assert!(unsafe { raw_field(__faber_clif_v1_sermo_fault_kind, handle) }.is_empty());
-    assert!(unsafe { raw_field(__faber_clif_v1_sermo_fault_path, handle) }.is_empty());
+    assert_eq!(
+        unsafe { raw_field(__faber_clif_v1_sermo_fault_kind, handle) },
+        Vec::<u8>::new()
+    );
+    assert_eq!(
+        unsafe { raw_field(__faber_clif_v1_sermo_fault_path, handle) },
+        Vec::<u8>::new()
+    );
 }
 
 #[test]
@@ -385,7 +391,7 @@ fn echo_keeps_the_opener_shapes_across_the_reply() {
         Conversation::open("runtime:echo")
             .with_opener(&[Opener::Nil])
             .materialize()
-            .map(|reply| reply.clone()),
+            .cloned(),
         Ok(Reply::Nil),
         "a nihil opener echoes as the nil reply"
     );
@@ -417,7 +423,7 @@ fn drain_preserves_the_shared_empty_path_fault_facts() {
         .expect("clock route")
         .expect_err("negative duration");
     assert_eq!(leaf_error.kind(), LeafErrorKind::InvalidArgument);
-    assert!(leaf_error.path().is_empty());
+    assert_eq!(leaf_error.path(), "");
 
     let handle = open(ROUTE);
     assert!(handle > 0, "open returned {handle}");
@@ -666,8 +672,8 @@ fn text_bool_and_strs_materialize_through_the_exports() {
                 crate::TAG_TEXT,
                 text_handle(b"/nonexistent/faber-clif-sermo"),
             ),
-        )
-    };
+        );
+    }
     assert_eq!(
         __faber_clif_v1_sermo_materialize_i8(crate::test_arena_ptr(), missing, 1),
         0,
@@ -690,8 +696,8 @@ fn text_bool_and_strs_materialize_through_the_exports() {
                 crate::TAG_TEXT,
                 text_handle(path.to_str().unwrap_or("").as_bytes()),
             ),
-        )
-    };
+        );
+    }
     let list = __faber_clif_v1_sermo_materialize_strs(
         crate::test_arena_ptr(),
         lines,
@@ -748,8 +754,8 @@ fn a_byte_reply_materializes_as_b8_elements() {
                 crate::TAG_TEXT,
                 text_handle(path.to_str().unwrap_or("").as_bytes()),
             ),
-        )
-    };
+        );
+    }
     let list = __faber_clif_v1_sermo_materialize_bytes(
         crate::test_arena_ptr(),
         handle,
@@ -776,6 +782,7 @@ fn a_byte_reply_materializes_as_b8_elements() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_map_reply_materializes_as_open_data() {
     let handle = open("processus:captura");
     assert!(handle > 0, "open returned {handle}");

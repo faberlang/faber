@@ -72,6 +72,8 @@ fn identifiers_and_comments_have_no_keyword_registry_spelling() {
     );
     assert!(TokenKind::LineComment(Symbol(2)).is_comment());
     assert!(TokenKind::LineComment(Symbol(2)).is_trivia());
+    assert!(TokenKind::InlineLineComment(Symbol(3)).is_comment());
+    assert!(TokenKind::InlineLineComment(Symbol(3)).is_trivia());
     assert!(TokenKind::Newline.is_trivia());
     assert!(!TokenKind::Newline.is_comment());
 }

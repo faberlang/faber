@@ -26,6 +26,7 @@ fn keep(inf a, trapping<inf> b, wrapping<inf> c, saturating<inf> d) → inf {
 "#;
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_keeps_each_inf_spelling_across_locales() {
     let fixture = std::env::temp_dir().join("faber-convert-inf-spellings.fab");
     fs::write(&fixture, EN_SOURCE).expect("write inf fixture");
@@ -66,6 +67,7 @@ fn convert_keeps_each_inf_spelling_across_locales() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_is_a_fixed_point_on_the_inf_spellings() {
     let fixture = std::env::temp_dir().join("faber-format-inf-spellings.fab");
     fs::write(&fixture, EN_SOURCE).expect("write inf fixture");

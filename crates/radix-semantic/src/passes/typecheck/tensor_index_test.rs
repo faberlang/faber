@@ -19,6 +19,83 @@ fn rejects_with_issue(source: &str, issue: &str) {
     );
 }
 
+fn has_static_two_by_two_shape(
+    result: &crate::test_support::AnalyzedFixture,
+    ty: crate::TypeId,
+) -> bool {
+    let radix_types::Type::Tensor(_, shape) = result.types.get(ty) else {
+        return false;
+    };
+    let crate::IndexExpr::Tuple(dims) = result.types.get_index(*shape) else {
+        return false;
+    };
+    dims.len() == 2
+        && dims
+            .iter()
+            .all(|dim| matches!(result.types.get_index(*dim), crate::IndexExpr::Literal(2)))
+}
+
+#[test]
+fn mutable_shape_list_initializer_witness_is_not_used_after_mutation() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed English locale pack should load");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r#"main {
+    mut list<int> dimensions ← [2, 2]
+    dimensions[0] ← 3
+    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, size dimensions> direct ← data ↦ tensor<f32, size dimensions>
+    let list<int> alias ← dimensions
+    let tensor<f32, size alias> copied ← data ↦ tensor<f32, size alias>
+    let tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
+    let tensor<f32, size dimensions> reshaped ← base.reshape(dimensions)
+}
+"#,
+        config,
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+
+    let local_types = crate::test_support::entry_local_tys(&result);
+    for (name, index) in [("direct", 2), ("copied", 4), ("reshaped", 6)] {
+        assert!(
+            !has_static_two_by_two_shape(&result, local_types[index]),
+            "{name} incorrectly retained the mutable initializer shape [2, 2]"
+        );
+    }
+}
+
+#[test]
+fn immutable_shape_list_still_infers_shape_after_a_function_call() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed English locale pack should load");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let result = crate::test_support::analyze_source_with_config(
+        r#"fn do_nothing() { }
+
+main {
+    let list<int> dimensions ← [2, 2]
+    do_nothing()
+    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> reshaped ← base.reshape(dimensions)
+}
+"#,
+        config,
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+
+    let local_types = crate::test_support::entry_local_tys(&result);
+    assert!(
+        has_static_two_by_two_shape(&result, local_types[3]),
+        "immutable literal shape witness should survive the function call"
+    );
+}
+
 // --- tensor arithmetic glyphs (exact shape, explicit expansion) ---
 
 // --- tensor reductions (Commit B: sum / media) ---

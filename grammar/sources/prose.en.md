@@ -198,6 +198,20 @@ block; the parser rejects them there (`declaration_not_top_level`). Methods
 live in `genus` bodies. For a local function, bind a closure; for recursion,
 use a top-level function.
 
+### Type and name holes
+
+`_` fills a **type-level slot**; `?` fills a **name slot** (operator ruling
+2026-11-02). Neither is a substitute for the other. `_` remains the type hole
+in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
+`case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
+closure parameter, an array-pattern element, or a loop binder. A name hole binds nothing, cannot be read, may
+repeat in one scope, and raises no unused-binding warning. The explicit
+mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
+and `const ?` are refused by name. A `let` marker may be omitted from any
+`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
+`let _` loop binder and `_` array-pattern element are retired: omit a discarded
+loop binder, and write `[?, medius, ?]` for discarded array elements.
+
 ### Variables
 
 
@@ -865,20 +879,24 @@ scalars on the host; tensors and kernels follow the same store rule
 per element, with the device profile of ruling 18.
 
 **Exact values, checked stores.** Integer arithmetic computes the exact
-mathematical result; an expression is a number, not a container. Every
-intermediate of bounded operands must lie in one 64-bit range, [−2⁶³, 2⁶⁴ − 1]
-(it fits some 64-bit integer, signed or unsigned); outside it the operation
-traps. The only way past that cap is an operand typed `inf`, the opt-in
-unbounded integer (see The unbounded integer `inf`). Overflow is therefore
-observed only where a value **lands in a
-typed slot**, and every such store applies the slot's policy: declaration,
-assignment, `↑`/`↓`, field, argument, `redde`, `cede`, collection element, and
-the other store positions of the spec (a `print`, a `§` hole, a `¶`, a
-comparison or a condition has no slot and never traps for size). `x * 3 / 2`
-with `x: u8 = 100` computes 150 and fits; with 200 it computes 300, which traps
-at the store, not at the multiply. A check is omitted only where the compiler
-proves the value fits. A value known at compile time is checked at compile
-time.
+mathematical result; an expression is a number, not a container. For bounded
+operands, exact intermediates are subject to the carrier range
+[−2⁶³, 2⁶⁴ − 1] (the union of signed and unsigned 64-bit values). The exception
+is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `¬` that flows
+directly into a `wrapping<W>` slot: the store takes the exact result modulo
+2^W, and this chain does not trap at the carrier cap, no matter how large its
+exact intermediate becomes. A backend may instead compute each step modulo
+2^W, because the final bits are identical. The cap still applies wherever an
+intermediate is read exactly — by `print` (including a `§` hole or `¶` format),
+comparison, `/`, `%` or `⇒` — and where the result is stored into a
+plain/trapping or saturating slot. Outside the wrapping-store exception, an
+`inf` operand remains the opt-in way to do exact arithmetic beyond the cap
+(see The unbounded integer `inf`). Every store applies its slot's policy:
+declaration, assignment, `↑`/`↓`, field, argument, `redde`, `cede`, collection
+element, and the other store positions of the spec. `x * 3 / 2` with `x: u8 =
+100` computes 150 and fits; with 200 it computes 300, which traps at a plain
+store, not at the multiply. A check is omitted only where the compiler proves
+the value fits. A value known at compile time is checked at compile time.
 
 **Slot policies.** The policy lives in the type, read once at the declaration:
 
@@ -1229,9 +1247,12 @@ semantics are carried per target, on an unbounded integer of the target's own:
 - **Named gaps.** Python has no `↦ valor` and no `lista<b8>` route; the Racket
   target lacks formatted display, genus printing and `↦ valor` (as it does for
   every type); Go fails closed on a few container and intrinsic constructs
-  holding an `inf`; TypeScript keeps bounded `int` and `u64` as numbers, so a
-  bounded `u64` slot past 2⁵³ still traps there. Each gap is a named
-  compile-time diagnostic or a documented trap, never a bounded substitute.
+  holding an `inf`. TypeScript uses `number` through ±(2⁵³−1), then promotes
+  `int`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
+  `bigint` values; narrower integer widths remain `number`. Values are
+  normalized to `number` at number-only JavaScript APIs, and integer/float
+  comparisons retain exact ordering. Each remaining gap is a named compile-time
+  diagnostic or a documented trap, never a bounded substitute.
 - **Fail closed.** Swift, Haskell, LLVM and Wasm have no unbounded carrier and
   reject `inf` with a named diagnostic (`inf_target_unsupported` on Swift and
   Haskell, `llvm_target_inf_unsupported`, `mir_wasm_unsupported`). The language
@@ -1362,7 +1383,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the

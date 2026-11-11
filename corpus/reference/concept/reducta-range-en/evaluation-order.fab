@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_identity", "range_expr"]
+summary = "Range bounds run before an explicit identity, exactly once, and a failed bound skips it."
+
++++ faber
+# Source range steps must be literals and term bodies must be pure. The
+# lowering unit test additionally pins effectful steps at the HIR boundary.
+fn mark(string label, int value) → int {
+    print label
+    return value
+}
+
+fn bound(string label, int value, bool fail) → int ⇥ string {
+    print label
+    if fail {
+        throw label
+    }
+    return value
+}
+
+main {
+    print "nonempty"
+    print reduce via max from mark("start", 0) ‥ mark("end", 3) step 2 let k {
+        return k
+    } coalesce mark("identity", 99)
+
+    print "descending-default"
+    print reduce via min from mark("start", 3) ‥ mark("end", 1) let k {
+        return k
+    } coalesce mark("identity", 99)
+
+    print "empty"
+    print reduce via min from mark("start", 2) ‥ mark("end", 2) step 1 let k {
+        return k
+    } coalesce mark("identity", 77)
+
+    print "failed-bounds"
+    for range 0 ‥ 2 let failure {
+        do {
+            print reduce via max from bound("start", 0, failure ≡ 0) ‥ bound("end", 2, failure ≡ 1) step 1 let k {
+                return k
+            } coalesce mark("identity", 99)
+        }
+        catch err {
+            print "caught §"(err)
+        }
+    }
+
+    print "failed-identity"
+    do {
+        print reduce via min from mark("start", 0) ‥ mark("end", 2) let k {
+            return k
+        } coalesce bound("identity", 99, true)
+    }
+    catch err {
+        print "caught §"(err)
+    }
+}
+
++++ text stdout
+nonempty
+start
+end
+identity
+2
+descending-default
+start
+end
+identity
+2
+empty
+start
+end
+identity
+77
+failed-bounds
+start
+caught start
+start
+end
+caught end
+failed-identity
+start
+end
+identity
+caught identity

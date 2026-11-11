@@ -24,6 +24,7 @@
 //! and product hosts consume these facts after establishing their own supported forms and limits.
 
 mod broadcast;
+mod checked_sites;
 mod contract;
 mod d64_fault;
 mod error;
@@ -40,6 +41,8 @@ mod types;
 
 /// Typed rank-extension broadcast facts and their MIR resolver; owned by `broadcast.rs`.
 pub use broadcast::*;
+/// Compiler-inserted run-time check sites (store traps, failable conversions, panics).
+pub use checked_sites::{CheckedSite, CheckedSiteKind, checked_site_text, checked_sites};
 /// Collection-operation dispatch contracts and shared classification; owned by `contract.rs`.
 pub use contract::*;
 /// Decimal fault classification and shared fault text; owned by `d64_fault.rs`.

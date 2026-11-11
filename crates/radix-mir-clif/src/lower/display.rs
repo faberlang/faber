@@ -2,8 +2,27 @@
 
 use super::{
     Decline, FunctionLower, InstBuilder, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
-    NumericWidth, Primitive, Rep, Type, Value, abi, holds_dynamic_data, resolve, types,
+    NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
+
+/// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
+/// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
+fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match resolve(types, ty) {
+        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Map(_, element)
+        | Type::Option(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
+        _ => false,
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Default float display width; typed sites use `render_text_at`.
@@ -295,7 +314,15 @@ impl FunctionLower<'_, '_> {
                     ],
                 );
             }
-            Rep::List => {
+            Rep::List | Rep::Tensor => {
+                // Tensor output has the same flat row-major display as a list. The barrier
+                // above delivers pending device faults before this readback or any output.
+                let value = if rep == Rep::Tensor {
+                    let element = self.tensor_element_type(argument)?;
+                    self.dense_tensor_list(value, element)?
+                } else {
+                    value
+                };
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_LIST)?;
                 self.builder.ins().call(
@@ -358,7 +385,6 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Func => return Err(Decline::new("function value print")),
             Rep::Tuple => return Err(Decline::new("tuple print")),
-            Rep::Tensor => return Err(Decline::new("tensor print")),
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())

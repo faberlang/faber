@@ -286,6 +286,52 @@ pub fn geometry_for_call(
             MirKernelDispatchSize { x: 1, y: 1, z: 1 },
             MirWorkgroupSize { x: 1, y: 1, z: 1 },
         ),
+        CollectionKernelPlan::SharedInputGemv(plan) => {
+            if !plan.is_valid() {
+                return Err(GeometryError::new(
+                    GEOMETRY_SHAPE_NOT_COVERED,
+                    vec![("reason", "invalid shared-input GEMV plan".to_owned())],
+                ));
+            }
+            let check = |binding: u32, expected: &[u64]| {
+                let position = unit
+                    .resources
+                    .iter()
+                    .position(|r| r.binding.binding == binding);
+                if position
+                    .and_then(|i| shapes.get(i))
+                    .is_some_and(|s| s == expected)
+                {
+                    Ok(())
+                } else {
+                    Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![
+                            ("binding", binding.to_string()),
+                            ("expected", format!("{expected:?}")),
+                        ],
+                    ))
+                }
+            };
+            check(plan.input, &[plan.width])?;
+            for p in &plan.products {
+                check(p.weight, &[p.rows, plan.width])?;
+                check(p.output, &[p.rows])?;
+            }
+            Ok(CallGeometry {
+                grid: [
+                    1,
+                    u32::try_from(
+                        plan.tiles().ok_or_else(|| {
+                            GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new())
+                        })?,
+                    )
+                    .map_err(|_| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?,
+                    1,
+                ],
+                block: [8, 8, 1],
+            })
+        }
         CollectionKernelPlan::TiledMatMul(matmul) => tiled_matmul(matmul, shapes),
         CollectionKernelPlan::Transpose(transpose) => {
             let input = first_input(unit, &counts)?;
@@ -895,7 +941,7 @@ pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
 ) -> Result<crate::kernel_plan::MatMulPlan, GeometryError> {
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     let k1_refusal = || {
         GeometryError::new(
             GEOMETRY_SHAPE_NOT_COVERED,
@@ -926,6 +972,24 @@ pub fn matmul_launch_plan(
         plan.dims = MatMulDims::Runtime { class };
     }
     Ok(plan)
+}
+
+/// The call-site shapes a matmul's operand law reads: the bound resource shapes, except that a
+/// resident transposed right operand (`MatMulPlan::right_transposed`) is bound as its physical
+/// `[N, K]` source and reads here as the logical `[K, N]` view. Other plans and ranks pass through.
+#[must_use]
+pub fn matmul_operand_shapes<'a>(
+    matmul: &crate::kernel_plan::MatMulPlan,
+    shapes: &'a [Vec<u64>],
+) -> std::borrow::Cow<'a, [Vec<u64>]> {
+    match shapes.get(1) {
+        Some(right) if matmul.right_transposed && right.len() == 2 => {
+            let mut logical = shapes.to_vec();
+            logical[1] = vec![right[1], right[0]];
+            std::borrow::Cow::Owned(logical)
+        }
+        _ => std::borrow::Cow::Borrowed(shapes),
+    }
 }
 
 /// Body classes enumerated when preparing runtime-extent matmul entry points, `Tiled` first.
@@ -1049,7 +1113,7 @@ fn tiled_matmul(
     shapes: &[Vec<u64>],
 ) -> Result<CallGeometry, GeometryError> {
     let plan = matmul_launch_plan(matmul, shapes)?;
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     // A literal plan carries its batch facts; the call-site shapes must agree
     // with them (a run-time plan has no batch of its own to compare against).
     if matches!(plan.dims, MatMulDims::Literal { .. })
@@ -1165,6 +1229,7 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "Elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "TiledMatMul",
+        CollectionKernelPlan::SharedInputGemv(_) => "SharedInputGemv",
         CollectionKernelPlan::TreeReduction(_) => "TreeReduction",
         CollectionKernelPlan::Transpose(_) => "Transpose",
         CollectionKernelPlan::AxisReduction(_) => "AxisReduction",

@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn stepped_interval_query_and_materialization_honor_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 10), (TAG_BOOL, 1), (TAG_INT, 2)],
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 0, interval, 0) },
+        6
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 4) },
+        1
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 3) },
+        0
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, interval) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[
+            (TAG_INT, 0),
+            (TAG_INT, 2),
+            (TAG_INT, 4),
+            (TAG_INT, 6),
+            (TAG_INT, 8),
+            (TAG_INT, 10),
+        ]
+    );
+
+    let descending = list_new_from(
+        arena,
+        &[(TAG_INT, 10), (TAG_INT, 0), (TAG_BOOL, 1), (TAG_INT, 3)],
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, descending) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 7), (TAG_INT, 4), (TAG_INT, 1)]
+    );
+}
+
+#[test]
+fn stepped_list_and_text_windows_honor_interval_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 6), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 10),
+            (TAG_INT, 20),
+            (TAG_INT, 30),
+            (TAG_INT, 40),
+            (TAG_INT, 50),
+            (TAG_INT, 60),
+        ],
+    );
+    let window = unsafe { __faber_clif_v1_list_range(arena, list, interval) };
+    assert_eq!(
+        unsafe { list_ref(window) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 30), (TAG_INT, 50)]
+    );
+
+    let text_interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 11), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let text = text_new(arena, "hello world".as_bytes());
+    let window = unsafe { __faber_clif_v1_text_range(arena, text, text_interval) };
+    assert_eq!(unsafe { text_str(text_bytes(window)) }, "hlowrd");
+}
+
+#[test]
 fn f64_cell_addresses_are_current_and_preserve_tags() {
     let arena = Arena::new();
     let arena = std::ptr::from_ref(&arena);
@@ -161,6 +237,40 @@ fn empty_byte_lists_box_as_empty_number_lists_and_round_trip() {
 }
 
 #[test]
+fn dynamic_scalar_lists_read_each_element_by_value_and_refuse_a_mismatch() {
+    let arena = crate::test_arena_ptr();
+    let ints = list_new_from(arena, &[(TAG_INT, 3), (TAG_INT, -7)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, ints as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("document list") };
+    // A document list holds boxed elements; the typed read returns raw cells in a fresh list.
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 0) };
+    assert!(!read.is_null());
+    assert_eq!(
+        unsafe { list_ref(read) }.items.as_slice(),
+        &[(TAG_INT, 3), (TAG_INT, -7)]
+    );
+    // Integers widen under the float kind; no other kind accepts them.
+    let widened = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 1) };
+    assert!(!widened.is_null());
+    assert_eq!(
+        unsafe { list_ref(widened) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 3.0_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-7.0_f64).to_bits().cast_signed())
+        ]
+    );
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 2) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 3) }.is_null());
+    // An absent box and a non-list payload are refused; an empty list reads as an empty list.
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, std::ptr::null(), 0) }.is_null());
+    let empty = list_new_from(arena, &[]);
+    let boxed_empty = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, empty as i64) };
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed_empty, 3) };
+    assert!(!read.is_null());
+    assert!(unsafe { list_ref(read) }.items.is_empty());
+}
+
+#[test]
 fn math_f64_code_6_is_the_real_cube_root() {
     assert_eq!(
         __faber_clif_v1_math_f64(crate::test_arena_ptr(), 6, -8.0),
@@ -244,8 +354,8 @@ fn indexed_map_insert_scaling_probe() {
         let map = __faber_clif_v1_map_new(crate::test_arena_ptr(), 0);
         for key in 0..count {
             unsafe {
-                __faber_clif_v1_map_set(crate::test_arena_ptr(), map, TAG_INT, key, TAG_INT, key)
-            };
+                __faber_clif_v1_map_set(crate::test_arena_ptr(), map, TAG_INT, key, TAG_INT, key);
+            }
         }
         let after_us = after.elapsed().as_micros();
         println!("map_insert_scaling n={count} scan_us={before_us} indexed_us={after_us}");
@@ -264,8 +374,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
                 key,
                 TAG_INT,
                 key * 10,
-            )
-        };
+            );
+        }
     }
     for key in (0..512).step_by(3) {
         assert_eq!(
@@ -313,8 +423,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
                 text as i64,
                 TAG_INT,
                 key,
-            )
-        };
+            );
+        }
     }
     unsafe {
         __faber_clif_v1_map_set(
@@ -324,8 +434,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             first as i64,
             TAG_INT,
             1,
-        )
-    };
+        );
+    }
     unsafe {
         __faber_clif_v1_map_set(
             crate::test_arena_ptr(),
@@ -334,8 +444,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             second as i64,
             TAG_INT,
             99,
-        )
-    };
+        );
+    }
     assert_eq!(
         unsafe { __faber_clif_v1_map_len(crate::test_arena_ptr(), text_map) },
         13
@@ -359,8 +469,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
                 key,
                 TAG_INT,
                 key,
-            )
-        };
+            );
+        }
     }
     let left = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
     let right = list_new_from(crate::test_arena_ptr(), &[(TAG_INT, 41), (TAG_BOOL, 1)]);
@@ -372,8 +482,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             left as i64,
             TAG_INT,
             77,
-        )
-    };
+        );
+    }
     assert_eq!(
         unsafe {
             __faber_clif_v1_map_get(crate::test_arena_ptr(), deep_map, TAG_LIST, right as i64)
@@ -389,34 +499,36 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
                 crate::test_arena_ptr(),
                 float_map,
                 TAG_FLOAT,
-                (value as f64).to_bits() as i64,
+                f64::from(i32::try_from(value).unwrap())
+                    .to_bits()
+                    .cast_signed(),
                 TAG_INT,
                 value,
-            )
-        };
+            );
+        }
     }
     unsafe {
         __faber_clif_v1_map_set(
             crate::test_arena_ptr(),
             float_map,
             TAG_FLOAT,
-            0.0f64.to_bits() as i64,
+            0.0f64.to_bits().cast_signed(),
             TAG_INT,
             5,
-        )
-    };
+        );
+    }
     assert_eq!(
         unsafe {
             __faber_clif_v1_map_has(
                 crate::test_arena_ptr(),
                 float_map,
                 TAG_FLOAT,
-                (-0.0f64).to_bits() as i64,
+                (-0.0f64).to_bits().cast_signed(),
             )
         },
         1
     );
-    let nan = f64::NAN.to_bits() as i64;
+    let nan = f64::NAN.to_bits().cast_signed();
     unsafe {
         __faber_clif_v1_map_set(
             crate::test_arena_ptr(),
@@ -425,8 +537,8 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
             nan,
             TAG_INT,
             6,
-        )
-    };
+        );
+    }
     assert_eq!(
         unsafe { __faber_clif_v1_map_has(crate::test_arena_ptr(), float_map, TAG_FLOAT, nan) },
         0
@@ -529,7 +641,7 @@ fn arguments_skip_program_name_and_preserve_invalid_utf8() {
     ];
 
     assert_eq!(
-        capture_arguments(argv.len() as i32, argv.as_ptr()),
+        capture_arguments(i32::try_from(argv.len()).unwrap(), argv.as_ptr()),
         vec!["ordinary".to_owned(), "bad�".to_owned()]
     );
 }
@@ -540,18 +652,46 @@ fn arguments_skip_program_name_and_preserve_invalid_utf8() {
 #[test]
 fn f32_tagged_float_cells_render_and_compare_at_single_precision() {
     let rounded = f64::from(0.1f32);
-    let bits = rounded.to_bits() as i64;
+    let bits = rounded.to_bits().cast_signed();
     let list = list_new_from(
         crate::test_arena_ptr(),
-        &[(TAG_FLOAT32, bits), (TAG_FLOAT, 0.1f64.to_bits() as i64)],
+        &[
+            (TAG_FLOAT32, bits),
+            (TAG_FLOAT, 0.1f64.to_bits().cast_signed()),
+        ],
     );
     let text = list_text(unsafe { &*list });
     assert_eq!(text, "[0.1, 0.1]");
     assert!(element_equal(TAG_FLOAT32, bits, bits));
     assert_eq!(
-        element_order(TAG_FLOAT32, bits, (f64::from(0.2f32)).to_bits() as i64),
+        element_order(
+            TAG_FLOAT32,
+            bits,
+            (f64::from(0.2f32)).to_bits().cast_signed()
+        ),
         std::cmp::Ordering::Less
     );
+}
+
+#[test]
+fn root_arena_drops_heap_owning_values_before_releasing_storage() {
+    struct DropProbe<'a>(&'a std::cell::Cell<bool>);
+
+    impl Drop for DropProbe<'_> {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    let dropped = std::cell::Cell::new(false);
+    {
+        let arena = crate::Arena::new();
+        let probe = arena.put_drop(DropProbe(&dropped));
+        assert!(!dropped.get());
+        // The stored value remains at a stable, non-null arena address.
+        assert!(!probe.is_null());
+    }
+    assert!(dropped.get());
 }
 
 #[test]
@@ -571,7 +711,7 @@ fn arena_churn_measurement() {
         let text = Box::leak(bytes.into_boxed_slice());
         let mut list = Vec::new();
         for index in 0..8 {
-            list.push((TAG_INT, (round + index) as i64));
+            list.push((TAG_INT, i64::try_from(round + index).unwrap()));
         }
         black_box(text.as_ptr());
         black_box(Box::into_raw(Box::new(list)));
@@ -586,7 +726,12 @@ fn arena_churn_measurement() {
         let list = __faber_clif_v1_list_new(arena);
         for index in 0..8 {
             unsafe {
-                __faber_clif_v1_list_push(arena, list, TAG_INT, (round + index) as i64);
+                __faber_clif_v1_list_push(
+                    arena,
+                    list,
+                    TAG_INT,
+                    i64::try_from(round + index).unwrap(),
+                );
             }
         }
         black_box(text);
@@ -598,22 +743,29 @@ fn arena_churn_measurement() {
 
 #[test]
 fn repeated_small_extends_grow_geometrically_not_one_run_per_extend() {
+    const EXTENDS: usize = 5_000;
+
     let arena = Arena::new();
     let arena = std::ptr::from_ref(&arena);
     // SAFETY: the arena outlives every use here and the runtime is
     // single-threaded.
     let allocations = || unsafe { (*arena).allocations() };
 
-    const EXTENDS: usize = 5_000;
     let mut buffer = crate::arena::ArenaBuf::new();
     for value in 0..EXTENDS {
-        let element = value as i64;
+        let element = i64::try_from(value).unwrap();
         buffer.extend_from_slice(arena, std::slice::from_ref(&element));
     }
     assert_eq!(buffer.len(), EXTENDS);
     assert_eq!(buffer.as_slice()[0], 0);
-    assert_eq!(buffer.as_slice()[EXTENDS / 2], (EXTENDS / 2) as i64);
-    assert_eq!(buffer.as_slice()[EXTENDS - 1], (EXTENDS - 1) as i64);
+    assert_eq!(
+        buffer.as_slice()[EXTENDS / 2],
+        i64::try_from(EXTENDS / 2).unwrap()
+    );
+    assert_eq!(
+        buffer.as_slice()[EXTENDS - 1],
+        i64::try_from(EXTENDS - 1).unwrap()
+    );
     // Exact growth allocates one fresh run per extend and copies every live
     // element again each time (quadratic work, quadratic retained garbage);
     // geometric growth needs only a logarithmic number of runs and leaves

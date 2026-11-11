@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+grammar = ["incipit_stmt", "sit_decl"]
+term = "wrong-locale-sit"
+kind = "reject"
+category = "locale"
+summary = "A Latin local-binding keyword in an en statement names the required en keyword."
+diagnostics = ["PARSE030:wrong_locale_keyword"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    sit int value ← 1
+}

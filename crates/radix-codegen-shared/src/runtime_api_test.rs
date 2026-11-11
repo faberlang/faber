@@ -345,9 +345,9 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirTypeScript))
         .collect();
-    // The exact-integer helpers of `exact.ts`: the 24 arithmetic rows plus
-    // the literal-past-carrier trap the `number` carrier needs.
-    assert_eq!(rows.len(), 25);
+    // The exact-integer helpers of `exact.ts`, including the comparison entry
+    // that receives a float before an integer to preserve source evaluation order.
+    assert_eq!(rows.len(), 26);
     let mut spelled: Vec<String> = rows
         .iter()
         .map(|row| spell_any(Target::HirTypeScript, row))
@@ -360,6 +360,7 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         "chk",
         "chkLiteral",
         "clamp",
+        "cmpFloatInt",
         "div",
         "floatRem",
         "hi",
@@ -1068,6 +1069,7 @@ fn the_rust_trap_rows_spell_as_faber_trap_functions_and_the_crate_root_trap_type
             ("faber::Trap".to_owned(), RuntimeKind::Type),
             ("faber::trap::fail".to_owned(), RuntimeKind::Fn),
             ("faber::trap::abort".to_owned(), RuntimeKind::Fn),
+            ("faber::trap::abort_result".to_owned(), RuntimeKind::Fn),
             ("faber::trap::exit_on_trap".to_owned(), RuntimeKind::Fn),
             ("faber::trap::raise".to_owned(), RuntimeKind::Fn),
             ("faber::trap::some".to_owned(), RuntimeKind::Fn),

@@ -266,7 +266,6 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
         }
         #[cfg(feature = "hir-python")]
         Target::HirPython => {
-            #[cfg(feature = "hir-python")]
             plan_python_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }

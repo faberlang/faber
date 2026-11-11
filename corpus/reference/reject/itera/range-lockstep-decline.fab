@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A range clause cannot join multiple range sources with et."
+syntax = "for range <a>‥<b> and <c>‥<d> let <i> and <j>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["SEM008:itera_range_lockstep_sources_unsupported"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn ranges(int m, int n) → void {
+    for range 0‥m and 0‥n let i and j {
+        print i + j
+    }
+}

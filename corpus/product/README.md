@@ -26,5 +26,5 @@ live in **`corpus/reference/`**; the `faber format` fixtures in
 
 ```bash
 faber run corpus/product/regio
-faber test corpus/product/proba-canary
+faber test --device reference corpus/product/proba-canary
 ```

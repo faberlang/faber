@@ -302,7 +302,7 @@ use crate::lexer::Interner;
 use crate::locale::KeywordSurface;
 use crate::semantic::TypeTable;
 #[cfg(feature = "hir-rust")]
-use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
+use crate::semantic::{NumericWidth, Type, TypeId};
 
 /// Neutral target identity, leaf support, output mode, and package MIR route vocabulary.
 /// Definitions live in `radix-target`; an identity alone does not imply a compiled-in
@@ -1466,6 +1466,13 @@ fn generate_c_from_analyzed(
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
     r#gen.set_display_tokens(analysis.display_tokens().clone());
+    r#gen.set_discard_binding_exprs(
+        analysis
+            .presentation()
+            .discard_binding_stmts
+            .iter()
+            .map(|binding| binding.expr_id),
+    );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     let code = match host_worker_count {
         Some(count) => c::with_host_worker_count(output.code, count),
@@ -1492,6 +1499,7 @@ pub fn generate_c_cli(
     types: &TypeTable,
     interner: &Interner,
     cli_program: &crate::cli::CliProgram,
+    presentation: &radix_hir::HirPresentation,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
     {
@@ -1503,6 +1511,12 @@ pub fn generate_c_cli(
         let hir = hir.without_unavailable_declarations(interner);
         let mut r#gen = c::CCodegen::new(&hir, interner);
         r#gen.set_display_tokens(display_tokens.clone());
+        r#gen.set_discard_binding_exprs(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .map(|binding| binding.expr_id),
+        );
         // Command definitions resolve against this module's own function
         // items; a command the module lacks fails the plan build.
         let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {
@@ -1682,6 +1696,7 @@ fn emit_provider_module_code(
             tensor_edge_policy_provider_impls_to_emit: Some(&provider_emit_rows),
             tensor_edge_policy_callback_identities: &callback_identities,
             module_mode: true,
+            package_borrow_plan: None,
             cli_program: None,
             imported_function_params: None,
             imported_namespace_info: Some(namespace_info),
@@ -1926,14 +1941,26 @@ pub fn reject_unsupported_leaves(
 /// Traverse carried analyses without reopening imports; failed carriage is handled
 /// by emission rather than converted into a leaf-policy result here. Keep this walk
 /// independent of source assembly: a policy rejection must not require rendering a
-/// provider or interpreting its symbols with the consumer's interner.
+/// provider or interpreting its symbols with the consumer's interner. Shared provider
+/// subgraphs contribute routes only once.
 fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<String>) {
-    collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
-    for key in analysis.provider_keys() {
-        if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
-            collect_analysis_ad_routes(&*unit, routes);
+    fn collect(
+        analysis: &dyn CodegenAnalysis,
+        routes: &mut Vec<String>,
+        visited: &mut std::collections::HashSet<*const HirModule>,
+    ) {
+        if !visited.insert(std::ptr::from_ref(analysis.hir())) {
+            return;
+        }
+        collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
+        for key in analysis.provider_keys() {
+            if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
+                collect(&*unit, routes, visited);
+            }
         }
     }
+
+    collect(analysis, routes, &mut std::collections::HashSet::new());
 }
 
 /// Include resolver-owned imported handlers even when no local HIR body names them.
@@ -1972,9 +1999,9 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
             reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
         )]
         let ty = TypeId(index as u32);
-        // Policy floats use the same width representation as bare floats, so both
-        // must fail with the same named half-width issue until storage exists.
-        if let Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) = types.get(ty)
+        // Bare f16/bf16 values use exact f32 carriers; half-width policy cells
+        // still need a native-width representation for their store boundary.
+        if let Type::PolicyFloat(_, width) = types.get(ty)
             && matches!(width, NumericWidth::F16 | NumericWidth::BF16)
         {
             let issue = match width {

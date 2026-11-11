@@ -116,6 +116,13 @@ pub struct KernelRequirement {
     pub tier: KernelTier,
     /// One admission row per entry of [`DEVICE_TARGETS`], in that order.
     pub target_reports: Vec<KernelTargetRequirement>,
+    /// The integer intermediates whose exact range leaves the portable 32-bit
+    /// envelope while their own type is narrower, and which fit the signed
+    /// 64-bit carrier, by expression span. Math happens without width until
+    /// the store, so device lowering computes each in the `i64` carrier and
+    /// checks its store; a target with wide values admits them on that basis.
+    /// Spans may originate in a transitive callee's body.
+    pub carried_intermediates: Vec<Span>,
 }
 
 /// Target-local numeric and call-graph facts used by reporting and admission.
@@ -260,12 +267,11 @@ pub enum KernelRangeExpr {
 
 /// An implicit trapping store whose value is not statically proven to fit.
 ///
-/// The requirement is explicit because the device must lower such a store as
-/// a guarded one — raising the implicit-store trap through the error flag the
-/// host reads at the launch boundary — instead of wrapping silently. Ordinary
-/// body analysis pairs it with `OptionFRequired`, which closes every target
-/// and projects to a semantic error. Specialization merging unions these
-/// requirements separately from its intersection of failure reasons.
+/// The store is admitted (ruling 18, option F): the device lowers it as a
+/// guarded store that raises the implicit-store trap through the fault record
+/// the host reads at the launch boundary, never wrapping silently. The row
+/// records where a kernel pays for that check. Specialization merging unions
+/// these requirements separately from its intersection of failure reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelTrappingStore {
     /// The store's source span.
@@ -320,10 +326,11 @@ pub enum KernelRequirementFailure {
         /// unrepresentable computed value.
         range: KernelValueRange,
     },
-    /// A store's interval is disjoint from its destination range, or has a
-    /// fixed endpoint outside it. An interval endpoint outside the slot does
-    /// not prove that every concrete store traps. Projected as a language
-    /// error when a matching-span width row is available.
+    /// A store's interval is disjoint from its destination range: no value
+    /// it can produce fits, so every execution of the store would trap (a
+    /// fact that fails the build, as a constant that cannot fit does).
+    /// Projected as a language error when a matching-span width row is
+    /// available.
     StoreOutOfRange {
         /// The store.
         span: Span,
@@ -359,14 +366,12 @@ pub enum KernelRequirementFailure {
         /// The deferred width.
         width: NumericWidth,
     },
-    /// A store is neither proven to fit nor reduced by a word policy, so the
-    /// device must lower it as a guarded store that raises the implicit-store
-    /// trap through the host-read error flag. That lowering is not part of
-    /// the built device surface, so the requirement stays explicit and the
-    /// device path stays closed. `language_errors` also projects this
-    /// requirement as an unproven trapping-store error.
-    OptionFRequired {
-        /// The store.
+    /// An implicit store needs a device-side range check that this target
+    /// does not lower. Metal and the CPU device implement the checked store;
+    /// other text/device targets fail closed instead of emitting a wrapping
+    /// store.
+    CheckedStoreLoweringUnsupported {
+        /// The checked store.
         span: Span,
         /// The destination cell's width.
         width: NumericWidth,
@@ -477,11 +482,6 @@ fn language_failure(
                 args: vec![("width", width.faber_marker().to_string())],
             })
         }
-        KernelRequirementFailure::OptionFRequired { span, width } => Some(LanguageDiagnostic {
-            issue: ISSUE_TRAPPING_STORE,
-            span: *span,
-            args: vec![("width", width.faber_marker().to_string())],
-        }),
         KernelRequirementFailure::RecursiveCall
         | KernelRequirementFailure::CalleeNotAdmitted { .. }
         | KernelRequirementFailure::DivideByZeroPossible { .. }
@@ -489,7 +489,8 @@ fn language_failure(
         | KernelRequirementFailure::SaturatingLoweringDeferred { .. }
         | KernelRequirementFailure::TensorEdgePolicyDeferred { .. }
         | KernelRequirementFailure::UnsupportedIntegerWidth { .. }
-        | KernelRequirementFailure::UnsupportedFloatWidth { .. } => None,
+        | KernelRequirementFailure::UnsupportedFloatWidth { .. }
+        | KernelRequirementFailure::CheckedStoreLoweringUnsupported { .. } => None,
     }
 }
 
@@ -1242,6 +1243,11 @@ fn analyze_kernel(
             &trapping_stores,
             recursive,
         ),
+        carried_intermediates: wide_intermediates
+            .iter()
+            .filter(|(_, range, native)| !*native && wide_lane_width(range) == NumericWidth::I64)
+            .map(|(span, _, _)| *span)
+            .collect(),
     }
 }
 
@@ -1265,12 +1271,25 @@ fn target_rows(
             if recursive {
                 target_failures.push(KernelRequirementFailure::RecursiveCall);
             }
-            // A wide intermediate is accepted only when its expression type
-            // already holds the whole range and the target permits wide
-            // values. Do not assume that lowering widens a narrower source
-            // type merely because the mathematical result needs another lane.
+            if !target.lowers_checked_implicit_store() {
+                target_failures.extend(trapping_stores.iter().map(|store| {
+                    KernelRequirementFailure::CheckedStoreLoweringUnsupported {
+                        span: store.span,
+                        width: store.width,
+                    }
+                }));
+            }
+            // A wide intermediate is accepted on a target with wide values
+            // when its range fits the signed 64-bit carrier: either its
+            // expression type is already that lane, or it is narrow integer
+            // arithmetic, which the device computes in the carrier and checks
+            // at the store (`radix_mir::wide_carriers`, the `NarrowStore`
+            // checked site). An unsigned range past the signed carrier needs a
+            // native `u64` expression.
             for (span, range, native) in wide_intermediates {
-                if *native && target.supports_wide_kernel_values() {
+                if (*native || wide_lane_width(range) == NumericWidth::I64)
+                    && target.supports_wide_kernel_values()
+                {
                     continue;
                 }
                 target_failures.push(KernelRequirementFailure::UnsupportedIntegerWidth {
@@ -3173,11 +3192,12 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// The bounds a counted range gives its binder. A positive step only skips
-    /// values: `a ‥ b step s` visits a subset of what `a ‥ b` visits, so the
-    /// unit-step bounds hold. Only a positive literal step is modeled, the form
-    /// device lowering admits (it needs no run-time step check); any other step
-    /// conservatively yields unknown.
+    /// The bounds a counted range gives its binder. A written step must be
+    /// positive: one that is not fails the range's run-time check before the
+    /// first iteration, and a positive step only skips values, so
+    /// `a ‥ b step s` visits a subset of what `a ‥ b` visits and the
+    /// unit-step bounds hold for any step. A literal step that is not
+    /// positive can never run the body, so it gives no bounds.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
             start,
@@ -3190,7 +3210,8 @@ impl BodyFacts<'_> {
         };
         if step
             .as_deref()
-            .is_some_and(|step| crate::passes::const_int_value(step).is_none_or(|step| step <= 0))
+            .and_then(crate::passes::const_int_value)
+            .is_some_and(|step| step <= 0)
         {
             return AbstractRange::unknown();
         }
@@ -3615,9 +3636,9 @@ impl BodyFacts<'_> {
     }
 
     /// Store check with the safety fact used for mutable-local range recovery.
-    /// Static out-of-range stores are not guarded; an unknown exact store is
-    /// counted as bounded only because it records the explicit trapping-store
-    /// requirement (which still refuses the kernel until lowering exists).
+    /// A store no value of which can fit is a build error. Any other store not
+    /// proven to fit is a guarded trapping store (option F): its result is
+    /// bounded by the slot, because a value outside it never gets stored.
     fn check_store_status(
         &mut self,
         span: Span,
@@ -3637,8 +3658,6 @@ impl BodyFacts<'_> {
         let Some(value_range) = value.0.as_ref() else {
             self.trapping_stores
                 .push(KernelTrappingStore { span, width });
-            self.failures
-                .push(KernelRequirementFailure::OptionFRequired { span, width });
             return (AbstractRange(Some(slot_range)), true);
         };
         let (Some(slot_min), Some(slot_max)) =
@@ -3657,7 +3676,7 @@ impl BodyFacts<'_> {
             || maximum.maximum.is_some_and(|maximum| maximum < slot_min);
         let proven = minimum.minimum.is_some_and(|minimum| minimum >= slot_min)
             && maximum.maximum.is_some_and(|maximum| maximum <= slot_max);
-        if impossible || fixed_endpoint_out_of_range {
+        if impossible {
             self.failures
                 .push(KernelRequirementFailure::StoreOutOfRange {
                     span,
@@ -3667,7 +3686,7 @@ impl BodyFacts<'_> {
         } else if proven {
             // The full abstract interval fits the destination cell.
             (AbstractRange(Some(value_range.clone())), true)
-        } else if contains_shape(value_range) {
+        } else if contains_shape(value_range) && !fixed_endpoint_out_of_range {
             // Symbolic: keep the store only as a launch condition when some
             // extent values could still fit; a range no extent can fit is a
             // certain refusal.
@@ -3689,8 +3708,6 @@ impl BodyFacts<'_> {
         } else {
             self.trapping_stores
                 .push(KernelTrappingStore { span, width });
-            self.failures
-                .push(KernelRequirementFailure::OptionFRequired { span, width });
             (AbstractRange(Some(slot_range)), true)
         }
     }

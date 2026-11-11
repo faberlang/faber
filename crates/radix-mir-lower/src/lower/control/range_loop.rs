@@ -2,19 +2,19 @@
 //! carrier edges, and the guarded increment.
 
 use super::{
-    BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirRangeKind,
-    HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId,
-    MirOperand, MirPlace, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirUnOp,
-    MirValueKind, Primitive, RangeGuardParts, RangeIteraLowering, RangeProductAxis, Span, Symbol, Type,
-    coordinate_type,
+    BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
+    HirExpressionLoweringVisitor, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError,
+    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement, MirStatementKind,
+    MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts, RangeIteraLowering,
+    RangeIteraOutcome, RangeProductAxis, Span, Symbol, Type, coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
-    /// Evaluate start/end/step once and build a sign-split numeric range walk.
-    /// Use the body's binder type if found, otherwise infer the counter carrier from
-    /// bounds. Mutable binders copy the counter; continue increments, break exits.
-    /// Failed bound/step lowering stops before constructing the loop body.
-    pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<()> {
+    /// Evaluate start/end/step once, then any optional reduction identity, and build a sign-split
+    /// numeric range walk. Use the body's binder type if found, otherwise infer the counter
+    /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
+    /// Failed bound/step/identity lowering stops before constructing the loop body.
+    pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
         let index_ty = coordinate_type(range.body, range.binding).map_or_else(
             || self.range_index_ty(&[Some(range.start), Some(range.end), range.step]),
             MirType::semantic,
@@ -40,13 +40,23 @@ impl FunctionBuilder<'_> {
         self.locals
             .push(MirLocalDecl { id: step_local, name: None, ty: index_ty, mutable: false, span: range.span });
 
+        // The start may terminate (for example through an error-channel exit); never
+        // append evaluation of the remaining source or identity to that closed path.
         self.lower_expr_to_destination(range.start, MirPlace::local(index), index_ty)?;
+        if !self.current_is_open() {
+            return None;
+        }
         self.lower_expr_to_destination(range.end, MirPlace::local(end_local), index_ty)?;
         if !self.current_is_open() {
             return None;
         }
-
         let cond_id = self.fresh_block(range.span);
+        // The identity is a one-time continuation of successful source setup,
+        // never a loop back-edge target. Ranges without an identity keep their CFG.
+        let identity_setup = range
+            .identity
+            .map(|identity| (self.fresh_block(identity.span), identity));
+        let setup_exit = identity_setup.map_or(cond_id, |(id, _)| id);
         let facts = self.range_facts(range.start, range.end, range.step, index_ty);
         // The increment guard's loop-invariant parts (the stride's sign and
         // the carrier brink) are computed once, before the walk, wherever the
@@ -59,7 +69,7 @@ impl FunctionBuilder<'_> {
             self.range_carrier_edges(index_ty)
         };
         let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(range.span));
-        let stride_settling_exit = guard_setup_id.unwrap_or(cond_id);
+        let stride_settling_exit = guard_setup_id.unwrap_or(setup_exit);
         self.lower_range_step(
             index,
             end_local,
@@ -79,13 +89,26 @@ impl FunctionBuilder<'_> {
                     carrier_min,
                     carrier_max,
                     facts.ascending_walk(),
-                    cond_id,
+                    setup_exit,
                     bivalens,
                     index_ty,
                     range.span,
                 ))
             }
             _ => None,
+        };
+
+        let identity = match identity_setup {
+            Some((setup_id, identity)) => {
+                self.switch_to(setup_id);
+                let value = self.lower_expr_value(identity)?;
+                if !self.current_is_open() {
+                    return None;
+                }
+                self.terminate_current(MirTerminatorKind::Goto(cond_id), identity.span);
+                Some(value)
+            }
+            None => None,
         };
 
         let body_id = self.fresh_block(range.body.span);
@@ -131,7 +154,7 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(after_id);
-        Some(())
+        Some(RangeIteraOutcome { identity })
     }
 
     /// Lower a nonempty Cartesian range product, first range outermost.

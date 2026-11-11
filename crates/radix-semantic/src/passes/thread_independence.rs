@@ -1063,9 +1063,8 @@ fn coordinate(aliases: &Aliases, expr: &HirExpression) -> Option<Coordinate> {
 }
 
 /// Expand one index expression using memoized initializer coordinates and checked arithmetic.
-/// The `depth > 64` entry guard returns `None`, but recursive calls forward `depth` unchanged.
-/// Unlike initializer expansion, this walk has no decreasing node budget; the guard does not
-/// currently bound syntactic recursion. `coordinate` starts each walk with depth zero.
+/// Recursive descent increments depth; the `depth > 64` guard declines excessively nested
+/// expressions rather than allowing an unbounded walk over a deeply nested HIR tree.
 fn coordinate_at(aliases: &Aliases, expr: &HirExpression, depth: usize) -> Option<Coordinate> {
     if depth > 64 {
         return None;
@@ -1082,21 +1081,21 @@ fn coordinate_at(aliases: &Aliases, expr: &HirExpression, depth: usize) -> Optio
                 .cloned()
                 .unwrap_or_else(|| Coordinate::variable(*def)),
         ),
-        HirExpressionKind::Widen { operand, .. } => coordinate_at(aliases, operand, depth),
+        HirExpressionKind::Widen { operand, .. } => coordinate_at(aliases, operand, depth + 1),
         HirExpressionKind::Conversio {
             source,
             implicit: Some(_),
             ..
-        } => coordinate_at(aliases, source, depth),
+        } => coordinate_at(aliases, source, depth + 1),
         HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs) => {
-            coordinate_at(aliases, lhs, depth)?.plus(&coordinate_at(aliases, rhs, depth)?)
+            coordinate_at(aliases, lhs, depth + 1)?.plus(&coordinate_at(aliases, rhs, depth + 1)?)
         }
         HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs) => {
-            coordinate_at(aliases, lhs, depth)?.minus(&coordinate_at(aliases, rhs, depth)?)
+            coordinate_at(aliases, lhs, depth + 1)?.minus(&coordinate_at(aliases, rhs, depth + 1)?)
         }
         HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
-            let lhs = coordinate_at(aliases, lhs, depth)?;
-            let rhs = coordinate_at(aliases, rhs, depth)?;
+            let lhs = coordinate_at(aliases, lhs, depth + 1)?;
+            let rhs = coordinate_at(aliases, rhs, depth + 1)?;
             // A product of two variables is not affine: no coefficient.
             if lhs.terms.is_empty() {
                 rhs.scaled(lhs.offset)
@@ -1107,7 +1106,7 @@ fn coordinate_at(aliases: &Aliases, expr: &HirExpression, depth: usize) -> Optio
             }
         }
         HirExpressionKind::Unary(HirUnOp::Neg, operand) => {
-            coordinate_at(aliases, operand, depth)?.scaled(-1)
+            coordinate_at(aliases, operand, depth + 1)?.scaled(-1)
         }
         _ => None,
     }
@@ -1764,6 +1763,21 @@ impl HirVisitor for BodyProof<'_> {
             // A reduction folds inside the iteration: its accumulator is not
             // loop-carried state, and its pure term reads the source at the
             // reduction's own coordinates, so a written source still fails.
+            // A range source yields values, not storage: its term body runs as a sequential
+            // counted loop inside the lane, exactly as `for range` does.
+            HirExpressionKind::Reduction {
+                source,
+                filum: None,
+                binding: Some((binding, _)),
+                body: Some(body),
+                identity,
+                ..
+            } if matches!(source.kind, HirExpressionKind::Intervallum { .. }) => {
+                self.nested_loop(false, &[], *binding, false, source, body);
+                if let Some(identity) = identity {
+                    self.visit_expr(identity);
+                }
+            }
             HirExpressionKind::Reduction {
                 source,
                 coordinates,

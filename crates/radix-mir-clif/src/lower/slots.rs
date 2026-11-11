@@ -2,20 +2,105 @@
 //! function references, literal data, runtime calls, field/variant slots, element tags and bits.
 
 use super::{
-    Decline, FuncRef, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirConstant,
-    MirFunctionId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, Primitive, Rep,
-    RuntimeSymbol, Slot, Type, TypeId, TypeTable, Value, Variable, abi, convert, resolve,
-    rounds_f32, types,
+    AbiParam, AbiTy, ClType, DataDescription, DataId, Decline, FuncId, FuncRef, FunctionLower,
+    InstBuilder, Linkage, Lowered, MemFlagsData, MirConstant, MirFunctionId, MirOperand, MirPlace,
+    MirPlaceBase, MirProjection, MirType, Module, ModuleState, Primitive, Rep, RuntimeSymbol, Slot,
+    Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error, resolve, rounds_f32,
+    types,
 };
+
+/// Use the ISA pointer type for runtime pointer parameters.
+fn abi_ty(ty: AbiTy, pointer: ClType) -> ClType {
+    match ty {
+        AbiTy::I8 => types::I8,
+        AbiTy::I32 => types::I32,
+        AbiTy::I64 => types::I64,
+        AbiTy::F64 => types::F64,
+        AbiTy::Ptr => pointer,
+    }
+}
+
+impl ModuleState<'_> {
+    /// Cache imports; only process `MAIN` omits the arena.
+    pub(super) fn runtime_id(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncId> {
+        if let Some(found) = self.runtime.get(symbol.name) {
+            return Ok(*found);
+        }
+        let mut signature = self.module.make_signature();
+        if symbol.name != abi::MAIN.name {
+            signature.params.push(AbiParam::new(self.pointer));
+        }
+        for param in symbol.params {
+            signature
+                .params
+                .push(AbiParam::new(abi_ty(*param, self.pointer)));
+        }
+        if let Some(ret) = symbol.ret {
+            signature
+                .returns
+                .push(AbiParam::new(abi_ty(ret, self.pointer)));
+        }
+        let id = self
+            .module
+            .declare_function(symbol.name, Linkage::Import, &signature)
+            .map_err(cranelift_error)?;
+        self.runtime.insert(symbol.name, id);
+        Ok(id)
+    }
+
+    /// Deduplicate text: native-endian `i64` byte length, then bytes, aligned to eight.
+    pub(super) fn text_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
+        if let Some(found) = self.texts.get(bytes) {
+            return Ok(*found);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(cranelift_error)?;
+        let mut body = Vec::with_capacity(abi::TEXT_HEADER + bytes.len());
+        body.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
+        body.extend_from_slice(bytes);
+        let mut description = DataDescription::new();
+        description.define(body.into_boxed_slice());
+        description.set_align(8);
+        self.module
+            .define_data(id, &description)
+            .map_err(cranelift_error)?;
+        self.texts.insert(bytes.to_vec(), id);
+        Ok(id)
+    }
+
+    /// Deduplicate raw pointer/length bytes, without header or terminator.
+    pub(super) fn string_data(&mut self, bytes: &[u8]) -> Lowered<DataId> {
+        if let Some(found) = self.strings.get(bytes) {
+            return Ok(*found);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(cranelift_error)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.to_vec().into_boxed_slice());
+        self.module
+            .define_data(id, &description)
+            .map_err(cranelift_error)?;
+        self.strings.insert(bytes.to_vec(), id);
+        Ok(id)
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Use a dummy `i8` for unit so slot lookups remain total.
-    pub(super) fn declare(&mut self, slot: Slot, rep: Rep) {
+    pub(super) fn declare(&mut self, slot: Slot, rep: Rep, ty: MirType) {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.insert(slot, (variable, rep));
             if rep == Rep::Tensor {
                 self.tensor_slots.push(slot);
+            } else if rep == Rep::Tuple
+                && super::device::tuple_tensor_payload(self.state.input.types, ty.semantic_id())
+            {
+                self.tuple_slots.push(variable);
             }
         } else {
             let variable = self.builder.declare_var(types::I8);
@@ -217,6 +302,7 @@ impl FunctionLower<'_, '_> {
         match resolve(self.state.input.types, list.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::Queue(element)
             | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 convert::byte_element(self.state.input.types)
@@ -239,6 +325,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn struct_def(&self, ty: MirType) -> Lowered<radix_hir::DefId> {
         match resolve(self.state.input.types, ty.semantic_id()) {
             Type::Struct(def) => Ok(*def),
+            Type::Applied(base, _) => self.struct_def(MirType::semantic(*base)),
             _ => Err(Decline::new("field of a non-genus")),
         }
     }
@@ -255,6 +342,7 @@ impl FunctionLower<'_, '_> {
         named.sort_by(|a, b| a.0.cmp(&b.0));
         Some(named)
     }
+
     /// Find field position/type for anonymous, nominal or shared-enum fields.
     pub(super) fn field_slot(
         &self,
@@ -285,6 +373,38 @@ impl FunctionLower<'_, '_> {
             .and_then(|fields| fields.get(&name))
             .copied()
             .ok_or_else(|| Decline::new("unknown field"))?;
+        let field_ty =
+            if let Type::Applied(_, args) = resolve(self.state.input.types, ty.semantic_id()) {
+                let params = meta
+                    .type_params
+                    .get(&def)
+                    .ok_or_else(|| Decline::new("applied struct parameters missing"))?;
+                if params.len() != args.len() {
+                    return Err(Decline::new("applied struct argument count mismatch"));
+                }
+                let mut bindings = radix_mir::MirGenericBindings::default();
+                let mut shapes = radix_mir::generic::MirShapeBindings::default();
+                for (param, arg) in params.iter().zip(args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            bindings.insert(*param, MirType::semantic(*id));
+                        }
+                        radix_types::AppliedArg::Size(index) => {
+                            shapes.insert(*param, *index);
+                        }
+                    }
+                }
+                radix_mir::generic::instantiate_existing_generic_type_with_shapes(
+                    self.state.input.types,
+                    field_ty,
+                    &bindings,
+                    &shapes,
+                    radix_lexer::Span::default(),
+                )
+                .map_err(|error| Decline::new(error.message))?
+            } else {
+                field_ty
+            };
         Ok((index, field_ty))
     }
 

@@ -563,7 +563,12 @@ impl TypeChecker<'_> {
             }
             (Type::Primitive(a), Type::Primitive(b)) if a == b => return left,
             (Type::Array(a), Type::Array(b)) => {
+                // A list of tensors relates its elements through the first one; only an
+                // outermost list, with no record path above it, names such a carrier.
+                let outer = !self.current_shape_element && self.current_shape_fields.is_empty();
+                self.current_shape_element |= outer;
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
+                self.current_shape_element &= !outer;
                 return self.types.array(inner);
             }
             (Type::Queue(a), Type::Queue(b)) => {

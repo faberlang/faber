@@ -100,10 +100,6 @@ pub struct FaberManifest {
     /// Format-command settings (`[format]`): the opt-in wrap width.
     #[serde(default)]
     pub format: ManifestFormat,
-
-    /// Run-command settings (`[run]`): strict engine mode.
-    #[serde(default)]
-    pub run: ManifestRun,
 }
 
 /// The `faber run --device` / `[device] device` value set.
@@ -351,20 +347,6 @@ pub struct ManifestFormat {
     /// or disables wrapping if no override is supplied. A raw value lets
     /// `manifest_format_width` reject zero, negative, or non-integer values by key.
     pub width: Option<toml::Value>,
-}
-
-/// `[run]` settings for `faber run` (product view only).
-///
-/// The `radix-program` compiler projection tolerates `[run]` as an unknown product table; only
-/// this view declares and validates its shape.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ManifestRun {
-    /// Refuse every slow engine fallback instead of announcing it: a run that would land on the
-    /// MIR interpreter, or run a kernel on the interpreted lane engine, fails with a nonzero
-    /// exit and the same reason. Defaults to `false`; the effective value is `ORed` with the
-    /// command's `--strict-engine` flag.
-    pub strict_engine: bool,
 }
 
 // Keep serde defaults in one literal-to-owned-string adapter; defaults are still subject
@@ -707,20 +689,6 @@ pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
             .ok()
             .flatten()
             .is_some_and(|(manifest, _)| manifest.device.safe)
-}
-
-/// Resolve strict engine mode: the `--strict-engine` flag, or the `[run] strict-engine` key of
-/// the manifest that owns `input_path`.
-///
-/// The flag can only turn the mode on, as `--safe` does. A missing manifest, failed discovery or
-/// a product-view read failure resolves to `false`: strict mode is a request, so an unreadable
-/// manifest does not enable it, and the run itself reports the manifest failure.
-pub fn resolve_strict_engine(cli_strict: bool, input_path: &Path) -> bool {
-    cli_strict
-        || input_manifest(input_path)
-            .ok()
-            .flatten()
-            .is_some_and(|(manifest, _)| manifest.run.strict_engine)
 }
 
 /// Resolve the explicit CUDA libdevice path for the package that owns

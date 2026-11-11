@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+term = "reducta-range-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+summary = "A range source has no buckets, so `per` is refused."
+diagnostics = ["SEM010:reducta_range_source_grouped"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# This exemplum intentionally fails to compile. A range source has no buckets, so `per` is refused.
+main {
+    print reduce via sum from 0 ‥ 4 per 0 let k { return k }
+}

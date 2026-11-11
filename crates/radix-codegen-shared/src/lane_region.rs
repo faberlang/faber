@@ -25,8 +25,10 @@ pub enum LaneRegionKind {
 pub struct LaneRegionSelection<'hir> {
     /// Original outer region-bearing expression, including supported wrappers.
     pub expression: &'hir HirExpression,
-    /// Underlying lane binder identity and interned name.
-    pub lane_binding: (DefId, Symbol),
+    /// Underlying lane binder identity and interned name. `None` for a grouped reduction
+    /// written without `thread lane let … { … }`: its term is the element itself, and no source
+    /// name refers to the lane.
+    pub lane_binding: Option<(DefId, Symbol)>,
     /// Whether the expression is an iteration or reduction.
     pub kind: LaneRegionKind,
 }
@@ -99,14 +101,10 @@ pub fn select_lane_region(
         });
     }
     let (kind, lane_binding) = if let Some(reduction) = grid_reduction_from_expr(first) {
-        let HirExpressionKind::Reduction {
-            filum: Some(binding),
-            ..
-        } = &reduction.kind
-        else {
+        let HirExpressionKind::Reduction { filum, .. } = &reduction.kind else {
             return Ok(None);
         };
-        (LaneRegionKind::Reduction, *binding)
+        (LaneRegionKind::Reduction, *filum)
     } else {
         let HirExpressionKind::Itera {
             filum: Some(binding),
@@ -116,7 +114,7 @@ pub fn select_lane_region(
         else {
             return Ok(None);
         };
-        (LaneRegionKind::Iteration, *binding)
+        (LaneRegionKind::Iteration, Some(*binding))
     };
     Ok(Some(LaneRegionSelection {
         expression: first,
@@ -167,19 +165,28 @@ fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
     ) {
         return Some(expr);
     }
+    // `x ← reduce …` and `out ⇇ reduce …` both hand the reduction's result to a destination;
+    // a device body forwards the copy-into to its output buffer.
     let candidate = match &expr.kind {
-        HirExpressionKind::Assign(_, value) => value.as_ref(),
+        HirExpressionKind::Assign(_, value) | HirExpressionKind::CopyInto { value, .. } => {
+            value.as_ref()
+        }
         _ => expr,
     };
     grid_reduction_from_expr(candidate).map(|_| candidate)
 }
 
+/// A grouped reduction a device runs as one whole-grid collective: `sum`, `count`, `max` or
+/// `min`, with or without a `thread lane let … { … }` term (without one, the term is the
+/// element itself).
 fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     matches!(
         &expr.kind,
         HirExpressionKind::Reduction {
-            op: HirReductionOp::Sum | HirReductionOp::Count,
-            filum: Some(_),
+            op: HirReductionOp::Sum
+                | HirReductionOp::Count
+                | HirReductionOp::Max
+                | HirReductionOp::Min,
             group: Some(_),
             ..
         }

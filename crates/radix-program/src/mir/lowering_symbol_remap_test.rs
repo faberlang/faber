@@ -8,7 +8,9 @@
 use super::*;
 
 const HELPER: &str = r"@ public
-fn dot(list<int> a, list<int> b) → int {
+fn dot() → int {
+    let list<int> a ← [1, 2]
+    let list<int> b ← [3, 4]
     mut int sum ← 0
     for from a and b let x and y {
         sum ← sum + x * y
@@ -20,7 +22,7 @@ fn dot(list<int> a, list<int> b) → int {
 const MAIN: &str = r#"import from "./helper" helper
 
 main {
-    print helper.dot([1, 2], [3, 4])
+    print helper.dot()
 }
 "#;
 

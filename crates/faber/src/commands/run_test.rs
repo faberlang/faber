@@ -51,7 +51,6 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         stats_file: None,
         shuffle_seed: None,
         debug: false,
-        strict_engine: false,
         no_diagnostics: false,
         deny_warnings: false,
         deny: Vec::new(),
@@ -324,6 +323,7 @@ fn route_selection_retired_backend_key_is_refused_naming_device() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_rejects_the_retired_backend_flag() {
     let dir = temp_dir("device-retired-backend-flag");
     std::fs::write(dir.join("main.fab"), "main { print 1 }\n").expect("write entry");
@@ -516,6 +516,7 @@ fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn emitted_target_reference_device_refuses_threads_by_issue_name() {
     let dir = temp_dir("emitted-reference-threads");
     let source = dir.join("main.fab");
@@ -575,6 +576,7 @@ fn run_threads_clap_accepts_positive_and_rejects_zero() {
 
 #[cfg(all(feature = "device-runtime", target_os = "macos"))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing() {
     if radix_device_metal::system_devices().is_empty() {
         eprintln!("no Metal device enumerated; skipping strict JIT statistics proof");
@@ -601,10 +603,7 @@ main {
     let entry = dir.path().join("main.fab");
     std::fs::write(&entry, PROGRAM).expect("write launch-heavy program");
 
-    let strict = run_faber_binary(
-        dir.path(),
-        &["--device", "metal", "--strict-engine", "--stats"],
-    );
+    let strict = run_faber_binary(dir.path(), &["--device", "metal", "--stats"]);
     assert!(
         strict.status.success(),
         "{}",
@@ -629,16 +628,7 @@ main {
 
     let file = dir.path().join("strict-stats.json");
     let file_arg = file.to_str().expect("UTF-8 stats path");
-    let file_run = run_faber_binary(
-        dir.path(),
-        &[
-            "--device",
-            "metal",
-            "--strict-engine",
-            "--stats-file",
-            file_arg,
-        ],
-    );
+    let file_run = run_faber_binary(dir.path(), &["--device", "metal", "--stats-file", file_arg]);
     assert!(
         file_run.status.success(),
         "{}",
@@ -649,27 +639,18 @@ main {
         serde_json::from_slice(&std::fs::read(&file).expect("read stats file"))
             .expect("stats-file JSON");
 
+    // `--shuffle-seed` is an interpreter-only option: without `--device reference` the run is
+    // refused before any kernel launches, never measured on the interpreter.
     let interpreted = run_faber_binary(
         dir.path(),
         &["--device", "metal", "--shuffle-seed", "0", "--stats"],
     );
+    assert_eq!(interpreted.status.code(), Some(69));
     assert!(
-        interpreted.status.success(),
+        String::from_utf8_lossy(&interpreted.stderr).contains("ENGINE001"),
         "{}",
         String::from_utf8_lossy(&interpreted.stderr)
     );
-    let interpreted_stdout = String::from_utf8_lossy(&interpreted.stdout);
-    let interpreted_marker = interpreted_stdout
-        .find(crate::commands::run_stats::STATS_MARKER)
-        .expect("interpreted stats artifact");
-    let interpreted_artifact: serde_json::Value = serde_json::from_str(
-        interpreted_stdout[interpreted_marker + crate::commands::run_stats::STATS_MARKER.len()..]
-            .trim()
-            .lines()
-            .next()
-            .expect("interpreted stats JSON line"),
-    )
-    .expect("interpreted stats JSON");
 
     let counters = |artifact: &serde_json::Value| {
         let runtime = &artifact["device"]["runtime"];
@@ -711,7 +692,6 @@ main {
             .is_some()
     );
     assert_eq!(strict_counters, counters(&file_artifact));
-    assert_eq!(strict_counters, counters(&interpreted_artifact));
     let timed_launches = strict_artifact["device"]["timed_launches"]
         .as_u64()
         .expect("timed launch count");
@@ -726,6 +706,7 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     let dir = temp_dir("engine-lines");
     let entry = dir.join("main.fab");
@@ -776,6 +757,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
     let dir = temp_dir("kernel-engine-stats");
     let src = dir.join("src");
@@ -905,6 +887,7 @@ fn assert_stats_device_run_follows_d4(output: &std::process::Output, stats_file:
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn route_stats_cli_device_run_follows_d4_without_the_retired_refusal() {
     let dir = temp_dir("stats-cli-device-metal-cli-d4");
     std::fs::write(dir.join("main.fab"), "main { print 1 }\n").expect("write entry");
@@ -919,6 +902,7 @@ fn route_stats_cli_device_run_follows_d4_without_the_retired_refusal() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn route_stats_manifest_device_run_follows_d4_without_the_retired_refusal() {
     let dir = temp_dir("stats-manifest-metal-d4");
     std::fs::create_dir_all(dir.join("src")).expect("create src");
@@ -1196,6 +1180,7 @@ fn write_single_file_cli_tool(dir: &Path) -> PathBuf {
 /// The single-file run must bind `@ cli` operands through the shared package
 /// CLI planning: `-- Anna` after the entry path reaches `args.who`.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_cli_run_binds_operands_after_double_dash() {
     let dir = temp_dir("single-file-cli");
     let entry = write_single_file_cli_tool(&dir);
@@ -1220,6 +1205,7 @@ fn single_file_cli_run_binds_operands_after_double_dash() {
 /// pack and `--no-diagnostics` preserves that compact form), naming the CLI
 /// surface that shared package planning rejected.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_cli_run_missing_operand_refuses_by_name() {
     let dir = temp_dir("single-file-cli");
     let entry = write_single_file_cli_tool(&dir);
@@ -1248,6 +1234,7 @@ fn single_file_cli_run_missing_operand_refuses_by_name() {
 /// A plain single-file run (`main exit N`, no `@ cli`) must apply the entry
 /// exit code as the process status, with the body running first.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_exit_code_literal() {
     let dir = temp_dir("single-file-exit-literal");
     let entry = dir.join("gate.fab");
@@ -1271,6 +1258,7 @@ fn single_file_exit_code_literal() {
 /// exit code() + 1`) must evaluate the expression and apply it as the process
 /// status, not drop it or fall back to the planned constant.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_exit_code_cli_expression() {
     let dir = temp_dir("single-file-exit-expr");
     let entry = dir.join("expr.fab");
@@ -1453,21 +1441,18 @@ fn device_mode_source_run_config_retains_selected_policy() {
     }
 }
 
-// ── default-engine routing: which options keep the interpreter, and why ─────
+// ── default-engine routing: which options would reach the interpreter, and why (refused) ─────
 
 #[cfg(feature = "mir-clif")]
 mod default_engine_fallback_tests {
     use super::*;
     use faber_cli::engine_route::HostFallback;
 
-    /// The reason the no-target route leaves `path` to the interpreter, `None` for the oracle or
-    /// a failure the interpreter reports itself. None of these inputs is a kernel program, so the
-    /// route never finishes the run itself.
+    /// The reason the no-target route would land `path` on the interpreter, which `cmd_run`
+    /// refuses with `ENGINE001`; `None` for the oracle or a failure the interpreter route reports
+    /// itself before any program code runs.
     fn interpreter_reason(args: &RunArgs, path: &Path) -> Option<HostFallback> {
-        match default_engine_route(args, path, radix::services::DiagnosticMode::Normal) {
-            EngineRoute::Interpret(reason) => reason,
-            EngineRoute::Finished => panic!("a kernel-free input must not finish in the JIT route"),
-        }
+        default_engine_route(args, path, radix::services::DiagnosticMode::Normal)
     }
 
     fn plain_file(label: &str, text: &str) -> (TestTempDir, PathBuf) {
@@ -1506,6 +1491,7 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
     fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/reference/type/sermo/sermo-channel.fab")
@@ -1519,17 +1505,15 @@ mod default_engine_fallback_tests {
         assert!(stderr.contains("runtime call Sermo"), "{stderr}");
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
-        let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+        let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
         assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
         assert_eq!(diagnostic.issue(), Some("refused"));
         assert!(diagnostic.args.contains(&DiagnosticArg::new(
             "detail",
             "clif-jit declined: test decline detail"
         )));
-        assert!(diagnostic.args.contains(&DiagnosticArg::new(
-            "guidance",
-            "; use `--device reference` to run on the interpreter"
-        )));
+        // Reference guidance is the renderer's contract; code, issue and detail identify
+        // this refusal independently of the diagnostic wording.
 
         let reference = run_faber_binary(&path, &["--device", "reference"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");

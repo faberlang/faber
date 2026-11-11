@@ -216,7 +216,7 @@ pub fn cmd_format(command: &FormatCommand) {
                     tally.note_header_only();
                     continue;
                 }
-                if document == source_for_compare(path, &source) {
+                if document == source {
                     tally.note_header_only();
                     continue;
                 }
@@ -254,7 +254,7 @@ pub fn cmd_format(command: &FormatCommand) {
 
         // Compare complete documents: dropping frontmatter or normalizing the baseline would hide
         // real byte changes from both report-only and write mode.
-        if formatted == source_for_compare(path, &source) {
+        if formatted == source {
             continue;
         }
 
@@ -1465,12 +1465,6 @@ fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, Stri
         &source[frontmatter_end..body_start],
         &source[body_start..]
     ))
-}
-
-/// Keep the complete authored document as the drift baseline, including frontmatter and newlines.
-/// The path is intentionally unused; no normalization or I/O occurs.
-pub(super) fn source_for_compare(_path: &Path, raw: &str) -> String {
-    raw.to_owned()
 }
 
 /// Remove trailing LF bytes only, then add one LF for a nonempty remainder.

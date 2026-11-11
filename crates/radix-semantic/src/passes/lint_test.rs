@@ -6,6 +6,7 @@
 
 use super::lint::lint;
 use super::{Resolver, SemanticErrorKind, TypeTable, WarningKind};
+use crate::test_support::analyze_source_la;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
 use crate::{Primitive, SemanticError, TypeId};
@@ -55,6 +56,26 @@ fn expect_structured_error<'a>(
         "migrated diagnostic should not choose prose at emit site"
     );
     err
+}
+
+#[test]
+fn positional_name_holes_are_not_bindings_or_unused_warnings() {
+    let result = analyze_source_la(
+        "functio ignore(numerus ?) → numerus { redde 1 }\nfunctio main() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
+    );
+    assert!(
+        result.success(),
+        "name-hole program should analyze: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().all(|diagnostic| {
+            !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable)
+                && diagnostic.issue() == Some("unused_variable"))
+        }),
+        "name holes must not warn as unused: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]

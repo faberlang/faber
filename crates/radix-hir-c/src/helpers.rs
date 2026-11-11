@@ -53,6 +53,10 @@ pub(crate) enum Helper {
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
     Tensor(TensorElem),
+    /// Elementwise, scalar-lift and matrix-product arithmetic over a float tensor family.
+    TensorArith(TensorElem),
+    /// The exact whole-tensor sum over a float tensor family.
+    TensorSum(TensorElem),
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
@@ -194,7 +198,9 @@ impl Helper {
             | Helper::Wide
             | Helper::Decimal
             | Helper::Float
-            | Helper::Tensor(_) => false,
+            | Helper::Tensor(_)
+            | Helper::TensorArith(_)
+            | Helper::TensorSum(_) => false,
         }
     }
 }
@@ -298,6 +304,19 @@ impl Support {
                     elem.marker(),
                     elem.c_type()
                 ));
+            }
+        }
+        for helper in &self.helpers {
+            match helper {
+                Helper::TensorArith(elem) => out.push_str(&format!(
+                    "FABER_TENSOR_ARITH({}, {})\n",
+                    elem.marker(),
+                    elem.c_type()
+                )),
+                Helper::TensorSum(elem) => {
+                    out.push_str(&format!("FABER_TENSOR_SUM({})\n", elem.marker()));
+                }
+                _ => {}
             }
         }
         out.push('\n');

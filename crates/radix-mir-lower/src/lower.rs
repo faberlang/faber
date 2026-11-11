@@ -70,7 +70,9 @@ use std::sync::{Arc, Mutex};
 
 mod aggregate;
 mod async_surface;
+mod bounded_byte_instantiation;
 mod callable;
+mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
 
@@ -552,6 +554,7 @@ pub fn lower_analyzed_unit(
     // The snapshot carries only the arena; the ordering-contract fact rides along for
     // monomorphization's bound dispatch.
     types.ordering_contract = unit.types.ordering_contract;
+    bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
@@ -606,6 +609,7 @@ pub fn lower_analyzed_unit(
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
         deferred_tensor_limes: Vec::new(),
         struct_field_types: None,
+        struct_type_params: FxHashMap::default(),
     };
     lowerer.lower();
 
@@ -659,6 +663,18 @@ pub fn lower_analyzed_unit(
                 &program,
                 &mut device_function_metadata,
             ));
+        }
+        if kernel_lowering == KernelLowering::Device {
+            // Math happens without width until the store: give the intermediates the semantic
+            // pass flagged the 64-bit carrier and check where they narrow.
+            let spans: FxHashSet<(u32, u32)> = unit
+                .kernel_requirements
+                .kernels
+                .iter()
+                .flat_map(|kernel| kernel.carried_intermediates.iter())
+                .map(|span| (span.start, span.end))
+                .collect();
+            carriers::carry_flagged_intermediates(&spans, &mut types, &mut program);
         }
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
@@ -1521,6 +1537,8 @@ struct MirLowerer<'a> {
     /// Struct field types collected during the body-lowering walk and retained for generic
     /// monomorphization, avoiding a second HIR traversal.
     struct_field_types: Option<Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>>,
+    /// Declaration-ordered type and size parameters for applied field witnesses.
+    struct_type_params: FxHashMap<DefId, Vec<Symbol>>,
 }
 
 /// A placeholder runtime call located by function and destination until callback IDs are assigned.
@@ -1610,6 +1628,7 @@ impl<'a> MirLowerer<'a> {
         let struct_fields = Arc::new(struct_field_map(self.unit));
         let struct_field_types = Arc::new(context_maps.validation.struct_fields.clone());
         self.struct_field_types = Some(Arc::clone(&struct_field_types));
+        self.struct_type_params = context_maps.validation.struct_type_params.clone();
         let function_params = Arc::new(function_param_map(self.unit));
         let body_ctx = BodyLoweringContext {
             context_maps: &context_maps,

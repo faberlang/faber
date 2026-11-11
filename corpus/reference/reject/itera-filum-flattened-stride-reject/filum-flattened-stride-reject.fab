@@ -16,7 +16,8 @@ stderr_contains = "independence: write_not_own_coordinate"
 +++ faber
 
 # Every address is in bounds, but adjacent lanes' four-element ranges overlap:
-# a stride of two does not establish lane ownership.
+# a stride of two does not establish lane ownership. Use a pitch of four (or
+# another non-overlapping layout), with one disjoint range per lane.
 main {
     mut tensor<i32, [3]> lanes ← empty
     mut tensor<i32, [12]> scratch ← empty

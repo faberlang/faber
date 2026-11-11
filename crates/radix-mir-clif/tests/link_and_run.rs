@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{
+    FuncSig, NumericWidth, ParamType, Primitive, SemanticParamMode, Type, TypeTable,
+};
 
 /// The four tests in this executable run concurrently, and each one builds the
 /// same archive into the same profile directory. Holding this lock for the
@@ -404,15 +406,42 @@ fn build_and_run(
     types: &TypeTable,
     interner: &mut Interner,
 ) -> Output {
-    let object = radix_mir_clif::emit_program(
-        program,
-        types,
-        interner,
-        Some(MirFunctionId(1)),
-        ["true", "false", "none", "tuple"].map(str::to_owned),
-        &radix_mir_clif::StructMeta::default(),
-    )
-    .expect("object emission succeeds");
+    build_and_run_emitter(name, program, types, interner, false)
+}
+
+/// [`build_and_run`] with the emission mode chosen: a host-tensor route or the
+/// plain object route. The archive serves the tensor ABI either way; without a
+/// route, emission itself refuses tensor values.
+fn build_and_run_emitter(
+    name: &str,
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &mut Interner,
+    host_tensors: bool,
+) -> Output {
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let object = if host_tensors {
+        radix_mir_clif::emit_program_with_device(
+            program,
+            types,
+            interner,
+            Some(MirFunctionId(1)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &radix_mir_clif::StructMeta::default(),
+            Some(&route),
+        )
+        .expect("object emission succeeds")
+    } else {
+        radix_mir_clif::emit_program(
+            program,
+            types,
+            interner,
+            Some(MirFunctionId(1)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &radix_mir_clif::StructMeta::default(),
+        )
+        .expect("object emission succeeds")
+    };
 
     // tempfile gives each concurrent test process a private scratch directory
     // and removes the whole tree on success or when an assertion unwinds.
@@ -460,6 +489,242 @@ fn build_and_run(
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn collection_map_calls_a_function_value_held_in_a_local() {
+    let mut types = TypeTable::new();
+    let number_id = types.primitive(Primitive::Numerus);
+    let list_id = types.array(number_id);
+    let callback_id = types.function(FuncSig {
+        type_params: Vec::new(),
+        params: vec![ParamType {
+            ty: number_id,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: number_id,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let number = MirType::semantic(number_id);
+    let list = MirType::semantic(list_id);
+    let callback = MirType::semantic(callback_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+
+    let mapper = function(
+        0,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: number,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: number,
+            mutable: false,
+            span: span(),
+        }],
+        vec![temp(0, number)],
+        vec![block(
+            0,
+            vec![assign(
+                MirPlace::temp(MirTempId(0)),
+                0,
+                number,
+                binary(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ),
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        )],
+        number,
+    );
+    let source = MirPlace::local(MirLocalId(0));
+    let callback_place = MirPlace::local(MirLocalId(1));
+    let result = MirPlace::local(MirLocalId(2));
+    let index = MirPlace::local(MirLocalId(3));
+    let mut item = source.clone();
+    item.projections
+        .push(MirProjection::Index(MirOperand::Place(index.clone())));
+    let entry = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: callback,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: list,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: number,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![
+            temp(0, number),
+            temp(1, bivalens),
+            temp(2, number),
+            temp(3, number),
+        ],
+        vec![
+            block(
+                0,
+                vec![
+                    statement(MirStatementKind::Construct {
+                        destination: source.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    1,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    2,
+                                ))),
+                                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                                    3,
+                                ))),
+                            ]),
+                        },
+                    }),
+                    assign(
+                        callback_place.clone(),
+                        1,
+                        callback,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                            MirFunctionId(0),
+                        ))),
+                    ),
+                    statement(MirStatementKind::Construct {
+                        destination: result.clone(),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list,
+                            fields: MirAggregateFields::Ordered(Vec::new()),
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        2,
+                        number,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    ),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                            args: vec![MirOperand::Place(source.clone())],
+                            return_ty: number,
+                        },
+                    }),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![assign(
+                    MirPlace::temp(MirTempId(1)),
+                    3,
+                    bivalens,
+                    binary(
+                        MirBinOp::Lt,
+                        MirOperand::Place(index.clone()),
+                        MirOperand::Temp(MirTempId(0)),
+                    ),
+                )],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(1)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        4,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(item)),
+                    ),
+                    statement(MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        callee: MirCallee::Value(MirOperand::Place(callback_place)),
+                        args: vec![MirOperand::Temp(MirTempId(2))],
+                    }),
+                    statement(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+                            args: vec![
+                                MirOperand::Place(result.clone()),
+                                MirOperand::Temp(MirTempId(3)),
+                            ],
+                            return_ty: vacuum,
+                        },
+                    }),
+                    assign(
+                        index.clone(),
+                        5,
+                        number,
+                        binary(
+                            MirBinOp::Add,
+                            MirOperand::Place(index),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                3,
+                vec![nota(MirOperand::Place(result), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let program = MirProgram {
+        functions: vec![mapper, entry],
+    };
+    let run = build_and_run("map-function-value", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&run.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "[2, 3, 4]\n");
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let text = MirType::semantic(types.primitive(Primitive::Textus));
@@ -674,6 +939,7 @@ fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgra
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn proven_f64_list_reads_and_writes_link_and_run() {
     let (program, types) = projected_list_program(1, true, false);
     let run = build_and_run("proven-f64-list", &program, &types, &mut Interner::new());
@@ -690,6 +956,7 @@ fn proven_f64_list_reads_and_writes_link_and_run() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn proven_i64_list_reads_and_writes_link_and_run() {
     let (program, types) = projected_list_program(1, true, true);
     let run = build_and_run("proven-i64-list", &program, &types, &mut Interner::new());
@@ -706,6 +973,7 @@ fn proven_i64_list_reads_and_writes_link_and_run() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn list_index_controls_keep_native_bounds_traps() {
     for (name, index, proven, integer, message) in [
         (
@@ -763,6 +1031,7 @@ fn list_index_controls_keep_native_bounds_traps() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn recursive_function_links_and_prints_scalars() {
     let (program, types) = fixture(vec![], vec![]);
     let run = build_and_run("fact", &program, &types, &mut Interner::new());
@@ -771,6 +1040,7 @@ fn recursive_function_links_and_prints_scalars() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn division_by_zero_exits_one_with_a_named_trap() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -807,6 +1077,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn power_of_two_division_preserves_signed_floor_results() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -876,6 +1147,7 @@ fn power_of_two_division_preserves_signed_floor_results() {
 /// division, and a product past the range ends the run with the runner's
 /// wording.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn exact_intermediates_pass_the_i64_carrier() {
     let types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
@@ -933,6 +1205,7 @@ fn exact_intermediates_pass_the_i64_carrier() {
 /// digits, a quotient rounds half-even at the larger operand scale, and a
 /// comparison with a whole number scales the integer.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn decimals_compute_exactly_and_print_shortest() {
     let (_, mut table) = fixture(vec![], vec![]);
     let d64 =
@@ -1007,6 +1280,7 @@ fn decimals_compute_exactly_and_print_shortest() {
 /// Decimal methods use exact values, including adjacent carriers that a
 /// binary float cannot distinguish and intermediates finer than scale 8.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 #[allow(clippy::too_many_lines)] // one native MIR fixture exercises the decimal method family
 fn decimal_methods_preserve_exact_handles() {
     let (_, mut table) = fixture(vec![], vec![]);
@@ -1146,6 +1420,7 @@ fn decimal_methods_preserve_exact_handles() {
 /// use, so it is never negative (and may be exactly 0); a faulted leaf or a
 /// missed route answers the recovery `-1` and the comparison is honestly `false`.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_clock_leaf_materializes_and_prints() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1207,6 +1482,7 @@ fn sermo_clock_leaf_materializes_and_prints() {
 /// materialization target: `tempus:dormiet` with a negative sleeper faults,
 /// and the `bivalens` conversion's recovery crosses as the answer.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_answers_the_bool_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1267,6 +1543,7 @@ fn sermo_fault_answers_the_bool_recovery() {
 /// A call-containing recovery lives in a detached MIR region and must run
 /// only after the conversation materialization reports a fault.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_runs_deferred_bool_recovery_region() {
     let (mut program, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1379,6 +1656,7 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
 /// The same fault under a `text` conversion answers the recovery text:
 /// before the recovery operand crossed, the runtime answered an empty text.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn sermo_fault_answers_the_text_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
@@ -1435,4 +1713,288 @@ fn sermo_fault_answers_the_text_recovery() {
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+/// One rank-one f64 tensor program: create by fill, lift-multiply by a scalar,
+/// and sum. The MIR mirrors what package lowering emits for a small
+/// `tf64[4]` program.
+fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor_id = types.intern(Type::Tensor(float_id, extent));
+    let shape_list_id = types.array(integer_id);
+    let tensor = MirType::semantic(tensor_id);
+    let shape_list = MirType::semantic(shape_list_id);
+    let float = MirType::semantic(float_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let construct = |place: MirPlace, aggregate: MirAggregate| {
+        statement(MirStatementKind::Construct {
+            destination: place,
+            aggregate,
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let incipit = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: tensor,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: shape_list,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: float,
+                mutable: false,
+                span: span(),
+            },
+        ],
+        vec![],
+        vec![block(
+            0,
+            vec![
+                construct(
+                    MirPlace::local(MirLocalId(0)),
+                    MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                ),
+                construct(
+                    MirPlace::local(MirLocalId(1)),
+                    MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: shape_list,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Constant(MirConstant::Int(4)),
+                        )]),
+                    },
+                ),
+                assign(
+                    MirPlace::local(MirLocalId(2)),
+                    0,
+                    float,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(3.0))),
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(0))),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    tensor,
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(0))),
+                    MirIntrinsic::TensorLift(MirLiftOp::Mul),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    ],
+                    tensor,
+                ),
+                call(
+                    Some(MirPlace::local(MirLocalId(2))),
+                    MirIntrinsic::Collection(MirCollectionOp::Sum),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    float,
+                ),
+                nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+    (
+        MirProgram {
+            functions: vec![incipit],
+        },
+        take_table(types),
+    )
+}
+
+/// The `TypeTable` is built by value in fixtures; hand it back unchanged.
+fn take_table(types: &TypeTable) -> TypeTable {
+    types.clone()
+}
+
+/// The host-tensor route runs the tensor program against the archive's own
+/// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
+/// to 36.
+#[test]
+fn host_tensor_object_runs_lift_and_sum() {
+    let mut types = TypeTable::new();
+    let (program, types) = tensor_lift_program(&mut types);
+    let mut interner = Interner::new();
+    let output = build_and_run_emitter("tensor-lift", &program, &types, &mut interner, true);
+    assert!(output.status.success(), "tensor program failed: {output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.trim(), "36.0", "sum of 4 × 3.0 lifted by 3.0");
+}
+
+/// The route-emitted object imports the tensor ABI and the frame protocol by
+/// name: the linked archive serves exactly those entries. (`emit_program` is
+/// the fixture boundary and does not classify; route-versus-no-route
+/// classification is proven by the capability tests.)
+#[test]
+fn host_tensor_object_imports_the_tensor_abi() {
+    let mut types = TypeTable::new();
+    let (program, types) = tensor_lift_program(&mut types);
+    let interner = Interner::new();
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let object = radix_mir_clif::emit_program_with_device(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(1)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &radix_mir_clif::StructMeta::default(),
+        Some(&route),
+    )
+    .expect("route emission admits the tensor program");
+    for symbol in [
+        "__faber_clif_v1_tensor_create",
+        "__faber_clif_v1_tensor_lift",
+        "__faber_clif_v1_tensor_sum",
+        "__faber_clif_v1_frame_enter",
+        "__faber_clif_v1_frame_leave",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "object must import {symbol}"
+        );
+    }
+}
+
+/// Dense tensor output uses the existing flat-list ABI, retaining the declared element tag.
+/// Exercise the linked archive as well as the JIT device bridge covered by the corpus cases.
+#[test]
+fn host_tensor_object_prints_dense_cells() {
+    for (name, element, fill, expected) in [
+        (
+            "f32",
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            MirConstant::Float(0.1),
+            "[0.1, 0.1, 0.1, 0.1]\n",
+        ),
+        (
+            "i32",
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            MirConstant::Int(-7),
+            "[-7, -7, -7, -7]\n",
+        ),
+        (
+            "bool",
+            Type::Primitive(Primitive::Bivalens),
+            MirConstant::Bool(true),
+            "[true, true, true, true]\n",
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.intern(element);
+        let axes = [2, 2].map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)));
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes.to_vec()));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+        let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+        let element = MirType::semantic(element);
+        let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let place = |id| MirPlace::local(MirLocalId(id));
+        let construct = |id, ty, kind, items| {
+            statement(MirStatementKind::Construct {
+                destination: place(id),
+                aggregate: MirAggregate {
+                    kind,
+                    ty,
+                    fields: MirAggregateFields::Ordered(items),
+                },
+            })
+        };
+        let statements = vec![
+            construct(0, tensor, MirAggregateKind::Tensor, vec![]),
+            construct(
+                1,
+                shape_list,
+                MirAggregateKind::Array,
+                vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                ],
+            ),
+            assign(
+                place(2),
+                0,
+                element,
+                MirValueKind::Operand(MirOperand::Constant(fill)),
+            ),
+            statement(MirStatementKind::RuntimeCall {
+                destination: Some(place(0)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    args: vec![
+                        MirOperand::Place(place(0)),
+                        MirOperand::Place(place(2)),
+                        MirOperand::Place(place(1)),
+                    ],
+                    return_ty: tensor,
+                },
+            }),
+            nota(MirOperand::Place(place(0)), unit),
+        ];
+        let locals = [tensor, shape_list, element]
+            .into_iter()
+            .zip(0..)
+            .map(|(ty, id)| MirLocal {
+                id: MirLocalId(id),
+                name: None,
+                ty,
+                mutable: false,
+                span: span(),
+            })
+            .collect();
+        let program = MirProgram {
+            functions: vec![function(
+                1,
+                vec![],
+                locals,
+                vec![],
+                vec![block(0, statements, MirTerminatorKind::Return(None))],
+                unit,
+            )],
+        };
+        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+        assert!(output.status.success(), "{name}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
+    }
 }

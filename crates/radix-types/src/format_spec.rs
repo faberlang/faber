@@ -648,11 +648,14 @@ fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>)
             let dropped = digits.len() - significant_digits;
             normalized_magnitude = round_half_even_pow10(normalized_magnitude, dropped);
             digits = normalized_magnitude.to_string();
-            // Rounding can carry into a new leading digit (9.99 -> 10.0). Restore the
-            // requested coefficient length while moving that carry into the exponent.
-            while digits.len() > significant_digits && digits.ends_with('0') {
-                digits.pop();
+            // Rounding can carry into a new leading digit (9.99 -> 10.0). Move
+            // that carry into the exponent once, then trim the coefficient to its
+            // requested precision.
+            if digits.len() > significant_digits {
                 exponent += 1;
+                while digits.len() > significant_digits && digits.ends_with('0') {
+                    digits.pop();
+                }
             }
         } else if digits.len() < significant_digits {
             digits.push_str(&"0".repeat(significant_digits - digits.len()));

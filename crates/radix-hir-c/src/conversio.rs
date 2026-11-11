@@ -64,6 +64,8 @@ enum Kind {
     IntInt,
     /// Round a floating-point value and check the resulting integer's range.
     FloatInt,
+    /// Parse a character as one ASCII decimal digit.
+    CharInt,
 }
 
 impl Kind {
@@ -74,6 +76,7 @@ impl Kind {
             Kind::TextFloat => "FABER_CONV_TEXT_FLOAT",
             Kind::IntInt => "FABER_CONV_INT_INT",
             Kind::FloatInt => "FABER_CONV_FLOAT_INT",
+            Kind::CharInt => "FABER_CONV_CHAR_INT",
         }
     }
 }
@@ -355,38 +358,44 @@ impl Emitter<'_> {
             return self.vector_to_list(source, element, width);
         }
         if class == Ty::Regex {
-            if recovery.is_some() {
-                return Err(unsupported("regex conversion with recovery"));
-            }
-            let value = self.expr(source)?;
-            return match value.value {
-                Value::Regex => Ok(value),
-                Value::Text => {
-                    self.support.need(Helper::Regex);
-                    Ok(Operand::new(
-                        format!("faber_regex_from_text(faber_a, {})", value.text),
-                        Value::Regex,
-                    )
-                    .with_effect(true))
-                }
-                _ => Err(unsupported("conversion to regex from this value")),
-            };
+            return self.regex_conversion(source, recovery);
         }
         let value = self.expr(source)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if value.value == Value::Valor || class == Ty::Valor {
             return self.valor_conversion(value, source_class, class, recovery);
         }
+        if source_class == Some(Ty::Char) && matches!(class, Ty::Int | Ty::Sized(_)) {
+            if params
+                .iter()
+                .any(|param| radix_types::is_code_point_hint(self.names.resolve_symbol(*param)))
+            {
+                if class != Ty::Sized(IntWidth::U32) {
+                    return Err(unsupported(
+                        "character code-point conversion to a non-u32 type",
+                    ));
+                }
+                let mut operand = value;
+                operand.stored = Some(class);
+                return Ok(operand);
+            }
+            return self.character_to_int(&value, class, recovery);
+        }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             return Err(unsupported(construct));
         }
         let source_effect = value.effect;
-        // Helpers can replace the operand with a fresh carrier and can discover an effectful
-        // fallback. Retain both facts: restoring only the source flag would lose ordering of
-        // sibling conversions whose failure branches call user code.
-        // Conversions that cannot fail ignore a recovery (typecheck allows
-        // one only where the conversion can fail).
-        let operand = self.bits_scalar_conversion(value, class, source_class, params, recovery)?;
+        // A character is already a validated Unicode scalar. Its text conversion encodes
+        // exactly that scalar rather than formatting its numeric code point.
+        let operand = if source_class == Some(Ty::Char) && class == Ty::Text {
+            self.support.need(Helper::TextAlloc);
+            Operand::new(
+                format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
+                Value::Text,
+            )
+        } else {
+            self.bits_scalar_conversion(value, class, source_class, params, recovery)?
+        };
         let effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store.
         let operand = match self.text_capacity(target) {
@@ -400,6 +409,59 @@ impl Emitter<'_> {
             _ => operand,
         };
         Ok(operand.with_effect(effect))
+    }
+
+    /// Compile text to a regex carrier and route scanner rejection through Faber's error channel.
+    ///
+    /// The C matcher is intentionally unavailable, but conversion is failable and must validate
+    /// the dialect at the conversion boundary. The runtime scanner keeps malformed patterns on
+    /// the carrier for literal/display-only uses; this explicit conversion turns its diagnostic
+    /// into the same text payload used by `⇥` and `cape`.
+    pub(crate) fn regex_conversion(
+        &mut self,
+        source: &HirExpression,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        if recovery.is_some() {
+            return Err(unsupported("regex conversion with recovery"));
+        }
+        let value = self.expr(source)?;
+        if value.value != Value::Text {
+            return Err(unsupported("conversion to regex from this value"));
+        }
+        self.support.need(Helper::Regex);
+        let n = self.temps;
+        self.temps += 1;
+        let result = format!("faber_regex_value{n}");
+        let failure = self.regex_conversion_failure(&format!("{result}->error"));
+        let text = format!(
+            "(__extension__ ({{ faber_regex *{result} = faber_regex_from_text(faber_a, {}); \
+             if ({result}->error != NULL) {{ {failure} }} {result}; }}))",
+            value.text
+        );
+        Ok(Operand::new(text, Value::Regex).with_effect(true))
+    }
+
+    /// Route a regex scanner diagnostic through the nearest handler, function channel, or trap.
+    fn regex_conversion_failure(&mut self, payload: &str) -> String {
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            return format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \
+                 goto {channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        self.support.need(Helper::Trap);
+        format!("faber_trap({payload});")
     }
 
     /// Convert a text wire to the C instant carrier at its declared precision.
@@ -930,6 +992,56 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Parse a character's ASCII decimal digit into an integer carrier.
+    ///
+    /// The character is evaluated once, then checked against `'0'..='9'`. A supplied recovery
+    /// is settled to the target integer class and remains lazy; without one, the conversion uses
+    /// the shared channel/trap path with the character-specific failure text. The target may be
+    /// any plain or sized integer because every decimal digit fits all such classes.
+    fn character_to_int(
+        &mut self,
+        value: &Operand,
+        class: Ty,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let Some((_, _, wide)) = int_target(class) else {
+            return Err(unsupported("conversion to a non-integer class"));
+        };
+        self.support.need(Helper::Conv);
+        self.support.need(Helper::Types);
+        let n = self.temps;
+        self.temps += 1;
+        let (character, status) = (format!("faber_c{n}"), format!("faber_s{n}"));
+        let (carrier, form) = if wide {
+            ("faber_i128", Value::Exact)
+        } else {
+            ("int64_t", Value::Int)
+        };
+        let converted = format!("(({carrier})({character} - UINT32_C(48)))");
+        let mut effect = value.effect;
+        let tail = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            let fallback = self.settle(fallback, class)?;
+            effect |= fallback.effect;
+            let fallback_text = match (fallback.value, form) {
+                (given, wanted) if given == wanted => fallback.text,
+                (Value::Int, Value::Exact) => format!("((faber_i128){})", fallback.text),
+                _ => return Err(unsupported("recovery value of a different class")),
+            };
+            format!("{status} == FABER_CONV_OK ? {converted} : {fallback_text};")
+        } else {
+            let failure = self.conversion_failure(Kind::CharInt, &status);
+            format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {converted};")
+        };
+        let text = format!(
+            "(__extension__ ({{ uint32_t {character} = (uint32_t)({}); \\\n             int {status} = ({character} < UINT32_C(48) || {character} > UINT32_C(57)) \\\n             ? FABER_CONV_SYNTAX : FABER_CONV_OK; {tail} }}))",
+            value.text,
+        );
+        let mut operand = Operand::new(text, form).with_effect(effect);
+        operand.stored = Some(class);
+        Ok(operand)
+    }
+
     /// Select checked integer/text parsing or the remaining truth/float conversions.
     ///
     /// Float-to-integer requires a recognized rounding mode; text-to-float parses binary64
@@ -978,6 +1090,7 @@ impl Emitter<'_> {
             (Value::Truth, Ty::Float32) => {
                 Operand::new(format!("(({}) ? 1.0f : 0.0f)", value.text), Value::Float32)
             }
+            _ if class == Ty::Char => return Err(unsupported("character type")),
             _ => return Err(unsupported("conversion between these value classes")),
         };
         Ok(operand)
@@ -1501,6 +1614,9 @@ impl Emitter<'_> {
                 mode.unwrap_or(0)
             ),
             Kind::TextFloat => return Err(unsupported("conversion to a non-integer class")),
+            Kind::CharInt => {
+                return Err(unsupported("character conversion is not an integer parse"));
+            }
         };
         let (cast, form) = if wide {
             ("faber_i128", Value::Exact)

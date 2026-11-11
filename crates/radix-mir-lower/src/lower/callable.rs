@@ -158,7 +158,9 @@ impl FunctionBuilder<'_> {
     /// The reserved synthetic ID must fit `u32`; unchecked ID addition can panic
     /// in overflow-checked builds when the range is exhausted.
     pub(super) fn lower_function_value(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
-        if !self.context.function_params.contains_key(&def_id) {
+        if !self.context.function_params.contains_key(&def_id)
+            && !self.context.imported_function_params.contains_key(&def_id)
+        {
             return None;
         }
         let value_ty = expr.ty?;

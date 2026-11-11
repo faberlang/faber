@@ -352,7 +352,7 @@ impl FunctionLower<'_, '_> {
         );
         self.scratch_floor = scratch.0 + 1;
         let slot = Slot::Temp(scratch);
-        self.declare(slot, rep);
+        self.declare(slot, rep, ty);
         self.slot_tys.insert(slot, ty);
         let target = MirPlace {
             base: MirPlaceBase::Temp(scratch),

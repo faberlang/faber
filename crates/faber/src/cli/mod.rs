@@ -199,6 +199,11 @@ pub struct Cli {
     #[arg(short = 'c', long = "command")]
     pub eval_source: Option<String>,
 
+    /// Device for command-string evaluation. Command strings run only on the MIR interpreter,
+    /// so `reference` is required; anything else is refused (`ENGINE001`).
+    #[arg(long, value_enum, value_name = "DEVICE", requires = "eval_source")]
+    pub device: Option<DeviceChoice>,
+
     /// Program arguments after `--` for command-string evaluation, excluding the separator.
     /// Empty means no program arguments; hyphen-prefixed values are preserved.
     #[arg(last = true, allow_hyphen_values = true, hide = true)]
@@ -273,10 +278,10 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
-    /// Interactive runner REPL (accumulating cells, re-lowers each line)
+    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device reference`
     Repl(ReplArgs),
 
-    /// Run test cases on the MIR runner (no Cargo / rustc on the package)
+    /// Run test cases on the MIR runner (no Cargo / rustc on the package); requires `--device reference`
     Test(TestArgs),
 
     /// Internal FMIR image runner used by generated executable bundles
@@ -1082,6 +1087,11 @@ pub struct ExplainArgs {
 /// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
+    /// Device for the REPL. The REPL runs only on the MIR interpreter, so `reference` is
+    /// required; anything else is refused (`ENGINE001`).
+    #[arg(long, value_enum, value_name = "DEVICE")]
+    pub device: Option<DeviceChoice>,
+
     /// Arguments available to script cells via `process.argv()`
     #[arg(allow_hyphen_values = true, last = true)]
     pub args: Vec<String>,
@@ -1121,10 +1131,10 @@ pub enum RunTarget {
 
 /// Execution request for a source file, package, or ZIP archive.
 ///
-/// With no explicit target, eligible inputs attempt Cranelift JIT when compiled in. A compile-time
-/// decline returns to the interpreter before any program execution; traps or nonzero exits after
-/// execution starts are never retried. Kernel-program device requests, archives, statistics,
-/// shuffle seeds, and other interpreter-only input shapes skip that attempt.
+/// With no explicit target, inputs run on the Cranelift JIT. Nothing falls back to the MIR
+/// interpreter: a compile-time decline, and interpreter-only inputs (archives, shuffle seeds,
+/// statistics without a native meter, cluster placement), are refused with `ENGINE001` before any
+/// program execution; traps or nonzero exits after execution starts are never retried.
 ///
 /// An explicit `clif-jit` target requires the JIT rather than falling back. Other targets build
 /// and launch their package product. `--device reference` selects the MIR runner; other device
@@ -1155,8 +1165,8 @@ pub struct RunArgs {
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 
-    /// Explicit execution engine; `None` permits an eligible JIT attempt followed by interpreter
-    /// fallback on compile-time decline. An explicit engine does not use that fallback policy.
+    /// Explicit execution engine; `None` runs on the Cranelift JIT, refusing (never interpreting) a
+    /// program it declines. Only `--device reference` runs a program on the MIR interpreter.
     #[arg(long = "target", short = 't', value_enum, value_name = "TARGET")]
     pub target: Option<RunTarget>,
 
@@ -1239,7 +1249,8 @@ pub struct RunArgs {
     pub stats_file: Option<PathBuf>,
 
     /// Seed for the runner's map/set iteration-order shuffle; 0 turns it off;
-    /// default is a random seed per run
+    /// default is a random seed per run. The shuffle exists only on the MIR
+    /// interpreter, so it needs `--device reference` (refused otherwise)
     #[arg(long = "shuffle-seed", value_name = "N")]
     pub shuffle_seed: Option<u64>,
 
@@ -1247,18 +1258,6 @@ pub struct RunArgs {
     /// changes program output
     #[arg(long)]
     pub debug: bool,
-
-    /// Refuse every non-reference interpreter landing instead of announcing it. A host compile-time decline by
-    /// clif-jit is already an `ENGINE001` error by default; use `--device reference` to run that
-    /// program on the MIR interpreter. Other host interpreter reasons (for example
-    /// `--shuffle-seed`, a zip archive, or `--stats` without a kernel device route) are `ENGINE001`
-    /// notes by default and errors with this flag. A CPU kernel the native compiler declines
-    /// prints an `ENGINE002` note per kernel by default and is refused with this flag. Errors exit
-    /// with status 69 before the program runs. `--device reference` is the interpreter by request
-    /// and is never refused. `[run] strict-engine = true` in `faber.toml` sets this policy for the
-    /// package.
-    #[arg(long = "strict-engine")]
-    pub strict_engine: bool,
 
     /// Promote all warning diagnostics to errors
     #[arg(long)]
@@ -1345,14 +1344,11 @@ pub struct TestArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for cases that call `@ kernel` functions:
-    /// `reference` runs them in host form, in sequence, on the MIR runner (the
-    /// oracle); `cpu` runs a package's kernels on the CPU device, through the
-    /// same device session as `faber run --device cpu`, by `--threads`
-    /// workers (a single `.fab` / `.proba` file outside a package runs them
-    /// on the reference route, as `faber run` does); `auto` or absent keeps
-    /// refusing kernels. `metal` and `cuda` are not served by `faber test` and
-    /// fail closed. Precedence: CLI > manifest `[device] device` > `auto`.
+    /// Device selection. Every test runs on the MIR interpreter, so executing
+    /// tests requires `--device reference` on the command line: kernels then
+    /// run in host form, in sequence, on the MIR runner (the oracle). Without
+    /// it, or with any other device, the run is refused (`ENGINE001`) before a
+    /// test runs; `--list` executes nothing and needs no device.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 

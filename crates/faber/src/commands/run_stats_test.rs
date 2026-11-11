@@ -468,6 +468,7 @@ fn package_metadata_uses_manifest_name_and_relative_entry() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
     let (_dir, package) = write_package("success", "main { print 42 }\n");
     let plain = run_faber(&package, &[]);
@@ -515,6 +516,7 @@ fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
     let (_dir, package) = write_package(
         "runtime-error",
@@ -540,6 +542,7 @@ fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn pre_execution_and_single_source_failures_emit_no_artifact() {
     let (_compile_dir, compile_package) =
         write_package("compile-error", "main { print missing }\n");
@@ -596,6 +599,7 @@ fn pre_execution_and_single_source_failures_emit_no_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
     let (_dir, package) = write_package("consumer", CONSUMER_FIXTURE);
     let plain = run_faber(&package, &[]);
@@ -682,6 +686,7 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn device_refusal_is_observed_before_launch_with_no_artifact() {
     const DEVICE_REFUSALS: [&str; 2] = ["E_DEVICE_NONE_ADMITTED", "E_DEVICE_UNAVAILABLE"];
 

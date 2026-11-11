@@ -1484,6 +1484,7 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
     assert_eq!(
         semantics.ordering_dependencies,
         vec![crate::device_semantics::LaunchOrderDependency {
+            caller: MirFunctionId(3),
             before: LaunchId(2),
             after: LaunchId(1),
         }],
@@ -1523,6 +1524,23 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
     assert!(
         semantics.dependencies.is_empty(),
         "call ordering does not invent a value dependency"
+    );
+    let reversed = vec![crate::device_program::PreparedRegion {
+        id: crate::device_program::RegionId(0),
+        launches: vec![LaunchId(1), LaunchId(2)],
+    }];
+    assert!(
+        matches!(
+            semantics.validate_regions(&[LaunchId(1), LaunchId(2)], &reversed),
+            Err(
+                crate::device_program::DeviceProgramError::RegionOrderViolation {
+                    caller: MirFunctionId(3),
+                    before: LaunchId(2),
+                    after: LaunchId(1),
+                }
+            )
+        ),
+        "region validation rejects a sequence that reverses its hazard"
     );
     assert_eq!(
         semantics.roots,
@@ -1687,14 +1705,17 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
         order_edges,
         vec![
             crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(10),
                 before: LaunchId(1),
                 after: LaunchId(2),
             },
             crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(11),
                 before: LaunchId(2),
                 after: LaunchId(3),
             },
             crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(12),
                 before: LaunchId(3),
                 after: LaunchId(1),
             },
@@ -1706,7 +1727,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
     assert_eq!(
         launches.iter().map(|launch| launch.id).collect::<Vec<_>>(),
         vec![LaunchId(1), LaunchId(2), LaunchId(3)],
-        "the linear launch vector uses a deterministic acyclic subset"
+        "the flat launch inventory is not any caller's execution schedule"
     );
     let semantics = DeviceSemantics {
         roots: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
@@ -1722,12 +1743,64 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
             id: crate::device_program::RegionId(0),
             launches: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
         }],
-        "the order-only cycle still connects the three launches into a usable region"
+        "the cyclic union retains connectivity, but is not a usable execution schedule"
     );
+    for (caller, scope_launches, expected) in [
+        (
+            MirFunctionId(10),
+            vec![LaunchId(1), LaunchId(2)],
+            vec![LaunchId(1), LaunchId(2)],
+        ),
+        (
+            MirFunctionId(11),
+            vec![LaunchId(2), LaunchId(3)],
+            vec![LaunchId(2), LaunchId(3)],
+        ),
+        (
+            MirFunctionId(12),
+            vec![LaunchId(3), LaunchId(1)],
+            vec![LaunchId(3), LaunchId(1)],
+        ),
+    ] {
+        let scoped = semantics.derive_prepared_regions_for_caller(caller, &scope_launches);
+        let order = scoped
+            .iter()
+            .flat_map(|region| region.launches.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(order, expected, "caller {caller:?} keeps its full order");
+        semantics
+            .validate_regions_for_caller(caller, &scope_launches, &scoped)
+            .expect("each caller-local schedule validates independently");
+    }
+    let bad = vec![crate::device_program::PreparedRegion {
+        id: crate::device_program::RegionId(0),
+        launches: vec![LaunchId(2), LaunchId(1)],
+    }];
+    assert!(matches!(
+        semantics
+            .validate_regions_for_caller(MirFunctionId(10), &[LaunchId(1), LaunchId(2)], &bad,),
+        Err(
+            crate::device_program::DeviceProgramError::RegionOrderViolation {
+                caller: MirFunctionId(10),
+                before: LaunchId(1),
+                after: LaunchId(2),
+            }
+        )
+    ));
     let regions = semantics.derive_prepared_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)]);
-    semantics
-        .validate_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)], &regions)
-        .expect("region connectivity also recognizes order-only dependencies");
+    assert!(
+        matches!(
+            semantics.validate_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)], &regions),
+            Err(
+                crate::device_program::DeviceProgramError::RegionOrderViolation {
+                    caller: MirFunctionId(12),
+                    before: LaunchId(3),
+                    after: LaunchId(1),
+                }
+            )
+        ),
+        "the context-free union must not pass as an execution schedule by dropping h's order"
+    );
 }
 
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`

@@ -723,8 +723,9 @@ pub enum TokenKind {
 impl TokenKind {
     /// Return whether this token carries source comment text.
     ///
-    /// True only for `LineComment`, even when its stored payload is empty.
-    /// Newline trivia is not a comment; payload handles are not resolved here.
+    /// True for `LineComment` and `InlineLineComment`, even when the stored
+    /// payload is empty. Newline trivia is not a comment; payload handles are
+    /// not resolved here.
     #[must_use]
     pub fn is_comment(&self) -> bool {
         matches!(
@@ -735,9 +736,10 @@ impl TokenKind {
 
     /// Classify comment or newline trivia without resolving any payload.
     ///
-    /// True only for `LineComment` and `Newline`. EOF and recovery tokens are not
-    /// trivia. Parser navigation may retain trivia at structural boundaries even
-    /// when grammar lookahead skips it; this predicate does not attach ownership.
+    /// True for line comments (including inline comments) and `Newline`.
+    /// EOF and recovery tokens are not trivia. Parser navigation may retain
+    /// trivia at structural boundaries even when grammar lookahead skips it;
+    /// this predicate does not attach ownership.
     #[must_use]
     pub fn is_trivia(&self) -> bool {
         matches!(

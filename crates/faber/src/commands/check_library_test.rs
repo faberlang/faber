@@ -132,6 +132,7 @@ fn check_library_missing_provider_is_unknown() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_library_cli_reports_selected_root() {
     let root = tempfile::tempdir().expect("temp home");
     write_file(&root.path().join("norma/cista.toml"), "not-toml");
@@ -164,6 +165,7 @@ fn check_library_cli_reports_selected_root() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_library_cli_unknown_name_exits_nonzero() {
     let root = tempfile::tempdir().expect("temp home");
     let binary = faber_binary();

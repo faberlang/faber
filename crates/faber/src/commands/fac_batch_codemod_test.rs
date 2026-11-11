@@ -37,6 +37,7 @@ fn run_codemod(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn cli_fac_batch_codemod_defaults_to_report_only_and_supports_write() {
     let cli = crate::cli::Cli::try_parse_from(["faber", "fac-batch-codemod", "main.fab"])
         .expect("parse fac-batch-codemod");

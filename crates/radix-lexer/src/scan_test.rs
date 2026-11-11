@@ -2461,6 +2461,18 @@ fn en_surface_records_only_pack_declared_keyword_spellings() {
 }
 
 #[test]
+fn lexer_preserves_code_reader_pack_id_independently_of_claim_policy() {
+    let direct = lex("");
+    assert_eq!(direct.reader_pack_id, None);
+    let packed = lex_with_locale_pack("", &EnModifierSurfacePack);
+    assert_eq!(packed.reader_pack_id.as_deref(), Some("en-modifier-test"));
+    assert_eq!(
+        packed.keyword_surface,
+        crate::KeywordSurfaceMode::PackAuthoritative
+    );
+}
+
+#[test]
 fn latin_surface_records_only_latin_keyword_identities() {
     // Registry-direct (`la`/no-pack) surface: `nucleum` is token-backed and
     // records its Latin key; the English spelling is an ordinary identifier

@@ -597,11 +597,11 @@ impl Validator<'_, '_> {
                     }
                 }
             }
-            // Reduction metadata determines the flat operand segments: source, extents,
-            // optional identity, then term and group helpers. Only the declared form requires
-            // a float result; grid/nested forms also admit integer and boolean scalars, and
-            // grouped grid sum/count admit tensors. These checks do not re-analyze term bodies
-            // or prove the runtime extents and keys stay within their declared domains.
+            // Numeric scalar reductions are valid in every filum form, including the
+            // declared host reduction used to preserve exact integer intermediates.
+            // Boolean results require a grid/nested lane form, and grouped grid
+            // sum/count are the only tensor-valued results. These checks do not
+            // re-analyze term bodies or prove runtime extents/keys stay in range.
             // Grid/nested term helpers are checked only for a function-constant operand here.
             // Group helpers also have their parameter count and result type checked, but their
             // capture argument types are not compared with parameters as they are for scans.
@@ -656,7 +656,10 @@ impl Validator<'_, '_> {
                             if op.form != MirFilumForm::Grid
                                 || !matches!(
                                     op.op,
-                                    crate::MirReduceOp::Sum | crate::MirReduceOp::Count
+                                    crate::MirReduceOp::Sum
+                                        | crate::MirReduceOp::Count
+                                        | crate::MirReduceOp::Max
+                                        | crate::MirReduceOp::Min
                                 )
                                 || group.keys.is_empty()
                                 || group.keys.len() != group.dimensions.len()
@@ -668,7 +671,9 @@ impl Validator<'_, '_> {
                                     let element_ty = MirType::semantic(*element);
                                     let result_element = self.type_kind(element_ty);
                                     let valid_element = match op.op {
-                                        crate::MirReduceOp::Sum => matches!(
+                                        crate::MirReduceOp::Sum
+                                        | crate::MirReduceOp::Max
+                                        | crate::MirReduceOp::Min => matches!(
                                             result_element,
                                             Type::Primitive(
                                                 Primitive::Fractus | Primitive::Numerus
@@ -773,15 +778,20 @@ impl Validator<'_, '_> {
                     self.validate_operand(scope, arg, span);
                 }
                 let scalar_result = match self.type_kind(call.return_ty) {
-                    Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _) => true,
-                    Type::Primitive(Primitive::Numerus | Primitive::Bivalens)
-                    | Type::SizedNumeric(Primitive::Numerus, _) => {
+                    Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
+                    Type::Primitive(Primitive::Bivalens) => {
                         matches!(op.form, MirFilumForm::Grid | MirFilumForm::Nested)
                     }
                     Type::Tensor(_, _) if op.group.is_some() => {
                         op.form == MirFilumForm::Grid
-                            && matches!(op.op, crate::MirReduceOp::Sum | crate::MirReduceOp::Count)
+                            && matches!(
+                                op.op,
+                                crate::MirReduceOp::Sum
+                                    | crate::MirReduceOp::Count
+                                    | crate::MirReduceOp::Max
+                                    | crate::MirReduceOp::Min
+                            )
                     }
                     _ => false,
                 };

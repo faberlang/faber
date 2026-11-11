@@ -141,6 +141,11 @@ pub const TAG_LIST: i64 = 8;
 /// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
 /// carries inside generated code; zero is never a live tensor.
 pub const TAG_TENSOR: i64 = 19;
+/// Tagged-cell discriminator for a unit (`void`) argument, used only in [`device`] bridge
+/// calls: the residual slot of a reverse-mode backward companion, `(params…, residual,
+/// upstream)`, is a unit parameter. The payload is zero and never read; the bridge decodes
+/// the cell as the runner's unit value so the dispatcher sees the interpreter's arguments.
+pub const TAG_UNIT: i64 = 20;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
@@ -1254,6 +1259,16 @@ pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// An open-data list of scalars as a fresh list of one element kind, or null: (box, kind) -> list.
+/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text. Null covers an absent box,
+/// a payload that is not a list, and an element of another kind. This is the element check of a
+/// `json`/`value` document decoded into a scalar-list struct field.
+pub const DYN_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_scalar_list",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
 /// Element tag of an `inf` handle.
 pub const TAG_INF: i64 = 16;
 /// An integer as an `inf` handle.
@@ -1583,8 +1598,9 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// plain `i64` carrier of a tensor value inside generated code.
 ///
 /// Element kinds are small non-negative codes over the dense backing kinds a tensor cell
-/// can carry, in the order documented on [`DENSE_KIND_*`]. They select storage only; the
-/// numerics law (rounding at boundaries) belongs to the bridge implementation.
+/// can carry, in the order documented on `DENSE_KIND_*`, plus boxed BF16 cells. They select
+/// host storage, not device byte widths; lowering applies scalar store rounding and the
+/// device transport owns the packed wire layout.
 pub mod device {
     use super::{F64, I32, I64, Ptr, RuntimeSymbol};
 
@@ -1604,6 +1620,9 @@ pub mod device {
     pub const DENSE_KIND_U64: i64 = 6;
     /// Dense backing kind code: boolean byte, exactly zero or one.
     pub const DENSE_KIND_BOOL: i64 = 7;
+
+    /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
+    pub const TENSOR_KIND_BF16: i64 = 8;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1642,6 +1661,20 @@ pub mod device {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
         ret: None,
+    };
+    /// Scalar fill (handle, value tag, value bits, copy flag) -> handle. A dropped-result
+    /// statement writes existing storage through view strides; a bound result is a fresh tensor.
+    pub const TENSOR_FILL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_fill",
+        params: &[I64, I32, I64, I32],
+        ret: Some(I64),
+    };
+    /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
+    /// storage, so writes through one name never cross the other.
+    pub const TENSOR_DUPLICATE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_duplicate",
+        params: &[I64],
+        ret: Some(I64),
     };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and
@@ -1802,22 +1835,6 @@ pub mod device {
         params: &[Ptr, Ptr, I64, I32],
         ret: Some(I64),
     };
-    /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
-    /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
-    /// image or a flat list built into a tensor, and a device call.
-    pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
-        [
-            TENSOR_CREATE.name,
-            TENSOR_CREATE_LANES.name,
-            TENSOR_EMPTY.name,
-            TENSOR_FROM_BYTES.name,
-            TENSOR_FROM_FLAT.name,
-            TENSOR_FROM_FLAT_LANES.name,
-            DEVICE_CALL.name,
-            DEVICE_TRY_CALL.name,
-        ]
-        .contains(&symbol.name)
-    }
 
     /// Make queued device work observable before host output: () -> void. A kernel's results are
     /// read back when the host reads them, so the fault a launch recorded would otherwise
@@ -1829,10 +1846,14 @@ pub mod device {
         params: &[],
         ret: None,
     };
+    /// Sign bit tagging an arena list pointer in a published root word. Tensor registry handles
+    /// are nonnegative, and supported hosts' userspace pointers have this bit clear. One tagged
+    /// word roots a tuple without a separate marker store before every collecting call.
+    pub const AGGREGATE_ROOT_TAG: i64 = i64::MIN;
+
     /// Open a root frame for one generated function: (word count) -> the address of that many
-    /// zeroed words. The function stores the handle of each tensor it holds there before any
-    /// call that can collect, so the registry sees every tensor the generated code still names.
-    /// The frame stack is the collector's only view of tensors held in registers and variables.
+    /// zeroed words. The function updates marked tuple-list pointers on assignment and stores
+    /// tensor handles before collecting calls. The frame stack is the collector's root view.
     pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_frame_enter",
         params: &[I64],
@@ -1844,9 +1865,8 @@ pub mod device {
         params: &[Ptr],
         ret: None,
     };
-    /// Make a tensor live for the rest of the run: (handle). A handle written into a runtime
-    /// aggregate (a list, record, map, option box or closure cell) is reachable from memory the
-    /// collector does not scan, and the arena that holds the aggregate is never freed either.
+    /// Keep a tensor for the rest of the run only when a value is stored in an aggregate the
+    /// collector cannot scan. Tuple results instead publish their list pointers in root frames.
     pub const TENSOR_PIN: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_pin",
         params: &[I64],
@@ -1855,11 +1875,50 @@ pub mod device {
     /// Finish the device session at program end: flush launched work, deliver leftover
     /// recoverable faults as the unhandled-fault failure, and release device resources.
     /// Called by the generated entry shim after the entry returns, before the run status.
+    /// The archive's host-tensor route exports a no-op under the same name.
     pub const DEVICE_FINISH: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_device_finish",
         params: &[],
         ret: None,
     };
+    /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
+    /// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
+    /// Op codes are 0 add, 1 subtract, 2 multiply. A `TAG_TENSOR` cell carries a handle;
+    /// any other cell is a scalar broadcast over the tensor's shape, and two tensors must
+    /// share one shape. Each element follows the scalar operator in the wider domain and
+    /// stores under the result kind, where the numeric model applies widths.
+    pub const TENSOR_LIFT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_lift",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
+    /// i/k/j accumulation order: (left handle, right handle, result element kind) -> handle.
+    /// Contracted extents must agree; a wider receiver or argument ends the run with the
+    /// interpreter's rank failures.
+    pub const TENSOR_MATMUL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_matmul",
+        params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+
+    /// Whether a call to `symbol` can free tensors, so lowering publishes its roots first.
+    pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
+        [
+            TENSOR_CREATE.name,
+            TENSOR_CREATE_LANES.name,
+            TENSOR_EMPTY.name,
+            TENSOR_FROM_BYTES.name,
+            TENSOR_FROM_FLAT.name,
+            TENSOR_FROM_FLAT_LANES.name,
+            TENSOR_LIFT.name,
+            TENSOR_MATMUL.name,
+            TENSOR_DUPLICATE.name,
+            DEVICE_CALL.name,
+            DEVICE_TRY_CALL.name,
+        ]
+        .contains(&symbol.name)
+    }
 }
 
 /// Encode one shape-check obligation set as descriptor bytes for
@@ -2115,6 +2174,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_LIST,
     DYN_JSON,
     DYN_BYTES,
+    DYN_SCALAR_LIST,
     INF_INT,
     INF_WIDE,
     INF_DIGITS,
@@ -2156,4 +2216,32 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAILED,
     SERMO_FAULT_KIND,
     SERMO_FAULT_PATH,
+    // The host-tensor surface the runtime archive exports for the object
+    // route (the JIT bridge serves the same names from the embedder's table).
+    device::TENSOR_CREATE,
+    device::TENSOR_GET,
+    device::TENSOR_GET_OPT,
+    device::TENSOR_SET,
+    device::TENSOR_COPY_INTO,
+    device::TENSOR_SUM,
+    device::TENSOR_EMPTY,
+    device::TENSOR_EXTENT,
+    device::TENSOR_LENGTH,
+    device::TENSOR_SHAPE,
+    device::TENSOR_FLATTEN,
+    device::TENSOR_FROM_FLAT,
+    device::TENSOR_FLAT_FAILURE,
+    device::TENSOR_FROM_BYTES,
+    device::TENSOR_FILL,
+    device::TENSOR_DUPLICATE,
+    device::TENSOR_CREATE_LANES,
+    device::TENSOR_SHAPE_CHECK,
+    device::TENSOR_SHAPE_SIZE,
+    device::TENSOR_LIFT,
+    device::TENSOR_MATMUL,
+    device::FRAME_ENTER,
+    device::FRAME_LEAVE,
+    device::TENSOR_PIN,
+    device::DEVICE_FLUSH,
+    device::DEVICE_FINISH,
 ];

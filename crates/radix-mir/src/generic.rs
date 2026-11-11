@@ -45,7 +45,8 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet, FxHasher};
 use radix_lexer::{Span, Symbol};
 use radix_types::{
-    FuncSig, IndexExpr, IndexId, ParamType, Type, TypeId, TypeTable, i64s_from_literal_index,
+    BitsWidth, FuncSig, IndexExpr, IndexId, ParamType, Type, TypeId, TypeTable,
+    i64s_from_literal_index,
 };
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -304,6 +305,27 @@ fn try_bind_generic_type_witness(
                     shape_bindings,
                     seen,
                 )
+        }
+        (
+            Type::BoundedArray {
+                element: expected_element,
+                capacity: expected_capacity,
+            },
+            Type::BoundedOcteti {
+                capacity: actual_capacity,
+            },
+        ) => {
+            let Some(byte_element) = types.find_equal(&Type::Bits(BitsWidth::B8)) else {
+                return false;
+            };
+            try_bind_generic_type_witness(
+                types,
+                *expected_element,
+                byte_element,
+                generic_bindings,
+                shape_bindings,
+                seen,
+            ) && try_bind_index_witness(types, *expected_capacity, *actual_capacity, shape_bindings)
         }
         (
             Type::BoundedArray {
@@ -1404,16 +1426,23 @@ fn instantiate_type_id<W: InstantiateWalk>(
             )?;
             resolve_type(types, &Type::RangedArray { element, min, max }, span, index)
         }
-        Type::BoundedArray { element, capacity } => instantiate_indexed_type(
-            types,
-            element,
-            capacity,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            |element, capacity| Type::BoundedArray { element, capacity },
-        ),
+        Type::BoundedArray { element, capacity } => {
+            let element = instantiate_type_id(
+                types,
+                element,
+                generic_bindings,
+                shape_bindings,
+                span,
+                index,
+            )?;
+            let capacity = types.substitute_index(capacity, shape_bindings, span)?;
+            let candidate = if matches!(types.get(element), Type::Bits(BitsWidth::B8)) {
+                Type::BoundedOcteti { capacity }
+            } else {
+                Type::BoundedArray { element, capacity }
+            };
+            resolve_type(types, &candidate, span, index)
+        }
         Type::BoundedQueue { element, capacity } => instantiate_indexed_type(
             types,
             element,
