@@ -3,7 +3,7 @@
 //!
 //! [`compile_lane_kernel`] lowers one admitted lane-grid kernel body (the same
 //! shape-folded `ValidatedMir` function the interpreted CPU engine runs) into a
-//! self-contained native entry with no runtime imports: it takes the chunk's
+//! native entry (with checked native-library bridges for bulk operations): it takes the chunk's
 //! lane interval and packed launch arguments, runs the per-lane body with the
 //! interpreter's exact semantics, writes only into each write target's private
 //! scratch, and reports one [`abi`]-shaped status record. Publication,
@@ -16,7 +16,9 @@
 //! exact in i64 with floor division and divisor-sign remainder. The lowering
 //! mirrors those laws statement for statement, so a compiled chunk and an
 //! interpreted chunk produce identical bytes, including reduction fold order
-//! once `FilumReduce` is admitted.
+//! once `FilumReduce` is admitted. Dense f32 products on macOS use Accelerate's
+//! SIMD/parallel reduction instead of the scalar interpreter fold; they obey
+//! the device contract's magnitude-scaled reduction tolerance, not bit equality.
 //!
 //! TARGET: this module serves the CPU device engine; GPU lane emitters
 //! (Metal, NVVM) are separate backends with their own fault channels.
@@ -24,6 +26,7 @@
 pub mod abi;
 mod grouped;
 mod lower;
+mod matmul;
 
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
@@ -198,3 +201,7 @@ impl LaneKernelJit {
 pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, String> {
     lower::compile(request)
 }
+
+#[cfg(test)]
+#[path = "matmul_test.rs"]
+mod matmul_tests;
