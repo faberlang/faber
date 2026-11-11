@@ -1,6 +1,7 @@
 #ifndef FABER_REGEX_H
 #define FABER_REGEX_H
 
+#include <locale.h>
 #include <regex.h>
 
 /* Regex values retain the Faber pattern and flags, with the scanner lowering
@@ -728,6 +729,23 @@ static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char 
     return value;
 }
 
+static inline void faber_regex_init_locale(void) {
+    static const char *const utf8_locales[] = {
+        "C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8", "UTF-8", NULL
+    };
+    const char *current = setlocale(LC_CTYPE, NULL);
+    size_t index;
+    if (current != NULL) {
+        for (index = 0; utf8_locales[index] != NULL; ++index) {
+            if (strcmp(current, utf8_locales[index]) == 0) return;
+        }
+    }
+    for (index = 0; utf8_locales[index] != NULL; ++index) {
+        if (setlocale(LC_CTYPE, utf8_locales[index]) != NULL) return;
+    }
+    faber_trap("UTF-8 locale unavailable");
+}
+
 /* POSIX ERE matching is the C engine for the scanner's portable subset. The
    match carrier is borrowed for the duration of a replacement callback. */
 typedef struct faber_match {
@@ -943,6 +961,7 @@ static inline regex_t faber_regex_compile(const faber_regex *value) {
     int flags = REG_EXTENDED;
     const char *pattern;
     int result;
+    faber_regex_init_locale();
     if (value == NULL) faber_trap("regex matcher received no regex");
     if (value->error != NULL || value->translated == NULL) faber_trap("regex syntax error");
     if ((value->options & FABER_REGEX_CASE_INSENSITIVE) != 0) flags |= REG_ICASE;
@@ -1029,6 +1048,27 @@ static inline size_t faber_regex_next_codepoint(const char *text, size_t at, siz
     return width <= length - at ? at + width : length;
 }
 
+static inline bool faber_regex_utf8_boundary(const char *text, size_t at, size_t length) {
+    return at == 0 || at == length ||
+           (((unsigned char)text[at] & 0xc0u) != 0x80u);
+}
+
+static inline bool faber_regex_utf8_groups(const char *text, size_t length,
+                                            size_t group_count, const regmatch_t *groups) {
+    size_t index;
+    for (index = 0; index < group_count; ++index) {
+        regoff_t from = groups[index].rm_so;
+        regoff_t to = groups[index].rm_eo;
+        if (from < 0 && to < 0) continue;
+        if (from < 0 || to < from || (uintmax_t)to > (uintmax_t)length ||
+            !faber_regex_utf8_boundary(text, (size_t)from, length) ||
+            !faber_regex_utf8_boundary(text, (size_t)to, length)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Retain every non-overlapping match and its captures in arena-owned storage.
    Empty matches at the end of a preceding non-empty match are skipped. */
 static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
@@ -1059,6 +1099,11 @@ static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
             free(groups);
             regfree(&compiled);
             faber_trap("regex matcher returned an invalid span");
+        }
+        if (!faber_regex_utf8_groups(text, length, group_count, groups)) {
+            if (start == length) break;
+            search = faber_regex_next_codepoint(text, start, length);
+            continue;
         }
         if (start == end && start == previous_nonempty_end) {
             if (start == length) break;

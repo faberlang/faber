@@ -247,6 +247,11 @@ impl Support {
         self.helpers.insert(helper);
     }
 
+    /// Whether regex runtime support was requested by emitted code.
+    pub(crate) fn uses_regex(&self) -> bool {
+        self.helpers.contains(&Helper::Regex)
+    }
+
     /// Whether any requested facility may allocate and therefore requires the hidden arena ABI.
     /// Empty requirements and standard-header-only requests return `false`. A separately forced
     /// package ABI is not recorded here and does not change this discovery result.
