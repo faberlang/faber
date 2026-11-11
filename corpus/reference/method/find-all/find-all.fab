@@ -63,6 +63,16 @@ main {
         print hit.end()
     }
 
+    # POSIX matching must see a UTF-8 scalar, not its separate bytes
+    let regex dot ← "." ↦ regex
+    let _ scalars ← dot.find_all("é")
+    print scalars.length()
+    for from scalars let scalar {
+        print scalar.text()
+        print scalar.start()
+        print scalar.end()
+    }
+
     # groups and names are per match; a group that did not take part is none
     let regex pair ← "(?P<key>[a-z]+)=([0-9]+)?" ↦ regex
     let _ pairs ← pair.find_all("a=1 b= c=3")
@@ -94,6 +104,10 @@ abc
 d
 7
 8
+1
+é
+0
+1
 a
 1
 b

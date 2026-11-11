@@ -127,6 +127,7 @@ fn find_all_emits_persistent_match_list_accessors() {
         ),
     );
     assert!(code.contains("faber_regex_find_all(faber_a"), "{code}");
+    assert!(code.contains("faber_regex_init_locale();"), "{code}");
     assert!(code.contains("faber_match *const l_hit"), "{code}");
     assert!(code.contains("faber_match_text(faber_a"), "{code}");
     assert!(code.contains("faber_match_start("), "{code}");

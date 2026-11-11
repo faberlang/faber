@@ -6,6 +6,8 @@
 #include "faber.h"
 #include "faber_regex.h"
 
+#include <locale.h>
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -68,6 +70,7 @@ int main(int argc, char **argv) {
     faber_list_bool *flags;
     faber_list_b8 *bits;
     int64_t index;
+    (void)setlocale(LC_CTYPE, "C");
 
     if (argc == 2 && strcmp(argv[1], "--nul-char-text") == 0) {
         (void)faber_char_text(&arena, 0);
@@ -478,9 +481,13 @@ int main(int argc, char **argv) {
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=([0-9]+)?", "");
         faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *dot = faber_regex_literal(&arena, ".", "");
+        faber_text accented = faber_text_make(&arena, "\303\251", 2, 1);
+        regmatch_t partial_utf8[] = {{0, 1}};
         faber_list_match *matches = faber_regex_find_all(&arena, stars, "baaac");
         faber_list_match *named_matches = faber_regex_find_all(&arena, named, "a=1 b= c=3");
         faber_list_match *empty_matches = faber_regex_find_all(&arena, empty, "ab");
+        faber_list_match *unicode_matches = faber_regex_find_all(&arena, dot, accented);
         faber_list_text *pieces = faber_regex_split(&arena, stars, "baaac");
         faber_list_text *empty_pieces = faber_regex_split(&arena, empty, "ab");
         check_int("regex find_all empty-match count", matches->len, 3);
@@ -494,6 +501,17 @@ int main(int argc, char **argv) {
         check_text("regex find_all numeric capture",
                    faber_match_group(&arena, named_matches->items[0], 2), "1");
         check_int("regex find_all empty pattern count", empty_matches->len, 3);
+        check_int("regex find_all rejects partial UTF-8 spans",
+                  faber_regex_utf8_groups(accented, 2, 1, partial_utf8), 0);
+        check_int("regex find_all Unicode scalar count", unicode_matches->len, 1);
+        if (unicode_matches->len == 1) {
+            check_text("regex find_all Unicode scalar text",
+                       faber_match_text(&arena, unicode_matches->items[0]), "\303\251");
+            check_int("regex find_all Unicode scalar start",
+                      faber_match_start(unicode_matches->items[0]), 0);
+            check_int("regex find_all Unicode scalar end",
+                      faber_match_end(unicode_matches->items[0]), 1);
+        }
         check_int("regex split empty-match count", pieces->len, 4);
         check_text("regex split leading empty", pieces->items[0], "");
         check_text("regex split interior", pieces->items[1], "b");
