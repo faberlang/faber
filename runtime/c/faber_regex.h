@@ -636,22 +636,12 @@ static inline int64_t faber_match_end(const faber_match *match) {
     return faber_text_count_cps(match->input, (size_t)match->groups[0].rm_eo);
 }
 
-static inline faber_text faber_match_group(faber_arena *arena, const faber_match *match,
-                                            int64_t index) {
-    regmatch_t group;
-    size_t start, end;
-    if (index < 0 || (uint64_t)index >= (uint64_t)match->group_count) return NULL;
-    group = match->groups[(size_t)index];
-    if (group.rm_so < 0 || group.rm_eo < group.rm_so) return NULL;
-    start = (size_t)group.rm_so;
-    end = (size_t)group.rm_eo;
-    return faber_text_make(arena, match->input + start, end - start,
-                           faber_text_count_cps(match->input + start, end - start));
-}
-
-static inline size_t faber_regex_named_group(const faber_regex *regex, const char *name) {
+/* Faber indexes only source captures; POSIX also numbers groups synthesized
+   from noncapturing and scoped-flag groups by the scanner. */
+static inline size_t faber_regex_capture_slot(const faber_regex *regex,
+                                               size_t capture_index, const char *name) {
     const char *pattern = regex->pattern;
-    size_t length = strlen(pattern), i = 0, captures = 0;
+    size_t length = strlen(pattern), i = 0, captures = 0, slots = 0;
     bool in_class = false;
     while (i < length) {
         if (pattern[i] == '\\') {
@@ -660,35 +650,86 @@ static inline size_t faber_regex_named_group(const faber_regex *regex, const cha
         }
         if (pattern[i] == '[') { in_class = true; ++i; continue; }
         if (pattern[i] == ']' && in_class) { in_class = false; ++i; continue; }
-        if (!in_class && pattern[i] == '(') {
+        if (in_class || pattern[i] != '(') { ++i; continue; }
+
+        if (i + 1 >= length || pattern[i + 1] != '?') {
+            ++captures;
+            ++slots;
+            if (name == NULL && captures == capture_index) return slots;
+            ++i;
+            continue;
+        }
+
+        if (i + 2 < length && pattern[i + 2] == ':') {
+            ++slots;
+            i += 3;
+            continue;
+        }
+        {
             size_t name_start = 0;
-            if (i + 3 < length && pattern[i + 1] == '?' && pattern[i + 2] == 'P' &&
-                pattern[i + 3] == '<') {
+            if (i + 3 < length && pattern[i + 2] == 'P' && pattern[i + 3] == '<') {
                 name_start = i + 4;
-            } else if (i + 3 < length && pattern[i + 1] == '?' && pattern[i + 2] == '<' &&
+            } else if (i + 3 < length && pattern[i + 2] == '<' &&
                        pattern[i + 3] != '=' && pattern[i + 3] != '!') {
                 name_start = i + 3;
             }
             if (name_start != 0) {
                 size_t end = name_start;
                 ++captures;
+                ++slots;
                 while (end < length && pattern[end] != '>') ++end;
-                if (end < length && strlen(name) == end - name_start &&
-                    memcmp(pattern + name_start, name, end - name_start) == 0) return captures;
-            } else if (i + 1 >= length || pattern[i + 1] != '?') {
-                ++captures;
+                if (name != NULL && end < length && strlen(name) == end - name_start &&
+                    memcmp(pattern + name_start, name, end - name_start) == 0) return slots;
+                if (name == NULL && captures == capture_index) return slots;
+                i = end < length ? end + 1 : length;
+                continue;
             }
         }
-        ++i;
+        /* Inline flags without a colon change the current scope but introduce
+           no POSIX group. Scoped flags lower to a POSIX capture. */
+        {
+            size_t end = i + 2;
+            while (end < length && pattern[end] != ')' && pattern[end] != ':') ++end;
+            if (end < length && pattern[end] == ':') ++slots;
+            i = end < length ? end + 1 : length;
+        }
     }
     return SIZE_MAX;
 }
 
+static inline faber_text faber_match_posix_group(faber_arena *arena,
+                                                  const faber_match *match,
+                                                  size_t slot) {
+    regmatch_t group;
+    size_t start, end;
+    if (slot >= match->group_count) return NULL;
+    group = match->groups[slot];
+    if (group.rm_so < 0 || group.rm_eo < group.rm_so) return NULL;
+    start = (size_t)group.rm_so;
+    end = (size_t)group.rm_eo;
+    return faber_text_make(arena, match->input + start, end - start,
+                           faber_text_count_cps(match->input + start, end - start));
+}
+
+static inline faber_text faber_match_group(faber_arena *arena, const faber_match *match,
+                                            int64_t index) {
+    size_t slot;
+    if (index < 0) return NULL;
+    if (index == 0) return faber_match_posix_group(arena, match, 0);
+    slot = faber_regex_capture_slot(match->regex, (size_t)index, NULL);
+    if (slot == SIZE_MAX) return NULL;
+    return faber_match_posix_group(arena, match, slot);
+}
+
+static inline size_t faber_regex_named_group(const faber_regex *regex, const char *name) {
+    return faber_regex_capture_slot(regex, 0, name);
+}
+
 static inline faber_text faber_match_named(faber_arena *arena, const faber_regex *regex,
                                             const faber_match *match, const char *name) {
-    size_t index = faber_regex_named_group(regex, name);
-    if (index == SIZE_MAX || index >= match->group_count) return NULL;
-    return faber_match_group(arena, match, (int64_t)index);
+    size_t slot = faber_regex_named_group(regex, name);
+    if (slot == SIZE_MAX) return NULL;
+    return faber_match_posix_group(arena, match, slot);
 }
 
 typedef struct faber_regex_builder {
