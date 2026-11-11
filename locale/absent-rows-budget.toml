@@ -7,10 +7,12 @@
 # translated packs retain the producer message until they translate them.
 # 2026-11-10: +10 each for the five SEM010.reducta_range_source_* rows
 # (message + help each); en/la carry them, translated packs defer translation.
+# 2026-11-11: +2 each for PKG001.package_target_unsupported message/help;
+# en/la carry the issue row, translated packs budget the absent translation.
 [budget]
-ar = 811
-hi = 864
-"th-TH" = 864
-vi = 733
-"zh-Hans" = 870
-"zh-Hant" = 872
+ar = 813
+hi = 866
+"th-TH" = 866
+vi = 735
+"zh-Hans" = 872
+"zh-Hant" = 874
