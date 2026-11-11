@@ -1541,10 +1541,45 @@ fn eprint_run_diagnostics(
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
     compact: fn(&[Diagnostic]),
 ) {
+    if let Some(lines) = runner_trap_lines(diagnostics) {
+        for line in lines {
+            eprintln!("{line}");
+        }
+        return;
+    }
     faber_cli::postprocess::print_diagnostics_or_compact(
         diagnostics,
         mode,
         diagnostics_locale_pack,
         compact,
     );
+}
+
+/// Reduce package-wrapped runner traps to the shared one-line stderr contract.
+/// Other package diagnostics (including explicit abort reports) keep their renderer.
+fn runner_trap_lines(diagnostics: &[Diagnostic]) -> Option<Vec<String>> {
+    if diagnostics.is_empty() {
+        return None;
+    }
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let class = diagnostic
+                .args
+                .iter()
+                .find(|arg| arg.name == "exit_status")?
+                .value
+                .parse::<u8>()
+                .ok()?;
+            let is_trap_class = radix_runtime_contract::trap::TRAP_TABLE
+                .iter()
+                .any(|row| row.class == class);
+            (diagnostic.code == Some("PKG001")
+                && is_trap_class
+                && !diagnostic
+                    .message
+                    .starts_with(radix_runtime_contract::trap::ABORT_LINE_PREFIX))
+            .then(|| radix_runtime_contract::trap::trap_line(&diagnostic.message))
+        })
+        .collect()
 }

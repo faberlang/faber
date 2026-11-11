@@ -1588,6 +1588,50 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    fn package_runner_traps_print_their_shared_one_line_text() {
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/norma/trap-messages/math-shift-overflow");
+        let output = run_faber_binary(&package, &["--device", "reference"]);
+        assert_eq!(output.status.code(), Some(70));
+        let trap_lines = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|line| !line.starts_with("engine:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(trap_lines, ["error: numerus overflow"]);
+    }
+
+    #[test]
+    fn package_runner_traps_use_the_shared_one_line_text() {
+        let diagnostics = [
+            Diagnostic::error("numerus overflow")
+                .with_code("PKG001")
+                .with_arg("exit_status", "70"),
+            Diagnostic::error("list range 0‥9 outside 0‥3")
+                .with_code("PKG001")
+                .with_arg("exit_status", "70"),
+        ];
+        assert_eq!(
+            runner_trap_lines(&diagnostics),
+            Some(vec![
+                "error: numerus overflow".to_owned(),
+                "error: list range 0‥9 outside 0‥3".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn aborts_and_non_trap_package_diagnostics_keep_their_renderer() {
+        let abort = Diagnostic::error("abort: assertion failed")
+            .with_code("PKG001")
+            .with_arg("exit_status", "70");
+        assert_eq!(runner_trap_lines(&[abort]), None);
+
+        let ordinary = Diagnostic::error("invalid manifest").with_code("PKG001");
+        assert_eq!(runner_trap_lines(&[ordinary]), None);
+    }
+
+    #[test]
     fn a_route_error_and_a_test_only_file_are_left_to_the_interpreter_to_report() {
         let (_path_dir, path) = plain_file("route-error", "main { print 1 }\n");
         let mut args = run_args(path.clone(), Some(DeviceChoice::Metal));

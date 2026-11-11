@@ -166,7 +166,9 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
 fn first_stderr_line(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr)
         .lines()
-        .find(|line| !line.starts_with("warning") && !line.starts_with("  "))
+        .find(|line| {
+            !line.starts_with("warning") && !line.starts_with("  ") && !line.starts_with("engine:")
+        })
         .unwrap_or_default()
         .to_owned()
 }
