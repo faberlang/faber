@@ -9,20 +9,20 @@
 #   curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version 1.19.1 --prefix "$HOME/.faber"
 #
-# The default version is the release this script was exported from. Pass
-# --version to install another published release.
+# The default version is the latest published release. Pass --version to
+# install another one.
 
 set -eu
 
 PREFIX="${FABER_PREFIX:-${HOME:?HOME is not set}/.faber}"
-VERSION="${FABER_VERSION:-1.19.1}"
+VERSION="${FABER_VERSION:-}"
 BASE_URL="${FABER_BASE_URL:-https://github.com/faberlang/releases/releases/download}"
 
 usage() {
     cat <<'EOF'
 usage: install.sh [--version VERSION] [--prefix DIR] [--base-url URL]
 
-  --version VERSION  release to install (default: the release this script came from)
+  --version VERSION  release to install (default: the latest release)
   --prefix DIR       install prefix (default: ~/.faber)
   --base-url URL     release asset base (default: the public release host)
 
@@ -43,8 +43,20 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-VERSION="${VERSION#v}"
+command -v curl >/dev/null 2>&1 || { echo "error: curl is required" >&2; exit 1; }
+command -v tar >/dev/null 2>&1 || { echo "error: tar is required" >&2; exit 1; }
+
 BASE_URL="${BASE_URL%/}"
+if [ -z "$VERSION" ]; then
+    # .../releases/download -> .../releases/latest, which redirects to the
+    # newest release's tag page: .../releases/tag/faber-vX.Y.Z
+    latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${BASE_URL%/download}/latest")" || {
+        echo "error: cannot find the latest release under ${BASE_URL%/download}; pass --version" >&2
+        exit 1
+    }
+    VERSION="${latest##*/faber-v}"
+fi
+VERSION="${VERSION#v}"
 case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*) ;;
     *) echo "error: --version must look like 1.19.1 (got ${VERSION})" >&2; exit 2 ;;
@@ -58,9 +70,6 @@ case "$(uname -s):$(uname -m)" in
         exit 1
         ;;
 esac
-
-command -v curl >/dev/null 2>&1 || { echo "error: curl is required" >&2; exit 1; }
-command -v tar >/dev/null 2>&1 || { echo "error: tar is required" >&2; exit 1; }
 
 archive="faber-v${VERSION}-${TRIPLE}.tar.gz"
 url="${BASE_URL}/faber-v${VERSION}/${archive}"
