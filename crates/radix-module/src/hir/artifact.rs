@@ -8,11 +8,13 @@
 //! Numeric identities retain their unit-local meaning: the ordered string table, type snapshot,
 //! resolver snapshot, HIR, presentation, and analysis side tables must describe the same unit.
 //! Reconstruction restores cached lookups and carried facts without parsing, resolving, inferring,
-//! or reading provider source. Diagnostic vectors are not persisted; annotation contracts,
-//! qualified identities, and graphics-source facts start at their defaults. Package import
-//! identities and embedded inputs are not restored here. The resolver restores only its
-//! emission-facing snapshot, not lexical scopes, ordinary symbol metadata, or builtin
-//! registrations; it must not be reused for new source resolution or definition allocation.
+//! or reading provider source. Diagnostic vectors are not persisted; annotation contracts and
+//! qualified identities start at their defaults. Graphics-source facts are derived again from the
+//! reconstructed HIR, type table, and interner because their source annotations and contract calls
+//! are all carried by that unit. Package import identities and embedded inputs are not restored
+//! here. The resolver restores only its emission-facing snapshot, not lexical scopes, ordinary
+//! symbol metadata, or builtin registrations; it must not be reused for new source resolution or
+//! definition allocation.
 //!
 //! Codec acceptance is a structural boundary, not proof of successful semantic analysis: recovery
 //! expressions and missing optional expression types can pass it. Producers remain responsible
@@ -519,6 +521,13 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     unit.shape_obligations = map_shape_obligations(artifact.shape_obligations);
     unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
     unit.kernel_requirements.apply_tiers(&kernel_tiers);
+    #[cfg(feature = "mir-core")]
+    {
+        let mut graphics_diagnostics = Vec::new();
+        unit.graphics_source =
+            crate::driver::rebuild_graphics_source_facts(&unit, "loaded FHIR artifact", &mut graphics_diagnostics);
+        unit.diagnostics.extend(graphics_diagnostics);
+    }
     // Display words are part of the analyzed unit's locale, not the loader's current default.
     unit.display_tokens = crate::runtime_contract::display_tokens::DisplayTokens {
         true_: artifact.display_tokens.true_,
