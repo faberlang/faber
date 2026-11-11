@@ -760,7 +760,9 @@ impl Emitter<'_> {
             return self.map_method(receiver, method, args);
         }
         if let Some(Ty::Regex) = class {
-            return Err(unsupported("regex matching operation"));
+            return Err(unsupported(
+                "regex operation requiring a matcher (C backend does not implement a regex matcher)",
+            ));
         }
         self.list_method(expr.ty, receiver, method, args)
     }
