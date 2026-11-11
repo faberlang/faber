@@ -1246,6 +1246,7 @@ on the CPU device",
     let fault_sites = image.fault_sites;
     let backward = std::mem::take(&mut image.backward);
     let param_buffers = std::mem::take(&mut image.param_buffers);
+    let mut_params = std::mem::take(&mut image.mut_params);
     let result_buffers = std::mem::take(&mut image.result_buffers);
     let refusals: Vec<(radix_mir::MirFunctionId, String)> = std::mem::take(&mut image.refused)
         .into_iter()
@@ -1301,6 +1302,7 @@ on the CPU device",
             .map(|(function, row)| (function, row.into_iter().map(|id| id.0).collect()))
             .collect(),
     );
+    dispatcher.borrow_mut().set_mut_params(mut_params);
     dispatcher.borrow_mut().set_param_buffers(
         param_buffers
             .into_iter()

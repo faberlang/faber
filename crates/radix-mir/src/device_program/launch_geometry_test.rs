@@ -105,6 +105,7 @@ fn matmul() -> KernelUnit {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     });
     unit(
         plan,
@@ -468,6 +469,40 @@ fn tiled_matmul_geometry_is_the_verbatim_tile_grid() {
     );
     // Inner dimensions that disagree are not covered.
     let shapes = vec![vec![8, 8], vec![9, 8], vec![8, 8]];
+    assert_eq!(
+        geometry_for_call(&matmul(), &shapes),
+        Err(error(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            &[("reason", "matmul inner dimensions differ")]
+        ))
+    );
+}
+
+#[test]
+fn resident_transposed_right_operand_reads_its_physical_shape_reversed() {
+    // The right resource is bound as the `[N, K]` source of a resident transposed view; the
+    // operand law and the grid read it as the logical `[K, N]`.
+    let mut unit = matmul();
+    let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+        panic!("matmul fixture carries a tiled matmul plan");
+    };
+    plan.right_transposed = true;
+    let shapes = vec![vec![10, 16], vec![20, 16], vec![10, 20]];
+    assert_eq!(
+        geometry_for_call(&unit, &shapes),
+        Ok(CallGeometry {
+            grid: [3, 2, 1],
+            block: [8, 8, 1]
+        })
+    );
+    let CollectionKernelPlan::TiledMatMul(plan) = &unit.plan else {
+        unreachable!();
+    };
+    assert_eq!(
+        matmul_operand_shapes(plan, &shapes).as_ref(),
+        [vec![10, 16], vec![16, 20], vec![10, 20]].as_slice()
+    );
+    // The same physical shape without the flag disagrees on K.
     assert_eq!(
         geometry_for_call(&matmul(), &shapes),
         Err(error(

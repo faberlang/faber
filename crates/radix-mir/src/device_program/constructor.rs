@@ -48,7 +48,7 @@ use crate::device_semantics::{
     LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
     SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
-use crate::kernel_decomposition::decompose_kernel_function;
+use crate::kernel_decomposition::decompose_kernel_function_with_options;
 use crate::kernel_plan::CollectionKernelPlan;
 use crate::layout::MirTensorStorageLayout;
 use crate::static_shape_fold::{ShapeFoldError, fold_validated_device_program};
@@ -552,6 +552,12 @@ pub fn build_device_program(
 pub struct DeviceProgramBuildOptions {
     /// Fuse independent dense GEMVs sharing a vector. Supported by Metal and whole-call CPU.
     pub shared_input_gemv: bool,
+    /// Fold a product over a resident transposed view of a kernel parameter
+    /// (`crate::resident_transpose`) into one launch carrying `MatMulPlan::right_transposed`,
+    /// with no transpose launch and no temporary. Without it the transpose is its own recipe
+    /// writing a temporary the product reads. Only for a target whose matmul emitter and
+    /// dispatcher honor `right_transposed`: today the unspanned MSL and NVVM images.
+    pub resident_transposes: bool,
 }
 
 /// Construct with target-admitted optional plans; all validation laws of `build_device_program` apply.
@@ -707,6 +713,7 @@ pub fn build_device_program_with_options(
         param_updates,
         wiring,
     );
+    builder.resident_transposes = options.resident_transposes;
     for function_id in &ordered_ids {
         let function = folded
             .function_by_id(*function_id)
@@ -1007,6 +1014,9 @@ struct KernelBuilder<'a> {
     cross_kernel_name_join: bool,
     /// Host call-site value identity of the selected kernels' slots.
     wiring: HostWiring,
+    /// Fold a resident transpose into its product's launch (`MatMulPlan::right_transposed`);
+    /// set only for a consumer whose matmul body reads the right operand out-major.
+    resident_transposes: bool,
 }
 
 impl<'a> KernelBuilder<'a> {
@@ -1062,6 +1072,7 @@ impl<'a> KernelBuilder<'a> {
             cross_kernel_name_join: training.is_some()
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
+            resident_transposes: false,
         }
     }
 
@@ -1162,13 +1173,16 @@ impl<'a> KernelBuilder<'a> {
         {
             return Err(error);
         }
-        let decomposition =
-            decompose_kernel_function(function, self.validation).map_err(|error| {
-                DeviceProgramBuildError::Decomposition {
-                    function: function.id,
-                    detail: error.message,
-                }
-            })?;
+        let decomposition = decompose_kernel_function_with_options(
+            function,
+            self.validation,
+            crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
+            self.resident_transposes,
+        )
+        .map_err(|error| DeviceProgramBuildError::Decomposition {
+            function: function.id,
+            detail: error.message,
+        })?;
         // An empty body (no statements at all) decomposes to zero subchains:
         // it is trivially elementwise — no op exists to floor — and the
         // whole-function signature emits it as one Elementwise kernel. An

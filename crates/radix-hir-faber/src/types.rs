@@ -733,7 +733,7 @@ impl super::FaberCodegen<'_> {
                     if self.same_figura(*index, *shape, surface) =>
                 {
                     let marker = self.fused_child_marker(child)?;
-                    Ok(fused_with_figura(
+                    Ok(fused_with_shape(
                         "t",
                         &marker,
                         &self.format_figura(*shape, surface),
@@ -748,7 +748,7 @@ impl super::FaberCodegen<'_> {
             // the figura rides the witness.
             Type::Vector(_, width) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "v",
                     &marker,
                     &self.format_figura(*width, surface),
@@ -756,7 +756,7 @@ impl super::FaberCodegen<'_> {
             }
             Type::Matrix(_, shape) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "m",
                     &marker,
                     &self.format_figura(*shape, surface),
@@ -764,7 +764,7 @@ impl super::FaberCodegen<'_> {
             }
             Type::Sparsa(_, shape) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "s",
                     &marker,
                     &self.format_figura(*shape, surface),
@@ -1639,13 +1639,13 @@ fn sorted_record_fields(
 /// emits the bare fused token. A single-literal figura prints unbracketed
 /// from `format_figura` (lowering interns `vf32[4]`'s width as a bare
 /// `Literal`), so bracket it here — the sugar grammar has no `vf324` form.
-fn fused_with_figura(prefix: &str, marker: &str, figura: &str) -> String {
-    if figura == "_" {
+fn fused_with_shape(prefix: &str, marker: &str, shape: &str) -> String {
+    if shape == "_" {
         format!("{prefix}{marker}")
-    } else if figura.starts_with('[') {
-        format!("{prefix}{marker}{figura}")
+    } else if shape.starts_with('[') {
+        format!("{prefix}{marker}{shape}")
     } else {
-        format!("{prefix}{marker}[{figura}]")
+        format!("{prefix}{marker}[{shape}]")
     }
 }
 

@@ -2003,7 +2003,9 @@ fn runtime_extents_are_caller_formal_axes(types: &TypeTable, index: IndexId, see
     }
     match types.get_index(index) {
         IndexExpr::Runtime(
-            RuntimeExtentId::FunctionParameterAxis { .. } | RuntimeExtentId::FunctionParameterFieldAxis { .. },
+            RuntimeExtentId::FunctionParameterAxis { .. }
+            | RuntimeExtentId::FunctionParameterElementAxis { .. }
+            | RuntimeExtentId::FunctionParameterFieldAxis { .. },
         )
         | IndexExpr::Literal(_)
         | IndexExpr::Param(_)

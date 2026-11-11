@@ -193,6 +193,25 @@ pub fn decompose_kernel_function_with_limit(
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
 ) -> Result<KernelDecomposition, PlanMappingError> {
+    decompose_kernel_function_with_options(function, validation, limit, false)
+}
+
+/// [`decompose_kernel_function_with_limit`], optionally folding resident transposes.
+///
+/// With `resident_transposes`, a resident transpose (`crate::resident_transpose`) joins its
+/// product's group, which then carries `MatMulPlan::right_transposed`: one launch that reads the
+/// source parameter out-major. Only a consumer with that out-major right read may ask for it;
+/// without it the transpose stays its own recipe and temporary, as every other consumer expects.
+///
+/// # Errors
+///
+/// As [`decompose_kernel_function_with_limit`].
+pub fn decompose_kernel_function_with_options(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    limit: StorageBufferLimitRecord,
+    resident_transposes: bool,
+) -> Result<KernelDecomposition, PlanMappingError> {
     // Ignore source inputs and current-group definitions: only reads from already closed
     // producers can require a new group boundary. Temps carry lineage for call/forward pairs.
     fn cross_reads(
@@ -268,7 +287,12 @@ pub fn decompose_kernel_function_with_limit(
     // identities, rather than overwriting a single apparent producer at every loop visit.
     if function.blocks.len() != 1 {
         let expanded = range::expand(function, validation)?;
-        let mut decomposition = decompose_kernel_function_with_limit(&expanded, validation, limit)?;
+        let mut decomposition = decompose_kernel_function_with_options(
+            &expanded,
+            validation,
+            limit,
+            resident_transposes,
+        )?;
         decomposition.expanded_source = Some(Box::new(expanded));
         return Ok(decomposition);
     }
@@ -312,10 +336,38 @@ pub fn decompose_kernel_function_with_limit(
     // still fuse into its first recipe. Elementwise statements with new producer reads open a
     // join unless the open group is already a join, in which case it absorbs the extra lineage.
     // Returned tuple assembly is handled separately because it defines the ABI output boundary.
+    // A resident transpose is its product's out-major right operand, not a recipe of its own:
+    // it opens the product's group the way the product would, and the product then joins it.
+    let residents = if resident_transposes {
+        crate::resident_transpose::resident_transposes(function, validation)
+    } else {
+        Vec::new()
+    };
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
         if let Some(op) = crate::collection_ops::statement_collection_op(statement) {
+            if residents
+                .iter()
+                .any(|resident| resident.is_view_statement(statement))
+            {
+                if current_has_recipe || !current_lineage.is_empty() {
+                    close_current(
+                        &mut slices,
+                        &mut current,
+                        &mut current_writes,
+                        &mut current_temp_defs,
+                        &mut current_lineage,
+                        &mut current_has_recipe,
+                        &mut lineage_of_local,
+                        &mut lineage_of_temp,
+                    );
+                }
+                current.push(index);
+                record_writes(statement, &mut current_writes, &mut current_temp_defs);
+                index += 1;
+                continue;
+            }
             if is_recipe_op(op) {
                 // A recipe op whose local result is never read is treated as dead — not
                 // part of the kernel semantics, and it must not force a recipe
