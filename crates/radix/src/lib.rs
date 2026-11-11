@@ -256,3 +256,6 @@ pub use radix_module::mir;
 pub use radix_module::{
     CompileResult, Compiler, Config, Diagnostic, Output, Session, Target, is_known_diagnostic_code,
 };
+
+/// Typed device-kernel IR, target facts, builders and validation.
+pub use radix_kir as kir;
