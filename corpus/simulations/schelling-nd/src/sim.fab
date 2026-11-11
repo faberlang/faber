@@ -479,10 +479,10 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut tensor<i32, [1]> tgt ← tensor<i32, [1]> {}
     mut tensor<f32, [1]> ctr ← tensor<f32, [1]> {}
     mut list<f32> flipm_init ← []
-    mut list<i32> flipf_init ← []
+    mut list<f32> flipd_init ← []
     for range 0 ‥ C let i {
         flipm_init.append(0.0)
-        flipf_init.append(0)
+        flipd_init.append(0.0)
     }
     mut list<i32> logto_init ← []
     mut list<f32> logcid_init ← []
@@ -530,7 +530,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         let tensor<i32, [size SA]> visit ← visit_list ↦ tensor<i32, [size SA]>
         let tensor<f32, [size SC]> order ← order_list ↦ tensor<f32, [size SC]>
         mut tensor<f32, [size SC]> flip_mark ← flipm_init ↦ tensor<f32, [size SC]>
-        mut tensor<i32, [size SC]> flip_from ← flipf_init ↦ tensor<i32, [size SC]>
+        mut tensor<f32, [size SC]> flip_dist_sum ← flipd_init ↦ tensor<f32, [size SC]>
         let tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
         let tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
         for range 0 ‥ A let i {
@@ -551,7 +551,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 kernels.update_who(visit, posm, tgt, ku, mut whom)
                 kernels.snap_cid(cid_cm, mut cid_prev)
                 kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)
-                kernels.flip_cid(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_from)
+                kernels.flip_cid(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_dist_sum)
                 kernels.update_sat(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut sat_cm)
                 kernels.write_log_to(tgt, k32, mut log_to)
                 kernels.write_log_cid(tgt, cid_cm, k32, mut log_cid)
@@ -564,15 +564,14 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         }
 
         let list<f32> fmr ← flip_mark.flatten()
-        let list<i32> ffr ← flip_from.flatten()
+        let list<f32> fds ← flip_dist_sum.flatten()
         mut int flips_round ← 0
         let f32 fzero_fm ← 0.0
         for range 0 ‥ C let i {
             if fmr[i] ≢ fzero_fm {
                 let int cnt ← fmr[i] ↦ i32 via Floor ⊥ 0
                 flips_round ← flips_round + cnt
-                let int site ← ffr[i]
-                tip_dist_sum ← tip_dist_sum + (torus_chebyshev(i, site, L, d) ↦ f64) * (cnt ↦ f64)
+                tip_dist_sum ← tip_dist_sum + (fds[i] ↦ f64)
                 tip_dist_cnt ← tip_dist_cnt + cnt
             }
         }

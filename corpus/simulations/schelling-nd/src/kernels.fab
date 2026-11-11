@@ -504,7 +504,7 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
 # flips from satisfied to unsatisfied inherits the mover's cascade id.
 # Cascade inheritance and satisfaction recomputation (coordinate adjacency).
 @ public
-kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<i32, [C]> flip_from) → void {
+kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<f32, [C]> flip_dist_sum) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
@@ -518,13 +518,13 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                 let i32 x ← info_u[1]
                 let f32 mcid ← cid_prev[x]
                 mut f32 touched ← fzero
+                mut f32 chebt ← fzero
                 if y ≡ t {
                     touched ← fone
                 }
                 {
                     mut f32 chebx ← fzero
                     mut f32 onesx ← fzero
-                    mut f32 chebt ← fzero
                     mut f32 onest ← fzero
                     for range 0 ‥ 6 let a {
                         if a ≺ D {
@@ -653,7 +653,7 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                             if sat_c[y] ≡ fone {
                                 cid_c[y] ← mcid
                                 flip_mark[y] ← flip_mark[y] + fone
-                                flip_from[y] ← t
+                                flip_dist_sum[y] ← flip_dist_sum[y] + chebt
                             }
                         }
                     }
