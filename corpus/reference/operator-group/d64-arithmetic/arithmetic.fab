@@ -103,6 +103,11 @@ main {
     print sum
     let d64 quot ← (t ✓ tiny * half ✗ tiny) / 2.0
     print quot
+
+    # Stored d64 operands all equal to one produce scale 24 before division.
+    let d64 one ← 1.0
+    let d64 result ← (one * one * one) / one
+    print result
 }
 
 +++ text stdout
@@ -127,3 +132,4 @@ true
 0.0000025
 0.00000005
 0.00000001
+1
