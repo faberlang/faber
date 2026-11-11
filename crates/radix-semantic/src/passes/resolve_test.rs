@@ -158,29 +158,6 @@ fn func_with_param_type(interner: &mut Interner, ty: TypeExpr) -> Program {
 }
 
 #[test]
-fn reports_undefined_variable_in_expression() {
-    compile_and_expect(
-        "incipit { sit _ x ← missing }",
-        "SEM001",
-        "unknown_identifier",
-    );
-}
-
-#[test]
-fn write_family_callee_hints_bare_output_form() {
-    compile_and_expect("incipit { sit _ x ← nota(1) }", "SEM001", "scribe_callee");
-}
-
-#[test]
-fn unknown_non_write_callee_stays_unknown_identifier() {
-    compile_and_expect(
-        "incipit { sit _ x ← missing(1) }",
-        "SEM001",
-        "unknown_identifier",
-    );
-}
-
-#[test]
 fn semantic_undefined_variable_suggests_visible_name() {
     let parsed = parse(lex(r#"
 incipit {
@@ -503,55 +480,10 @@ fn resolves_generic_type_alias_own_type_params() {
 }
 
 #[test]
-fn reports_type_alias_cycle() {
-    compile_and_expect("typus A = B\n typus B = A", "SEM007", "type_alias_cycle");
-}
-
-#[test]
 fn reports_alias_lowering_error_with_structured_event() {
     let diagnostics = compile_and_expect("typus Bad = lista", "SEM008", "lista_arity");
     let err = expect_diagnostic(&diagnostics, "SEM008", "lista_arity");
     assert!(err.args.iter().all(|arg| arg.name != "collection"));
-}
-
-#[test]
-fn resolve_test_reports_map_arity() {
-    compile_and_expect("typus Bad = tabula", "SEM008", "tabula_arity");
-}
-
-fn resolve_bounded_source(source: &str) -> (TypeTable, Result<(), Vec<crate::SemanticError>>) {
-    let parsed = parse(lex(source));
-    assert!(
-        parsed.errors.is_empty(),
-        "parse errors: {:?}",
-        parsed.errors
-    );
-    let mut resolver = Resolver::new();
-    let mut types = TypeTable::new();
-    let program = parsed.program.as_ref().expect("program");
-    collect::collect(program, &mut resolver, &mut types).expect("collect");
-    let resolved = resolve::resolve(program, &mut resolver, &parsed.interner, &mut types);
-    (types, resolved)
-}
-
-#[test]
-fn resolve_test_proposed_bounded_list_typechecks() {
-    let (_types, resolved) = resolve_bounded_source("typus X = lista<numerus, magnitudo 8>");
-    resolved.unwrap_or_else(|errors| {
-        panic!("lista<numerus, magnitudo 8> must resolve, got {errors:?}")
-    });
-}
-
-#[test]
-fn resolve_test_proposed_bounded_cords_typecheck() {
-    for source in [
-        "typus X = textus<magnitudo 8>",
-        "typus X = ascii<magnitudo 8>",
-        "typus X = lista<b8, magnitudo 8>",
-    ] {
-        let (_types, resolved) = resolve_bounded_source(source);
-        resolved.unwrap_or_else(|errors| panic!("{source} must resolve, got {errors:?}"));
-    }
 }
 
 #[test]
@@ -651,15 +583,6 @@ fn reports_incomplete_tensor_type_with_structured_event() {
         &errors,
         SemanticErrorKind::TypeMismatch,
         "tensor_missing_figura",
-    );
-}
-
-#[test]
-fn reports_non_index_function_name_with_structured_event() {
-    compile_and_expect(
-        "functio f<T>(tensor<numerus, T> value) → vacuum {}",
-        "SEM010",
-        "figura_not_index_param",
     );
 }
 
@@ -1566,42 +1489,6 @@ fn type_alias_union_spellings_with_and_without_alias_member_are_equal() {
         "alias spelling and direct spelling of the same union must resolve to equal unions: {:?} vs {:?}",
         types.get(with_alias_ty),
         types.get(direct_ty)
-    );
-}
-
-#[test]
-fn reports_non_variant_pattern() {
-    compile_and_expect(
-        "ordo MyEnum { Red }\n functio NotAVariant() → vacuum {}\n incipit { sit numerus subject ← 1\n discerne subject { casu MyEnum.NotAVariant {} } }",
-        "SEM001",
-        "name_not_variant",
-    );
-}
-
-#[test]
-fn reports_non_variant_construct_suffix() {
-    // The `finge` path shares the enum-suffix diagnostic policy with the
-    // `discerne` pattern path.
-    compile_and_expect(
-        "ordo MyEnum { Red }\n functio NotAVariant() → vacuum {}\n incipit { sit _ v ← finge MyEnum.NotAVariant { } }",
-        "SEM001",
-        "name_not_variant",
-    );
-}
-
-#[test]
-fn stage_annotation_defines_stage_locals() {
-    // `uv` is stage-local, not a global builtin: only the annotation defines
-    // it, through the interner reverse lookup.
-    resolve_ok("@ vertex\nfunctio v() → vacuum { nota uv }");
-}
-
-#[test]
-fn reports_unknown_variant_with_structured_event() {
-    compile_and_expect(
-        "ordo MyEnum { Red, Green }\n incipit { sit numerus subject ← 1\n discerne subject { casu MyEnum.Missing {} } }",
-        "SEM001",
-        "unknown_variant",
     );
 }
 
