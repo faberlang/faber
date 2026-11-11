@@ -218,8 +218,8 @@ impl super::FaberCodegen<'_> {
                 .copied(),
             RuntimeExtentId::TensorBindingAxis { .. }
             | RuntimeExtentId::TensorBindingElementAxis { .. }
-            | RuntimeExtentId::TensorFieldAxis { .. } => None,
-            RuntimeExtentId::ScalarExpression { .. }
+            | RuntimeExtentId::TensorFieldAxis { .. }
+            | RuntimeExtentId::ScalarExpression { .. }
             | RuntimeExtentId::ExpressionAxis { .. }
             | RuntimeExtentId::ExpressionFieldAxis { .. }
             | RuntimeExtentId::CallArgumentAxis { .. }
