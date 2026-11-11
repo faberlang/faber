@@ -102,6 +102,32 @@ fn the_trap_line_is_error_then_the_text() {
 }
 
 #[test]
+fn llvm_host_failure_messages_match_the_runner_contract() {
+    assert_eq!(
+        super::text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+        "textus to numerus conversion failed"
+    );
+    assert_eq!(
+        super::text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
+        "textus to numerus conversion out of range"
+    );
+    assert_eq!(
+        super::text::VALOR_TO_INSTANS_CONVERSION_FAILED,
+        "valor to instans conversion failed"
+    );
+    assert_eq!(
+        super::text::TEXTUS_TO_INSTANS_CONVERSION_FAILED,
+        "textus to instans conversion failed"
+    );
+    assert_eq!(
+        super::text::VALOR_TO_GENUS_CONVERSION_FAILED,
+        "valor to genus conversion failed"
+    );
+    assert_eq!(super::text::INVALID_REGEX_LITERAL, "invalid regex literal");
+    assert_eq!(super::text::INTERVAL_STEP, "interval step must be positive");
+}
+
+#[test]
 fn every_io_fault_variant_has_a_kind() {
     let mut variants = 0;
     for entry in FAULT_CODES.iter().filter(|entry| entry.family == "IoFault") {

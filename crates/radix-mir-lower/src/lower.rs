@@ -70,6 +70,7 @@ use std::sync::{Arc, Mutex};
 
 mod aggregate;
 mod async_surface;
+mod bounded_byte_instantiation;
 mod callable;
 mod carriers;
 mod checked_runtime;
@@ -553,6 +554,7 @@ pub fn lower_analyzed_unit(
     // The snapshot carries only the arena; the ordering-contract fact rides along for
     // monomorphization's bound dispatch.
     types.ordering_contract = unit.types.ordering_contract;
+    bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
