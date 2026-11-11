@@ -1259,6 +1259,12 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         "default_requires_failable" => {
             Some("'⊥' default follows a failable call or a conversion '↦ T' or '↤'".to_owned())
         }
+        "wrong_locale_keyword" => {
+            let keyword = arg_value(args, "keyword")?;
+            Some(format!(
+                "keyword `{keyword}` is not declared on this reader surface"
+            ))
+        }
         "expected_expression" => Some("expected expression".to_owned()),
         "expression_ad_block" => Some("expression-form ad must not have a block".to_owned()),
         "closure_block_body" => Some("closure block body must use 'fac'".to_owned()),
@@ -1319,6 +1325,12 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
             "put '⊥' right after the call or conversion it defaults; use 'capta' to inspect the error"
                 .to_owned(),
         ),
+        "wrong_locale_keyword" => {
+            let expected = quote_arg(args, "expected")?;
+            Some(format!(
+                "use `{expected}` for this file's reader locale"
+            ))
+        }
         "expected_expression" => Some("provide a valid expression in this position".to_owned()),
         "expression_ad_block" => Some("use ad 'route' (opener) ↦ T without a block".to_owned()),
         "closure_block_body" => {

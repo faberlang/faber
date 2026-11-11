@@ -1,0 +1,17 @@
++++ toml
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "width_type_sugar", "typed_constructor", "expression", "nota_stmt"]
+term = "tensor"
+kind = "type"
+category = "tensor"
+canonical = false
+summary = "Dense tensor print preserves the typed zero without an interpreter fallback."
+locale = "en"
+
++++ faber
+main {
+    let tensor<f32, [4]> o ← tf32[4] {}
+    print o
+}
+
++++ text stdout
+[0.0, 0.0, 0.0, 0.0]

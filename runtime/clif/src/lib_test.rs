@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn stepped_interval_query_and_materialization_honor_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 10), (TAG_BOOL, 1), (TAG_INT, 2)],
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 0, interval, 0) },
+        6
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 4) },
+        1
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 1, interval, 3) },
+        0
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, interval) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[
+            (TAG_INT, 0),
+            (TAG_INT, 2),
+            (TAG_INT, 4),
+            (TAG_INT, 6),
+            (TAG_INT, 8),
+            (TAG_INT, 10),
+        ]
+    );
+
+    let descending = list_new_from(
+        arena,
+        &[(TAG_INT, 10), (TAG_INT, 0), (TAG_BOOL, 1), (TAG_INT, 3)],
+    );
+    let materialized = unsafe { __faber_clif_v1_interval_materialize(arena, descending) };
+    assert_eq!(
+        unsafe { list_ref(materialized) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 7), (TAG_INT, 4), (TAG_INT, 1)]
+    );
+}
+
+#[test]
+fn stepped_list_and_text_windows_honor_interval_stride() {
+    let arena = crate::test_arena_ptr();
+    let interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 6), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 10),
+            (TAG_INT, 20),
+            (TAG_INT, 30),
+            (TAG_INT, 40),
+            (TAG_INT, 50),
+            (TAG_INT, 60),
+        ],
+    );
+    let window = unsafe { __faber_clif_v1_list_range(arena, list, interval) };
+    assert_eq!(
+        unsafe { list_ref(window) }.items.as_slice(),
+        &[(TAG_INT, 10), (TAG_INT, 30), (TAG_INT, 50)]
+    );
+
+    let text_interval = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 11), (TAG_BOOL, 0), (TAG_INT, 2)],
+    );
+    let text = text_new(arena, "hello world".as_bytes());
+    let window = unsafe { __faber_clif_v1_text_range(arena, text, text_interval) };
+    assert_eq!(unsafe { text_str(text_bytes(window)) }, "hlowrd");
+}
+
+#[test]
 fn f64_cell_addresses_are_current_and_preserve_tags() {
     let arena = Arena::new();
     let arena = std::ptr::from_ref(&arena);
@@ -158,6 +234,40 @@ fn empty_byte_lists_box_as_empty_number_lists_and_round_trip() {
     let round_trip = unsafe { __faber_clif_v1_dyn_bytes(arena, boxed) };
     assert!(!round_trip.is_null());
     assert!(unsafe { list_ref(round_trip) }.items.is_empty());
+}
+
+#[test]
+fn dynamic_scalar_lists_read_each_element_by_value_and_refuse_a_mismatch() {
+    let arena = crate::test_arena_ptr();
+    let ints = list_new_from(arena, &[(TAG_INT, 3), (TAG_INT, -7)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, ints as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("document list") };
+    // A document list holds boxed elements; the typed read returns raw cells in a fresh list.
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 0) };
+    assert!(!read.is_null());
+    assert_eq!(
+        unsafe { list_ref(read) }.items.as_slice(),
+        &[(TAG_INT, 3), (TAG_INT, -7)]
+    );
+    // Integers widen under the float kind; no other kind accepts them.
+    let widened = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 1) };
+    assert!(!widened.is_null());
+    assert_eq!(
+        unsafe { list_ref(widened) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 3.0_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-7.0_f64).to_bits().cast_signed())
+        ]
+    );
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 2) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed, 3) }.is_null());
+    // An absent box and a non-list payload are refused; an empty list reads as an empty list.
+    assert!(unsafe { __faber_clif_v1_dyn_scalar_list(arena, std::ptr::null(), 0) }.is_null());
+    let empty = list_new_from(arena, &[]);
+    let boxed_empty = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, empty as i64) };
+    let read = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed_empty, 3) };
+    assert!(!read.is_null());
+    assert!(unsafe { list_ref(read) }.items.is_empty());
 }
 
 #[test]

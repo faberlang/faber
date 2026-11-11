@@ -31,7 +31,7 @@ use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirParam,
-    HirParamMode, HirRangeKind, HirStatement, HirStatementKind,
+    HirParamMode, HirRangeKind, HirStatement, HirStatementKind, HirStoreKind, HirStoreSite,
 };
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
@@ -351,6 +351,18 @@ impl Emitter<'_> {
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
             Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
+            // Decimal cells are rounded to their stored scale-eight representation
+            // at the element boundary, just like scalar `d64` stores.
+            Elem::Decimal => self.store(
+                operand,
+                Ty::Decimal,
+                &HirStoreSite {
+                    kind: HirStoreKind::Element,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                },
+            )?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
             Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,
@@ -926,7 +938,6 @@ impl Emitter<'_> {
         let item_type = self.elem_c_type(elem)?;
         let key_ptr = self.elem_list_c_pointer(key_elem)?;
         let key_type = self.elem_c_type(key_elem)?;
-        let arena = if self.arena { "faber_a, " } else { "" };
         let mut temp = || {
             let name = format!("faber_t{}", self.temps);
             self.temps += 1;
@@ -938,14 +949,19 @@ impl Emitter<'_> {
         let item_name = temp();
         let key_value_name = temp();
         let insertion_name = temp();
+        let function_name = temp();
         let before = if key_elem == Elem::Text {
             format!("strcmp({key_value_name}, {keys_name}->items[{insertion_name} - 1]) < 0")
         } else {
             format!("{key_value_name} < {keys_name}->items[{insertion_name} - 1]")
         };
-        let call = format!("{}({arena}{item_name})", function.text);
+        let call = self.indirect_call(
+            function_type,
+            &function_name,
+            std::slice::from_ref(&item_name),
+        )?;
         let text = format!(
-            "(__extension__ ({{ {list_ptr} {source_name} = ({list_text}); \\
+            "(__extension__ ({{ {list_ptr} {source_name} = ({list_text}); faber_fn {function_name} = {}; \\
              {key_ptr} {keys_name} = faber_list_{}_new(faber_a, {source_name}->len); \\
              for (int64_t {index_name} = 0; {index_name} < {source_name}->len; {index_name}++) {{ \\
              {item_type} {item_name} = {source_name}->items[{index_name}]; \\
@@ -958,6 +974,7 @@ impl Emitter<'_> {
              {source_name}->items[{insertion_name}] = {item_name}; \\
              {keys_name}->items[{insertion_name}] = {key_value_name}; }} \\
              {keys_name}->len = {source_name}->len; (void){keys_name}; }}))",
+            function.text,
             self.elem_suffix(key_elem)?,
         );
         Ok(Operand::new(text, Value::Void).with_effect(true))
@@ -989,7 +1006,6 @@ impl Emitter<'_> {
         let suffix = self.elem_suffix(elem)?;
         let list_ptr = self.elem_list_c_pointer(elem)?;
         let source = self.elem_c_type(elem)?;
-        let arena = if self.arena { "faber_a, " } else { "" };
         if args.is_empty() || args.len() > 2 {
             return Err(unsupported("higher-order list method with the wrong arity"));
         }
@@ -1020,9 +1036,9 @@ impl Emitter<'_> {
                 } else {
                     ("false", "true", "")
                 };
-                let call = format!("{}({arena}faber_ho_e)", function.text);
+                let call = self.indirect_call(id, "faber_ho_f", &["faber_ho_e".to_owned()])?;
                 let text = format!(
-                    "(__extension__ ({{ bool faber_ho_r = {init}; {list_ptr} faber_ho_src = {list_text}; \
+                    "(__extension__ ({{ bool faber_ho_r = {init}; {list_ptr} faber_ho_src = faber_ho_receiver; \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \
                      if ({negate}{call}) {{ faber_ho_r = {set}; break; }} }} faber_ho_r; }}))"
@@ -1060,9 +1076,9 @@ impl Emitter<'_> {
                 } else {
                     "faber_ho_e".to_owned()
                 };
-                let call = format!("{}({arena}faber_ho_e)", function.text);
+                let call = self.indirect_call(id, "faber_ho_f", &["faber_ho_e".to_owned()])?;
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {initial} \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_result = {found}; break; }} }} faber_ho_result; }}))"
                 );
                 (result_class, text)
             }
@@ -1070,11 +1086,11 @@ impl Emitter<'_> {
                 if params != 1 {
                     return Err(unsupported("predicate that does not take one argument"));
                 }
-                let call = format!("{}({arena}faber_ho_e)", function.text);
+                let call = self.indirect_call(id, "faber_ho_f", &["faber_ho_e".to_owned()])?;
                 self.support.need(Helper::List(elem, ListOp::New));
                 self.support.need(Helper::List(elem, ListOp::Push));
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {list_ptr} faber_ho_out = faber_list_{suffix}_new(faber_a, 0); \
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {list_ptr} faber_ho_out = faber_list_{suffix}_new(faber_a, 0); \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \
                      if ({call}) {{ faber_list_{suffix}_push(faber_a, faber_ho_out, faber_ho_e); }} }} faber_ho_out; }}))"
@@ -1091,14 +1107,15 @@ impl Emitter<'_> {
                 let mapped_suffix = self.elem_suffix(mapped)?;
                 let mapped_ptr = self.elem_list_c_pointer(mapped)?;
                 let mapped_source = self.elem_c_type(mapped)?;
-                let call = format!(
-                    "{}({arena}(faber_ho_src)->items[faber_ho_i])",
-                    function.text
-                );
+                let call = self.indirect_call(
+                    id,
+                    "faber_ho_f",
+                    &["(faber_ho_src)->items[faber_ho_i]".to_owned()],
+                )?;
                 self.support.need(Helper::List(mapped, ListOp::New));
                 self.support.need(Helper::List(mapped, ListOp::Push));
                 let text = format!(
-                    "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {mapped_ptr} faber_ho_out = faber_list_{mapped_suffix}_new(faber_a, 0); \
+                    "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {mapped_ptr} faber_ho_out = faber_list_{mapped_suffix}_new(faber_a, 0); \
                      for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                      {mapped_source} faber_ho_e = {call}; \
                      faber_list_{mapped_suffix}_push(faber_a, faber_ho_out, faber_ho_e); }} faber_ho_out; }}))"
@@ -1121,10 +1138,14 @@ impl Emitter<'_> {
                 let a_source = self.c_type(a_class)?;
                 let initial = self.expr(&args[1].expr)?;
                 let accum = self.settle(initial, a_class)?;
-                let call = format!(
-                    "{}({arena}faber_ho_acc, (faber_ho_src)->items[faber_ho_i])",
-                    function.text
-                );
+                let call = self.indirect_call(
+                    id,
+                    "faber_ho_f",
+                    &[
+                        "faber_ho_acc".to_owned(),
+                        "(faber_ho_src)->items[faber_ho_i]".to_owned(),
+                    ],
+                )?;
                 let text = if cumulate {
                     let Ty::List(element) = result_class else {
                         return Err(unsupported("cumulate result that is not a list"));
@@ -1134,14 +1155,14 @@ impl Emitter<'_> {
                     self.support.need(Helper::List(element, ListOp::New));
                     self.support.need(Helper::List(element, ListOp::Push));
                     format!(
-                        "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {a_source} faber_ho_acc = {}; {element_ptr} faber_ho_out = faber_list_{element_suffix}_new(faber_a, 0); \
+                        "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {a_source} faber_ho_acc = {}; {element_ptr} faber_ho_out = faber_list_{element_suffix}_new(faber_a, 0); \
                          for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                          faber_ho_acc = {call}; faber_list_{element_suffix}_push(faber_a, faber_ho_out, faber_ho_acc); }} faber_ho_out; }}))",
                         accum.text
                     )
                 } else {
                     format!(
-                        "(__extension__ ({{ {list_ptr} faber_ho_src = {list_text}; {a_source} faber_ho_acc = {}; \
+                        "(__extension__ ({{ {list_ptr} faber_ho_src = faber_ho_receiver; {a_source} faber_ho_acc = {}; \
                          for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \
                          faber_ho_acc = {call}; }} faber_ho_acc; }}))",
                         accum.text
@@ -1151,6 +1172,11 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("list method outside the subset")),
         };
+        // Bind the receiver before its callback argument, then reuse both values in the loop.
+        let text = format!(
+            "(__extension__ ({{ {list_ptr} faber_ho_receiver = ({list_text}); faber_fn faber_ho_f = {}; {text}; }}))",
+            function.text
+        );
         self.need_class(result_class);
         Ok(Operand::new(text, Value::from(result_class)).with_effect(true))
     }
@@ -1187,9 +1213,17 @@ impl Emitter<'_> {
         let key_type = sort_body_return_type(body)
             .ok_or_else(|| unsupported("keyed sort body without a resolved return"))?;
         let key_class = classify(self.types, key_type)?;
-        let key_elem = match key_class {
-            Ty::Int => Elem::Int,
-            Ty::Text => Elem::Text,
+        // Integer keys of any width compare by exact value in a signed 64-bit cell. Analysis can
+        // narrow a key such as `x % 20011` to `u16`, so a sized key is as admissible as `int`.
+        // `u64` does not fit that cell and stays refused.
+        let key_is_text = match key_class {
+            Ty::Int => false,
+            Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width)
+                if width != crate::ty::IntWidth::U64 =>
+            {
+                false
+            }
+            Ty::Text => true,
             _ => {
                 return Err(unsupported(
                     "keyed sort key outside the integer and text subset",
@@ -1225,7 +1259,6 @@ impl Emitter<'_> {
 
         self.need_class(param_type);
         self.support.need(Helper::List(elem, ListOp::New));
-        self.support.need(Helper::List(key_elem, ListOp::New));
         let selector_name = self
             .items_scope
             .claim(&format!("f_sort_key_{}", self.closure_seq));
@@ -1237,58 +1270,48 @@ impl Emitter<'_> {
             pointee: vec![false],
             ret: Some(ret),
             body: callback_body,
+            captures: Vec::new(),
+            value_abi: false,
         });
 
         let list = self.expr(source)?;
         let list_text = list.text;
         let list_ptr = self.elem_list_c_pointer(elem)?;
-        let item_type = self.elem_c_type(elem)?;
-        let key_ptr = self.elem_list_c_pointer(key_elem)?;
-        let key_value_type = self.elem_c_type(key_elem)?;
         let arena = if self.arena { "faber_a, " } else { "" };
-        let source_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let sorted_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let keys_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let index_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let item_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let key_value_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let insertion_name = format!("faber_t{}", self.temps);
-        self.temps += 1;
-        let ordered = match direction {
-            radix_hir::HirSortDirection::Ascending => "<",
-            radix_hir::HirSortDirection::Descending => ">",
-        };
-        let key_before = if key_elem == Elem::Text {
-            format!(
-                "strcmp({key_value_name}, {keys_name}->items[{insertion_name} - 1]) {ordered} 0"
-            )
+        let (key_c_type, key_family) = if key_is_text {
+            ("faber_text", "text")
         } else {
-            format!("{key_value_name} {ordered} {keys_name}->items[{insertion_name} - 1]")
+            ("int64_t", "i64")
         };
+        let mut temp = || {
+            let name = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            name
+        };
+        let source_name = temp();
+        let sorted_name = temp();
+        let keys_name = temp();
+        let order_name = temp();
+        let index_name = temp();
+        let descending = match direction {
+            radix_hir::HirSortDirection::Ascending => "false",
+            radix_hir::HirSortDirection::Descending => "true",
+        };
+        // Each key is computed once, in source order. A stable merge over the cached keys then
+        // yields the permutation, so the sort is O(n log n) and ties keep source order in either
+        // direction. The key and permutation buffers are freed before the result is returned.
         let text = format!(
             "(__extension__ ({{ {list_ptr} {source_name} = ({list_text}); \
              {list_ptr} {sorted_name} = faber_list_{}_new(faber_a, {source_name}->len); \
-             {key_ptr} {keys_name} = faber_list_{}_new(faber_a, {source_name}->len); \
+             {key_c_type} *{keys_name} = faber_sort_keys({source_name}->len, sizeof *{keys_name}); \
              for (int64_t {index_name} = 0; {index_name} < {source_name}->len; {index_name}++) {{ \
-             {item_type} {item_name} = {source_name}->items[{index_name}]; \
-             {key_value_type} {key_value_name} = {selector_name}({arena}{item_name}); \
-             int64_t {insertion_name} = {index_name}; \
-             while ({insertion_name} > 0 && {key_before}) {{ \
-             {sorted_name}->items[{insertion_name}] = {sorted_name}->items[{insertion_name} - 1]; \
-             {keys_name}->items[{insertion_name}] = {keys_name}->items[{insertion_name} - 1]; \
-             {insertion_name}--; }} \
-             {sorted_name}->items[{insertion_name}] = {item_name}; \
-             {keys_name}->items[{insertion_name}] = {key_value_name}; }} \
-             {sorted_name}->len = {source_name}->len; {keys_name}->len = {source_name}->len; \
-             {sorted_name}; }}))",
+             {keys_name}[{index_name}] = {selector_name}({arena}{source_name}->items[{index_name}]); }} \
+             int64_t *{order_name} = faber_sort_order_{key_family}({keys_name}, {source_name}->len, {descending}); \
+             for (int64_t {index_name} = 0; {index_name} < {source_name}->len; {index_name}++) {{ \
+             {sorted_name}->items[{index_name}] = {source_name}->items[{order_name}[{index_name}]]; }} \
+             {sorted_name}->len = {source_name}->len; \
+             free({order_name}); free({keys_name}); {sorted_name}; }}))",
             self.elem_suffix(elem)?,
-            self.elem_suffix(key_elem)?,
         );
         Ok(self.list_operand(text, elem).with_effect(true))
     }

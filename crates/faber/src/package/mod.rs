@@ -615,6 +615,19 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     })
 }
 
+/// Whether an existing `.fab` file declares an import of a `norma:` library module.
+///
+/// A routing probe like [`manifestless_file_declares_non_kernel_import_with_locale`]: read,
+/// locale, or lexical failures return false without diagnostics.
+pub fn manifestless_file_declares_norma_import_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        import_path.starts_with("norma:")
+    })
+}
+
 /// Whether an existing `.fab` file declares any import, including kernel and `norma:` modules.
 ///
 /// This is a routing probe rather than semantic validation. Read, locale, or lexical failures

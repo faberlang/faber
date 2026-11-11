@@ -1586,3 +1586,253 @@ fn decimal_tensor_sum_stays_declined_by_name() {
     let error = lower_program(&input).expect_err("a decimal tensor sum declines");
     assert_eq!(error.shape, "decimal tensor sum");
 }
+
+/// The carrier alone is not a root policy: intervals and scalar tuples use lists too, but
+/// publishing them would add frame entry/exit and stores to ordinary device host loops.
+#[test]
+fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let scalar_tuple = types.intern(Type::Tuple(vec![integer, integer]));
+    let nested_scalar = types.intern(Type::Tuple(vec![scalar_tuple]));
+    let scalar_list = types.array(scalar_tuple);
+    let tuple_scalar_list = types.intern(Type::Tuple(vec![scalar_list]));
+    let interval = types.intervallum(integer);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tensor_tuple = types.intern(Type::Tuple(vec![tensor, integer]));
+    let nested_tensor = types.intern(Type::Tuple(vec![scalar_tuple, tensor_tuple]));
+    let tensor_list = types.array(nested_tensor);
+    let tuple_tensor_list = types.intern(Type::Tuple(vec![tensor_list]));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(42), nested_tensor));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for (tuple, expected_frame) in [
+        (scalar_tuple, false),
+        (nested_scalar, false),
+        (tuple_scalar_list, false),
+        (interval, false),
+        (tensor_tuple, true),
+        (nested_tensor, true),
+        (tuple_tensor_list, true),
+        (alias, true),
+    ] {
+        // No standalone tensor slot can accidentally supply the frame this test observes.
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, MirType::semantic(tuple))],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let bytes = lower_program(&input).expect("tuple-only function lowers");
+        for symbol in [
+            crate::abi::device::FRAME_ENTER.name,
+            crate::abi::device::FRAME_LEAVE.name,
+        ] {
+            assert_eq!(
+                bytes
+                    .windows(symbol.len())
+                    .any(|window| window == symbol.as_bytes()),
+                expected_frame,
+                "type {:?}, import {symbol}",
+                types.get(tuple)
+            );
+        }
+    }
+}
+
+thread_local! {
+    static CAPTURED_IR: std::cell::RefCell<Option<Vec<String>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+pub(super) fn capture_ir(function: &cranelift_codegen::ir::Function) {
+    CAPTURED_IR.with_borrow_mut(|captured| {
+        if let Some(functions) = captured {
+            functions.push(function.display().to_string());
+        }
+    });
+}
+
+/// A tuple parameter is published once on entry and a copied tuple once on assignment,
+/// regardless of the number of collecting calls between assignments.
+#[test]
+fn tuple_roots_update_on_assignment_not_collecting_calls() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tuple = MirType::semantic(types.intern(Type::Tuple(vec![tensor])));
+    let tensor = MirType::semantic(tensor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for calls in [1, 4] {
+        let mut program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tuple)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let mut callee = program.functions[0].clone();
+        callee.id = MirFunctionId(1);
+        callee.locals.push(local(1, tuple));
+        callee.locals.push(local(2, tensor));
+        callee.params = vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: tuple,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }];
+        callee.blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    ty: tuple,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }];
+        for _ in 0..calls {
+            callee.blocks[0].statements.push(MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(2)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            });
+        }
+        program.functions.push(callee);
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+        lower_program(&input).expect("tuple parameter and assignment lower");
+        let functions = CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap());
+        let callee = &functions[1];
+        assert_eq!(callee.matches(" = bor.").count(), 2, "{callee}");
+        let stores = callee
+            .lines()
+            .filter(|line| line.trim_start().starts_with("store"))
+            .count();
+        assert_eq!(stores, calls + 2, "{callee}");
+    }
+}
+
+#[test]
+fn applied_struct_field_uses_the_concrete_carrier() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let parameter = interner.intern("T");
+    let field = interner.intern("value");
+    let definition = radix_hir::DefId(12);
+    let raw = MirType::semantic(types.intern(Type::Param(parameter)));
+    let number = ty(&types, Primitive::Numerus);
+    let nominal = types.intern(Type::Struct(definition));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        vec![radix_types::AppliedArg::Type(number.semantic_id())],
+    )));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, applied), local(1, number)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Struct(definition),
+                        ty: applied,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: number,
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Field(field)],
+                        })),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(matches!(
+        crate::capability::classify_with_types(&program, &types),
+        radix_types::vocabulary::Lowerability::Capable
+    ));
+    let mut structs = StructMeta::default();
+    structs.order.insert(definition, vec![field]);
+    structs
+        .fields
+        .insert(definition, [(field, raw)].into_iter().collect());
+    structs.type_params.insert(definition, vec![parameter]);
+    emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("an applied field substitutes T before selecting its record-cell carrier");
+}

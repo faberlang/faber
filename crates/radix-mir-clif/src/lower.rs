@@ -32,8 +32,8 @@ use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId,
     MirCallee, MirCaptureMode, MirClosureEnvironment, MirClosureEnvironmentId, MirCollectionOp,
     MirConstant, MirConversion, MirDeviceBlockOp, MirDiagnosticKind, MirFunction, MirFunctionId,
-    MirIntrinsic, MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp,
-    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
+    MirIntrinsic, MirLiftOp, MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink,
+    MirOptionOp, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
     MirRuntimeCall, MirSermoOp, MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase,
     MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
     MirValueKind,
@@ -112,6 +112,8 @@ pub struct StructMeta {
     pub order: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Field types in the matching arena, including adjusted optionals; keys agree with `order`.
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
+    /// Declaration-ordered generic parameters for applied struct field substitution.
+    pub type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
     /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
@@ -257,6 +259,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
+        Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
+            Ok(Rep::Record)
+        }
         Type::Map(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;
@@ -290,7 +295,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
-        | Type::Cursor(element) => {
+        | Type::Cursor(element)
+        | Type::Queue(element) => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
@@ -339,13 +345,13 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
-        // A dense tensor is a bridge registry handle; the element selects the dense cell
-        // kind both the creation call and the bridge agree on. A vector element whose lanes
+        // A scalar tensor is a bridge registry handle; the element selects the storage
+        // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
         // the interpreter's construction does. Matrix, sparse and atomic device values have
         // no bridge carrier and keep falling through.
         Type::Tensor(element, _)
-            if dense_kind_code(table, *element).is_some()
+            if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
@@ -373,6 +379,19 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
             }
         }
         _ => None,
+    }
+}
+
+/// Bridge storage code for a scalar tensor element. BF16 has no typed dense backing:
+/// its already-rounded float cells stay boxed and the device codec supplies two-byte cells.
+/// Keep this separate from `dense_kind_code`, particularly for byte decoding, where pretending
+/// BF16 is F32 or F64 would silently consume the wrong number of bytes.
+pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    match resolve(table, element) {
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+            Some(abi::device::TENSOR_KIND_BF16)
+        }
+        _ => dense_kind_code(table, element),
     }
 }
 
@@ -685,7 +704,9 @@ struct FunctionLower<'f, 'a> {
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
     /// so these are the roots the function publishes (see [`TensorRoots`]).
     tensor_slots: Vec<Slot>,
-    /// The root frame of a function that holds tensor slots; `None` for every other function.
+    /// Tensor-bearing tuple slots, including nested list payloads, published as tagged roots.
+    tuple_slots: Vec<Variable>,
+    /// The root frame of a function that holds tensors or tuple aggregates; `None` otherwise.
     roots: Option<TensorRoots>,
     /// Tensor values computed so far in the current block. A value is block-local and may be the
     /// only name of a tensor between its definition and its store, so it is published as well.
@@ -694,16 +715,21 @@ struct FunctionLower<'f, 'a> {
     pending_shape_error: Option<Value>,
 }
 
-/// The shadow-stack frame through which generated code publishes the tensors it holds.
+/// The shadow-stack frame through which generated code publishes the tensors it holds and the
+/// tuple aggregates that may contain them.
 ///
-/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A function
-/// with tensor slots opens a frame of words on entry, stores each tensor handle there before any
-/// call that can collect (a tensor creation, a device call, or any call into generated code, which
-/// may reach one), and closes the frame on every return. The prologue is emitted last, because the
-/// frame size is known only once the body has been lowered.
+/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A tuple
+/// variable is a runtime list whose tensor cells are likewise invisible unless its list pointer is
+/// published with the aggregate tag. Functions with either kind of slot open a frame and
+/// update tuple roots on assignment and publish tensor roots before collecting calls. The
+/// prologue is emitted last because the frame size is known only once the body has been lowered.
 struct TensorRoots {
     /// The frame address, defined by the prologue.
     base: Variable,
+    /// Base of the assignment-updated tuple region, after the transient tensor words.
+    tuples: Variable,
+    /// Tuple arguments bound in the entry block, published once by the prologue.
+    tuple_params: Vec<(usize, Value)>,
     /// The block that opens the frame and enters the body.
     prologue: Block,
     /// The body's first block.
@@ -782,6 +808,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             arena: None,
             recovery_regions: handroll::FxHashMap::default(),
             tensor_slots: Vec::new(),
+            tuple_slots: Vec::new(),
             roots: None,
             block_tensors: Vec::new(),
             pending_shape_error: None,
@@ -791,6 +818,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let config = lower.state.module.isa().frontend_config();
         lower.builder.finalize(config);
     }
+    #[cfg(test)]
+    lower_test::capture_ir(&context.func);
     state
         .module
         .define_function(func_id, &mut context)
@@ -837,8 +866,18 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
             }
-            for statement in &block.statements {
-                self.statement(statement)?;
+            for (index, statement) in block.statements.iter().enumerate() {
+                // MIR inserts result temps even for fill statements. Use the same exhaustive
+                // result-use query as the interpreter before choosing mutation versus copy.
+                if radix_mir::result_use::tensor_fill_result_is_dropped(statement, block, index) {
+                    let mut dropped = statement.clone();
+                    if let MirStatementKind::RuntimeCall { destination, .. } = &mut dropped.kind {
+                        *destination = None;
+                    }
+                    self.statement(&dropped)?;
+                } else {
+                    self.statement(statement)?;
+                }
             }
             self.terminator(&block.terminator)?;
         }
@@ -916,7 +955,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
-            self.builder.def_var(variable, computed);
+            self.define_slot(variable, computed);
         }
         Ok(())
     }

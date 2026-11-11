@@ -152,10 +152,12 @@ impl Parser {
     }
 
     /// Report the two legal statement-body introducers without consuming the unexpected token.
+    /// `ergo` is carried as the active reader-pack spelling for localized rendering.
     fn missing_block_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
             .with_arg("block", "{ ... }")
-            .with_arg("ergo", "ergo")
+            .with_arg("ergo", self.keyword_surface("ergo"))
+            .with_arg("issue", "block_absent")
     }
 
     /// Distinguish a closure joint in statement position from a missing brace.
@@ -1394,6 +1396,11 @@ impl Parser {
 
     /// Build a statement expectation at the current token without changing parser state.
     fn expected_statement_error(&self, issue: &'static str) -> ParseError {
+        if issue == "itera_mode"
+            && let Some(error) = self.wrong_locale_keyword_error()
+        {
+            return error;
+        }
         Self::expected_statement_error_at(issue, self.current_span())
     }
 

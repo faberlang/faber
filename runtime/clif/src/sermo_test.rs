@@ -782,6 +782,7 @@ fn a_byte_reply_materializes_as_b8_elements() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn a_map_reply_materializes_as_open_data() {
     let handle = open("processus:captura");
     assert!(handle > 0, "open returned {handle}");

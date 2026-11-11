@@ -36,14 +36,10 @@ enum Coverage {
     Unlocated(Vec<String>),
 }
 
-/// The three measured source roots, in report order.
-fn source_roots() -> Vec<(&'static str, PathBuf)> {
+/// A measured source root: its report label and its path.
+fn source_root(label: &'static str, relative: &str) -> (&'static str, PathBuf) {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    vec![
-        ("corpus", manifest.join("../../corpus")),
-        ("corpus/product", manifest.join("../../corpus/product")),
-        ("lib/norma", manifest.join("../../lib/norma/src")),
-    ]
+    (label, manifest.join("../..").join(relative))
 }
 
 fn walk_fab(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -182,13 +178,29 @@ fn classify(
 /// The measured report: per root, how many units produced facts, how many
 /// never reached HIR, and the exact shapes that left facts unavailable.
 #[test]
-fn region_facts_cover_corpus_product_and_norma() {
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps borrow-region-coverage"]
+fn region_facts_cover_corpus_and_product() {
+    measure_coverage(&[
+        source_root("corpus", "corpus"),
+        source_root("corpus/product", "corpus/product"),
+    ]);
+}
+
+#[test]
+#[ignore = "Norma-wide sweep; run with scripta/norma-sweeps borrow-region-coverage"]
+fn region_facts_cover_norma() {
+    measure_coverage(&[source_root("lib/norma", "lib/norma/src")]);
+}
+
+/// Measure every `.fab` unit under each root, report per root, and fail on any
+/// unavailable shape or unlocated statement.
+fn measure_coverage(roots: &[(&'static str, PathBuf)]) {
     let mut report = String::new();
     let mut failures = 0usize;
     let mut packs = std::collections::HashMap::new();
-    for (label, root) in source_roots() {
+    for (label, root) in roots {
         let mut sources = Vec::new();
-        walk_fab(&root, &mut sources);
+        walk_fab(root, &mut sources);
         sources.sort();
         assert!(
             !sources.is_empty(),

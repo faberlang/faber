@@ -301,6 +301,8 @@ pub(crate) enum Elem {
     /// `f32`: the stored cell is a `float`, and its helpers are the f32 list
     /// family.
     Float32,
+    /// `d64` decimal cell and display family.
+    Decimal,
     /// `i8`…`u64` (`trapping<W>`): the stored cell is the plain C width and
     /// its helpers are the `i8`…`u64` list families. The element store rule
     /// is the sized store: a value outside the width traps (the runner's
@@ -348,6 +350,7 @@ impl Ord for Elem {
             Self::Bool => 2,
             Self::Float => 3,
             Self::Float32 => 4,
+            Self::Decimal => 11,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -384,6 +387,7 @@ impl Elem {
             Elem::Bool => Ty::Bool,
             Elem::Float => Ty::Float,
             Elem::Float32 => Ty::Float32,
+            Elem::Decimal => Ty::Decimal,
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
             Elem::Saturating(width) => Ty::Saturating(width),
@@ -408,6 +412,7 @@ impl Elem {
             Self::Bool => 2,
             Self::Float => 3,
             Self::Float32 => 4,
+            Self::Decimal => 11,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -488,6 +493,7 @@ impl Elem {
             8 => Elem::Bits(Self::bits_from(payload)?),
             9 => Elem::OptionalInt,
             10 => Elem::Genus(DefId(payload)),
+            11 => Elem::Decimal,
             _ => return None,
         };
         Some(base)
@@ -719,15 +725,17 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
-        Type::Array(inner) | Type::BoundedArray { element: inner, .. }
+        Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
             if radix_types::effective_instans_precision(types, *inner).is_some() =>
         {
             Err(unsupported("list of instants"))
         }
         // A bounded list is a list whose value carries its capacity at run
         // time (`fixed`), so it is the same class. A list with dynamic-value elements
-        // uses the tagged-tree carrier rather than a typed list family.
-        Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
+        // uses the tagged-tree carrier rather than a typed list family. An unbounded
+        // queue shares the list carrier: it is appended at the back and drained
+        // from the front, the same two operations a list already has.
+        Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
                 Ty::Char => Err(unsupported("list of characters")),
@@ -739,6 +747,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
+                Ty::Decimal => Ok(Ty::List(Elem::Decimal)),
                 // A list of lists stores the inner family's pointer; the
                 // inner list keeps its own carrier (a bounded inner list is
                 // fixed, so its push traps at capacity).
@@ -748,7 +757,6 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
                 Ty::Sized(width) => Ok(Ty::List(Elem::Sized(width))),
-                Ty::Decimal => Err(unsupported("list of decimals")),
                 Ty::Modular(width) => Ok(Ty::List(Elem::Modular(width))),
                 Ty::Saturating(width) => Ok(Ty::List(Elem::Saturating(width))),
                 Ty::Bits(width) => Ok(Ty::List(Elem::Bits(width))),

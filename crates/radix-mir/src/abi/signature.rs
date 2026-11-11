@@ -1333,7 +1333,14 @@ fn matmul_runtime_operand_axes(
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
-            (local, false)
+            // A `let`-bound resident transposed view reads its source parameter out-major.
+            match crate::resident_transpose::resident_transposes(function, validation)
+                .into_iter()
+                .find(|resident| resident.local == Some(local))
+            {
+                Some(resident) if allow_transpose_view => (resident.source, true),
+                _ => (local, false),
+            }
         }
         MirOperand::Temp(temp) if allow_transpose_view => {
             let source = function
@@ -1514,12 +1521,19 @@ pub(crate) fn append_matmul_runtime_extent_resources(
     signature: &mut MirKernelSignature,
     left_dims: &[crate::tensor_type::Dim],
     right_dims: &[crate::tensor_type::Dim],
+    right_transposed: bool,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
     let (left_axes, right_axes) = matmul_runtime_axes(left_dims, right_dims);
     for axis in left_axes {
         push_axis_extent_resource(signature, 0, axis, validation)?;
     }
+    // A resident transposed right operand is bound as its rank-2 physical source.
+    let mut right_axes: Vec<u32> = right_axes
+        .into_iter()
+        .map(|axis| if right_transposed { 1 - axis } else { axis })
+        .collect();
+    right_axes.sort_unstable();
     for axis in right_axes {
         push_axis_extent_resource(signature, 1, axis, validation)?;
     }
@@ -1873,7 +1887,11 @@ impl MirKernelSignature {
         // In-place lane storage must remain one physical slot. Other structured result forms
         // precede generic buffers: in particular, tuples must be split into distinct output
         // resources rather than rejected as an aggregate by a single-output constructor.
-        let signature = if let [field, lane] = function.params.as_slice()
+        let signature = if let Some(signature) =
+            crate::shared_gemv::signature(function, validation, interner)
+        {
+            signature
+        } else if let [field, lane] = function.params.as_slice()
             && is_lane_form(function)
             && field.mode == MirParamMode::MutRef
             && lane.mode == MirParamMode::Lane

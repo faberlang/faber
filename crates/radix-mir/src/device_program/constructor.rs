@@ -48,7 +48,7 @@ use crate::device_semantics::{
     LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
     SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
-use crate::kernel_decomposition::decompose_kernel_function;
+use crate::kernel_decomposition::decompose_kernel_function_with_options;
 use crate::kernel_plan::CollectionKernelPlan;
 use crate::layout::MirTensorStorageLayout;
 use crate::static_shape_fold::{ShapeFoldError, fold_validated_device_program};
@@ -535,6 +535,49 @@ pub fn build_device_program(
     declared_steps: u32,
     device_function_metadata: &MirDeviceFunctionMetadataMap,
 ) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
+    build_device_program_with_options(
+        validated,
+        interner,
+        companions,
+        training,
+        lifetime,
+        declared_steps,
+        device_function_metadata,
+        &DeviceProgramBuildOptions::default(),
+    )
+}
+
+/// Optional plans a target explicitly supports. Portable construction keeps recipe decomposition.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeviceProgramBuildOptions {
+    /// Fuse independent dense GEMVs sharing a vector. Supported by Metal and whole-call CPU.
+    pub shared_input_gemv: bool,
+    /// Fold a product over a resident transposed view of a kernel parameter
+    /// (`crate::resident_transpose`) into one launch carrying `MatMulPlan::right_transposed`,
+    /// with no transpose launch and no temporary. Without it the transpose is its own recipe
+    /// writing a temporary the product reads. Only for a target whose matmul emitter and
+    /// dispatcher honor `right_transposed`: today the unspanned MSL and NVVM images.
+    pub resident_transposes: bool,
+}
+
+/// Construct with target-admitted optional plans; all validation laws of `build_device_program` apply.
+///
+/// # Errors
+/// Returns the same structured construction failures as `build_device_program`.
+///
+/// # Panics
+/// Inherits the matching-ID and registered-buffer preconditions of `build_device_program`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_device_program_with_options(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    companions: &MirCompanionMap,
+    training: Option<&DeviceTrainingFacts>,
+    lifetime: DeviceProgramLifetime,
+    declared_steps: u32,
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
+    options: &DeviceProgramBuildOptions,
+) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
     let program = validated.program();
     // Host-launched synthetic closures: the physical launch fact is a
     // remaining direct call edge from a host-side (non-device-stage) caller.
@@ -670,11 +713,12 @@ pub fn build_device_program(
         param_updates,
         wiring,
     );
+    builder.resident_transposes = options.resident_transposes;
     for function_id in &ordered_ids {
         let function = folded
             .function_by_id(*function_id)
             .expect("selected function ids came from the validated MIR");
-        builder.build_function(function)?;
+        builder.build_function(function, *options)?;
     }
 
     // A known result slot sharing host storage with any parameter slot is treated as consumed.
@@ -970,6 +1014,9 @@ struct KernelBuilder<'a> {
     cross_kernel_name_join: bool,
     /// Host call-site value identity of the selected kernels' slots.
     wiring: HostWiring,
+    /// Fold a resident transpose into its product's launch (`MatMulPlan::right_transposed`);
+    /// set only for a consumer whose matmul body reads the right operand out-major.
+    resident_transposes: bool,
 }
 
 impl<'a> KernelBuilder<'a> {
@@ -1025,6 +1072,7 @@ impl<'a> KernelBuilder<'a> {
             cross_kernel_name_join: training.is_some()
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
+            resident_transposes: false,
         }
     }
 
@@ -1038,7 +1086,11 @@ impl<'a> KernelBuilder<'a> {
     /// refusals after choosing a whole-function ABI are final, as is a lane-form ABI failure;
     /// other whole-function ABI/recipe failures may be superseded by the fallback. State already
     /// appended on error is not rolled back; the outer constructor discards the builder.
-    fn build_function(&mut self, function: &MirFunction) -> Result<(), DeviceProgramBuildError> {
+    fn build_function(
+        &mut self,
+        function: &MirFunction,
+        options: DeviceProgramBuildOptions,
+    ) -> Result<(), DeviceProgramBuildError> {
         let base_entry =
             crate::host_partition::unique_kernel_entry_name(self.program, function, self.interner);
         // The source function's return-tuple field locals (in full-tuple
@@ -1066,6 +1118,7 @@ impl<'a> KernelBuilder<'a> {
             // Recipes in static loops must be expanded before choosing a single recipe plan.
             && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
+            && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
         {
             let plan = match plan {
                 Some(plan) => plan,
@@ -1120,13 +1173,16 @@ impl<'a> KernelBuilder<'a> {
         {
             return Err(error);
         }
-        let decomposition =
-            decompose_kernel_function(function, self.validation).map_err(|error| {
-                DeviceProgramBuildError::Decomposition {
-                    function: function.id,
-                    detail: error.message,
-                }
-            })?;
+        let decomposition = decompose_kernel_function_with_options(
+            function,
+            self.validation,
+            crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
+            self.resident_transposes,
+        )
+        .map_err(|error| DeviceProgramBuildError::Decomposition {
+            function: function.id,
+            detail: error.message,
+        })?;
         // An empty body (no statements at all) decomposes to zero subchains:
         // it is trivially elementwise — no op exists to floor — and the
         // whole-function signature emits it as one Elementwise kernel. An

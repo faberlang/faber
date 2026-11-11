@@ -23,7 +23,7 @@ rows. A case that fails on a target is a finding on the hub, not a row here.
 
 Two Norma package sets are kept out of this suite for now:
 `corpus/norma-integration/` (whole-stack integration packages, checked by
-`crates/faber/tests/norma_integration_check_test.rs`) and
+the opt-in sweep `scripta/corpus-sweeps norma-integration`) and
 `corpus/norma-locale-la/` (a Latin-locale consumer probe).
 
 ## Adding a package

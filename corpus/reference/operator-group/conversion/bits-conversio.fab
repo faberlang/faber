@@ -45,9 +45,10 @@ locale = "en"
 #   1.5
 #
 # BACKEND:
-#   HIR-direct Rust emits to_bits / from_bits. MIR-stepper reinterprets the
-#   same bits. The u16↔f16 row runs on the MIR runner; targets without a half
-#   carrier refuse it by name, and swift has no raw-bits emission —
+#   HIR-direct Rust carries f16/bf16 values through exact f32 values and uses
+#   runtime helpers for raw-bit conversion. MIR-stepper reinterprets the same
+#   bits; targets without a software or native half-float representation refuse
+#   the conversion by name, and swift has no raw-bits emission —
 #   `Float16(15872)` is the value conversion, not the reinterpretation.
 
 main {

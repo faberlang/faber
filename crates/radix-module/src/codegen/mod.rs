@@ -302,7 +302,7 @@ use crate::lexer::Interner;
 use crate::locale::KeywordSurface;
 use crate::semantic::TypeTable;
 #[cfg(feature = "hir-rust")]
-use crate::semantic::{NumericWidth, Primitive, Type, TypeId};
+use crate::semantic::{NumericWidth, Type, TypeId};
 
 /// Neutral target identity, leaf support, output mode, and package MIR route vocabulary.
 /// Definitions live in `radix-target`; an identity alone does not imply a compiled-in
@@ -1998,9 +1998,9 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
             reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
         )]
         let ty = TypeId(index as u32);
-        // Policy floats use the same width representation as bare floats, so both
-        // must fail with the same named half-width issue until storage exists.
-        if let Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) = types.get(ty)
+        // Bare f16/bf16 values use exact f32 carriers; half-width policy cells
+        // still need a native-width representation for their store boundary.
+        if let Type::PolicyFloat(_, width) = types.get(ty)
             && matches!(width, NumericWidth::F16 | NumericWidth::BF16)
         {
             let issue = match width {

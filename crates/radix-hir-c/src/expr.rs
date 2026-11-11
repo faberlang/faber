@@ -340,6 +340,19 @@ impl Emitter<'_> {
             }
             HirExpressionKind::Conversio {
                 source,
+                target: HirConversioTarget::Type(target),
+                route: Some(radix_hir::HirConversioRoute::Function { failable, .. }),
+                recovery,
+                ..
+            } => {
+                if classify(self.types, *target)? == Ty::Regex && *failable {
+                    self.regex_conversion(source, recovery.as_deref())
+                } else {
+                    Err(unsupported("registered conversion function"))
+                }
+            }
+            HirExpressionKind::Conversio {
+                source,
                 target: HirConversioTarget::Type(_),
                 recovery,
                 route: Some(radix_hir::HirConversioRoute::Ordo { row, members }),
@@ -391,16 +404,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         def_id: DefId,
     ) -> Result<Operand, CodegenError> {
-        // A named function used as a value is its C function pointer.
-        if let Some(function) = self.functions.get(&def_id) {
-            let name = function.name.clone();
+        // A named function used as a value is a `faber_fn` over a thunk of the function.
+        if self.functions.contains_key(&def_id) {
             let Some(ty) = expr.ty else {
                 return Err(unsupported("function value without a resolved type"));
             };
             let Ty::Func(id) = classify(self.types, ty)? else {
                 return Err(unsupported("function value of another class"));
             };
-            return Ok(Operand::new(name, Value::Func(id)));
+            self.called.insert(def_id);
+            let text = self.function_thunk(def_id)?;
+            return Ok(Operand::new(text, Value::Func(id)));
         }
         let operand = self.path(def_id)?;
         // Typecheck narrows the type of a read the guard proved
@@ -1059,12 +1073,11 @@ impl Emitter<'_> {
             operands.push(operand);
         }
         let prelude = self.sequence(&mut operands)?;
-        let mut slots = Vec::with_capacity(operands.len() + 1);
-        if self.arena {
-            slots.push("faber_a".to_owned());
-        }
-        slots.extend(operands.iter().map(|operand| operand.text.clone()));
-        let call = format!("{name}({})", slots.join(", "));
+        let arguments: Vec<String> = operands
+            .iter()
+            .map(|operand| operand.text.clone())
+            .collect();
+        let call = self.indirect_call(id, name, &arguments)?;
         let ret = returns(self.types, ret_ty)?;
         let value = ret.map_or(Value::Void, Value::from);
         let text = wrap(&prelude, &call);
@@ -1668,10 +1681,11 @@ impl Emitter<'_> {
     ///
     /// Clears the speculative form because its leaves no longer describe the rewritten
     /// expression. The constant, effect, and store facts are retained; an effect flag can
-    /// therefore conservatively trigger another enclosing sequencing step. Void and function
-    /// carriers are unchanged and return an empty declaration. Temporary names and runtime
-    /// type support are recorded in this emitter. A truth temporary remains parenthesized
-    /// so statement conditions can consume it without another syntax wrapper.
+    /// therefore conservatively trigger another enclosing sequencing step. Void values have
+    /// no bindable carrier and return an empty declaration. Function values are bound through
+    /// their `faber_fn` struct carrier. Temporary names and runtime type support are recorded
+    /// in this emitter. A truth temporary remains parenthesized so statement conditions can
+    /// consume it without another syntax wrapper.
     ///
     /// # Errors
     /// Returns a rejection if a collection, optional, or genus C type cannot be spelled.
@@ -1711,8 +1725,8 @@ impl Emitter<'_> {
             Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
             Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
             // `Void` also represents call-argument addresses, not a C value to declare.
-            // Function carriers are left inline; this path has no function declarator.
-            Value::Void | Value::Func(_) => return Ok(String::new()),
+            Value::Func(_) => "faber_fn ".to_owned(),
+            Value::Void => return Ok(String::new()),
         };
         let name = format!("faber_t{}", self.temps);
         self.temps += 1;
@@ -2358,6 +2372,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
+            return self.tensor_binary(op, left, right, l, r);
+        }
         if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
             return Err(unsupported("vector lane lift outside the C carrier subset"));
         }

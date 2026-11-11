@@ -61,7 +61,13 @@ pub fn resolve_subchain_plan(
     read_context: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Result<CollectionKernelPlan, PlanMappingError> {
-    let ops = crate::collection_ops::collection_ops_with_read_context(function, read_context);
+    let mut ops = crate::collection_ops::collection_ops_with_read_context(function, read_context);
+    // A resident transpose rides its product as the out-major right operand
+    // (`crate::resident_transpose`); only a transpose that is not one is a recipe here.
+    let residents = crate::resident_transpose::resident_transposes(function, validation);
+    if !residents.is_empty() && !has_non_resident_transpose(function, &residents) {
+        ops.retain(|op| *op != MirCollectionOp::TensorTranspose);
+    }
     let stability_max_dead = crate::abi::stability_max_is_dead(function);
     let mut recipe_op: Option<MirCollectionOp> = None;
     for op in ops {
@@ -122,7 +128,39 @@ pub fn resolve_subchain_plan(
     } else {
         None
     };
-    plan_for_collection_op(&signature, &contract, recipe_op, shapes)
+    let plan = plan_for_collection_op(&signature, &contract, recipe_op, shapes)?;
+    if residents.is_empty() {
+        return Ok(plan);
+    }
+    match plan {
+        CollectionKernelPlan::TiledMatMul(mut plan) if plan.batch == 1 && plan.right_batch == 1 => {
+            plan.right_transposed = true;
+            Ok(CollectionKernelPlan::TiledMatMul(plan))
+        }
+        other => Err(PlanMappingError::mapping(format!(
+            "a resident transpose needs an unbatched matmul recipe, but the slice resolves to {other:?}"
+        ))),
+    }
+}
+
+/// Whether the slice carries a transpose call that is not one of `residents`.
+fn has_non_resident_transpose(
+    function: &MirFunction,
+    residents: &[crate::resident_transpose::ResidentTranspose],
+) -> bool {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            crate::collection_ops::statement_collection_op(statement)
+                == Some(MirCollectionOp::TensorTranspose)
+        })
+        .any(|statement| {
+            !residents
+                .iter()
+                .any(|resident| resident.is_view_statement(statement))
+        })
 }
 
 /// Read literal matmul dimensions and scalar operand layouts from the first matmul call.

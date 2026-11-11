@@ -212,6 +212,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch,
                     right_batch,
+                    right_transposed: false,
                 }))
             }
             // Runtime dimensions are unavailable during recipe construction. Start with
@@ -245,6 +246,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch: 1,
                     right_batch: 1,
+                    right_transposed: false,
                 }))
             }
             CollectionOpContract::Transpose { m, n } => {
@@ -728,6 +730,13 @@ impl CollectionKernelPlan {
     /// Success does not imply that a backend implements or can launch the recipe.
     pub fn validate(&self) -> Result<(), PlanValidationError> {
         match self {
+            CollectionKernelPlan::SharedInputGemv(plan) => {
+                if plan.is_valid() {
+                    Ok(())
+                } else {
+                    Err(PlanValidationError::SharedInputGemvInvalid)
+                }
+            }
             CollectionKernelPlan::TreeReduction(plan) => validate_reduction_plan(plan),
             CollectionKernelPlan::TiledMatMul(plan) => validate_matmul_plan(plan),
             CollectionKernelPlan::Transpose(plan) => validate_transpose_plan(plan),

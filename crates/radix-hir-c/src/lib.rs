@@ -130,6 +130,8 @@ mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
+mod tensor_test;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod textops_test;
@@ -534,6 +536,9 @@ impl CCodegen<'_> {
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
             closures: Vec::new(),
+            thunks: Vec::new(),
+            thunk_names: FxHashMap::default(),
+            mutable_defs: FxHashSet::default(),
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
             closure_seq: 0,
@@ -647,6 +652,13 @@ pub(crate) struct Emitter<'a> {
     /// Non-capturing closures discovered while writing bodies, each waiting for
     /// its synthesized top-level C function (`closure::PendingClosure`).
     closures: Vec<closure::PendingClosure>,
+    /// Prototype and definition of each thunk that lets a named function be a function value.
+    thunks: Vec<(String, String)>,
+    /// The thunk already synthesized for each named function used as a value.
+    thunk_names: FxHashMap<DefId, String>,
+    /// Locals declared `mut`: a closure copies its captures, so it refuses these. Definition ids
+    /// are unique, so the set never needs clearing.
+    mutable_defs: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,
@@ -884,7 +896,6 @@ impl Emitter<'_> {
         let (equal_prototypes, equal_definitions) = self.equal_functions()?;
         let (copy_prototypes, copy_definitions) = self.copy_functions()?;
         let genus_order = items.genus_order.clone();
-        items.genera = self.genus_declarations(&genus_order)?;
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
@@ -894,6 +905,9 @@ impl Emitter<'_> {
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
         let record_declarations = self.record_declarations()?;
+        // A structural record's by-value body needs its list field family first.
+        // Without structural records, retain the families beside genus declarations.
+        items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);

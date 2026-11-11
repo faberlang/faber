@@ -1,0 +1,49 @@
++++ toml
+term = "tensor"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "primary", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Elementwise tensor arithmetic requires equal shapes; unequal shapes or a rank extension is a named decline, never a broadcast."
+syntax = "<tensor> + <tensor of another shape>"
+related = ["tensor", "⊙", "⊘", "glyph-elementwise"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["SEM010:incompatible_tensor_index"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# tensor — elementwise arithmetic pairs equal shapes only.
+# =============================================================================
+#
+# What this teaches:
+#   • `+ - ⊙ ⊘` between two tensors require the same shape: there is no
+#     implicit broadcasting between paired tensors, not even a leading-axis
+#     rank extension
+#   • Unequal shapes are a compile-time decline (`incompatible_tensor_index`),
+#     so no backend can trap on them at run time
+#   • A scalar operand is the one broadcast form: it lifts over every element
+#
+# See also: tensor, ⊙, glyph-elementwise
+# =============================================================================
+
+# Same rank, different extents: [2, 3] + [3, 2] cannot pair.
+main {
+    let tensor<f32, [2, 3]> a ← empty
+    let tensor<f32, [3, 2]> b ← empty
+    let _ c ← a + b
+    print c
+}
+
+# A rank extension is equally refused: [2, 3] + [3] is not a broadcast.
+fn rank_extension(int n) → int {
+    let tensor<f32, [2, 3]> a ← empty
+    let tensor<f32, [3]> b ← empty
+    let _ c ← a ⊙ b
+    print c
+    return n
+}

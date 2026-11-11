@@ -122,3 +122,24 @@ fn unsupported_tensor_element_types_fail_closed_by_name() {
         "{issue}"
     );
 }
+
+#[test]
+fn float_tensor_arithmetic_sum_and_matrix_product_are_admitted() {
+    let code = emitted(
+        "main {\n    mut tf64[2, 2] a ← tf64[2, 2] {}\n    let tf64[2, 2] b ← tf64[2, 2] {}\n    let tf64[2, 2] s ← a + b - a * 2.0\n    let tf64[2, 2] p ← a · b\n    print s.sum(), p.sum()\n}",
+    );
+    assert!(code.contains("FABER_TENSOR_ARITH(f64, double)"), "{code}");
+    assert!(code.contains("FABER_TENSOR_SUM(f64)"), "{code}");
+}
+
+#[test]
+fn integer_tensor_arithmetic_stays_refused_by_name() {
+    let issue = rejected_construct(
+        "tensor_int_add.corpus.fab",
+        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> b ← empty\n    let tensor<int, [2]> c ← a + b\n    print c.length()\n}",
+    );
+    assert!(
+        issue.contains("tensor arithmetic outside float elements"),
+        "{issue}"
+    );
+}

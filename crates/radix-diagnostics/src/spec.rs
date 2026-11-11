@@ -93,6 +93,19 @@ pub fn package_diagnostic_spec() -> DiagnosticSpec {
     }
 }
 
+/// Return the generic AIR-specialization diagnostic code `GAS001`, with no generic help.
+///
+/// Package MIR producers distinguish the provider and import failures with an `issue` argument;
+/// locale packs supply the corresponding issue-specific message and remediation. This metadata
+/// declares the code for catalogs and tooling but does not validate issue names or arguments.
+#[must_use]
+pub fn generic_air_specialization_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "GAS001",
+        help: None,
+    }
+}
+
 /// Return `INFO001` for informational backend reporting, with no generic help.
 ///
 /// Serialization advice uses [`crate::Severity::Info`] to describe a kernel run

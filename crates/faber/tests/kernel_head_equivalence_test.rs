@@ -719,6 +719,7 @@ enum Case {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps kernel-heads"]
 fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
     let root = repo_root();
     let mut files = Vec::new();

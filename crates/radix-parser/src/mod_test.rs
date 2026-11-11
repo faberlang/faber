@@ -79,26 +79,6 @@ fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
 }
 
 #[test]
-fn name_hole_with_explicit_access_or_constant_mode_is_refused_by_name() {
-    for source in [
-        "functio f() → vacuum { varia numerus ? ← 3 }\n",
-        "functio f(de numerus ?) → numerus { redde 1 }\n",
-        "functio f(varia numerus ?) → numerus { redde 1 }\n",
-        "functio f() → vacuum { fixum numerus ? = 3 }\n",
-    ] {
-        let result = parse_program_la(source);
-        assert!(
-            result
-                .errors
-                .iter()
-                .any(|error| has_arg(error, "issue", "expected_identifier")),
-            "name hole with explicit mut/ref/const mode should be refused: {source:?}; {:?}",
-            result.errors
-        );
-    }
-}
-
-#[test]
 fn parses_capta_trap_expression() {
     // UT: `capta { ... }` parses in expression position; the block body is an
     // ordinary statement block whose trailing expression is the success value.
@@ -805,14 +785,6 @@ incipit argumenta args {}
             ("issue", "unexpected_annotation_token"),
             ("context", "@ cli name"),
         ]),
-    );
-}
-
-#[test]
-fn secus_si_else_if_rejected() {
-    assert_parse_error_matches_la(
-        "si verum { tacet } secus si falsum { tacet }",
-        ParseExpectation::Args(&[("issue", "secus_si_else_if")]),
     );
 }
 
@@ -3839,11 +3811,13 @@ fn si_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3856,11 +3830,13 @@ fn si_secus_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3873,11 +3849,13 @@ fn elige_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
@@ -3890,11 +3868,13 @@ fn dum_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]

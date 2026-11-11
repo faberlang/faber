@@ -590,6 +590,9 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) current_shape_argument: Option<u32>,
     /// Field path while recursively checking a record-valued call argument.
     pub(crate) current_shape_fields: Vec<Symbol>,
+    /// Set while relating the element types of lists at a call boundary, so a retained axis
+    /// equation reads the first element of the list argument rather than the list itself.
+    pub(crate) current_shape_element: bool,
     /// Runtime carrier axes that witness generic size symbols in this function.
     pub(crate) current_shape_param_sources: FxHashMap<Symbol, IndexId>,
     /// Caller-owned binding witnesses used inside a nested call's index space.
@@ -816,8 +819,9 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Compile-time `lista<numerus>` shape witnesses for index constraint sources.
     pub shape_witnesses: FxHashMap<DefId, crate::index::IndexId>,
-    /// Statically known live lengths of list literals, retained for shape-hole
-    /// inference when a flat source is first bound to a local.
+    /// List lengths recorded from initializers, for lockstep length proofs and
+    /// shape-hole inference. Only immutable bindings' entries are read: a mutable
+    /// binding's entry is its initializer count, not its live length.
     pub static_collection_lengths: FxHashMap<DefId, u64>,
 
     /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped
@@ -1108,6 +1112,7 @@ impl<'a> TypeChecker<'a> {
             current_shape_return_expr: None,
             current_shape_argument: None,
             current_shape_fields: Vec::new(),
+            current_shape_element: false,
             current_shape_param_sources: FxHashMap::default(),
             current_shape_param_call_sources: FxHashMap::default(),
             shape_obligations: ShapeObligationTable::default(),

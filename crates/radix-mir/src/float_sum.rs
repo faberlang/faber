@@ -1,11 +1,11 @@
-//! The exact summation law for binary floating-point terms.
-//!
-//! A float `sum` (a collection sum, a reduction, a grouped reduction's bucket, a scan) is the
-//! exact dyadic sum of its terms, rounded once to binary64 with round-to-nearest, ties-to-even;
-//! nonfinite terms follow IEEE sum rules. The reference interpreter and the native device
-//! backends share this accumulator so their results agree to the bit. Terms are accumulated as
-//! signed significands in exponent bins measured in units of 2^-1074 and combined as one
-//! arbitrary-precision integer only when the total is read. No I/O, no allocation beyond the bins.
+// The exact summation law for binary floating-point terms.
+//
+// A float `sum` (a collection sum, a reduction, a grouped reduction's bucket, a scan) is the
+// exact dyadic sum of its terms, rounded once to binary64 with round-to-nearest, ties-to-even;
+// nonfinite terms follow IEEE sum rules. The reference interpreter and the native device
+// backends share this accumulator so their results agree to the bit. Terms are accumulated as
+// signed significands in exponent bins measured in units of 2^-1074 and combined as one
+// arbitrary-precision integer only when the total is read. No I/O, no allocation beyond the bins.
 
 /// Exact accumulator for binary floating-point values, expressed in units of the least positive
 /// binary64 subnormal. Each exponent bin holds signed significands; bins are combined as one

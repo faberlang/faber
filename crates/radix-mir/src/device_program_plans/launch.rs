@@ -104,7 +104,9 @@ impl RecipeKind {
     pub(super) fn from_plan(plan: &CollectionKernelPlan) -> Self {
         match plan {
             CollectionKernelPlan::Elementwise => Self::Elementwise,
-            CollectionKernelPlan::TiledMatMul(_) => Self::TiledMatMul,
+            CollectionKernelPlan::TiledMatMul(_) | CollectionKernelPlan::SharedInputGemv(_) => {
+                Self::TiledMatMul
+            }
             // The declared distributed sum's default floor IS the tree
             // recipe: a backend with no native collective arm selects the
             // tree-reduction launch semantics here; native arms match the
@@ -1713,7 +1715,8 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         }
         CollectionKernelPlan::Transpose(plan) => (vec![plan.m, plan.n], BindLayout::RowMajor),
         CollectionKernelPlan::TreeReduction(plan) => (vec![plan.length], BindLayout::Flat),
-        CollectionKernelPlan::Elementwise
+        CollectionKernelPlan::SharedInputGemv(_)
+        | CollectionKernelPlan::Elementwise
         | CollectionKernelPlan::AxisReduction(_)
         | CollectionKernelPlan::RowSoftmax(_)
         | CollectionKernelPlan::LayerNormalization(_)
@@ -2109,6 +2112,7 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
         CollectionKernelPlan::DistributedSum(plan) => {
             shared_memory_layout_bytes(&plan.shared_memory)
         }
+        CollectionKernelPlan::SharedInputGemv(_) => 64,
         CollectionKernelPlan::TiledMatMul(plan) => {
             shared_memory_layout_bytes(&plan.shared_memory.shared_a)
                 + shared_memory_layout_bytes(&plan.shared_memory.shared_b)

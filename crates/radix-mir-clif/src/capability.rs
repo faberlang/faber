@@ -35,10 +35,10 @@ use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
-    MirIntrinsic, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode,
-    MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
-    MirValueKind, ValidatedMir,
+    MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
+    MirParamMode, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind,
+    MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -416,16 +416,20 @@ impl<'a> ClifCapability<'a> {
                     .is_none()
                     .then(|| Gap::Subset("byte buffer value".to_owned()))
             }
-            Type::Array(element) | Type::BoundedArray { element, .. } | Type::Cursor(element) => {
-                self.type_gap(MirType::semantic(*element))
-            }
+            // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
+            // The vector arm below computes the same gap but belongs to the tensor family, so
+            // the domains stay separate arms.
+            #[allow(clippy::match_same_arms)]
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::Cursor(element)
+            | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
             Type::Map(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::Queue(_)
-            | Type::BoundedQueue { .. }
+            Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
             | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
@@ -471,11 +475,13 @@ impl<'a> ClifCapability<'a> {
             // A vector element of dense scalar lanes is also carried (boxed vectors), so a
             // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
-                (crate::lower::dense_kind_code(self.types, *element).is_none()
+                (crate::lower::tensor_kind_code(self.types, *element).is_none()
                     && crate::lower::dense_vector_lanes(self.types, *element).is_none())
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
-            Type::Tensor(..) => Some(Gap::Policy("device value (tensor)".to_owned())),
+            Type::Tensor(..) => Some(Gap::Policy(
+                "device value (tensor): conversion requires the device bridge".to_owned(),
+            )),
             Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
             }
@@ -483,6 +489,7 @@ impl<'a> ClifCapability<'a> {
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
+            Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(_)) => None,
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
             _ => Some(Gap::Subset("unsupported type".to_owned())),
         }
@@ -870,17 +877,17 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // A `value` document decoded as a struct: the emitter walks the target's fields with the
-        // interpreter's missing-field policy. Explicit json-to-struct conversion remains outside
-        // this backend's supported set; `valor` structs of collections use the dedicated decoder
-        // in the store lowering.
+        // A `value` or `json` document decoded as a struct: the emitter walks the target's
+        // fields with the interpreter's missing-field policy (a `json` origin fails on a missing
+        // required field); `valor` structs of collections use the dedicated decoder in the
+        // store lowering.
         let open_struct = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Valor | Primitive::Json)
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
@@ -1372,9 +1379,17 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorAdd
+                        | MirCollectionOp::TensorSub
+                        | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorMatMul
                 )
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::flat_tensor_conversion(
