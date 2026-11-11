@@ -1,5 +1,4 @@
 #![allow(clippy::nonminimal_bool)]
-#![allow(clippy::unnecessary_literal_bound)]
 
 //! Parser boundaries that may own end-of-line `#` comments.
 
@@ -130,7 +129,7 @@ fn hash_in_a_string_literal_remains_literal_content() {
 struct EnglishTestPack;
 
 impl KeywordPack for EnglishTestPack {
-    fn pack_id(&self) -> &str {
+    fn pack_id(&self) -> &'static str {
         "en"
     }
 
