@@ -109,10 +109,7 @@ kind = "bin"
 }
 
 fn run_faber(package: &Path, flags: &[&str]) -> Output {
-    // Stats for kernel-free packages are interpreter-only; exercise that route by request.
-    let mut route_flags = vec!["--device", "reference"];
-    route_flags.extend_from_slice(flags);
-    run_faber_with_route(package, &route_flags)
+    run_faber_with_route(package, flags)
 }
 
 fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
