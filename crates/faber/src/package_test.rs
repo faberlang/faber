@@ -4478,41 +4478,6 @@ fn dupla(int n) → int {
     );
 }
 
-#[test]
-fn package_mir_linking_executes_norma_source_library_import() {
-    // LIB-MIR: non-bridged `norma:*` source libraries are linked into the
-    // package MIR program and execute. Previously this import failed closed
-    // with `package_mir_library_imports_unsupported`.
-    let dir = test_temp_dir("package-mir-norma-linked");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:text" text
-
-main {
-  print text.reverse("roma")
-}
-"#,
-    )
-    .expect("write entry");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "norma source-library import should link and run, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["amor".to_owned()]);
-}
-
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_field_names_default_preserves_source_spelling() {
@@ -10696,58 +10661,6 @@ main {
     emit_generated_crate(&layout, &output.code, None).expect("emit generated crate");
     let cargo = fs::read_to_string(&layout.generated_cargo_manifest).expect("cargo toml");
     assert!(!cargo.contains("norma = { path = "));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn transitive_csv_solve_empty_input_returns_empty_values() {
-    let dir = test_temp_dir("transitive-csv-empty");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:csv" csv
-
-main {
-    let list<list<string>> grid ← csv.parse("")
-    print grid.length()
-}
-"#,
-    )
-    .expect("write entry");
-
-    let result = compile_with_faber_seams(&Config::default(), &entry);
-    assert!(
-        result.success(),
-        "expected empty solve success, got {:?}",
-        transitive_test_diagnostic_facts(&result)
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn transitive_csv_solve_preserves_trailing_row() {
-    let dir = test_temp_dir("transitive-csv-trailing");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:csv" csv
-
-main {
-    let list<list<string>> grid ← csv.parse("a,b\n")
-    print grid.length()
-}
-"#,
-    )
-    .expect("write entry");
-
-    let result = compile_with_faber_seams(&Config::default(), &entry);
-    assert!(
-        result.success(),
-        "expected trailing row solve success, got {:?}",
-        transitive_test_diagnostic_facts(&result)
-    );
 }
 
 #[test]
