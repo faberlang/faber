@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sit_decl", "width_type_sugar", "block_stmt", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "assignment", "additive_expr", "literal"]
+category = "arithmetic"
+summary = "A plain sum of wrapping<u64> parameters traps on print when its exact value exceeds the bounded integer carrier."
+syntax = "print a + b"
+related = ["numerus", "wrapping<u64>"]
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "numerus overflow"
+
++++ faber
+fn print_sum(wrapping<u64> a, wrapping<u64> b) {
+    print a + b
+}
+
+main {
+    print_sum(18446744073709551600, 32)
+}
