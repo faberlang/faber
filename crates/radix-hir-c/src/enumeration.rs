@@ -487,6 +487,9 @@ impl Emitter<'_> {
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
             }
             Ty::Regex => Err(unsupported("equality of a union with a regex payload")),
+            Ty::Match => Err(unsupported(
+                "equality of a union with a regex match payload",
+            )),
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
             Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
             Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
