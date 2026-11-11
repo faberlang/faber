@@ -129,7 +129,7 @@ pub const ERR_TENSOR_GATHER_INDEX_OUT_OF_RANGE: &str = "tensor gather index out 
 pub const ERR_TENSOR_SOFTMAX_EMPTY: &str = "softmax empty tensor";
 /// Softmax encountered a non-finite input element.
 pub const ERR_TENSOR_SOFTMAX_NONFINITE: &str = "softmax non-finite input";
-/// ReLU received an element that is not a numeric value.
+/// `ReLU` received an element that is not a numeric value.
 pub const ERR_TENSOR_RELU_ELEMENT_TYPE_MISMATCH: &str = "tensor relu element type mismatch";
 /// `transpose` is defined for matrices only.
 pub const ERR_TRANSPOSE_RANK: &str = "tensor transpose requires rank-2 tensor";
