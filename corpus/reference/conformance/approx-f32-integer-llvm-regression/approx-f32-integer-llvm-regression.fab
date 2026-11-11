@@ -9,12 +9,12 @@ syntax = "<integer> ≈ <f32>"
 related = ["≈", "f32", "llvm"]
 locale = "en"
 
-+++ text stdout
-true
-
 +++ faber
 main {
     mut f32 f ← 1.0
     mut int i ← 1
     print i ≈ f
 }
+
++++ text stdout
+true
