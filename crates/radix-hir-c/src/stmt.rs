@@ -2005,6 +2005,7 @@ impl Emitter<'_> {
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
+                    Value::Match => return Err(unsupported("printing a regex match value")),
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
