@@ -2912,7 +2912,7 @@ fn dispatch_argument_value(
     tag: i32,
     bits: i64,
 ) -> Value {
-    if tag == i32::try_from(abi::TAG_STRUCT).expect("tag fits i32") {
+    if i64::from(tag) == abi::TAG_STRUCT {
         let spec = state
             .value_specs
             .genus
@@ -2922,7 +2922,7 @@ fn dispatch_argument_value(
             .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
         return genus_struct_value(arena, spec, bits);
     }
-    if tag == i32::try_from(abi::TAG_LIST).expect("tag fits i32")
+    if i64::from(tag) == abi::TAG_LIST
         && let Some(spec) = state
             .value_specs
             .vectors
