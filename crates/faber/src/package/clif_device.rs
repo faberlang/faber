@@ -441,7 +441,7 @@ fn host_decline_refusal(refusal: &[Diagnostic]) -> Diagnostic {
 ///
 /// This mirrors the interpreted route's admission policy: `cpu` shares one default-sized worker
 /// budget across partitions, a GPU selection clears the worker count and keeps the partition
-/// count (Metal partitions share one allocation owner, CUDA partitions are physical devices), and
+/// count (Metal partitions share one allocation owner, CUDA partitions are physical devices, AMD is one partition), and
 /// `auto` considers GPUs only. The interpreted route opens the same sessions in
 /// `package::mir::run_package_on_cpu_device_session`, `commands::run::run_on_device_session` and
 /// `run_package_on_device_session_if_kernels`; keep the two in step.
@@ -466,7 +466,7 @@ fn open_selected_device_session(
             let mut registry = crate::package::mir::cpu_device_registry(cpu.workers);
             open_device_session(input, selection, &mut registry, cpu)
         }
-        DeviceSelection::Metal | DeviceSelection::Cuda => {
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => {
             let metal_span = if shape.partitions.get() > 1 {
                 MetalSpan::Shared
             } else {
@@ -539,6 +539,8 @@ fn run_bound_clif_jit_on_device(
         | crate::package::device::DeviceImageBackend::CudaSpanned
         | crate::package::device::DeviceImageBackend::CudaNvvm
         | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
+        crate::package::device::DeviceImageBackend::Amd
+        | crate::package::device::DeviceImageBackend::AmdIr => "amd",
     };
     let workers = if kernel_engine == "cpu" {
         shape
