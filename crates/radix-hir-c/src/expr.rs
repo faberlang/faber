@@ -75,6 +75,8 @@ pub(crate) enum Value {
     Valor,
     /// An arena-owned regex carrier pointer.
     Regex,
+    /// A match borrowed from a regex replacement callback.
+    Match,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -135,6 +137,7 @@ impl From<Ty> for Value {
             Ty::Text => Value::Text,
             Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
+            Ty::Match => Value::Match,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
@@ -678,10 +681,19 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
-        if let HirExpressionKind::Array(elements) = &source.kind
-            && let Ty::Vector(element, width) = class
-        {
-            return self.vector_literal(elements, element, width);
+        if let HirExpressionKind::Array(elements) = &source.kind {
+            if let Ty::Vector(element, width) = class {
+                return self.vector_literal(elements, element, width);
+            }
+            if let Ty::List(elem) = class {
+                let value = self.list_literal_with_elem(
+                    source,
+                    elements,
+                    elem,
+                    !self.is_bounded_type(target),
+                );
+                return value;
+            }
         }
         if Self::is_none_literal(source) {
             return self.none_of(class);
@@ -760,9 +772,20 @@ impl Emitter<'_> {
             return self.map_method(receiver, method, args);
         }
         if let Some(Ty::Regex) = class {
-            return Err(unsupported(
-                "regex matching (C runtime has no matcher; it only constructs regex pattern values)",
-            ));
+            let Some(receiver_ty) = receiver.ty else {
+                return Err(unsupported("regex method without a resolved receiver"));
+            };
+            let emitted = self.expr(receiver)?;
+            return self.regex_method(emitted, receiver_ty, method, args);
+        }
+        if let Some(Ty::Match) = class {
+            let Some(receiver_ty) = receiver.ty else {
+                return Err(unsupported(
+                    "regex match method without a resolved receiver",
+                ));
+            };
+            let emitted = self.expr(receiver)?;
+            return self.match_method(emitted, receiver_ty, method, args);
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -1699,6 +1722,7 @@ impl Emitter<'_> {
             Value::Text => "const char *".to_owned(),
             Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
+            Value::Match => "faber_match *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
                 "bool ".to_owned()
@@ -3147,6 +3171,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
             (Ty::Regex, Value::Regex)
+            | (Ty::Match, Value::Match)
             | (Ty::Int, Value::Int)
             | (Ty::Char, Value::Int)
             | (Ty::Text, Value::Text)
@@ -3290,6 +3315,20 @@ impl Emitter<'_> {
         operand.effect = value.effect;
         operand.stored = Some(class);
         operand
+    }
+
+    /// Apply the destination's store policy and verify the resulting read carrier.
+    /// Binding and aggregate writes share this gate so no place skips narrowing.
+    pub(crate) fn store_value(
+        &mut self,
+        value: Operand,
+        class: Ty,
+    ) -> Result<Operand, CodegenError> {
+        let value = self.settle(value, class)?;
+        if value.value != Value::from(class) {
+            return Err(unsupported("value stored without a store check"));
+        }
+        Ok(value)
     }
 
     /// Reconcile a value with a destination class when no explicit store node did so.

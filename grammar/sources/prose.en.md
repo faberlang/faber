@@ -1247,9 +1247,12 @@ semantics are carried per target, on an unbounded integer of the target's own:
 - **Named gaps.** Python has no `↦ valor` and no `lista<b8>` route; the Racket
   target lacks formatted display, genus printing and `↦ valor` (as it does for
   every type); Go fails closed on a few container and intrinsic constructs
-  holding an `inf`; TypeScript keeps bounded `int` and `u64` as numbers, so a
-  bounded `u64` slot past 2⁵³ still traps there. Each gap is a named
-  compile-time diagnostic or a documented trap, never a bounded substitute.
+  holding an `inf`. TypeScript uses `number` through ±(2⁵³−1), then promotes
+  `int`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
+  `bigint` values; narrower integer widths remain `number`. Values are
+  normalized to `number` at number-only JavaScript APIs, and integer/float
+  comparisons retain exact ordering. Each remaining gap is a named compile-time
+  diagnostic or a documented trap, never a bounded substitute.
 - **Fail closed.** Swift, Haskell, LLVM and Wasm have no unbounded carrier and
   reject `inf` with a named diagnostic (`inf_target_unsupported` on Swift and
   Haskell, `llvm_target_inf_unsupported`, `mir_wasm_unsupported`). The language

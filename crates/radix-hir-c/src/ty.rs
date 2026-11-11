@@ -175,6 +175,7 @@ impl Inner {
             | Ty::None
             | Ty::Decimal
             | Ty::Valor
+            | Ty::Match
             | Ty::Tensor(_)
             | Ty::Vector(..)
             | Ty::Set(_)
@@ -246,6 +247,8 @@ pub(crate) enum Ty {
     Valor,
     /// `regex`: a pointer to an arena-owned pattern-and-flags carrier.
     Regex,
+    /// An ephemeral match borrowed from a regex replacement callback.
+    Match,
     /// `bool`: C `bool` from `<stdbool.h>`.
     Bool,
     /// `float` (binary64): C `double`.
@@ -553,6 +556,7 @@ impl Ty {
             Ty::Text => Some("const char *"),
             Ty::Valor => Some("faber_valor *"),
             Ty::Regex => Some("faber_regex *"),
+            Ty::Match => Some("faber_match *"),
             Ty::Bool => Some("bool"),
             Ty::Float => Some("double"),
             Ty::Float32 => Some("float"),
@@ -682,7 +686,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Genus(_)
             | Ty::Opt(Inner::Genus(_))
             | Ty::Text
-            | Ty::Regex) => Ok(shared),
+            | Ty::Regex
+            | Ty::Match) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
         Type::Primitive(Primitive::Littera) => Ok(Ty::Char),
@@ -711,9 +716,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Bits(width) => Ok(Ty::Bits(*width)),
         Type::Primitive(Primitive::Valor) => Ok(Ty::Valor),
         Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
-        Type::Primitive(Primitive::Match) => Err(unsupported(
-            "regex matching (C runtime has no matcher; it only constructs regex pattern values)",
-        )),
+        Type::Primitive(Primitive::Match) => Ok(Ty::Match),
         // Capacity and ASCII restrictions do not select a different C cell;
         // conversion emission and the runtime own the checks on these texts.
         Type::Primitive(Primitive::Textus | Primitive::Ascii)
@@ -746,6 +749,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Regex => Err(unsupported("list of regex values")),
+                Ty::Match => Err(unsupported("list of regex match values")),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
@@ -777,6 +781,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Char => Err(unsupported("set of characters")),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
             Ty::Regex => Err(unsupported("set of regex values")),
+            Ty::Match => Err(unsupported("set of regex match values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
             Ty::Float => Ok(Ty::Set(Elem::Float)),
             Ty::Float32 => Err(unsupported("set of f32")),
@@ -979,6 +984,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Text
         | Ty::Valor
         | Ty::Regex
+        | Ty::Match
         | Ty::Bool
         | Ty::Float
         | Ty::Float32

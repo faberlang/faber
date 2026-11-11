@@ -345,9 +345,9 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirTypeScript))
         .collect();
-    // The exact-integer helpers of `exact.ts`: the 24 arithmetic rows plus
-    // the literal-past-carrier trap the `number` carrier needs.
-    assert_eq!(rows.len(), 25);
+    // The exact-integer helpers of `exact.ts`, including the comparison entry
+    // that receives a float before an integer to preserve source evaluation order.
+    assert_eq!(rows.len(), 26);
     let mut spelled: Vec<String> = rows
         .iter()
         .map(|row| spell_any(Target::HirTypeScript, row))
@@ -360,6 +360,7 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         "chk",
         "chkLiteral",
         "clamp",
+        "cmpFloatInt",
         "div",
         "floatRem",
         "hi",

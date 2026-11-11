@@ -175,6 +175,9 @@ pub const EXACT_APPROX_F32: RuntimeItem = exact_row("approx_f32", RuntimeKind::F
 pub const EXACT_APPROX_F64: RuntimeItem = exact_row("approx_f64", RuntimeKind::Fn);
 /// `exact.cmp_int_float`: Comparison entry between integer and float representations.
 pub const EXACT_CMP_INT_FLOAT: RuntimeItem = exact_row("cmp_int_float", RuntimeKind::Fn);
+/// `exact.cmp_float_int`: Comparison entry that evaluates a float before an integer.
+pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
+    exact_row_for("cmp_float_int", RuntimeKind::Fn, EXACT_TS);
 /// `exact.cmp_scaled_float`: Comparison entry involving a scaled floating-point representation.
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
@@ -1380,6 +1383,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_APPROX_F32,
     EXACT_APPROX_F64,
     EXACT_CMP_INT_FLOAT,
+    EXACT_CMP_FLOAT_INT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
     EXACT_DIV_M,
