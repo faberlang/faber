@@ -1,0 +1,26 @@
++++ toml
+term = "lista"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "list"
+canonical = false
+summary = "Elementwise addition of list<int> cells keeps split-carrier integers exact past the JavaScript safe-integer boundary."
+syntax = "<list<int>> + <list<int>>"
+related = ["lista", "+", "numerus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# lista — exact split-carrier addition
+# =============================================================================
+# The integer cells use a split number/bigint carrier in TypeScript. Pairwise
+# arithmetic must call the exact helper rather than apply a native JS operator.
+
+main {
+    let list<int> above_precision ← [9007199254740993]
+    let list<int> one ← [1]
+    print above_precision + one
+}
+
++++ text stdout
+[9007199254740994]
