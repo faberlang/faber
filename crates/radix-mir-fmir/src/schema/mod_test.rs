@@ -16,6 +16,17 @@ fn artifact_version_is_11_for_eligibility_mode_and_provenance() {
 }
 
 #[test]
+fn legacy_postcard_collection_ceiling_keeps_its_discriminant() {
+    // `Ceiling` was variant 61 in package artifacts written before `Atan2` was
+    // added. The outer FMIR version stayed at 11, so this historical tag remains
+    // live wire data rather than being rejected by a version gate.
+    let legacy_ceiling_tag = [61];
+    let decoded: radix_types::MirCollectionOp =
+        postcard::from_bytes(&legacy_ceiling_tag).expect("legacy Ceiling tag decodes");
+    assert_eq!(decoded, radix_types::MirCollectionOp::Ceiling);
+}
+
+#[test]
 fn device_program_wire_version_is_15_after_initial_generation_break() {
     // Stage 3R U1 bumped the nested device-program wire version 3 → 4
     // (S1); S5-U5b bumps it 4 → 5 (the declared RepeatingStep step count

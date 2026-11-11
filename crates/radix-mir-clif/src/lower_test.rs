@@ -1923,3 +1923,68 @@ fn applied_struct_field_uses_the_concrete_carrier() {
     )
     .expect("an applied field substitutes T before selecting its record-cell carrier");
 }
+
+#[test]
+fn nested_json_struct_decode_builds_a_safe_map_fallback() {
+    let mut types = TypeTable::new();
+    let json = ty(&types, Primitive::Json);
+    let number = ty(&types, Primitive::Numerus);
+    let inner_def = radix_hir::DefId(71);
+    let outer_def = radix_hir::DefId(72);
+    let inner = MirType::semantic(types.intern(Type::Struct(inner_def)));
+    let outer = MirType::semantic(types.intern(Type::Struct(outer_def)));
+    let mut interner = Interner::new();
+    let child = interner.intern("child");
+    let ratio = interner.intern("ratio");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, json), local(1, outer)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: json,
+                target_ty: outer,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            Some(MirPlace::local(MirLocalId(1))),
+            outer,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.order.insert(outer_def, vec![child]);
+    structs
+        .fields
+        .insert(outer_def, [(child, inner)].into_iter().collect());
+    structs.order.insert(inner_def, vec![ratio]);
+    structs
+        .fields
+        .insert(inner_def, [(ratio, number)].into_iter().collect());
+
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("nested json struct conversion lowers");
+    let symbol = crate::abi::MAP_NEW.name;
+    assert!(
+        object
+            .bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes()),
+        "nested decoding must establish a valid map for a missing or wrong-kind root"
+    );
+}

@@ -377,6 +377,18 @@ impl Emitter<'_> {
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
             Elem::OptionalInt => self.store_value(operand, Ty::Opt(Inner::Int))?,
+            // Optional genus cells use the same nullable pointer representation as
+            // ordinary genus cells; retain NULL for none and the pointer for presence.
+            Elem::Genus(def_id) => match operand.value {
+                Value::None => {
+                    let none = self.none_of(Ty::Opt(Inner::Genus(def_id)))?;
+                    Operand::new(none.text, Value::Genus(def_id)).with_effect(operand.effect)
+                }
+                Value::Genus(actual) | Value::Opt(Inner::Genus(actual)) if actual == def_id => {
+                    Operand::new(operand.text, Value::Genus(def_id)).with_effect(operand.effect)
+                }
+                _ => operand,
+            },
             // Decimal cells are rounded to their stored scale-eight representation
             // at the element boundary, just like scalar `d64` stores.
             Elem::Decimal => self.store(
@@ -845,6 +857,10 @@ impl Emitter<'_> {
                     MirCollectionOp::Length | MirCollectionOp::IsEmpty | MirCollectionOp::Append
                 ) | IntrinsicMirKind::HigherOrderSortBy
             )
+            && !(matches!(
+                entry.mir_kind,
+                IntrinsicMirKind::Collection(MirCollectionOp::Index)
+            ) && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
             return Err(unsupported("list method outside genus-list storage"));
         }
@@ -1432,7 +1448,10 @@ impl Emitter<'_> {
         entry: &radix_intrinsics::MethodIntrinsic,
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
-        if matches!(elem, Elem::Genus(_)) {
+        if matches!(elem, Elem::Genus(_))
+            && !(op == MirCollectionOp::Index
+                && entry.return_kind == IntrinsicReturnKind::OptionInner)
+        {
             return Err(unsupported("optional query on a list of genus"));
         }
         // A nested list carries only the family-template queries: an indexed

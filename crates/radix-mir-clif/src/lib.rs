@@ -34,6 +34,8 @@ pub mod capability;
 mod emit;
 /// Cranelift lane kernels for the CPU device (native chunk executors).
 pub mod kernel;
+/// The KIR printer seam for the CPU device (not implemented; refuses by name).
+pub mod kir;
 mod lower;
 
 /// Emission entry points and their owned object/error carriers, implemented in `emit`.
@@ -52,6 +54,9 @@ pub use lower::{JitProgram, StructMeta};
 
 #[cfg(test)]
 mod capability_test;
+#[cfg(test)]
+#[path = "kir_test.rs"]
+mod kir_test;
 
 use cranelift_codegen::ir::AbiParam;
 use cranelift_codegen::ir::InstBuilder;

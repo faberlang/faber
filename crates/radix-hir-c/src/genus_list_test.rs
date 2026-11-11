@@ -48,6 +48,25 @@ fn d64_field_and_return_store_integer_constants_as_decimal_cells() {
 }
 
 #[test]
+fn optional_class_list_cells_keep_null_and_present_pointers() {
+    let code = emitted(
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_list_g_Cell_of(faber_a, 2, (faber_elem_g_Cell[]){NULL, l_cell}"),
+        "{code}"
+    );
+    assert!(
+        code.contains("FABER_LIST_POINTER_GET(g_Cell, faber_elem_g_Cell)"),
+        "{code}"
+    );
+    let output = crate::test_support::run_c(
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+    );
+    assert_eq!(output.trim(), "true\nfalse");
+}
+
+#[test]
 fn class_lists_use_pointer_families_and_preserve_object_identity() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nfn make_points() → list<Point> {\n    let Point p ← { x = 1 }\n    return [p]\n}\nmain {\n    mut list<Point> points ← make_points()\n    let Point alias ← points[0]\n    points[0] ← alias\n    for from points let point {\n        print point.x\n    }\n}",
@@ -67,6 +86,24 @@ fn class_lists_use_pointer_families_and_preserve_object_identity() {
             "{expected:?} missing from:\n{code}"
         );
     }
+}
+
+#[test]
+fn genus_list_get_returns_a_nullable_pointer() {
+    let code = emitted(
+        "class Cell {\n    let int value\n}\nmain {\n    let list<Cell> cells ← [Cell { value = 17 }]\n    let Cell ∪ none found ← cells.get(0)\n    print found!.value\n}",
+    );
+    assert!(
+        code.contains("FABER_LIST_POINTER_GET(g_Cell, faber_elem_g_Cell)"),
+        "{code}"
+    );
+    assert!(code.contains("faber_list_g_Cell_get("), "{code}");
+    assert!(code.contains("faber_o"), "{code}");
+
+    let output = crate::test_support::run_c(
+        "class Cell {\n    let int value\n}\nmain {\n    let list<Cell> cells ← [Cell { value = 17 }]\n    let Cell ∪ none found ← cells.get(0)\n    let Cell ∪ none missing ← cells.get(2)\n    print found!.value, missing is none\n}",
+    );
+    assert_eq!(output.trim(), "17 true");
 }
 
 #[test]

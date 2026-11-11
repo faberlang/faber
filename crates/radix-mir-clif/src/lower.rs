@@ -881,7 +881,9 @@ impl FunctionLower<'_, '_> {
             for (index, statement) in block.statements.iter().enumerate() {
                 // MIR inserts result temps even for fill statements. Use the same exhaustive
                 // result-use query as the interpreter before choosing mutation versus copy.
-                if radix_mir::result_use::tensor_fill_result_is_dropped(statement, block, index) {
+                if radix_mir::result_use::tensor_fill_result_is_dropped(
+                    statement, function, block.id, index,
+                ) {
                     let mut dropped = statement.clone();
                     if let MirStatementKind::RuntimeCall { destination, .. } = &mut dropped.kind {
                         *destination = None;

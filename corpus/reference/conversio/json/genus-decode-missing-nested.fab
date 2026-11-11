@@ -1,0 +1,51 @@
++++ toml
+term = "json"
+kind = "conversio"
+grammar = [
+  "fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import",
+  "genus_decl", "genus_member", "field_decl", "annotation", "annotation_sugar", "braced_annotation", "annotation_name",
+  "incipit_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument",
+  "conversio_expr", "inline_default", "typed_constructor", "field_list", "field_init", "field_key",
+  "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "extract_field", "expression", "literal", "nota_stmt"
+]
+category = "conversion"
+canonical = false
+summary = "A missing required nested JSON struct is recovered without dereferencing a null map payload."
+syntax = "<json-expression> ↦ <genus-type> ⊥ <recovery>"
+related = ["↦", "json", "⊥"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# json — recover a missing nested genus field
+# =============================================================================
+#
+# What this teaches:
+#   • A missing required nested genus fails through the conversion recovery
+#     channel; it must not recurse through the absent field's zero map payload.
+#
+# See also: ↦, json, ⊥
+# =============================================================================
+
+import from "norma:json" json
+
+@ json
+class Child {
+    mut int value
+}
+
+@ json
+class Parent {
+    mut Child child
+}
+
+main {
+    let json doc ← json.parse("{}")
+    let Child fallback_child ← Child { value = 7 }
+    let Parent fallback ← Parent { child = fallback_child }
+    let Parent decoded ← doc ↦ Parent ⊥ fallback
+    print decoded.child.value
+}
+
++++ text stdout
+7

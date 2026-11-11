@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 571 | 574 | 99% |
-| go | 514 | 574 | 90% |
-| ts | 574 | 574 | 100% |
-| faber | 574 | 574 | 100% |
+| rust | 582 | 582 | 100% |
+| go | 522 | 582 | 90% |
+| ts | 582 | 582 | 100% |
+| faber | 582 | 582 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 535 | 578 | 93% |
-| wasm-text | 451 | 578 | 78% |
-| wasm | 449 | 578 | 78% |
-| metal-text | 6 | 578 | 1% |
-| wgsl-text | 5 | 578 | 1% |
-| sexp-struct | 529 | 578 | 92% |
-| sexp | 525 | 578 | 91% |
-| runner | 504 | 578 | 87% |
+| llvm-text | 543 | 586 | 93% |
+| wasm-text | 458 | 586 | 78% |
+| wasm | 456 | 586 | 78% |
+| metal-text | 6 | 586 | 1% |
+| wgsl-text | 5 | 586 | 1% |
+| sexp-struct | 537 | 586 | 92% |
+| sexp | 533 | 586 | 91% |
+| runner | 512 | 586 | 87% |
 
 ## Keywords — application lane
 
@@ -211,7 +211,7 @@ pages of the documentation site.
 | <a id=""></a>`←` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`→` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`↤` | ✓ | ✓ | ✓ | ✓ |
-| <a id=""></a>`↦` | ◐ | ◐ | ✓ | ✓ |
+| <a id=""></a>`↦` | ✓ | ◐ | ✓ | ✓ |
 | <a id=""></a>`⇐` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⇒` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⇥` | ✓ | ✓ | ✓ | ✓ |
