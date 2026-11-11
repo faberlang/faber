@@ -86,11 +86,34 @@ fn clif_jit_target_pins_the_engine_and_passes_case_args() {
 }
 
 #[test]
+fn an_engine_refusal_pin_uses_default_routing_and_keeps_case_args() {
+    let mut case = base_case();
+    case.target.outcome = Outcome::KnownFail;
+    case.target.phase = Some("run".to_owned());
+    case.target.diagnostic_contains = Some("error[ENGINE001:refused]".to_owned());
+    case.args = vec!["payload".to_owned()];
+    assert_eq!(
+        clif_jit_run_args(&case, None),
+        ["run", "--device", "cpu", "/d/main.fab", "--", "payload"]
+    );
+}
+
+#[test]
 fn the_compile_refusal_is_detected_by_its_closing_line() {
     assert!(refused_at_compile(&exited(
         65,
         "",
         "error[TST001:clif-policy] tool main.fab\nphase: tool\ncompilation failed\n"
+    )));
+    assert!(refused_at_compile(&exited(
+        69,
+        "",
+        "error[ENGINE001:refused] refusing to run on the MIR interpreter\n"
+    )));
+    assert!(refused_at_compile(&exited(
+        69,
+        "",
+        "error[ENGINE002:refused] refusing to run kernel `k`\n"
     )));
     // A trap prints its own error and exits with the trap status: a run, not a refusal.
     assert!(!refused_at_compile(&exited(
@@ -98,11 +121,16 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
         "before\n",
         "error: numerus index outside the list\n"
     )));
-    // A program that prints the sentinel text itself to stderr is not a refusal.
+    // A program that prints the sentinel or an ENGINE-looking line is not a refusal.
     assert!(!refused_at_compile(&exited(
         0,
         "",
         "compilation failed\noutput\n"
+    )));
+    assert!(!refused_at_compile(&exited(
+        0,
+        "",
+        "error[ENGINE001:refused] not really a refusal\n"
     )));
 }
 
@@ -161,13 +189,16 @@ fn a_refusal_where_the_run_was_pinned_fails() {
 }
 
 /// A stand-in `faber` for the clif-jit lane: `run --target clif-jit` either
-/// refuses the program (diagnostics plus the closing sentinel) or runs it
-/// (stdout plus exit status).
+/// refuses the program (diagnostics plus the closing sentinel), default-engine routing returns an
+/// ENGINE refusal, or the program runs (stdout plus exit status).
 #[cfg(unix)]
 fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
     let script = match behavior {
         "refuse" => {
             "#!/bin/sh\necho 'error[TST001:clif-policy] clif target declines: shape' >&2\necho 'compilation failed' >&2\nexit 65\n"
+        }
+        "engine-refuse" => {
+            "#!/bin/sh\necho 'error[ENGINE001:refused] refusing to run on the MIR interpreter: clif-jit declined: unsupported runtime call' >&2\nexit 69\n"
         }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
         // Write fixed bytes to the last program argument: the resolved file-oracle path.
@@ -221,6 +252,21 @@ fn a_refused_running_case_fails_never_passes() {
     let reason = row["reason"].as_str().expect("reason");
     assert!(reason.contains("clif-jit refuses the program"), "{reason}");
     assert_eq!(row["exit"], 65);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_refusal_matches_its_named_known_failure_pin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "engine-refuse");
+    let mut case = running_case(dir.path());
+    case.target.outcome = Outcome::KnownFail;
+    case.target.phase = Some("run".to_owned());
+    case.target.diagnostic_contains = Some("error[ENGINE001:refused]".to_owned());
+    case.target.known_fail_why = Some("clif native decline".to_owned());
+    let row = run_case(&case, &faber);
+    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["exit"], 69);
 }
 
 #[cfg(unix)]
