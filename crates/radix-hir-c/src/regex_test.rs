@@ -1,6 +1,6 @@
 //! Regex carrier lowering and the intentionally separate matching boundary.
 
-use crate::test_support::{inline, program, rejected_construct};
+use crate::test_support::{inline, program};
 
 #[test]
 fn literals_and_text_conversions_emit_regex_carriers() {
