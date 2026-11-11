@@ -297,16 +297,16 @@ impl MirVisitor for BaseReads<'_> {
 
 /// Whether the tensor-fill result is dropped: the statement posture of
 /// `t.fill(v);`. The MIR lowering gives every value-returning call a temp
-/// destination, so the posture is read off the temp's uses: a destination the
-/// rest of the block never reads (and the terminator never consumes) is the
-/// discarded fill, and the documented mutation statement applies. The scan is
-/// conservative within the block: any later read keeps the bound fresh-result
-/// posture. It is a same-block scan, not whole-function liveness: a read of the
-/// temp from another block is not seen, and this treats the fill as dropped.
+/// destination, so the posture is read off that temp's uses. A destination temp
+/// that no statement or terminator in the function reads is the discarded fill,
+/// and the documented mutation statement applies; any function-wide read keeps
+/// the bound fresh-result posture. This is a conservative syntactic scan, not
+/// CFG reachability or liveness analysis: reads in any other block count.
 #[must_use]
 pub fn tensor_fill_result_is_dropped(
     statement: &crate::MirStatement,
-    block: &crate::MirBlock,
+    function: &MirFunction,
+    block_id: crate::MirBlockId,
     index: usize,
 ) -> bool {
     let MirStatementKind::RuntimeCall { destination, call } = &statement.kind else {
@@ -328,15 +328,44 @@ pub fn tensor_fill_result_is_dropped(
     if !place.projections.is_empty() {
         return false;
     }
+    let Some(current_block) = function.blocks.iter().find(|block| block.id == block_id) else {
+        return false;
+    };
     let mut reads = TempReads {
         temp: dest,
         found: false,
     };
-    for later in block.statements.iter().skip(index + 1) {
+    for later in current_block
+        .statements
+        .iter()
+        .skip(index.saturating_add(1))
+    {
         crate::visit::walk_stmt(&mut reads, later);
+        if reads.found {
+            return false;
+        }
     }
-    crate::visit::walk_terminator(&mut reads, &block.terminator);
-    !reads.found
+    crate::visit::walk_terminator(&mut reads, &current_block.terminator);
+    if reads.found {
+        return false;
+    }
+    for candidate in function
+        .blocks
+        .iter()
+        .filter(|candidate| candidate.id != block_id)
+    {
+        for statement in &candidate.statements {
+            crate::visit::walk_stmt(&mut reads, statement);
+            if reads.found {
+                return false;
+            }
+        }
+        crate::visit::walk_terminator(&mut reads, &candidate.terminator);
+        if reads.found {
+            return false;
+        }
+    }
+    true
 }
 
 /// Finds any read of one temp. It rides the exhaustive MIR visitor rather than
