@@ -9,7 +9,9 @@
 //!
 //! Admission requires one binder per source, at most one shared coordinate, and
 //! list carriers after access-marker peeling. Lockstep lists are admitted only
-//! when exact lengths agree, or when every source is the same immutable binding.
+//! when exact lengths agree, a dominating flow fact equates immutable source
+//! lengths, the sources are one immutable binding, or adjacent half-open
+//! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
 //! Tensor shapes receive a separate evidence-only equal-shape preflight, but
@@ -166,7 +168,9 @@ pub(super) fn check_lockstep_expr(
                     .with_arg("expected", expected.to_string())
                     .with_arg("actual", actual.to_string()),
             );
-        } else if lengths.iter().any(Option::is_none) && !all_same_immutable_path(checker, sources)
+        } else if lengths.iter().any(Option::is_none)
+            && !all_same_immutable_path(checker, sources)
+            && !all_pair_lengths_proven(checker, sources)
         {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -234,6 +238,91 @@ fn tensor_static_length(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option
         let extent = radix_types::evaluate_index_dimension(extent, checker.types).ok()??;
         length.checked_mul(extent)
     })
+}
+
+fn all_pair_lengths_proven(checker: &TypeChecker<'_>, sources: &[HirExpression]) -> bool {
+    if sources.len() < 2 {
+        return false;
+    }
+    for left in 0..sources.len() {
+        for right in left + 1..sources.len() {
+            let same_immutable = matches!(
+                (&sources[left].kind, &sources[right].kind),
+                (HirExpressionKind::Path(a), HirExpressionKind::Path(b))
+                    if a == b && !checker.path_binding_is_mutable(&sources[left])
+            );
+            let guarded = match (&sources[left].kind, &sources[right].kind) {
+                (HirExpressionKind::Path(a), HirExpressionKind::Path(b))
+                    if !checker.path_binding_is_mutable(&sources[left])
+                        && !checker.path_binding_is_mutable(&sources[right]) =>
+                {
+                    checker.range_flow.proves_equal_length(*a, *b)
+                }
+                _ => false,
+            };
+            if !same_immutable
+                && !guarded
+                && !adjacent_pair_slices(checker, &sources[left], &sources[right])
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Recognize the adjacent half-open windows `[0 ‥ n - 1]` and `[1 ‥ n]`
+/// over the same immutable list binding. This structural witness says the two
+/// windows have the same number of elements without evaluating either length.
+fn adjacent_pair_slices(
+    checker: &TypeChecker<'_>,
+    left: &HirExpression,
+    right: &HirExpression,
+) -> bool {
+    fn literal(expr: &HirExpression, expected: u64) -> bool {
+        matches!(&expr.kind, HirExpressionKind::Literal(HirLiteral::Int(value)) if *value == expected)
+    }
+    fn path(expr: &HirExpression) -> Option<DefId> {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => Some(*def_id),
+            _ => None,
+        }
+    }
+    fn bounds(expr: &HirExpression) -> Option<(&HirExpression, &HirExpression, &HirExpression)> {
+        let HirExpressionKind::Index(base, range) = &expr.kind else {
+            return None;
+        };
+        path(base)?;
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step: None,
+            kind: radix_hir::HirRangeKind::Exclusive,
+        } = &range.kind
+        else {
+            return None;
+        };
+        Some((base, start, end))
+    }
+    let (Some((left_base, left_start, left_end)), Some((right_base, right_start, right_end))) =
+        (bounds(left), bounds(right))
+    else {
+        return false;
+    };
+    if path(left_base) != path(right_base)
+        || checker.path_binding_is_mutable(left_base)
+        || !literal(left_start, 0)
+        || !literal(right_start, 1)
+    {
+        return false;
+    }
+    let HirExpressionKind::Binary(HirBinOp::Sub, n_minus_one, one) = &left_end.kind else {
+        return false;
+    };
+    if !literal(one, 1) {
+        return false;
+    }
+    path(n_minus_one).is_some_and(|left_n| path(right_end) == Some(left_n))
 }
 
 /// Whether every source is the same visible immutable binding.

@@ -63,6 +63,56 @@ fn assert_issue_kind(source: &str, kind: crate::SemanticErrorKind, issue: &str) 
 }
 
 #[test]
+fn lockstep_reuses_dominating_length_guards_on_immutable_bindings() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio require_guard(lista<numerus> xs, lista<bivalens> keep) → numerus ⇥ textus {
+    requirit xs.longitudo() ≡ keep.longitudo() iace "lengths differ"
+    varia numerus n ← 0
+    itera ex xs et keep sit x et k {
+        si k { n ← n + 1 }
+    }
+    redde n
+}
+functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
+    reice xs.longitudo() ≢ ys.longitudo() iace "lengths differ"
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+}
+
+#[test]
+fn lockstep_guarded_equalities_do_not_survive_list_mutation() {
+    assert_issue_kind(
+        r#"
+functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
+    sit lista<numerus> stable ← xs
+    requirit stable.longitudo() ≡ ys.longitudo() iace "lengths differ"
+    xs.appende(0)
+    itera ex stable et ys sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn lockstep_admits_adjacent_pair_windows_of_one_immutable_list() {
+    let _ = test_support::analyze_ok(
+        r"
+functio adjacent(lista<numerus> xs) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+    );
+}
+
+#[test]
 fn lockstep_literals_must_have_equal_static_lengths() {
     assert_issue_kind(
         r#"

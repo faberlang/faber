@@ -31,7 +31,7 @@
 
 use std::cmp::Ordering;
 
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Symbol;
 
@@ -349,6 +349,8 @@ pub(super) struct RangeSnapshot {
     facts: FxHashMap<DefId, IntRange>,
     /// Current length identity per source; absent sources implicitly have version zero.
     versions: FxHashMap<DefId, u32>,
+    /// Pairwise equalities between live collection lengths at these source versions.
+    equal_lengths: FxHashSet<((DefId, u32), (DefId, u32))>,
 }
 
 impl RangeSnapshot {
@@ -367,6 +369,10 @@ impl RangeSnapshot {
             range.hi = range.hi.take().filter(|hi| current(&hi.key));
         }
         self.facts.retain(|_, range| !range.is_unbounded());
+        self.equal_lengths.retain(|pair| {
+            pair.0.1 == versions.get(&pair.0.0).copied().unwrap_or(0)
+                && pair.1.1 == versions.get(&pair.1.0).copied().unwrap_or(0)
+        });
     }
 }
 
@@ -412,14 +418,40 @@ impl RangeFlow {
         self.now.versions.get(&source).copied().unwrap_or(0)
     }
 
-    /// The canonical live-length identity of `source` right now.
-    /// Does not validate its type or register a dependency; that happens when an interval
-    /// endpoint stores the key. A store with no such dependent fact need not advance the version.
+    /// Canonical live-length identity of `source` right now. Does not validate the type or
+    /// register a dependency; that happens when an interval endpoint stores the key.
     pub(super) fn live_length(&self, source: DefId) -> BoundKey {
         BoundKey::LiveLength {
             source,
             version: self.version_of(source),
         }
+    }
+
+    /// Record that two current collection lengths are equal on this control-flow edge.
+    pub(super) fn assume_equal_length(&mut self, left: DefId, right: DefId) {
+        let left = (left, self.version_of(left));
+        let right = (right, self.version_of(right));
+        if left == right {
+            return;
+        }
+        let pair = if (left.0.0, left.1) <= (right.0.0, right.1) {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        self.now.equal_lengths.insert(pair);
+    }
+
+    /// Whether this edge carries an equality proof for the two current source lengths.
+    pub(super) fn proves_equal_length(&self, left: DefId, right: DefId) -> bool {
+        let left = (left, self.version_of(left));
+        let right = (right, self.version_of(right));
+        let pair = if (left.0.0, left.1) <= (right.0.0, right.1) {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        self.now.equal_lengths.contains(&pair)
     }
 
     /// Conjoin an integer constraint and return its undo record for this same subject.
@@ -466,6 +498,9 @@ impl RangeFlow {
     /// With overflow checks enabled, panics if advancing the `u32` version allocator overflows.
     pub(super) fn drop_subject(&mut self, subject: DefId) {
         self.now.facts.remove(&subject);
+        self.now
+            .equal_lengths
+            .retain(|pair| pair.0.0 != subject && pair.1.0 != subject);
         if self.now.facts.values().any(|range| {
             range
                 .live_length_sources()
@@ -486,6 +521,12 @@ impl RangeFlow {
             .values()
             .flat_map(IntRange::live_length_sources)
             .map(|(source, _)| source)
+            .chain(
+                self.now
+                    .equal_lengths
+                    .iter()
+                    .flat_map(|pair| [pair.0.0, pair.1.0]),
+            )
             .collect();
         sources.sort_by_key(|def| def.0);
         sources.dedup();
@@ -512,6 +553,17 @@ impl RangeFlow {
         is_aliased: impl Fn(DefId) -> bool,
     ) {
         let mut moved: Vec<DefId> = Vec::new();
+        self.now.equal_lengths.retain(|pair| {
+            let left_changes = is_mutable(pair.0.0) || is_aliased(pair.0.0);
+            let right_changes = is_mutable(pair.1.0) || is_aliased(pair.1.0);
+            if left_changes {
+                moved.push(pair.0.0);
+            }
+            if right_changes {
+                moved.push(pair.1.0);
+            }
+            !left_changes && !right_changes
+        });
         self.now.facts.retain(|subject, range| {
             if is_mutable(*subject) {
                 moved.push(*subject);
@@ -593,7 +645,14 @@ impl RangeFlow {
                 facts.insert(*subject, joined);
             }
         }
-        let mut joined = RangeSnapshot { facts, versions };
+        let mut joined = RangeSnapshot {
+            facts,
+            versions,
+            equal_lengths: first.equal_lengths.clone(),
+        };
+        joined
+            .equal_lengths
+            .retain(|pair| rest.iter().all(|edge| edge.equal_lengths.contains(pair)));
         joined.prune_stale();
         joined
     }
