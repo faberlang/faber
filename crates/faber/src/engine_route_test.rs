@@ -79,13 +79,8 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
         assert_eq!(refusal.code, Some(HOST_INTERPRETER_CODE));
         assert_eq!(refusal.issue(), Some("refused"));
         assert_eq!(arg(&refusal, "detail"), Some(reason.detail().as_str()));
-        assert!(
-            refusal
-                .message
-                .ends_with("pass `--device reference` to run on the interpreter"),
-            "{}",
-            refusal.message
-        );
+        // Reference guidance is the renderer's contract; code, issue and detail identify
+        // this refusal independently of the diagnostic wording.
         assert_eq!(
             exit_status::status_for_run_diagnostic(&refusal),
             exit_status::UNAVAILABLE

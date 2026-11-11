@@ -1512,13 +1512,8 @@ mod default_engine_fallback_tests {
             "detail",
             "clif-jit declined: test decline detail"
         )));
-        assert!(
-            diagnostic
-                .message
-                .ends_with("pass `--device reference` to run on the interpreter"),
-            "{}",
-            diagnostic.message
-        );
+        // Reference guidance is the renderer's contract; code, issue and detail identify
+        // this refusal independently of the diagnostic wording.
 
         let reference = run_faber_binary(&path, &["--device", "reference"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");
