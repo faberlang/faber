@@ -1051,6 +1051,33 @@ impl Emitter<'_> {
         result
     }
 
+    /// Recover an optional list cell's semantic class from its source type when the
+    /// C list family erases a pointer optional to the same genus pointer cell.
+    fn list_element_class(
+        &self,
+        collection_ty: Option<radix_types::TypeId>,
+        fallback: Elem,
+    ) -> Result<Ty, CodegenError> {
+        let Some(collection_ty) = collection_ty else {
+            return Ok(fallback.ty());
+        };
+        let mut raw = self.types.peel_access_marker(collection_ty).1;
+        while let Type::Alias(_, inner) = self.types.get(raw) {
+            raw = *inner;
+        }
+        let element = match self.types.get(raw) {
+            Type::Array(element)
+            | Type::Queue(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => Some(*element),
+            _ => None,
+        };
+        element.map_or_else(
+            || Ok(fallback.ty()),
+            |element| classify(self.types, element),
+        )
+    }
+
     /// Emit a single-source list walk, or delegate map iteration before list checks.
     ///
     /// The source is held once; an optional coordinate binds the current list index.
@@ -1121,7 +1148,7 @@ impl Emitter<'_> {
             format!("faber_i{}", self.temps),
         );
         self.temps += 1;
-        let class = elem.ty();
+        let class = self.list_element_class(iter.ty, elem)?;
         self.need_class(class);
         self.line(out, "{");
         self.depth += 1;
@@ -1545,13 +1572,13 @@ impl Emitter<'_> {
             let Value::List(elem) = value.value else {
                 return Err(unsupported("lockstep source that is not a list"));
             };
-            lists.push((value.text, elem));
+            lists.push((value.text, elem, self.list_element_class(source.ty, elem)?));
         }
         self.support.need(Helper::Trap);
         self.line(out, "{");
         self.depth += 1;
         let mut names = Vec::with_capacity(lists.len());
-        for (text, elem) in &lists {
+        for (text, elem, _) in &lists {
             let name = format!("faber_t{}", self.temps);
             self.temps += 1;
             self.line(
@@ -1587,7 +1614,9 @@ impl Emitter<'_> {
             ),
         );
         self.depth += 1;
-        for ((name, (_, elem)), (binding, binding_name)) in names.iter().zip(lists).zip(bindings) {
+        for ((name, (_, _, class)), (binding, binding_name)) in
+            names.iter().zip(lists).zip(bindings)
+        {
             let Some(kind) = self.names.binding_kind(*binding) else {
                 return Err(unsupported(
                     "loop binding the name catalog does not classify",
@@ -1595,7 +1624,6 @@ impl Emitter<'_> {
             };
             let raw = self.names.resolve_symbol(*binding_name);
             let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-            let class = elem.ty();
             self.need_class(class);
             let declaration = self.declare(class, &c_name, mutable)?;
             self.line(out, &format!("{declaration} = {name}->items[{index}];"));

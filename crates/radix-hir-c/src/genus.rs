@@ -205,6 +205,7 @@ impl Emitter<'_> {
                 "FABER_LIST_FAMILY({c_name}, faber_elem_{c_name}, NULL)"
             )
             .ok();
+            writeln!(out, "FABER_LIST_POINTER_GET({c_name}, faber_elem_{c_name})").ok();
         }
         if !out.is_empty() {
             out.push('\n');

@@ -2393,6 +2393,17 @@ static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
         list->items[faber_list_index(index, list->len)] = item;                         \
     }
 
+/* Pointer-valued lists use NULL for an absent optional payload. */
+#define FABER_LIST_POINTER_GET(NAME, TYPE)                                               \
+    FABER_LIST_INLINE bool faber_list_##NAME##_get(                                     \
+        const faber_list_##NAME *list, faber_i128 index, TYPE *out) {                    \
+        if (index < 0 || index >= list->len) {                                           \
+            return false;                                                                \
+        }                                                                                \
+        *out = list->items[index];                                                       \
+        return true;                                                                     \
+    }
+
 FABER_LIST_FAMILY(i64, int64_t, 0)
 /* Optional signed integers retain the presence bit as part of each element. */
 FABER_LIST_FAMILY(opt_i64, faber_opt_i64, ((faber_opt_i64){0}))

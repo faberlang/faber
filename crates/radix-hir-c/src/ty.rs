@@ -765,6 +765,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Char => Err(unsupported("list of characters")),
                 Ty::Valor => Ok(Ty::Valor),
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
+                // Genus optionals share the pointer cell family: NULL represents
+                // absence both in a standalone optional and in an optional list cell.
+                Ty::Opt(Inner::Genus(def_id)) | Ty::Genus(def_id) => {
+                    Ok(Ty::List(Elem::Genus(def_id)))
+                }
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
                 Ty::Regex => Err(unsupported("list of regex values")),
@@ -777,7 +782,6 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 // inner list keeps its own carrier (a bounded inner list is
                 // fixed, so its push traps at capacity).
                 Ty::List(elem) => Ok(Ty::List(Elem::nested(elem)?)),
-                Ty::Genus(def_id) => Ok(Ty::List(Elem::Genus(def_id))),
                 Ty::Record(_) => Err(unsupported("list of structural records")),
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
