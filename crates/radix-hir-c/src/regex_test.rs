@@ -89,19 +89,34 @@ fn closure_regex_replace_emits_match_accessors() {
 }
 
 #[test]
-fn regex_operations_outside_replacement_are_still_refused_by_name() {
-    let construct =
-        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
-    for (name, source) in [
-        (
-            "regex_matching.fab",
-            "main { let bool matched ← regex /a/.matches(\"a\") }",
+fn regex_matching_finding_and_split_emit_runtime_calls() {
+    let code = program(
+        "regex_matching.fab",
+        &inline(
+            r#"main {
+    let regex digits ← regex /\d+/
+    print digits.matches("order 42")
+    let _ found ← digits.find("order 42")
+    print found!.text()
+    let list<string> pieces ← digits.split("order 42")
+    print pieces
+}"#,
         ),
-        (
-            "regex_split.fab",
-            "main { let list<string> pieces ← regex /,/.split(\"a,b\") }",
+    );
+    assert!(code.contains("faber_regex_matches("), "{code}");
+    assert!(code.contains("faber_regex_find(faber_a,"), "{code}");
+    assert!(code.contains("faber_regex_split(faber_a,"), "{code}");
+    assert!(code.contains("faber_match_text(faber_a,"), "{code}");
+}
+
+#[test]
+fn unsupported_regex_methods_remain_refused_by_name() {
+    let message = "list of regex match values";
+    assert_eq!(
+        rejected_construct(
+            "regex_find_all.fab",
+            "main { let _ found ← regex /a/.find_all(\"a\") }",
         ),
-    ] {
-        assert_eq!(rejected_construct(name, source), construct);
-    }
+        message
+    );
 }

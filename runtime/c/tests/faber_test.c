@@ -28,6 +28,21 @@ static void check_text(const char *what, faber_text got, const char *want) {
     }
 }
 
+static void check_text_list(const char *what, const faber_list_text *got,
+                            const char *const *want, size_t count) {
+    size_t at;
+    if (got->len != (int64_t)count) {
+        fprintf(stderr, "FAIL %s length: got %" PRId64 ", want %zu\n", what, got->len, count);
+        failures++;
+        return;
+    }
+    for (at = 0; at < count; ++at) {
+        char label[128];
+        (void)snprintf(label, sizeof label, "%s[%zu]", what, at);
+        check_text(label, got->items[at], want[at]);
+    }
+}
+
 static void check_int(const char *what, faber_i128 got, faber_i128 want) {
     if (got != want) {
         char a[41];
@@ -345,6 +360,52 @@ int main(int argc, char **argv) {
                 failures++;
             }
         }
+    }
+
+    /* POSIX-backed regex matching, finding, and splitting. */
+    {
+        static const char *const edge_want[] = {"", "a", ""};
+        static const char *const adjacent_want[] = {"a", "", "b"};
+        static const char *const empty_pattern_want[] = {"", "a", "b", "c", ""};
+        static const char *const star_want[] = {"", "b", "c", ""};
+        static const char *const spaces_want[] = {"", "a", "b", ""};
+        static const char *const capture_want[] = {"a", "b"};
+        static const char *const astral_want[] = {"😀", "a"};
+        faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
+        faber_regex *comma = faber_regex_literal(&arena, ",", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *star = faber_regex_literal(&arena, "a*", "");
+        faber_regex *spaces = faber_regex_literal(&arena, "\\s+", "");
+        faber_regex *capture = faber_regex_literal(&arena, "(,)", "");
+        faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
+        faber_text edge = faber_text_make(&arena, ",a,", 3, 3);
+        faber_text adjacent = faber_text_make(&arena, "a,,b", 4, 4);
+        faber_text letters = faber_text_make(&arena, "abc", 3, 3);
+        faber_text repeated = faber_text_make(&arena, "baaac", 5, 5);
+        faber_text spaced = faber_text_make(&arena, " a b ", 5, 5);
+        faber_text captured = faber_text_make(&arena, "a,b", 3, 3);
+        faber_text astral = faber_text_make(&arena, "😀,a", 6, 3);
+        faber_match *found = faber_regex_find(&arena, digits, order);
+        if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
+            fprintf(stderr, "FAIL regex matching\n");
+            failures++;
+        }
+        check_text("regex find text", faber_match_text(&arena, found), "42");
+        check_text_list("regex split edges", faber_regex_split(&arena, comma, edge),
+                        edge_want, sizeof edge_want / sizeof edge_want[0]);
+        check_text_list("regex split adjacent", faber_regex_split(&arena, comma, adjacent),
+                        adjacent_want, sizeof adjacent_want / sizeof adjacent_want[0]);
+        check_text_list("regex split empty pattern", faber_regex_split(&arena, empty, letters),
+                        empty_pattern_want,
+                        sizeof empty_pattern_want / sizeof empty_pattern_want[0]);
+        check_text_list("regex split a-star", faber_regex_split(&arena, star, repeated),
+                        star_want, sizeof star_want / sizeof star_want[0]);
+        check_text_list("regex split whitespace", faber_regex_split(&arena, spaces, spaced),
+                        spaces_want, sizeof spaces_want / sizeof spaces_want[0]);
+        check_text_list("regex split capture", faber_regex_split(&arena, capture, captured),
+                        capture_want, sizeof capture_want / sizeof capture_want[0]);
+        check_text_list("regex split astral", faber_regex_split(&arena, comma, astral),
+                        astral_want, sizeof astral_want / sizeof astral_want[0]);
     }
 
     /* POSIX-backed regex replacement, literal output, captures, and empty matches. */

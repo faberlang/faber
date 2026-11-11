@@ -1,14 +1,14 @@
-//! C lowering for regex replacement and callback match accessors.
+//! C lowering for regex matching, splitting, replacement, and match accessors.
 //!
-//! The C runtime compiles the scanner's POSIX-compatible spelling and exposes
-//! replacement as one synchronous walk. A closure receives a borrowed match
-//! pointer that remains valid only during that invocation.
+//! The C runtime compiles the scanner's POSIX-compatible spelling. Replacement
+//! callbacks receive a borrowed match pointer; matches returned by `find` retain
+//! their spans in the arena.
 
 use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{Operand, Value, wrap};
-use crate::helpers::Helper;
-use crate::ty::Inner;
+use crate::helpers::{Helper, ListOp};
+use crate::ty::{Elem, Inner, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirCallArg, HirExpressionKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind, mir_collection_op};
@@ -33,9 +33,15 @@ impl Emitter<'_> {
         else {
             return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
         };
-        if !matches!(entry.mir_kind, IntrinsicMirKind::Collection(_))
-            || mir_collection_op(entry) != Some(MirCollectionOp::RegexReplace)
-        {
+        let operation =
+            mir_collection_op(entry).ok_or_else(|| unsupported(REGEX_MATCH_UNSUPPORTED))?;
+        if !matches!(
+            operation,
+            MirCollectionOp::RegexMatches
+                | MirCollectionOp::RegexFind
+                | MirCollectionOp::RegexSplit
+                | MirCollectionOp::RegexReplace
+        ) {
             return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
         }
         if args
@@ -44,43 +50,92 @@ impl Emitter<'_> {
         {
             return Err(unsupported("named, spread, or marked argument"));
         }
-        let [text_arg, replacement_arg] = args else {
-            return Err(unsupported("regex replace arity"));
+        let expected_args = if operation == MirCollectionOp::RegexReplace {
+            2
+        } else {
+            1
         };
-        let closure = matches!(replacement_arg.expr.kind, HirExpressionKind::Clausura(..));
-        let mut operands = vec![
-            receiver,
-            self.expr(&text_arg.expr)?,
-            self.expr(&replacement_arg.expr)?,
-        ];
-        if operands[0].value != Value::Regex || operands[1].value != Value::Text {
-            return Err(unsupported("regex replace operand class"));
+        if args.len() != expected_args {
+            return Err(unsupported("regex method arity"));
         }
-        if closure {
-            if !matches!(operands[2].value, Value::Func(_)) {
-                return Err(unsupported("regex replace closure signature"));
+        let mut operands = vec![receiver];
+        for arg in args {
+            operands.push(self.expr(&arg.expr)?);
+        }
+        if operands[0].value != Value::Regex || operands[1].value != Value::Text {
+            return Err(unsupported("regex method operand class"));
+        }
+        let closure = operation == MirCollectionOp::RegexReplace
+            && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..));
+        if operation == MirCollectionOp::RegexReplace {
+            if closure {
+                if !matches!(operands[2].value, Value::Func(_)) {
+                    return Err(unsupported("regex replace closure signature"));
+                }
+            } else if operands[2].value != Value::Text {
+                return Err(unsupported("regex replace replacement class"));
             }
-        } else if operands[2].value != Value::Text {
-            return Err(unsupported("regex replace replacement class"));
+        }
+        match operation {
+            MirCollectionOp::RegexMatches if entry.return_kind == IntrinsicReturnKind::Bool => {}
+            MirCollectionOp::RegexFind if entry.return_kind == IntrinsicReturnKind::OptionMatch => {
+            }
+            MirCollectionOp::RegexSplit
+                if entry.return_kind == IntrinsicReturnKind::TextusArray =>
+            {
+                self.need_class(Ty::List(Elem::Text));
+            }
+            MirCollectionOp::RegexReplace if entry.return_kind == IntrinsicReturnKind::Textus => {}
+            _ => return Err(unsupported("regex method return type")),
         }
         self.support.need(Helper::Regex);
+        if operation == MirCollectionOp::RegexSplit {
+            self.support.need(Helper::List(Elem::Text, ListOp::New));
+            self.support.need(Helper::List(Elem::Text, ListOp::Push));
+        }
         let effect = operands.iter().any(|operand| operand.effect);
         let prelude = self.sequence(&mut operands)?;
-        let call = if closure {
-            format!(
+        let call = match operation {
+            MirCollectionOp::RegexMatches => format!(
+                "faber_regex_matches({}, {})",
+                operands[0].text, operands[1].text
+            ),
+            MirCollectionOp::RegexFind => format!(
+                "faber_regex_find(faber_a, {}, {})",
+                operands[0].text, operands[1].text
+            ),
+            MirCollectionOp::RegexSplit => format!(
+                "faber_regex_split(faber_a, {}, {})",
+                operands[0].text, operands[1].text
+            ),
+            MirCollectionOp::RegexReplace if closure => format!(
                 "faber_regex_replace_each(faber_a, {}, {}, {})",
                 operands[0].text, operands[1].text, operands[2].text
-            )
-        } else {
-            format!(
+            ),
+            MirCollectionOp::RegexReplace => format!(
                 "faber_regex_replace(faber_a, {}, {}, {})",
                 operands[0].text, operands[1].text, operands[2].text
-            )
+            ),
+            _ => return Err(unsupported(REGEX_MATCH_UNSUPPORTED)),
         };
-        Ok(Operand::new(wrap(&prelude, &call), Value::Text).with_effect(effect))
+        let mut value = match operation {
+            MirCollectionOp::RegexMatches => Operand::new(wrap(&prelude, &call), Value::Truth),
+            MirCollectionOp::RegexFind => {
+                let mut operand = Operand::new(wrap(&prelude, &call), Value::Opt(Inner::Match));
+                operand.stored = Some(Ty::Opt(Inner::Match));
+                operand
+            }
+            MirCollectionOp::RegexSplit => {
+                Operand::new(wrap(&prelude, &call), Value::List(Elem::Text))
+            }
+            MirCollectionOp::RegexReplace => Operand::new(wrap(&prelude, &call), Value::Text),
+            _ => return Err(unsupported(REGEX_MATCH_UNSUPPORTED)),
+        };
+        value.effect |= effect;
+        Ok(value)
     }
 
-    /// Emit one of the five accessors available on an inferred regex match.
+    /// Emit one of the five accessors available on a regex match.
     pub(crate) fn match_method(
         &mut self,
         receiver: Operand,
