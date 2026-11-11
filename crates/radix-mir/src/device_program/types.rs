@@ -314,6 +314,11 @@ pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
         // Batched softmax has a separate body; admission of the unbatched global-index body
         // is not evidence that the batched algorithm is independent of workgroup size.
         CollectionKernelPlan::RowSoftmax(softmax) => softmax.batched.is_none(),
+        // The run-time causal body is the row softmax's guarded global-index body
+        // with masked terms; a literal causal plan keeps its own row-workgroup body.
+        CollectionKernelPlan::CausalMaskedSoftmax(causal) => {
+            matches!(causal.dims, crate::kernel_plan::RowOpDims::Runtime { .. })
+        }
         _ => false,
     }
 }

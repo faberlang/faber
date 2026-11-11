@@ -357,11 +357,14 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         }),
         vec![resource(0, Read, None), resource(1, Write, None)],
     );
+    // The run-time body is the row softmax's guarded flat body, so its one-lane
+    // placeholder workgroup widens to 128 lanes like the row softmax's: six
+    // elements fit one workgroup.
     assert_eq!(
         geometry_for_call(&runtime, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
     let mut stale_row_workgroup = runtime.clone();
@@ -370,11 +373,13 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         y: 1,
         z: 1,
     };
+    // A stale row-reduction workgroup does not select the literal plan's
+    // row-per-workgroup launch: the run-time plan keeps its flat body.
     assert_eq!(
         geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 
