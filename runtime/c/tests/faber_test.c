@@ -262,19 +262,19 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "a.b", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "a[^\\n]b") != 0) {
+        if (translated == NULL || strcmp(translated, "a[^\n]b") != 0) {
             fprintf(stderr, "FAIL regex dot translation: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?s:a.b).c", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "(a.b)[^\\n]c") != 0 || options != 0) {
+        if (translated == NULL || strcmp(translated, "(a.b)[^\n]c") != 0 || options != 0) {
             fprintf(stderr, "FAIL regex scoped flag restoration: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?x)a # ignored\n .", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "a[^\\n]") != 0 ||
+        if (translated == NULL || strcmp(translated, "a[^\n]") != 0 ||
             (options & FABER_REGEX_VERBOSE) == 0) {
             fprintf(stderr, "FAIL regex verbose flag: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
@@ -390,6 +390,7 @@ int main(int argc, char **argv) {
         static const char *const astral_want[] = {"😀", "a"};
         faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
         faber_regex *comma = faber_regex_literal(&arena, ",", "");
+        faber_regex *dot = faber_regex_literal(&arena, "^.$", "");
         faber_regex *empty = faber_regex_literal(&arena, "", "");
         faber_regex *star = faber_regex_literal(&arena, "a*", "");
         faber_regex *spaces = faber_regex_literal(&arena, "\\s+", "");
@@ -405,6 +406,14 @@ int main(int argc, char **argv) {
         faber_match *found = faber_regex_find(&arena, digits, order);
         if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
             fprintf(stderr, "FAIL regex matching\n");
+            failures++;
+        }
+        if (faber_regex_matches(dot, "\n")) {
+            fprintf(stderr, "FAIL regex dot matches line feed\n");
+            failures++;
+        }
+        if (!faber_regex_matches(dot, "n")) {
+            fprintf(stderr, "FAIL regex dot rejects letter n\n");
             failures++;
         }
         check_text("regex find text", faber_match_text(&arena, found), "42");

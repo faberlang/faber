@@ -626,7 +626,7 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         if (c == '.') {
             if (dotall) {
                 if (!faber_regex_append_byte(out, capacity, &used, '.')) goto too_long;
-            } else if (!faber_regex_append(out, capacity, &used, "[^\\n]", 5)) goto too_long;
+            } else if (!faber_regex_append(out, capacity, &used, "[^\n]", 4)) goto too_long;
             repeatable = true;
             repeated = false;
             lazy_repeat = false;
