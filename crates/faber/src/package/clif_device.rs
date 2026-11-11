@@ -42,7 +42,7 @@ use radix_mir_runner::kernel_dispatch::KernelDispatcher;
 use radix_mir_runner::value::TensorValue;
 use radix_mir_runner::{
     DenseDecodeError, Value, decode_dense_tensor, recoverable_shape_expression_value,
-    tensor_value_kind,
+    tensor_value_filled, tensor_value_kind,
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
@@ -1553,7 +1553,7 @@ unsafe extern "C" fn tensor_create(
         let fill = cell_value(arena, state, fill_tag, fill_bits);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_CREA_INVALID_SHAPE));
-        match tensor_value_kind(vec![fill; count], kind, shape, Span::default()) {
+        match tensor_value_filled(fill, kind, count, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor create result carrier"),
             Err(error) => trap(arena, &error.message),
@@ -2013,9 +2013,10 @@ unsafe extern "C" fn tensor_fill(
             .logical_len()
             .unwrap_or_else(|| trap(arena, "tensor fill input layout is invalid"));
         if copy != 0 {
-            return match tensor_value_kind(
-                vec![value; count],
+            return match tensor_value_filled(
+                value,
                 snapshot.data.kind(),
+                count,
                 snapshot.shape,
                 Span::default(),
             ) {
@@ -3122,6 +3123,7 @@ fn emit_jit_device_stats(
         uploads: receipt.transfers.uploads,
         downloads: receipt.transfers.downloads,
         uploaded_bytes: receipt.transfers.uploaded_bytes,
+        device_cleared_bytes: receipt.transfers.device_cleared_bytes,
         downloaded_bytes: receipt.transfers.downloaded_bytes,
         host_encode_ns: receipt.host_encode_ns,
         host_blocked_ns: receipt.host_blocked_ns,
