@@ -186,6 +186,93 @@ fn names(object: &[u8], symbol: &str) -> bool {
 }
 
 #[test]
+fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
+    let mut types = TypeTable::new();
+    let word = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let callee = single_function(FunctionShape {
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: word,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, word)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(3)),
+                    },
+                    ty: number,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: number,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut entry = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(MirPlace::temp(MirTempId(0))),
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![MirOperand::Constant(MirConstant::Int(i64::MAX))],
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut callee = callee
+        .functions
+        .into_iter()
+        .next()
+        .expect("callee function");
+    callee.id = MirFunctionId(1);
+    entry.functions.push(callee);
+    let interner = Interner::new();
+    let object = emit_program(
+        &entry,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("plain multiplication lowers");
+    assert!(
+        names(&object.bytes, crate::abi::WIDE_MUL.name),
+        "a plain result must use checked exact wide multiplication"
+    );
+}
+
+#[test]
 fn proven_flat_f64_list_accesses_use_typed_cells() {
     let mut types = TypeTable::new();
     let element = ty(&types, Primitive::Fractus);
