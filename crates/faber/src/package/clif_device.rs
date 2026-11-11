@@ -68,7 +68,7 @@ fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
         "`--device reference` has no device session for kernel packages on `--target clif-jit`",
     )
     .with_arg("issue", CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE)
-    .with_arg("device", "reference")
+    .with_arg(crate::exit_status::DEVICE_ARG, "reference")
     .with_arg("target", "clif-jit")
 }
 

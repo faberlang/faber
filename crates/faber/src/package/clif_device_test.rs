@@ -60,7 +60,7 @@ fn reference_kernel_device_unavailability_has_structured_diagnostic_identity() {
         Some("clif_jit_reference_kernel_device_unavailable")
     );
     for (name, value) in [
-        ("device", "reference"),
+        (crate::exit_status::DEVICE_ARG, "reference"),
         ("target", "clif-jit"),
         ("exit_class", "usage"),
     ] {

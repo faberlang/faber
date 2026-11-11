@@ -60,6 +60,9 @@ pub const CANT_CREATE: i32 = 73;
 /// A bad `faber.toml` manifest key or a locale pack that fails to load (`EX_CONFIG`).
 pub const CONFIG: i32 = 78;
 
+/// Diagnostic argument name carrying the selected device spelling.
+pub const DEVICE_ARG: &str = "device";
+
 /// Diagnostic argument name carrying one of this module's `CLASS_*` string values.
 ///
 /// The first argument with this name is considered. Unknown values fall through to issue, file, and
