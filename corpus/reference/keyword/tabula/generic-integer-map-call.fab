@@ -1,0 +1,26 @@
++++ toml
+term = "tabula"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "sit_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "map"
+canonical = false
+summary = "A generic map lookup accepts a concrete integer-keyed map carrier."
+syntax = "lookup<K, V>(map<K, V>, K)"
+related = ["tabula", "generic", "IntegerMap"]
+locale = "en"
+
++++ faber
+fn lookup<K, V>(map<K, V> values, K key) → V ∪ none {
+    return values.get(key)
+}
+
+main {
+    let map<int, int> values ← empty
+    print lookup<int, int>(values, 7)
+    let map<string, int> words ← empty
+    print lookup<string, int>(words, "key")
+}
+
++++ text stdout
+none
+none
