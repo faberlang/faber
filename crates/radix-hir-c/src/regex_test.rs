@@ -89,24 +89,37 @@ fn closure_regex_replace_emits_match_accessors() {
 }
 
 #[test]
-fn regex_operations_outside_replacement_are_still_refused_by_name() {
-    for (name, source, construct) in [
-        (
-            "regex_matching.fab",
-            "main { let bool matched ← regex /a/.matches(\"a\") }",
-            "regex operation requiring a matcher (C backend does not implement a regex matcher)",
+fn find_all_emits_persistent_match_list_accessors() {
+    let code = program(
+        "regex_find_all.fab",
+        &inline(
+            r#"main {
+    let regex words ← "[a-z]+" ↦ regex
+    let _ hits ← words.find_all("a b")
+    print hits.length()
+    for from hits let hit {
+        print hit.text()
+        print hit.start()
+        print hit.end()
+    }
+}"#,
         ),
-        (
-            "regex_find_all.fab",
-            "main { let _ hits ← regex /a/.find_all(\"a\") }",
-            "list of regex match values",
-        ),
-        (
-            "regex_split.fab",
-            "main { let list<string> pieces ← regex /,/.split(\"a,b\") }",
-            "regex operation requiring a matcher (C backend does not implement a regex matcher)",
-        ),
-    ] {
+    );
+    assert!(code.contains("faber_regex_find_all(faber_a"), "{code}");
+    assert!(code.contains("faber_match *const l_hit"), "{code}");
+    assert!(code.contains("faber_match_text(faber_a"), "{code}");
+    assert!(code.contains("faber_match_start("), "{code}");
+    assert!(code.contains("faber_match_end("), "{code}");
+}
+
+#[test]
+fn regex_operations_outside_the_implemented_subset_are_refused_by_name() {
+    let construct =
+        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
+    for (name, source) in [(
+        "regex_matching.fab",
+        "main { let bool matched ← regex /a/.matches(\"a\") }",
+    )] {
         assert_eq!(rejected_construct(name, source), construct);
     }
 }

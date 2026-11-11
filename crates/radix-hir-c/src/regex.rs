@@ -8,10 +8,10 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::Inner;
+use crate::ty::{Elem, Inner, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirCallArg, HirExpressionKind};
-use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind, mir_collection_op};
+use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_types::{MirCollectionOp, TypeId};
 
@@ -33,16 +33,53 @@ impl Emitter<'_> {
         else {
             return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
         };
-        if !matches!(entry.mir_kind, IntrinsicMirKind::Collection(_))
-            || mir_collection_op(entry) != Some(MirCollectionOp::RegexReplace)
-        {
+        let IntrinsicMirKind::Collection(op) = entry.mir_kind else {
             return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
-        }
+        };
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
             return Err(unsupported("named, spread, or marked argument"));
+        }
+        if matches!(
+            op,
+            MirCollectionOp::RegexFindAll | MirCollectionOp::RegexSplit
+        ) {
+            let [text_arg] = args else {
+                return Err(unsupported("regex search arity"));
+            };
+            let text = self.expr(&text_arg.expr)?;
+            if receiver.value != Value::Regex || text.value != Value::Text {
+                return Err(unsupported("regex search operand class"));
+            }
+            let mut operands = vec![receiver, text];
+            let effect = operands.iter().any(|operand| operand.effect);
+            let prelude = self.sequence(&mut operands)?;
+            self.support.need(Helper::Regex);
+            let (result, value) = if op == MirCollectionOp::RegexFindAll {
+                self.need_class(Ty::List(Elem::Match));
+                (
+                    format!(
+                        "faber_regex_find_all(faber_a, {}, {})",
+                        operands[0].text, operands[1].text
+                    ),
+                    Value::List(Elem::Match),
+                )
+            } else {
+                self.need_class(Ty::List(Elem::Text));
+                (
+                    format!(
+                        "faber_regex_split(faber_a, {}, {})",
+                        operands[0].text, operands[1].text
+                    ),
+                    Value::List(Elem::Text),
+                )
+            };
+            return Ok(Operand::new(wrap(&prelude, &result), value).with_effect(effect));
+        }
+        if op != MirCollectionOp::RegexReplace {
+            return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
         }
         let [text_arg, replacement_arg] = args else {
             return Err(unsupported("regex replace arity"));

@@ -327,6 +327,7 @@ impl Emitter<'_> {
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
             Elem::Decimal => "faber_dec".to_owned(),
+            Elem::Match => "faber_elem_match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.c_type().to_owned()
             }
@@ -361,6 +362,7 @@ impl Emitter<'_> {
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
             Elem::Decimal => "d64".to_owned(),
+            Elem::Match => "match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.marker().to_owned()
             }
