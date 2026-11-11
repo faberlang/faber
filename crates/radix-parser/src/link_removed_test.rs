@@ -10,7 +10,7 @@ use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse
 use radix_syntax::{ClassMemberKind, StmtKind};
 
 #[test]
-fn nexum_field_reports_nexum_removed() {
+fn link_field_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Animal {\n    nexum numerus aetas = 3\n}",
         ParseExpectation::Args(&[("issue", "nexum_removed")]),
@@ -22,7 +22,7 @@ fn nexum_field_reports_nexum_removed() {
 }
 
 #[test]
-fn nexum_after_fixum_reports_nexum_removed() {
+fn link_after_fixum_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Animal {\n    fixum nexum textus nomen = \"leo\"\n}",
         ParseExpectation::Args(&[("issue", "nexum_removed")]),
@@ -30,7 +30,7 @@ fn nexum_after_fixum_reports_nexum_removed() {
 }
 
 #[test]
-fn nexum_generic_field_reports_nexum_removed() {
+fn link_generic_field_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Grex {\n    nexum lista<numerus> aetates\n}",
         ParseExpectation::Args(&[("issue", "nexum_removed")]),
@@ -38,7 +38,7 @@ fn nexum_generic_field_reports_nexum_removed() {
 }
 
 #[test]
-fn nexum_is_an_ordinary_identifier_elsewhere() {
+fn link_word_is_an_ordinary_identifier_elsewhere() {
     // A field of a user type spelled `nexum`, then a field on the next line.
     let result =
         parse_ok_la("genus Animal {\n    varia nexum vinculum\n    varia numerus aetas\n}\n");

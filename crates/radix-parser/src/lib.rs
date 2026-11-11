@@ -2086,8 +2086,8 @@ mod inheritance_removed_test;
 mod contract_bound_test;
 
 #[cfg(test)]
-#[path = "nexum_removed_test.rs"]
-mod nexum_removed_test;
+#[path = "link_removed_test.rs"]
+mod link_removed_test;
 
 #[cfg(test)]
 #[path = "nihil_binding_test.rs"]

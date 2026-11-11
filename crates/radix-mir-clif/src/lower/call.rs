@@ -337,11 +337,25 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
+            let vector_param = matches!(
+                self.state.input.types.get(param.ty.semantic_id()),
+                Type::Vector(..)
+            );
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record | Rep::Unit
-            ) {
+                Rep::Int
+                    | Rep::Float
+                    | Rep::Bool
+                    | Rep::Tensor
+                    | Rep::Record
+                    | Rep::Unit
+                    | Rep::List
+            ) || (rep == Rep::List && !vector_param)
+            {
                 return Err(Decline::new("device call argument representation"));
+            }
+            if rep == Rep::List && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
                 return Err(Decline::new("device call mutable unit argument"));
@@ -495,11 +509,19 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
+            let vector_param = matches!(
+                self.state.input.types.get(param.ty.semantic_id()),
+                Type::Vector(..)
+            );
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Unit
-            ) {
+                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Unit | Rep::List
+            ) || (rep == Rep::List && !vector_param)
+            {
                 return Err(Decline::new("device call argument representation"));
+            }
+            if rep == Rep::List && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
                 return Err(Decline::new("device call mutable unit argument"));

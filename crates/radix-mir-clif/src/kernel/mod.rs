@@ -38,8 +38,9 @@ pub use abi::ChunkEntry;
 mod lower_tests;
 
 /// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
-/// the CPU device's `ElementKind` scalar members. Vector-lane elements are not
-/// admitted yet and decline at the adapter.
+/// the CPU device's `ElementKind` scalar members. Register-vector lanes use
+/// the same packed scalar-cell layout and lower through literal `VectorLane`
+/// projections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellCodec {
     /// One 0/1 byte.

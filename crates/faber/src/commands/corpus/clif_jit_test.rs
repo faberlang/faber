@@ -283,6 +283,53 @@ fn a_case_that_runs_but_differs_fails() {
     assert_eq!(row["reason"], "stdout mismatch");
 }
 
+/// These acceptance cases must retain their numerical oracle on both CPU lanes. A native
+/// refusal is tested separately by the refusal tests above; it cannot replace execution here.
+#[test]
+fn vector_acceptance_cases_keep_their_pass_and_numerical_oracles() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/acceptance");
+    for (name, stdout, kernel) in [
+        ("c4-vector-param", "40.0\n", "kdot"),
+        ("c4-byte-vector-param", "12\n14\n33\n77\n", "byte_pair_u8"),
+    ] {
+        let manifest_path = suite.join(name).join("case.toml");
+        let manifest = fs::read_to_string(&manifest_path).expect("acceptance manifest");
+        for target in ["runner", "clif-jit"] {
+            let case = super::super::parse_case(
+                &manifest,
+                &manifest_path,
+                &suite,
+                target,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                None,
+            )
+            .expect("acceptance case loads");
+            assert!(
+                matches!(case.target.outcome, Outcome::Pass),
+                "{name} on {target} must execute, not accept a refusal"
+            );
+            let expect = case.expect.as_ref().expect("numerical oracle");
+            assert_eq!(expect.exit, 0);
+            assert_eq!(
+                expect.stdout.as_ref().expect("stdout oracle").bytes,
+                stdout.as_bytes(),
+                "{name} on {target}"
+            );
+            if target == "clif-jit" {
+                let refused = exited(
+                    69,
+                    "",
+                    &format!(
+                        "error[ENGINE002:refused] refusing to run kernel `{kernel}` on the interpreted lane engine: kernel body place projection\n"
+                    ),
+                );
+                assert_eq!(judge_refusal(&case, Judged::Pass, &refused).0, "fail");
+            }
+        }
+    }
+}
+
 /// `parse_case` resolves a `clif-jit` pin, then the case's `runner` pin, then
 /// the group's `clif-jit`/`runner` expectation — the runner lane's own.
 #[test]

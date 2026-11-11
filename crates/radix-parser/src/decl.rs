@@ -1834,7 +1834,7 @@ impl Parser {
             )
             .with_arg("issue", "field_modifier_repeated"));
         }
-        if self.at_removed_nexum_modifier() {
+        if self.at_removed_link_modifier() {
             return Err(
                 ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
                     .with_arg("issue", "nexum_removed"),
@@ -1947,7 +1947,7 @@ impl Parser {
     /// type head follows `nexum`. A following `sponte` remains a post-name marker rather than a
     /// third declaration word. A field of a user type spelled `nexum` (`nexum name`) stays legal.
     /// Matching canonical Latin is deliberate: the removed keyword no longer has pack rows.
-    fn at_removed_nexum_modifier(&self) -> bool {
+    fn at_removed_link_modifier(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
