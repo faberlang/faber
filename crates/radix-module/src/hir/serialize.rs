@@ -34,6 +34,10 @@ use radix_hir_fhir::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "serialize_test.rs"]
+mod serialize_test;
+
 // ── Entry point ───────────────────────────────────────────────────────────
 
 /// Build an owned [`HirArtifact`] snapshot without reanalyzing or encoding the module.
