@@ -209,6 +209,10 @@ pub(crate) struct DeviceMetadata {
     pub(crate) downloads: u64,
     /// Bytes transferred by the dispatcher's uploads, cumulative over the run.
     pub(crate) uploaded_bytes: u64,
+    /// Bytes of first-use buffers the device cleared itself instead of
+    /// receiving an upload (fresh zero tensors), cumulative over the run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) device_cleared_bytes: u64,
     /// Bytes transferred by the dispatcher's range reads, cumulative over the run.
     pub(crate) downloaded_bytes: u64,
     /// Adapter counters and resource snapshot accompanying these dispatcher measurements.
@@ -1141,6 +1145,7 @@ impl DeviceMetadata {
             uploads: receipt.uploads,
             downloads: receipt.downloads,
             uploaded_bytes: receipt.uploaded_bytes,
+            device_cleared_bytes: receipt.device_cleared_bytes,
             downloaded_bytes: receipt.downloaded_bytes,
             cluster: runtime
                 .cluster

@@ -272,6 +272,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         uploads: 2,
         downloads: 1,
         uploaded_bytes: 64,
+        device_cleared_bytes: 0,
         downloaded_bytes: 32,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 0,
@@ -984,6 +985,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         uploads: 1,
         downloads: 1,
         uploaded_bytes: 4,
+        device_cleared_bytes: 0,
         downloaded_bytes: 4,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 1,

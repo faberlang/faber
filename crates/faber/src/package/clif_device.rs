@@ -3110,6 +3110,7 @@ fn emit_jit_device_stats(
         uploads: receipt.transfers.uploads,
         downloads: receipt.transfers.downloads,
         uploaded_bytes: receipt.transfers.uploaded_bytes,
+        device_cleared_bytes: receipt.transfers.device_cleared_bytes,
         downloaded_bytes: receipt.transfers.downloaded_bytes,
         host_encode_ns: receipt.host_encode_ns,
         host_blocked_ns: receipt.host_blocked_ns,

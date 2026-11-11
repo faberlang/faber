@@ -507,6 +507,9 @@ pub struct DeviceRunReceipt {
     pub downloads: u64,
     /// Bytes host-to-device across every upload.
     pub uploaded_bytes: u64,
+    /// Bytes of first-use buffers the device cleared itself (a fresh zero
+    /// tensor); never sent, so not in `uploads` or `uploaded_bytes`.
+    pub device_cleared_bytes: u64,
     /// Bytes device-to-host across every read.
     pub downloaded_bytes: u64,
     /// Host time spent encoding launches, in nanoseconds, excluding
@@ -1052,6 +1055,7 @@ impl DeviceRunPhases {
             uploads: self.dispatcher.transfers.uploads,
             downloads: self.dispatcher.transfers.downloads,
             uploaded_bytes: self.dispatcher.transfers.uploaded_bytes,
+            device_cleared_bytes: self.dispatcher.transfers.device_cleared_bytes,
             downloaded_bytes: self.dispatcher.transfers.downloaded_bytes,
             host_encode_ns: self.dispatcher.host_encode_ns,
             host_blocked_ns: self.dispatcher.host_blocked_ns,
