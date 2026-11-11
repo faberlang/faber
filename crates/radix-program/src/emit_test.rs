@@ -393,6 +393,52 @@ entry = "main.fab"
     }
 }
 
+#[cfg(feature = "mir-sexp")]
+#[test]
+fn sexp_package_build_refuses_package_assembly_by_name() {
+    let dir = temp_dir("sexp-package-refusal");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "sexp-package-refusal"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+
+    let result = compile_package(
+        &Config::default().with_target(Target::MirSexp),
+        &dir,
+        &test_seams(),
+    );
+    assert!(
+        result.output.is_none(),
+        "a partial package artifact is forbidden"
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("PKG001")
+                && diagnostic.issue() == Some("package_target_unsupported")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "target" && arg.value == "sexp")
+        }),
+        "expected a named S-expression package refusal, got {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue(), &diagnostic.args))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[cfg(feature = "hir-haskell")]
 #[test]
 fn compile_package_haskell_declines_by_name() {

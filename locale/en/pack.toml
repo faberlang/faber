@@ -6319,6 +6319,10 @@ help = "write an integer or a string after '='"
 [diagnostics.PKG001]
 message = "package build failed"
 
+[diagnostics.PKG001.issues.package_target_unsupported]
+message = "Package compilation is unsupported for target `{target}`."
+help = "This target has no package-assembly route for the package source graph. Use a supported package target or compile a single source unit."
+
 [diagnostics.PKG001.issues.E_INVALID_ARGS]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
