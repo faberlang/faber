@@ -2948,16 +2948,63 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     )
 }
 
+/// Round a nonnegative significand right to the nearest integer, ties to even.
+fn round_shift_right_even(value: u64, shift: u32) -> u64 {
+    let retained = value >> shift;
+    let remainder_mask = (1_u64 << shift) - 1;
+    let remainder = value & remainder_mask;
+    let halfway = 1_u64 << (shift - 1);
+    retained + u64::from(remainder > halfway || (remainder == halfway && retained & 1 != 0))
+}
+
+/// Convert an `f64` to its nearest-even binary32 representation without a narrowing cast.
+fn f64_to_f32_bits(value: f64) -> u32 {
+    let bits = value.to_bits();
+    let sign = if bits >> 63 == 0 { 0 } else { 0x8000_0000 };
+    let exponent_bits = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    if exponent_bits == 0x7ff {
+        let payload = u32::try_from(fraction >> 29).unwrap_or_default();
+        return sign
+            | if fraction == 0 {
+                0x7f80_0000
+            } else {
+                0x7fc0_0000 | payload
+            };
+    }
+    if exponent_bits == 0 {
+        // Every binary64 subnormal is too small to reach even half a binary32 subnormal.
+        return sign;
+    }
+
+    let mut exponent = i64::from(u32::try_from(exponent_bits).unwrap_or_default()) - 1023;
+    let significand = (1_u64 << 52) | fraction;
+    if exponent >= -126 {
+        let mut rounded = round_shift_right_even(significand, 29);
+        if rounded == 1_u64 << 24 {
+            rounded >>= 1;
+            exponent += 1;
+        }
+        if exponent > 127 {
+            return sign | 0x7f80_0000;
+        }
+        let encoded_exponent = u32::try_from(exponent + 127).unwrap_or_default() << 23;
+        let encoded_fraction = u32::try_from(rounded - (1_u64 << 23)).unwrap_or_default();
+        sign | encoded_exponent | encoded_fraction
+    } else if exponent < -150 {
+        sign
+    } else {
+        let shift = u32::try_from(-(exponent + 97)).unwrap_or_default();
+        let rounded = round_shift_right_even(significand, shift);
+        sign | u32::try_from(rounded).unwrap_or_default()
+    }
+}
+
 /// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
 ///
 /// # Safety
 ///
 /// `list` is a live runtime list.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss
-)] // each scalar crosses as its raw bit pattern
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
     arena: *const Arena,
@@ -2969,9 +3016,9 @@ pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
     let mut out: Vec<(i32, i64)> = Vec::new();
     for &(_, bits) in &unsafe { list_ref(list) }.items {
         let pattern = if flags & 4 != 0 && width == 4 {
-            u64::from((f64::from_bits(bits as u64) as f32).to_bits())
+            u64::from(f64_to_f32_bits(f64::from_bits(bits.cast_unsigned())))
         } else {
-            bits as u64
+            bits.cast_unsigned()
         };
         let bytes = if flags & 1 != 0 {
             pattern.to_be_bytes()[8 - width..].to_vec()
