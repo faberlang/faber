@@ -81,6 +81,8 @@ pub enum RuntimeExtentId {
     },
     /// Axis `axis` of call argument `argument`, after evaluation in that call's context.
     CallArgumentAxis { argument: u32, axis: u32 },
+    /// Axis `axis` of the first element of call argument `argument`, a list of tensors.
+    CallArgumentElementAxis { argument: u32, axis: u32 },
     /// An axis of a tensor field inside a call's already-evaluated argument.
     CallArgumentFieldAxis {
         /// Zero-based position in this call's evaluated argument list.
@@ -101,6 +103,13 @@ pub enum RuntimeExtentId {
         /// Zero-based axis of the tensor reached by the field path.
         axis: u32,
     },
+    /// Axis `axis` of the first element of formal `list<tensor<..>>` parameter `parameter`, in
+    /// function declaration order. It carries a size that appears only inside the element type
+    /// of a list parameter. Reading it needs a non-empty list.
+    FunctionParameterElementAxis { parameter: u32, axis: u32 },
+    /// Axis `axis` of the first element of the list named by `binding`, in the analyzed unit's
+    /// context: the binding-based counterpart of [`Self::FunctionParameterElementAxis`].
+    TensorBindingElementAxis { binding: DefId, axis: u32 },
 }
 
 /// A natural-number index term in the semantic type system.

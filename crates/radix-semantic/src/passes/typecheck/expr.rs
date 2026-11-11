@@ -244,7 +244,11 @@ impl TypeChecker<'_> {
     /// contains both endpoints even for an exclusive or reversed range. Step
     /// and emptiness are not analyzed here. Interns the smallest integer width
     /// holding that conservative hull, without reporting a diagnostic.
-    fn constant_range_loop_type(&mut self, iter: &HirExpression, bound: TypeId) -> TypeId {
+    pub(super) fn constant_range_loop_type(
+        &mut self,
+        iter: &HirExpression,
+        bound: TypeId,
+    ) -> TypeId {
         let HirExpressionKind::Intervallum { start, end, .. } = &iter.kind else {
             return bound;
         };
@@ -940,6 +944,15 @@ impl TypeChecker<'_> {
         }
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
+            // A math atom is an exact real: a decimal slot rounds its digits
+            // half-even at the store (`decimal_text_to_carrier`), where a
+            // written literal with excess digits is a precision error.
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(decimal_ty) = self.expected_decimal_slot_type(expected) =>
+            {
+                decimal_ty
+            }
             HirExpressionKind::Literal(lit) => {
                 let ty = self.literal_type(lit, expr.span, expected);
                 self.retype_integer_constant_as_float(lit, ty);
@@ -1012,6 +1025,8 @@ impl TypeChecker<'_> {
                 // them may write a reachable mutable source. The exemption is
                 // a registry intrinsic that only reads (`longitudo`, `apud`,
                 // `sectio`, ...): it cannot write any list.
+                // `check_method_call` has canonicalized intrinsic names; do not translate
+                // them as reader surfaces again when classifying the outer call's effect.
                 if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
                     self.kill_mutable_source_ranges();
                 }
@@ -1064,11 +1079,13 @@ impl TypeChecker<'_> {
                 binding_ty,
                 iter,
                 body: block,
+                mutable,
                 ..
             } => self.check_itera_expr(
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
+                *mutable,
                 binding_ty,
                 iter,
                 block,
@@ -1078,12 +1095,13 @@ impl TypeChecker<'_> {
                 coordinates,
                 bindings,
                 body,
-                ..
+                mutable,
             } => super::lockstep::check_lockstep_expr(
                 self,
                 sources,
                 coordinates,
                 bindings,
+                *mutable,
                 body,
                 expr.span,
             ),
@@ -1091,8 +1109,10 @@ impl TypeChecker<'_> {
                 ranges,
                 bindings,
                 body,
-                ..
-            } => super::range::check_range_product_expr(self, ranges, bindings, body, expr.span),
+                mutable,
+            } => super::range::check_range_product_expr(
+                self, ranges, bindings, *mutable, body, expr.span,
+            ),
             HirExpressionKind::Reduction {
                 op,
                 source,
@@ -1597,6 +1617,7 @@ impl TypeChecker<'_> {
         mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
+        mutable: bool,
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
@@ -1716,7 +1737,7 @@ impl TypeChecker<'_> {
                 coordinate_bindings,
             );
         }
-        self.insert_binding(binding, elem_ty);
+        self.insert_binding_with_scalar(binding, elem_ty, false, mutable);
         // Interval facts for the binders, seeded before the loop-entry policy
         // runs so a body that may write a mutable source drops them.
         match mode {

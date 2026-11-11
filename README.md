@@ -447,7 +447,10 @@ Notes:
   emit; a target missing from the build is rejected with
   `PKG001 target_not_in_this_build`.
 - The table is generated from the corpus suite at release time, not edited by
-  hand.
+  hand. TypeScript's integer-carrier capability is tracked separately: `i64`,
+  `u64` and default-width `int` use `number` in the safe-integer interval and
+  `bigint` outside it, while narrower widths remain `number`; see the
+  [numeric model](../../docs/design/numeric-model.md).
 
 ## What is in this repository
 
@@ -493,7 +496,7 @@ this repository (see Targets).
 
 Prebuilt `faber` binaries for macOS (Apple silicon) and Linux (x86-64) are
 published on the [releases page](https://github.com/faberlang/releases/releases);
-this one is [Faber 1.18.1](https://github.com/faberlang/releases/releases/tag/faber-v1.18.1).
+this one is [Faber 1.19.1](https://github.com/faberlang/releases/releases/tag/faber-v1.19.1).
 The installer downloads a release, verifies its SHA-256, installs it as
 `<prefix>/bin/faber-<version>`, and points a `faber` symlink at it:
 
@@ -506,7 +509,7 @@ or `--version` to choose another location or pin a release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.18.1 --prefix "$HOME/.local"
+  | sh -s -- --version 1.19.1 --prefix "$HOME/.local"
 ```
 
 Check for and install updates with:
@@ -528,8 +531,8 @@ The tarball holds a single file, `bin/faber`. Download the archive and its
 `.sha256` file into one directory, check it, and put `faber` on your `PATH`:
 
 ```sh
-shasum -a 256 -c faber-v1.18.1-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.18.1-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.19.1-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.19.1-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```

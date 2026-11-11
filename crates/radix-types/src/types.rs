@@ -466,6 +466,12 @@ impl TypeTable {
         &self.types[id.0 as usize]
     }
 
+    /// Read-only access to the complete type arena, in stable `TypeId` order.
+    #[must_use]
+    pub fn types(&self) -> &[Type] {
+        &self.types
+    }
+
     /// Mark `var` as an inferred hole that a bare `{ field = value }` literal
     /// left without a type slot. The checker reads the mark to default the
     /// hole to a record shaped by the literal's fields.

@@ -794,6 +794,10 @@ help = "เพิ่มนิพจน์เงื่อนไข"
 message = "ต้องมีบล็อก '{block}' หรือบอดี '{ergo}'"
 help = "เพิ่ม '{block}' หรือเริ่มคำสั่งเดียวด้วย '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "ต้องมีบล็อก '{block}' หรือบอดี '{ergo}'"
+help = "เพิ่ม '{block}' หรือเริ่มคำสั่งเดียวด้วย '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ ใช้ได้เฉพาะ clausura แบบย่อ; ใช้ ergo สำหรับบอดีคำสั่งเดียว"
 help = "ใช้ 'ergo' สำหรับบอดีคำสั่งเดียว หรือครอบบอดีด้วยวงเล็บปีกกา"
@@ -857,6 +861,10 @@ help = "เขียน hint เป็นอนุประโยค via หล�
 [diagnostics.PARSE030.issues.expected_expression]
 message = "ต้องมีนิพจน์"
 help = "ระบุนิพจน์ที่ถูกต้องในตำแหน่งนี้"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "คีย์เวิร์ด '{keyword}' ไม่ได้ประกาศไว้บนพื้นผิวผู้อ่านนี้"
+help = "ใช้ '{expected}' สำหรับภาษาผู้อ่านของไฟล์นี้"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "ad รูปแบบนิพจน์ต้องไม่มีบล็อก"
@@ -1650,8 +1658,8 @@ message = "f64 ไม่รองรับในเคอร์เนล nucleum
 help = "ใช้ f32 สำหรับค่าทศนิยมของเคอร์เนล"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "การเก็บค่าที่มีความกว้าง {width} อาจ trap ในเคอร์เนล nucleum"
-help = "พิสูจน์ว่าการเก็บค่าอยู่ในช่วง หรือใช้เซลล์แบบ wrapping หรือ saturating"
+message = "การเก็บค่าที่มีความกว้าง {width} ไม่สามารถใส่ได้ในเคอร์เนล nucleum: ไม่มีค่าใดที่มันสร้างขึ้นใส่ได้"
+help = "การเก็บค่านี้จะ trap ทุกครั้งที่ทำงาน; เปลี่ยนค่า หรือเก็บลงในเซลล์ที่กว้างกว่า แบบ wrapping หรือ saturating"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "ขอบเขต '{fac} {machina}' ต้องไม่ซ้อน '{fac} {machina}' อีกชั้น"
@@ -3895,9 +3903,19 @@ radix_cubica = "รากที่สาม"
 exponentia = "เอกซ์โพเนนเชียล"
 logarithmus = "ลอการิทึมธรรมชาติ"
 logarithmus_decimalis = "ลอการิทึมฐานสิบ"
-sinus = "ไซน์"
-cosinus = "โคไซน์"
-tangens = "แทนเจนต์"
+sin = "ไซน์"
+cos = "โคไซน์"
+tan = "แทนเจนต์"
+asin = "อาร์กไซน์"
+acos = "อาร์กโคไซน์"
+atan = "อาร์กแทนเจนต์"
+sinh = "ไซน์ไฮเพอร์โบลิก"
+cosh = "โคไซน์ไฮเพอร์โบลิก"
+tanh = "แทนเจนต์ไฮเพอร์โบลิก"
+asinh = "อาร์กไซน์ไฮเพอร์โบลิก"
+acosh = "อาร์กโคไซน์ไฮเพอร์โบลิก"
+atanh = "อาร์กแทนเจนต์ไฮเพอร์โบลิก"
+atan2 = "อาร์กแทนเจนต์สองค่า"
 activatio_relu = "เรลูแอกทิเวชัน"
 crux_entropia = "ครอสเอนโทรปี"
 activatio_softmax = "ซอฟต์แมกซ์"
@@ -4602,9 +4620,6 @@ help = "ใช้แหล่ง de เพียงแหล่งเดีย�
 message = "กลุ่มตัวผูกของการวนซ้ำมีจำนวนไม่ตรงกับอนุประโยค"
 help = "เขียนกลุ่มตัวผูกคั่นด้วยจุลภาคหนึ่งกลุ่มต่อหนึ่งอนุประโยคของลูป"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "ยังไม่รองรับอนุประโยคของลูปซ้อน"
-help = "ใช้อนุประโยคของลูปเพียงรายการเดียวในขณะนี้"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "พิสูจน์ไม่ได้ว่าแหล่งข้อมูลที่เดินพร้อมกันมีความยาวเท่ากัน"
@@ -4614,25 +4629,73 @@ help = "ใช้แหล่งข้อมูลที่มีความย
 message = "ไม่รองรับแผนที่และเซตเป็นแหล่งข้อมูลที่เดินพร้อมกัน"
 help = "ใช้แหล่งข้อมูลแบบรายการที่เชื่อมด้วย {et}"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "อนุประโยค {ex} แบบเดินพร้อมกันไม่สามารถผสมช่วงกับแหล่งข้อมูลที่วนซ้ำได้"
 help = "ใช้อนุประโยคช่วง {ab} หรือใช้เฉพาะแหล่งข้อมูลที่วนซ้ำกับ {ex}"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "อนุประโยคช่วง {ab} ไม่สามารถเชื่อมแหล่งข้อมูลด้วย {et}"
 help = "เขียนแต่ละช่วงเป็นอนุประโยคแยกหลังจุลภาค"
 
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "รูปแบบตัวแปรผูกของการวนซ้ำไม่รองรับ"
+help = "ใช้ชื่อธรรมดาหนึ่งชื่อกับแต่ละแหล่งช่วงหรือแหล่ง lockstep; การแยกโครงสร้างใช้ได้ในลูปแหล่งเดียว"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "การวนซ้ำ filum ต้องมีแหล่งเดียว"
+help = "ใช้ {filum} กับลูปแหล่งเดียว"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "รูปแบบตัวแปรผูก lockstep ไม่รองรับ"
+help = "ผูกชื่อธรรมดาหนึ่งชื่อกับแต่ละแหล่ง lockstep"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} ต้องใช้แหล่งวนซ้ำที่จัดทำดัชนีได้"
+help = "ใช้แหล่งที่รองรับการจัดทำดัชนีพิกัด"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "แหล่งวนซ้ำไม่สามารถวนซ้ำได้"
+help = "ใช้คอลเลกชัน ช่วง หรือแหล่งที่วนซ้ำได้"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "lockstep ใช้พิกัดร่วมได้ไม่เกินหนึ่งค่า"
+help = "ใช้พิกัดร่วมกับ {apud} ได้ไม่เกินหนึ่งค่าใน lockstep"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "ความยาวแหล่ง lockstep ไม่เท่ากัน"
+help = "ใช้แหล่งที่มีความยาวเท่ากัน"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "จำนวนตัวแปรผูก lockstep ไม่ตรงกับจำนวนแหล่ง"
+help = "ผูกชื่อหนึ่งชื่อกับแต่ละแหล่ง lockstep"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "แหล่ง lockstep ไม่ใช่รายการ"
+help = "ใช้แหล่งรายการในการวนซ้ำ lockstep"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "ตัวแปรผูกขอบเขตช่วงบดบังตัวแปรผูกอื่น"
+help = "เปลี่ยนชื่อตัวแปรผูกไม่ให้ซ้ำกับชื่อที่ใช้ในขอบเขตช่วง"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "การวนซ้ำช่วงผสมแหล่งช่วงกับแหล่งชนิดอื่น"
+help = "ใช้เฉพาะช่วงหลัง {ab} หรือใช้ {ex} สำหรับแหล่งรายการ"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "จำนวนตัวแปรผูกช่วงไม่ตรงกับจำนวนแหล่ง"
+help = "ผูกชื่อหนึ่งชื่อกับแต่ละแหล่งช่วง"
+
 [diagnostics.ENGINE001]
-message = 'กำลังทำงานบนตัวแปล MIR (ช้า): {detail}'
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'ปฏิเสธการทำงานบนตัวแปล MIR (โหมดเอนจินเข้มงวด): {detail}'
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'kernel `{kernel}` ทำงานบนเอนจิน lane แบบแปลภาษา (ช้า): {detail}'
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา (โหมดเอนจินเข้มงวด): {detail}'
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = 'ต้องมี `{mori}` ก่อนข้อความ {adfirma}'

@@ -78,7 +78,7 @@ fn local(def_id: DefId, init: HirExpression) -> HirLocal {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     }
 }
 
@@ -105,7 +105,7 @@ fn selects_only_top_level_lane_regions() {
     let result = select_lane_region(&input);
     let selected = result.expect("valid selection").expect("region");
     assert_eq!(selected.expression.id, HirId(1));
-    assert_eq!(selected.lane_binding, (DefId(4), Symbol(5)));
+    assert_eq!(selected.lane_binding, Some((DefId(4), Symbol(5))));
     assert_eq!(selected.kind, LaneRegionKind::Iteration);
     for candidate in [
         iteration(3, HirIteraMode::Ex, None, Span::new(3, 4)),
@@ -224,13 +224,18 @@ fn coalesce_reduction_keeps_outer_expression_and_inner_binder() {
         .expect("scan")
         .expect("coalesced region");
     assert_eq!(selected.expression.id, HirId(31));
-    assert_eq!(selected.lane_binding, (DefId(7), Symbol(8)));
+    assert_eq!(selected.lane_binding, Some((DefId(7), Symbol(8))));
     assert_eq!(selected.kind, LaneRegionKind::Reduction);
 }
 
 #[test]
-fn grouped_sum_and_count_are_selected_in_local_and_return_positions() {
-    for op in [HirReductionOp::Sum, HirReductionOp::Count] {
+fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
+    for op in [
+        HirReductionOp::Sum,
+        HirReductionOp::Count,
+        HirReductionOp::Max,
+        HirReductionOp::Min,
+    ] {
         let span = Span::new(1, 3);
         let init = reduction(40, op, true, span);
         let local_block = block(
@@ -258,6 +263,25 @@ fn grouped_sum_and_count_are_selected_in_local_and_return_positions() {
         assert_eq!(selected.expression.id, HirId(43));
         assert_eq!(selected.kind, LaneRegionKind::Reduction);
     }
+
+    // Without a `thread lane` binder the region has no lane name.
+    let mut unbound = reduction(50, HirReductionOp::Max, true, Span::new(1, 3));
+    if let HirExpressionKind::Reduction { filum, .. } = &mut unbound.kind {
+        *filum = None;
+    }
+    let unbound_block = block(
+        vec![statement(
+            51,
+            HirStatementKind::Redde(Some(unbound)),
+            Span::new(1, 3),
+        )],
+        None,
+    );
+    let selected = select_lane_region(&unbound_block)
+        .expect("unbound scan")
+        .expect("an unbound grouped reduction is a region");
+    assert_eq!(selected.expression.id, HirId(50));
+    assert_eq!(selected.lane_binding, None);
 
     let non_sum = reduction(45, HirReductionOp::Product, true, Span::new(1, 3));
     assert!(

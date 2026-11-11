@@ -45,10 +45,8 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source(source)
 }
 
-// ===========================================================================
-// Source-based tests — accept
-// ===========================================================================
-
+// ====================================================================// Source-based tests — accept
+// ====================================================================
 #[test]
 fn main_exit_expression_must_be_integer_and_posix_range() {
     for expression in ["\"x\"", "3.5"] {
@@ -79,6 +77,7 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
 
     for source in [
         "incipit exitus 0 { }",
+        "incipit exitus 3 { }",
         "incipit exitus 255 { }",
         "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
     ] {
@@ -133,7 +132,7 @@ fn boolean_operator_constrains_inferred_operand() {
                         is_await: false,
                         runtime_provided: false,
                         await_store: None,
-                        size: radix_hir::HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span: test_span(),
                 },
@@ -196,7 +195,7 @@ fn bit_operator_constrains_inferred_operand() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size: radix_hir::HirLocal::size_flags(false, false),
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -333,10 +332,8 @@ functio caller(Source source) → promissum<numerus> {
     );
 }
 
-// ===========================================================================
-// Source-based tests — reject with specific issue or kind
-// ===========================================================================
-
+// ====================================================================// Source-based tests — reject with specific issue or kind
+// ====================================================================
 #[test]
 fn rejects_return_in_async_stream_function() {
     test_support::assert_rejects_with_issue_for_target(
@@ -581,7 +578,7 @@ fn unresolved_local_type_uses_declaration_span() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size: radix_hir::HirLocal::size_flags(false, false),
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: decl_span,
             }],
@@ -690,7 +687,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size: radix_hir::HirLocal::size_flags(false, false),
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: test_span(),
             }],
@@ -944,10 +941,8 @@ functio probe(train.Seed seed) → tensor<f32, [2]> {
     );
 }
 
-// ===========================================================================
-// Tests that remain as HIR construction
-// ===========================================================================
-// Three categories are preserved as HIR:
+// ====================================================================// Tests that remain as HIR construction
+// ====================================================================// Three categories are preserved as HIR:
 //
 // 1. Internal checker methods (check_call, check_pattern) – these exercise
 //    narrow code paths that cannot be reached through the normal analysis
@@ -1047,10 +1042,8 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
     }));
 }
 
-// ===========================================================================
-// Tests already using source strings (unchanged from original)
-// ===========================================================================
-
+// ====================================================================// Tests already using source strings (unchanged from original)
+// ====================================================================
 #[test]
 fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
     let result = crate::test_support::analyze_source(
@@ -1314,10 +1307,8 @@ functio caller() → numerus ⇥ textus {
         )]));
 }
 
-// ===========================================================================
-// Stage 1G: iuncta tuple type-checking
-// ===========================================================================
-
+// ====================================================================// Stage 1G: iuncta tuple type-checking
+// ====================================================================
 #[test]
 fn tuple_construction_typechecks() {
     let source = r"
@@ -1545,10 +1536,8 @@ fn distinct_error_placeholders_each_report_once() {
     );
 }
 
-// =============================================================================
-// EOT-1 — typecheck red drivers and unchanged legacy forms
-// =============================================================================
-
+// ======================================================================// EOT-1 — typecheck red drivers and unchanged legacy forms
+// ======================================================================
 #[test]
 fn eot_selective_imported_callable_alias_typechecks_red_driver() {
     let result = analyze(
@@ -1562,10 +1551,8 @@ incipit { output("salve") }"#,
     );
 }
 
-// =============================================================================
-// EOT-2M — selective member resolution through the imported file interface
-// =============================================================================
-
+// ======================================================================// EOT-2M — selective member resolution through the imported file interface
+// ======================================================================
 fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
     use crate::file_interface::{
         FileExport, FileExportKind, InterfaceCallable, InterfaceParam, InterfaceStructExport,
@@ -1846,10 +1833,8 @@ incipit { tacet }"#,
     assert!(!legacy_import.selective, "namespace import stays unmarked");
 }
 
-// ===========================================================================
-// Typed zero `Type {}`: every annotation spelling is accepted before `{}`
-// ===========================================================================
-
+// ====================================================================// Typed zero `Type {}`: every annotation spelling is accepted before `{}`
+// ====================================================================
 #[test]
 fn typed_zero_accepts_every_register_and_tensor_spelling() {
     let result = crate::test_support::analyze_source(

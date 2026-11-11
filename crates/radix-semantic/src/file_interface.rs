@@ -606,6 +606,13 @@ pub enum InterfaceIndexSnapshot {
         /// Zero-based tensor axis.
         axis: u32,
     },
+    /// Extent read from an axis of the first element of a formal `list<tensor<..>>` parameter.
+    RuntimeListElementParameterAxis {
+        /// Zero-based parameter position in the callable declaration.
+        parameter: u32,
+        /// Zero-based axis of the list's tensor element.
+        axis: u32,
+    },
     /// Extent supplied by the integer value of a formal scalar parameter.
     RuntimeScalarParameter {
         /// Zero-based parameter position in the callable declaration.
@@ -2318,13 +2325,21 @@ fn snapshot_interface_index(
                     .collect(),
                 axis: *axis,
             }),
+            radix_types::RuntimeExtentId::FunctionParameterElementAxis { parameter, axis } => {
+                Ok(InterfaceIndexSnapshot::RuntimeListElementParameterAxis {
+                    parameter: *parameter,
+                    axis: *axis,
+                })
+            }
             radix_types::RuntimeExtentId::ScalarBinding(_)
+            | radix_types::RuntimeExtentId::TensorBindingElementAxis { .. }
             | radix_types::RuntimeExtentId::TensorBindingAxis { .. }
             | radix_types::RuntimeExtentId::TensorFieldAxis { .. }
             | radix_types::RuntimeExtentId::ScalarExpression { .. }
             | radix_types::RuntimeExtentId::ExpressionAxis { .. }
             | radix_types::RuntimeExtentId::ExpressionFieldAxis { .. }
             | radix_types::RuntimeExtentId::CallArgumentAxis { .. }
+            | radix_types::RuntimeExtentId::CallArgumentElementAxis { .. }
             | radix_types::RuntimeExtentId::CallArgumentFieldAxis { .. } => {
                 Err(FileInterfaceError::IndexInferenceUnsupported)
             }
@@ -2363,6 +2378,13 @@ fn import_interface_index(
         InterfaceIndexSnapshot::RuntimeTensorParameterAxis { parameter, axis } => Ok(types
             .intern_index(IndexExpr::Runtime(
                 radix_types::RuntimeExtentId::FunctionParameterAxis {
+                    parameter: *parameter,
+                    axis: *axis,
+                },
+            ))),
+        InterfaceIndexSnapshot::RuntimeListElementParameterAxis { parameter, axis } => Ok(types
+            .intern_index(IndexExpr::Runtime(
+                radix_types::RuntimeExtentId::FunctionParameterElementAxis {
                     parameter: *parameter,
                     axis: *axis,
                 },

@@ -10,11 +10,43 @@
 //! TCP, HTTP, WebSocket, database, and machine tests use this guard before their own setup and
 //! cleanup. It is independent of `crate::TEST_LOCK`; taking that other lock does not participate.
 
+use std::fs::OpenOptions;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One lock across participating leaf tests, rather than one lock per resource table.
 /// The protected value is empty: guard lifetime carries exclusion, not a snapshot of leaf state.
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// Create a uniquely reserved temp file path for tests that share a temp directory across runners.
+///
+/// The exclusive create matters because separate test processes can have identical PIDs when they
+/// run in isolated namespaces while still sharing the host temp directory.
+pub(crate) fn reserve_temp_file(prefix: &str, label: &str, extension: &str) -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "{prefix}-{label}-{}-{timestamp}-{sequence}.{extension}",
+            std::process::id()
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                drop(file);
+                return path;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("reserve temporary test file {}: {error}", path.display()),
+        }
+    }
+}
 
 /// Block until no other participating test holds the shared-state guard.
 ///

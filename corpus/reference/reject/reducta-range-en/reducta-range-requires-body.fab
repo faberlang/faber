@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+term = "reducta-range-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+summary = "A range supplies positions, not data, so a range reduction needs a term body."
+diagnostics = ["SEM010:reducta_range_source_requires_body"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# This exemplum intentionally fails to compile. A range supplies positions, not data, so a range reduction needs a term body.
+main {
+    print reduce via sum from 0 ‥ 4
+}

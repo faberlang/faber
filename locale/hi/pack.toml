@@ -794,6 +794,10 @@ help = "एक शर्त अभिव्यक्ति जोड़ें"
 message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
 help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
+help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
+
 [diagnostics.PARSE026]
 message = "∴ केवल संक्षिप्त clausurae के लिए है; एकल-कथन बॉडी के लिए ergo उपयोग करें"
 help = "एकल-कथन बॉडी के लिए 'ergo' उपयोग करें, या बॉडी को braces में लपेटें"
@@ -857,6 +861,10 @@ help = "संकेत को लक्ष्य के बाद via उपव
 [diagnostics.PARSE030.issues.expected_expression]
 message = "अभिव्यक्ति अपेक्षित है"
 help = "इस स्थान पर मान्य अभिव्यक्ति दें"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "कीवर्ड '{keyword}' इस पाठक सतह पर घोषित नहीं है"
+help = "इस फ़ाइल की पाठक भाषा के लिए '{expected}' लिखें"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad में ब्लॉक नहीं होना चाहिए"
@@ -1650,8 +1658,8 @@ message = "nucleum कर्नेल में f64 समर्थित नह
 help = "फ़्लोटिंग-पॉइंट कर्नेल मानों के लिए f32 का उपयोग करें"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "nucleum कर्नेल में चौड़ाई {width} का store trap कर सकता है"
-help = "सिद्ध करें कि store श्रेणी में है, या wrapping या saturating cell का उपयोग करें"
+message = "nucleum कर्नेल में चौड़ाई {width} का store समा नहीं सकता: इसका कोई भी मान फ़िट नहीं होता"
+help = "इस store का हर निष्पादन trap करेगा; मान बदलें, या अधिक चौड़े, wrapping या saturating cell में store करें"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' क्षेत्र में दूसरा '{fac} {machina}' नहीं हो सकता"
@@ -3895,9 +3903,19 @@ radix_cubica = "घनमूल"
 exponentia = "चरघातांकी"
 logarithmus = "प्राकृतिक_लघुगणक"
 logarithmus_decimalis = "दशमलव_लघुगणक"
-sinus = "ज्या"
-cosinus = "कोज्या"
-tangens = "स्पर्शज्या"
+sin = "ज्या"
+cos = "कोज्या"
+tan = "स्पर्शज्या"
+asin = "प्रतिलोम_ज्या"
+acos = "प्रतिलोम_कोज्या"
+atan = "प्रतिलोम_स्पर्शज्या"
+sinh = "अतिपरवलयिक_ज्या"
+cosh = "अतिपरवलयिक_कोज्या"
+tanh = "अतिपरवलयिक_स्पर्शज्या"
+asinh = "प्रतिलोम_अतिपरवलयिक_ज्या"
+acosh = "प्रतिलोम_अतिपरवलयिक_कोज्या"
+atanh = "प्रतिलोम_अतिपरवलयिक_स्पर्शज्या"
+atan2 = "चतुर्थांश_प्रतिलोम_स्पर्शज्या"
 activatio_relu = "रेलू_सक्रियण"
 crux_entropia = "क्रॉस_एंट्रॉपी"
 activatio_softmax = "सॉफ्टमैक्स"
@@ -4602,9 +4620,6 @@ help = "एक de स्रोत रखें; de को भीतर के �
 message = "पुनरावृत्ति बाइंडर समूह खंडों की संख्या से मेल नहीं खाते"
 help = "हर लूप खंड के लिए अल्पविराम से अलग बाइंडर समूह लिखें"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "नेस्टेड लूप खंड अभी समर्थित नहीं हैं"
-help = "अभी एक ही लूप खंड उपयोग करें"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "साथ चलने वाले स्रोतों की समान लंबाई सिद्ध नहीं की जा सकती"
@@ -4614,25 +4629,73 @@ help = "स्थिर रूप से समान लंबाई वाल�
 message = "मानचित्र और समुच्चय साथ चलने वाले स्रोतों के रूप में समर्थित नहीं हैं"
 help = "{et} से जुड़े सूची स्रोत उपयोग करें"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "साथ चलने वाला {ex} खंड श्रेणी और पुनरावृत्त स्रोतों को नहीं मिला सकता"
 help = "{ab} श्रेणी खंड उपयोग करें या {ex} के साथ केवल पुनरावृत्त स्रोत रखें"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "{ab} श्रेणी खंड {et} से स्रोत नहीं जोड़ सकता"
 help = "हर श्रेणी को अल्पविराम के बाद अलग खंड में लिखें"
 
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "पुनरावृत्ति बाइंडर पैटर्न समर्थित नहीं है"
+help = "हर रेंज या लॉकस्टेप स्रोत के लिए साधारण नाम लिखें; एकल-स्रोत लूप में विघटन समर्थित है"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "filum पुनरावृत्ति के लिए एक ही स्रोत चाहिए"
+help = "एकल-स्रोत लूप के साथ {filum} का उपयोग करें"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "लॉकस्टेप बाइंडर पैटर्न समर्थित नहीं है"
+help = "हर लॉकस्टेप स्रोत के लिए एक साधारण नाम बाँधें"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} के लिए अनुक्रमण योग्य पुनरावृत्ति स्रोत चाहिए"
+help = "निर्देशांक अनुक्रमण देने वाला स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "पुनरावृत्ति स्रोत पर चलना संभव नहीं है"
+help = "संग्रह, रेंज या अन्य पुनरावृत्ति योग्य स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "लॉकस्टेप में अधिकतम एक साझा निर्देशांक हो सकता है"
+help = "लॉकस्टेप चाल में {apud} के साथ अधिकतम एक साझा निर्देशांक रखें"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "लॉकस्टेप स्रोतों की लंबाइयाँ अलग हैं"
+help = "समान लंबाई वाले स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "लॉकस्टेप बाइंडरों की संख्या स्रोतों से मेल नहीं खाती"
+help = "हर लॉकस्टेप स्रोत के लिए एक नाम बाँधें"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "लॉकस्टेप स्रोत सूची नहीं है"
+help = "लॉकस्टेप पुनरावृत्ति में सूची स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "रेंज सीमा का बाइंडर दूसरे बाइंडिंग को छिपाता है"
+help = "बाइंडर का नाम बदलें ताकि वह रेंज सीमा में प्रयुक्त नाम से न टकराए"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "रेंज पुनरावृत्ति में रेंज और गैर-रेंज स्रोत मिले हैं"
+help = "{ab} के बाद केवल रेंज इस्तेमाल करें, या सूची स्रोतों के लिए {ex} इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "रेंज बाइंडरों की संख्या स्रोतों से मेल नहीं खाती"
+help = "हर रेंज स्रोत के लिए एक नाम बाँधें"
+
 [diagnostics.ENGINE001]
-message = 'MIR इंटरप्रेटर पर चल रहा है (धीमा): {detail}'
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'MIR इंटरप्रेटर पर चलाने से इनकार (strict engine mode): {detail}'
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'कर्नेल `{kernel}` interpreted lane engine पर चलता है (धीमा): {detail}'
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार (strict engine mode): {detail}'
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = '{adfirma} संदेश से पहले `{mori}` अपेक्षित था'

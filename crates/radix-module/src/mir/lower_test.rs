@@ -1324,7 +1324,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     };
 
     assert!(builder.lower_local(&local, span).is_none());
@@ -1344,7 +1344,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size: HirLocal::size_flags(false, false),
+        size: radix_hir::HirLocalSize::None,
     };
     assert!(builder.lower_local(&deferred, span).is_some());
     assert!(builder.bindings.contains_key(&DefId(10)));
@@ -3859,6 +3859,55 @@ incipit {
 }
 
 #[test]
+fn mir_generic_scratch_fields_substitute_type_and_size_arguments() {
+    let source = r"
+class Scratch<T, size D, size Q> {
+    let T label
+    mut tensor<f32, [D]> hidden
+    mut tensor<f32, [Q]> partial
+}
+
+@ public
+kernel fill<size N>(mut tensor<f32, [N]> output) → void {
+    for from output at [i] thread lane let old {
+        output[[i]] ← 1.0
+    }
+}
+
+fn fill_scratch<size D, size Q>(mut Scratch<int, D, Q> scratch) → void {
+    fill(mut scratch.hidden)
+    fill(mut scratch.partial)
+}
+
+fn identity<T>(T value) → T {
+    return value
+}
+
+main {
+    mut tensor<f32, [4]> hidden ← tf32[4] {}
+    mut tensor<f32, [2]> partial ← tf32[2] {}
+    mut Scratch<int, 4, 2> scratch ← Scratch<int, 4, 2> {
+        label = 7, hidden = hidden, partial = partial
+    }
+    fill_scratch(mut scratch)
+    print identity(scratch.label)
+}
+";
+    let session = Session::new(Config::default());
+    let unit = crate::driver::analyze_source(&session, "scratch.fab", source, AnalyzeRequest::default())
+        .expect("generic scratch checks");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("applied fields supply concrete call witnesses");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("mixed type/size field substitutions validate");
+    assert_eq!(
+        lowered.monomorphizations.len(),
+        4,
+        "one host helper, two fill extents, one identity"
+    );
+}
+
+#[test]
 fn mir_generic_call_with_indexed_list_element_lowers_and_validates() {
     let source = r#"
 functio identitas<T>(T x) → T {
@@ -5493,47 +5542,43 @@ fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
 // SFR-4: sequential `reducta via summa ex` MIR fold over the apud tensor-iteration arm
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_identity_term_lowers_to_a_fold() {
-    // Exact float sums now use the declared runtime recipe; the identity term
-    // is the binder itself, with the sum operator supplying its zero identity.
+fn sequential_reduction_sum_identity_term_uses_the_portable_fold() {
     let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s { redde s }
 }";
     let unit = analyze(source);
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect("declared sum recipe lowers");
-    let reduction = lowered
+        .expect("sequential sum fold lowers");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host sum must read elements in MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
         .validated
         .program()
         .functions
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.statements)
-        .find_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(reduction) => Some(reduction),
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("sum must lower to a declared runtime reduction");
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
-    assert_eq!(reduction.op.name(), "sum");
-    assert_eq!(reduction.form.name(), "declared");
-    assert_eq!(reduction.coordinates.len(), 1);
-    assert_eq!(reduction.term_body.len(), 1, "identity body forwards its binder");
-    assert!(matches!(
-        &reduction.term_body[0].kind,
-        MirStatementKind::Assign { value, .. }
-            if matches!(
-                &value.kind,
-                MirValueKind::Operand(MirOperand::Place(place))
-                    if place.base == MirPlaceBase::Local(reduction.term_binder)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
             )
-    ));
-    assert_ne!(reduction.term_result, reduction.term_binder);
+        })
+        .count();
+    assert!(
+        additions >= 2,
+        "the fold must advance its index and accumulate the yielded element:\n{dump}"
+    );
 }
 
 #[test]
@@ -5560,10 +5605,9 @@ fn sequential_reduction_sum_integer_term_folds_int_zero() {
     );
 }
 
+#[cfg(feature = "hir-ts")]
 #[test]
-fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
-    // Exact float sums carry their transformed term in the declared runtime
-    // reduction recipe; the captured term body must still perform `s + 1.0`.
+fn sequential_reduction_sum_transformed_term_runs_inside_the_portable_fold() {
     let source = r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s {
         varia f32 t ← s
@@ -5574,32 +5618,33 @@ fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
     let unit = analyze(source);
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect("transformed sum recipe lowers");
-    let reduction = lowered
+        .expect("transformed sequential sum fold lowers");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host sum must read elements in MIR:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "ordinary host reductions must not require the device-only reduction ABI:\n{dump}"
+    );
+    let additions = lowered
         .validated
         .program()
         .functions
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.statements)
-        .find_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(reduction) => Some(reduction),
-                _ => None,
-            },
-            _ => None,
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
+            )
         })
-        .expect("sum must lower to a declared runtime reduction");
-    assert!(!dump.contains("unsupported"), "no unsupported surface:\n{dump}");
-    assert_eq!(reduction.op.name(), "sum");
-    assert_eq!(reduction.form.name(), "declared");
+        .count();
     assert!(
-        reduction.term_body.iter().any(|statement| matches!(
-            &statement.kind,
-            MirStatementKind::Assign { value, .. }
-                if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Add, .. })
-        )),
-        "captured per-element body must add to its binder:\n{reduction:#?}"
+        additions >= 3,
+        "the fold must advance its index, transform the element, and accumulate it:\n{dump}"
     );
 }
 

@@ -4,39 +4,38 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = true
-summary = "Nested walk of two numeric ranges with one binder per loop."
-syntax = "for range <a>‥<b> let <i> { for range <c>‥<d> let <j> { } }"
+summary = "Comma-separated range clauses lower as nested loops, leftmost outermost."
+syntax = "for range <a>‥<b>, range <c>‥<d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# nested range walk N=2 — two declared numeric domains, one loop per axis.
+# comma-nested range walk N=2 — the left clause is outermost.
 #
 # What this teaches:
-#   • explicit nesting visits every (i, j) pair exactly once
-#   • the outer range controls i and the inner range controls j
-#   • order is structural: each outer value carries the complete inner walk
+#   • a comma opens the next loop inward; `i` is outer and `j` is inner
+#   • each outer value carries the complete inner walk, just like explicit
+#     nested loops
+#   • `and` joins sources only within a lockstep `from` clause; it does not
+#     join two ranges
 #
 # Common mistakes:
-#   • expecting the loops to zip — aligned walks are the separate `for from` series
-#   • compressing nested loops into a comma-separated head, which currently declines
+#   • expecting the loops to zip — aligned walks use `for from xs and ys`
+#   • treating the comma as another source in one clause — it starts a nested
+#     loop and requires one binder per clause
 #
 # See also: ex, apud
 # =============================================================================
 
 main {
-    for range 0 ‥ 2 let i {
-        for range 0 ‥ 2 let j {
-            print i
-            print j
-        }
+    for range 0 ‥ 2, range 0 ‥ 2 let i, j {
+        print i
+        print j
     }
-    for range 3 ‥ 5 let first {
-        for range 1 ‥ 3 let second {
-            print first
-            print second
-        }
+    for range 3 ‥ 5, range 1 ‥ 3 let first, second {
+        print first
+        print second
     }
 }
 

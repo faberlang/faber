@@ -93,6 +93,22 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     HandledBodyFlattener.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
     normalize_empty_annotation_braces(&mut hir);
+    // The keyword head is represented as a `kernel`/`nucleum` annotation before stacked
+    // annotations during re-analysis. Its source position is syntax, not declaration meaning;
+    // normalize that marker to the trailing position while preserving all other annotation order.
+    for item in &mut hir.items {
+        let mut kernel_markers = Vec::new();
+        item.annotations.retain(|annotation| {
+            let family = analysis.interner.resolve(annotation.family);
+            if matches!(family, "kernel" | "nucleum") {
+                kernel_markers.push(annotation.clone());
+                false
+            } else {
+                true
+            }
+        });
+        item.annotations.extend(kernel_markers);
+    }
     // Keep renumbering state across all items and the entry so a reference to
     // an earlier definition cannot be compared as a new independent identity.
     let mut canon = Canonicalizer::new(analysis);

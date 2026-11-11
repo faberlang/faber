@@ -1,10 +1,24 @@
 // Loop-pattern binders reuse binding-position HIR expansion.
-// Nested heads parse into grouped AST; lowering retains only single-clause behavior.
+// Comma-separated heads lower as nested HIR loops.
 
 use crate::test_support::{self, AnalyzedFixture};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirItemKind, HirIteraMode, HirStatementKind,
 };
+
+#[test]
+fn rejects_de_var_reproduction_at_binding_site() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio bad(lista<numerus> ys) → vacuum {
+    itera de ys varia y {
+        y ← y + 5
+    }
+}
+",
+        "itera_de_requires_fixum",
+    );
+}
 
 #[test]
 fn accepts_reference_const_bindings_for_array_index_and_map_key() {
@@ -35,6 +49,318 @@ functio values(lista<numerus> ys) → vacuum {
     }
 }
 ",
+    );
+}
+
+fn assert_issue_kind(source: &str, kind: crate::SemanticErrorKind, issue: &str) {
+    let diagnostics = test_support::analyze_and_get_diagnostics(source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == kind && diagnostic.issue() == Some(issue)),
+        "expected {kind:?} / {issue}, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_literals_must_have_equal_static_lengths() {
+    assert_issue_kind(
+        r#"
+functio unequal() → vacuum {
+    itera ex [1, 2] et [3] sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_mismatch",
+    );
+    let _ = test_support::analyze_ok(
+        r#"
+functio equal() → vacuum {
+    itera ex [1, 2] et [3, 4] sit x et y { nota x, y }
+}
+"#,
+    );
+}
+
+#[test]
+fn lockstep_sources_accept_two_and_three_provably_equal_lists() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio two() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> ys ← [3, 4]
+    itera ex xs et ys sit x et y { nota x, y }
+}
+functio three() → vacuum {
+    itera ex [1, 2] et [3, 4] et [5, 6] sit x et y et z { nota x, y, z }
+}
+"#,
+    );
+}
+
+#[test]
+fn lockstep_at_names_one_shared_coordinate() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio coordinated() → vacuum {
+    itera ex [1, 2] et [3, 4] apud [i] sit x et y {
+        nota i, x, y
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn lockstep_tensors_keep_the_carrier_refusal_and_named_shape_check() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r#"
+functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    for issue in [
+        "itera_lockstep_source_requires_lista",
+        "itera_lockstep_length_mismatch",
+        "itera_lockstep_tensor_shape_unproven",
+    ] {
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                    && diagnostic.issue() == Some(issue)
+            }),
+            "expected TypeMismatch / {issue}, got: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn lockstep_unknown_lengths_need_proof_and_immutable_identity_is_proof() {
+    assert_issue_kind(
+        r#"
+functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+    let _ = test_support::analyze_ok(
+        r#"
+functio same(lista<numerus> xs) → vacuum {
+    itera ex xs et xs sit x et y { nota x, y }
+}
+"#,
+    );
+    assert_issue_kind(
+        r#"
+functio mutable_source() → vacuum {
+    varia lista<numerus> xs ← [1, 2]
+    itera ex xs et xs sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn lockstep_initializer_lengths_are_static_proofs() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio known() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> ys ← [3, 4]
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    assert_issue_kind(
+        r#"
+functio known_unequal() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> ys ← [3]
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
+fn lockstep_mutation_invalidates_copied_list_length_snapshots() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r"
+functio matching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3, 4] sit y et z { nota y, z }
+}
+functio mismatching_after_mutation() → vacuum {
+    varia lista<numerus> xs ← [1]
+    xs.appende(2)
+    sit lista<numerus> ys ← xs
+    itera ex ys et [3] sit y et z { nota y, z }
+}
+",
+    );
+    let unproven_count = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+        })
+        .count();
+    assert_eq!(unproven_count, 2, "diagnostics: {diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_mismatch")
+        }),
+        "stale initializer length must not prove a mismatch: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_keeps_immutable_literal_lengths_across_calls() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r"
+functio pinge() → vacuum { }
+functio matching_after_call() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> ys ← xs
+    pinge()
+    itera ex ys et [3, 4] sit y et z { nota y, z }
+}
+functio mismatching_after_call() → vacuum {
+    sit lista<numerus> xs ← [1, 2]
+    pinge()
+    itera ex xs et [3] sit x et z { nota x, z }
+}
+",
+    );
+    let issues: Vec<_> = diagnostics
+        .iter()
+        .filter_map(|diagnostic| diagnostic.issue())
+        .filter(|issue| issue.starts_with("itera_lockstep_length"))
+        .collect();
+    assert_eq!(
+        issues,
+        vec!["itera_lockstep_length_mismatch"],
+        "a call cannot change an immutable literal list's length: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_maps_and_sets_have_their_own_refusal() {
+    for source in [
+        r#"
+functio bad(tabula<textus, numerus> m, lista<numerus> xs) → vacuum {
+    itera ex m et xs sit x et y { nota x, y }
+}
+"#,
+        r#"
+functio bad(copia<numerus> s, lista<numerus> xs) → vacuum {
+    itera ex s et xs sit x et y { nota x, y }
+}
+"#,
+    ] {
+        assert_issue_kind(
+            source,
+            crate::SemanticErrorKind::TypeMismatch,
+            "itera_lockstep_map_or_set_unsupported",
+        );
+    }
+}
+
+#[test]
+fn parenthesized_boolean_lockstep_source_is_refused_as_not_iterable() {
+    assert_issue_kind(
+        r#"
+functio bad() → vacuum {
+    itera ex (1 ≡ 2) et [3] sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_source_not_iterable",
+    );
+}
+
+#[test]
+fn varia_makes_every_lockstep_binder_mutable() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio mutate() → vacuum {
+    itera ex [1, 2] et [3, 4] varia x et y {
+        x ← x + 1
+        y ← y + 1
+    }
+}
+"#,
+    );
+    let _ = test_support::analyze_ok(
+        r#"
+functio mutate_range() → vacuum {
+    itera ab 0‥4 varia i { i ← i + 1 }
+}
+"#,
+    );
+}
+
+#[test]
+fn joined_ranges_are_refused_with_the_range_lockstep_issue() {
+    assert_issue_kind(
+        r#"
+functio bad(numerus m, numerus n) → vacuum {
+    itera ab 0‥m et 0‥n sit i et j { nota i, j }
+}
+"#,
+        crate::SemanticErrorKind::LoweringError,
+        "itera_range_lockstep_sources_unsupported",
+    );
+}
+
+#[test]
+fn range_and_from_sources_are_refused_with_the_mixed_mode_issue() {
+    assert_issue_kind(
+        r#"
+functio bad(lista<numerus> xs, numerus n) → vacuum {
+    itera ex xs et 0‥n sit x et i { nota x, i }
+}
+"#,
+        crate::SemanticErrorKind::LoweringError,
+        "itera_lockstep_mixed_source_modes",
+    );
+}
+
+#[test]
+fn lockstep_patterns_are_refused_by_name() {
+    assert_issue_kind(
+        r#"
+functio bad() → vacuum {
+    itera ex [[1, 2], [3, 4]] et [[5, 6], [7, 8]] sit [x, y] et [z, w] {
+        nota x, z
+    }
+}
+"#,
+        crate::SemanticErrorKind::LoweringError,
+        "itera_lockstep_binder_pattern_unsupported",
+    );
+}
+
+#[test]
+fn comma_binder_group_mismatch_is_named() {
+    assert_issue_kind(
+        r#"
+functio bad(lista<numerus> xs) → vacuum {
+    itera ex xs sit a, b { nota a }
+}
+"#,
+        crate::SemanticErrorKind::LoweringError,
+        "itera_binder_clause_shape_mismatch",
     );
 }
 
@@ -224,6 +550,29 @@ functio loopum() → vacuum {
 }
 
 #[test]
+fn loop_pattern_failure_uses_binding_position_issue() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio bad(iuncta<numerus> pair) → vacuum {
+    sit [a, b] ← pair
+    tacet
+}
+",
+        "tuple_index_out_of_bounds",
+    );
+    test_support::assert_rejects_with_issue(
+        r"
+functio bad(lista<iuncta<numerus>> pairs) → vacuum {
+    itera ex pairs sit [a, b] {
+        tacet
+    }
+}
+",
+        "tuple_index_out_of_bounds",
+    );
+}
+
+#[test]
 fn mutable_loop_pattern_locals_inherit_binding_mutability() {
     let looping = test_support::analyze_ok(
         r"
@@ -247,29 +596,175 @@ functio loopum(lista<lista<numerus>> pairs) → vacuum {
 }
 
 // ---------------------------------------------------------------------------
-// Nested clauses remain parseable and named-refused until lowering is added.
+// Comma-separated clauses lower as genuinely nested loop nodes.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn nested_range_clauses_are_named_until_nested_lowering_is_added() {
+fn nested_range_clauses_are_accepted_in_outer_to_inner_order() {
     for source in [
         r#"
 functio grid(numerus m, numerus n) → vacuum {
     itera ab 0‥m, ab 1‥n sit i, j {
-        nota i
+        nota i, j
     }
 }
 "#,
         r#"
 functio cube(numerus m, numerus n, numerus k) → vacuum {
     itera ab 0‥m, ab 1‥n, ab 2‥k sit i, j, p {
-        nota i
+        nota i, j, p
     }
 }
 "#,
     ] {
-        test_support::assert_rejects_with_issue(source, "itera_nested_clause_unsupported");
+        let _ = test_support::analyze_ok(source);
     }
+}
+
+#[test]
+fn multi_clause_heads_are_accepted_by_the_checker() {
+    for source in [
+        r#"
+functio list_then_range(lista<numerus> xs, numerus n) → vacuum {
+    itera ex xs, ab 0‥n sit x, i { nota x, i }
+}
+"#,
+        r#"
+functio range_then_list(numerus n, lista<numerus> xs) → vacuum {
+    itera ab 0‥n, ex xs sit i, x { nota i, x }
+}
+"#,
+        r#"
+functio range_product(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n sit i, j { nota i, j }
+}
+"#,
+        r#"
+functio lockstep_coordinates() → vacuum {
+    sit lista<numerus> zs ← [5, 6]
+    itera ex [1, 2] et [3, 4], ex zs apud [i, ii] varia x et y, z {
+        x ← x + 1
+        y ← y + 1
+        z ← z + 1
+        nota i, ii, x, y, z
+    }
+}
+"#,
+    ] {
+        let _ = test_support::analyze_ok(source);
+    }
+}
+
+#[test]
+fn two_clause_range_head_matches_hand_written_nested_loops() {
+    let combined = test_support::analyze_ok(
+        r#"
+functio combined(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 1‥n sit i, j { nota i, j }
+}
+"#,
+    );
+    let written = test_support::analyze_ok(
+        r#"
+functio written(numerus m, numerus n) → vacuum {
+    itera ab 0‥m sit i {
+        itera ab 1‥n sit j { nota i, j }
+    }
+}
+"#,
+    );
+    assert_eq!(
+        nested_loop_signature(&combined),
+        nested_loop_signature(&written)
+    );
+}
+
+#[test]
+fn lockstep_clause_inside_nested_head_matches_hand_written_nesting() {
+    let combined = test_support::analyze_ok(
+        r#"
+functio f() → vacuum {
+    itera ex [10, 20], ex [1, 2] et [3, 4] sit outer, x et y {
+        nota outer, x, y
+    }
+}
+"#,
+    );
+    let written = test_support::analyze_ok(
+        r#"
+functio f() → vacuum {
+    itera ex [10, 20] sit outer {
+        itera ex [1, 2] et [3, 4] sit x et y { nota outer, x, y }
+    }
+}
+"#,
+    );
+    assert_eq!(
+        nested_loop_signature(&combined),
+        nested_loop_signature(&written)
+    );
+}
+
+fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
+    fn expression_signature(expression: &HirExpression) -> String {
+        let (name, binding_count, count, body) = match &expression.kind {
+            HirExpressionKind::Itera {
+                mode, iter, body, ..
+            } => (
+                format!("Itera({mode:?})"),
+                1,
+                format!("source={:?}", std::mem::discriminant(&iter.kind)),
+                body,
+            ),
+            HirExpressionKind::IteraLockstep {
+                sources,
+                bindings,
+                body,
+                ..
+            } => (
+                "IteraLockstep".to_owned(),
+                bindings.len(),
+                format!("sources={}", sources.len()),
+                body,
+            ),
+            HirExpressionKind::IteraRange {
+                ranges,
+                bindings,
+                body,
+                ..
+            } => (
+                "IteraRange".to_owned(),
+                bindings.len(),
+                format!("ranges={}", ranges.len()),
+                body,
+            ),
+            other => panic!("expected loop expression, got {other:?}"),
+        };
+        let nested = body
+            .statements
+            .iter()
+            .find_map(|statement| match &statement.kind {
+                HirStatementKind::Expr(expression)
+                    if matches!(
+                        expression.kind,
+                        HirExpressionKind::Itera { .. }
+                            | HirExpressionKind::IteraLockstep { .. }
+                            | HirExpressionKind::IteraRange { .. }
+                    ) =>
+                {
+                    Some(expression_signature(expression))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "leaf".to_owned());
+        format!("{name}[bindings={binding_count};{count}]({nested})")
+    }
+
+    let body = function_body(unit);
+    let HirStatementKind::Expr(expression) = &body.statements[0].kind else {
+        panic!("expected an outer loop expression");
+    };
+    expression_signature(expression)
 }
 
 #[test]
@@ -340,6 +835,47 @@ functio short(numerus m) → vacuum {
 }
 
 #[test]
+fn multiple_range_clauses_are_lowered_as_nested_loops() {
+    let _ = test_support::analyze_ok(
+        r"
+functio shadow(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n sit i, j {
+        nota i, j
+    }
+}
+",
+    );
+}
+
+#[test]
+fn range_clause_refuses_sources_joined_with_et() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio mixed(numerus m, numerus n) → vacuum {
+    itera ab 0‥m et n sit i et j {
+        nota i
+    }
+}
+",
+        "itera_range_lockstep_sources_unsupported",
+    );
+}
+
+#[test]
+fn multiple_range_clauses_refuse_apud_with_the_range_coordinate_issue() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio coord(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
+        nota i
+    }
+}
+",
+        "itera_apud_requires_ex",
+    );
+}
+
+#[test]
 fn single_clause_lockstep_retains_its_node_and_checks_arity() {
     test_support::assert_rejects_with_issue(
         r"
@@ -372,16 +908,42 @@ functio zip() → vacuum {
 }
 
 #[test]
-fn accepts_thread_lane_binder_on_single_source_iteration() {
+fn accepts_filum_lane_binder_on_single_source_itera() {
     // BUG-4D4D0AE9 (K2): the lane binder lowers as declared metadata on the
     // single-source `Itera` node; the runner keeps plain-loop semantics.
     let _ = test_support::analyze_ok(
         r"
-functio walk(lista<numerus> ys) → vacuum {
-    itera ex ys apud [i] filum f sit y {
-        sit numerus next ← y + 1
+functio walk(tensor<numerus, [4]> ys) → vacuum {
+    itera ex ys apud [i] filum f sit y { }
+}
+",
+    );
+}
+
+#[test]
+fn declines_filum_clause_on_lockstep_series() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
+    itera ex ks et vs apud [i] filum f sit k et v {
+        nota k, v
     }
 }
 ",
+        "itera_filum_requires_single_source",
+    );
+}
+
+#[test]
+fn declines_filum_clause_on_range_clauses() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio grid_walk(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n filum f sit r, c {
+        nota r, c
+    }
+}
+",
+        "itera_filum_requires_single_source",
     );
 }

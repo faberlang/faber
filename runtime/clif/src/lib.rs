@@ -28,6 +28,19 @@ mod magnus;
 mod regex_program;
 mod regex_rt;
 mod symbols;
+pub(crate) mod tensor;
+// The exact float-sum accumulator is shared with the compiler's MIR crate:
+// the source is included by path, as the Magnus copy below is, so the
+// archive's tensor sums cannot drift from the interpreter's. The file names
+// `handroll::Magnus`; the wrapper's own `handroll` module resolves that name
+// to the Magnus this crate already includes, keeping the crate-direction law
+// (runtime reaches crates/ only via radix-abi / faber-leaf cargo edges).
+pub(crate) mod float_sum {
+    include!("../../../crates/radix-mir/src/float_sum.rs");
+    mod handroll {
+        pub use crate::magnus::Magnus;
+    }
+}
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
@@ -293,8 +306,11 @@ fn return_wide(value: i128) -> i64 {
 /// kind's sysexits class (`radix_runtime_contract::trap`).
 pub(crate) fn exit_trap(message: &str, kind: TrapKind) -> ! {
     flush();
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{}", trap_line(message));
+    let line = trap_line(message);
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(line.as_bytes());
+    let _ = stderr.write_all(b"\n");
+    let _ = stderr.flush();
     std::process::exit(exit_status(kind));
 }
 
@@ -387,7 +403,7 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 
 /// One text handle: `[len: i64][bytes...]` in the arena, the layout the
 /// generated literals are baked in.
-fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
+pub(crate) fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
     arena.put_text(bytes)
 }
 
@@ -488,7 +504,7 @@ pub struct Record {
 /// # Safety
 ///
 /// `handle` is a list returned by `__faber_clif_v1_list_new` family calls.
-unsafe fn list_ref<'a>(handle: *const List) -> &'a List {
+pub(crate) unsafe fn list_ref<'a>(handle: *const List) -> &'a List {
     unsafe { &*handle }
 }
 
@@ -500,7 +516,7 @@ unsafe fn list_mut<'a>(handle: *mut List) -> &'a mut List {
     unsafe { &mut *handle }
 }
 
-fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
+pub(crate) fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
     arena.put(List {
         items: ArenaBuf::from_slice(arena, items),
     })
@@ -1323,6 +1339,81 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get(
     }
 }
 
+/// Address the payload of one `f64` cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_FLOAT {
+        exact_trap("list element is not f64");
+    }
+    bits
+}
+
+/// Address the payload of one signed `i64` cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_INT {
+        exact_trap("list element is not i64");
+    }
+    bits
+}
+
+/// Address the payload of one bool cell, preserving the ordinary index traps.
+/// The caller must reacquire the address after any operation that can grow the list.
+///
+/// # Safety
+///
+/// `list` is a live runtime list. The returned pointer is used before any such growth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_bool_cell(
+    _arena: *const Arena,
+    list: *mut List,
+    index: i64,
+) -> *mut i64 {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some((tag, bits)) = list.items.get_mut(at) else {
+        index_out_of_bounds(index);
+    };
+    if *tag != TAG_BOOL {
+        exact_trap("list element is not bool");
+    }
+    bits
+}
+
 /// Read the element's tag at `index`; an index out of range ends the run.
 ///
 /// The embedder's device bridge reads mixed tagged cells back; generated code
@@ -1914,7 +2005,13 @@ pub unsafe extern "C" fn __faber_clif_v1_text_cmp(
 /// `handle` addresses a well-formed text.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_text_len(_arena: *const Arena, handle: *const u8) -> i64 {
-    let count = text_str(unsafe { text_bytes(handle) }).chars().count();
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII bytes pass lossy conversion through unchanged and one byte is one
+    // scalar, so the byte length is the character count without decoding.
+    if bytes.is_ascii() {
+        return i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+    }
+    let count = text_str(bytes).chars().count();
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
@@ -1955,7 +2052,20 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index(
     handle: *const u8,
     index: i64,
 ) -> *const u8 {
-    let text = text_str(unsafe { text_bytes(handle) });
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
+    // the identity, so no character scan is needed.
+    if bytes.is_ascii() {
+        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
+        return match found {
+            Some(&byte) => {
+                let mut buffer = [0_u8; 4];
+                text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes())
+            }
+            None => index_trap(index, trap_text::TEXT_INDEX_OUT_OF_BOUNDS),
+        };
+    }
+    let text = text_str(bytes);
     match usize::try_from(index)
         .ok()
         .and_then(|at| text.chars().nth(at))
@@ -1979,7 +2089,24 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index_opt(
     handle: *const u8,
     index: i64,
 ) -> *const Present {
-    let text = text_str(unsafe { text_bytes(handle) });
+    let bytes = unsafe { text_bytes(handle) };
+    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
+    // the identity, so no character scan is needed.
+    if bytes.is_ascii() {
+        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
+        return match found {
+            Some(&byte) => {
+                let mut buffer = [0_u8; 4];
+                let character = text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes());
+                arena.put(Present {
+                    tag: TAG_CHAR,
+                    bits: character as i64,
+                })
+            }
+            None => std::ptr::null(),
+        };
+    }
+    let text = text_str(bytes);
     match usize::try_from(index)
         .ok()
         .and_then(|at| text.chars().nth(at))
@@ -2040,6 +2167,39 @@ fn clamp_range(start: i64, end: i64, length: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// Copy the zero-based, half-open Unicode scalar interval `start..end` from
+/// `bytes`, clamping both bounds as the list slice clamps them.
+///
+/// WHY: per-call slicing must not collect every character of the text. ASCII
+/// bytes pass lossy conversion through unchanged and one byte is one scalar, so
+/// the character window is the byte window; other text scans scalar boundaries
+/// directly (the MIR runner's `slice_text_by_characters` semantics), keeping
+/// temporary space constant regardless of input length.
+fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
+    if bytes.is_ascii() {
+        let (start, end) = clamp_range(start, end, bytes.len());
+        return String::from_utf8_lossy(&bytes[start..end]).into_owned();
+    }
+    let text = text_str(bytes);
+    let start = usize::try_from(start.min(end)).unwrap_or(0);
+    let end = usize::try_from(end).unwrap_or(0);
+    // End-of-input is both a valid UTF-8 boundary and the clamp for an
+    // unreached scalar offset. Equal or inverted bounds select no bytes: the
+    // start capture happens first only because the end capture breaks the scan.
+    let mut start_byte = text.len();
+    let mut end_byte = text.len();
+    for (character_index, (byte_index, _)) in text.char_indices().enumerate() {
+        if character_index == start {
+            start_byte = byte_index;
+        }
+        if character_index == end {
+            end_byte = byte_index;
+            break;
+        }
+    }
+    text[start_byte.min(end_byte)..end_byte].to_owned()
+}
+
 /// A new list of the clamped range `start..end`.
 ///
 /// # Safety
@@ -2069,10 +2229,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     start: i64,
     end: i64,
 ) -> *const u8 {
-    let text = text_str(unsafe { text_bytes(handle) });
-    let chars: Vec<char> = text.chars().collect();
-    let (start, end) = clamp_range(start, end, chars.len());
-    let sliced: String = chars[start..end].iter().collect();
+    let sliced = slice_text_characters(unsafe { text_bytes(handle) }, start, end);
     text_new(arena, sliced.as_bytes())
 }
 
@@ -2561,7 +2718,8 @@ pub unsafe extern "C" fn __faber_clif_v1_set_subset(
 }
 
 /// Scalar math the instruction set lacks: 0 exp, 1 ln, 2 log10, 3 sin,
-/// 4 cos, 5 tan, 6 cbrt (the same libm calls the runner makes).
+/// 4 cos, 5 tan, 6 cbrt, 7 asin, 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh,
+/// 13 asinh, 14 acosh, 15 atanh (the same libm calls the runner makes).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value: f64) -> f64 {
     match op {
@@ -2571,8 +2729,23 @@ pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value:
         3 => value.sin(),
         4 => value.cos(),
         6 => value.cbrt(),
+        7 => value.asin(),
+        8 => value.acos(),
+        9 => value.atan(),
+        10 => value.sinh(),
+        11 => value.cosh(),
+        12 => value.tanh(),
+        13 => value.asinh(),
+        14 => value.acosh(),
+        15 => value.atanh(),
         _ => value.tan(),
     }
+}
+
+/// `atan2(y, x)`: the quadrant-aware arctangent (the runner's libm call).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_atan2(_arena: *const Arena, y: f64, x: f64) -> f64 {
+    y.atan2(x)
 }
 
 /// `a % b` on floats: `fmod`, the sign of the dividend.
@@ -2774,14 +2947,65 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     )
 }
 
-/// The `(start, end, inclusive)` of an integer interval.
+/// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
 ///
 /// # Safety
 ///
-/// `handle` is a live interval: a list of two integers and a flag.
+/// `list` is a live runtime list.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)] // each scalar crosses as its raw bit pattern
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
+    arena: *const Arena,
+    list: *const List,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    let width = usize::try_from(width).unwrap_or(0).min(8);
+    let mut out: Vec<(i32, i64)> = Vec::new();
+    for &(_, bits) in &unsafe { list_ref(list) }.items {
+        let pattern = if flags & 4 != 0 && width == 4 {
+            u64::from((f64::from_bits(bits as u64) as f32).to_bits())
+        } else {
+            bits as u64
+        };
+        let bytes = if flags & 1 != 0 {
+            pattern.to_be_bytes()[8 - width..].to_vec()
+        } else {
+            pattern.to_le_bytes()[..width].to_vec()
+        };
+        for byte in bytes {
+            out.push((TAG_BITS, i64::from(byte)));
+        }
+    }
+    list_new_from(arena, &out)
+}
+
+/// The `(start, end, inclusive)` of an integer interval; an optional fourth cell is its stride.
+///
+/// # Safety
+///
+/// `handle` is a live interval: a list of two integers, a flag, and optionally a positive stride.
 unsafe fn interval_parts(handle: *const List) -> (i64, i64, bool) {
     let items = &unsafe { list_ref(handle) }.items;
     (items[0].1, items[1].1, items[2].1 != 0)
+}
+
+/// The positive stride of an integer interval, defaulting to one for an ordinary range.
+///
+/// # Safety
+///
+/// `handle` is a live interval.
+unsafe fn interval_stride(handle: *const List) -> i64 {
+    let items = &unsafe { list_ref(handle) }.items;
+    match items.get(3) {
+        None => 1,
+        Some((TAG_INT, stride)) if stride > 0 => stride,
+        Some(_) => exact_trap("interval step must be positive"),
+    }
 }
 
 fn interval_list(arena: *const Arena, start: i64, end: i64, inclusive: bool) -> *mut List {
@@ -2865,12 +3089,27 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_query(
     value: i64,
 ) -> i64 {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = unsafe { interval_stride(interval) };
     match mode {
-        0 => end
-            .saturating_sub(start)
-            .saturating_add(i64::from(inclusive))
-            .max(0),
-        1 => i64::from(value >= start && if inclusive { value <= end } else { value < end }),
+        0 => {
+            let distance = (i128::from(end) - i128::from(start)).unsigned_abs();
+            let stride = u128::try_from(stride).unwrap_or(1);
+            let count = if inclusive {
+                distance / stride + 1
+            } else {
+                distance.div_ceil(stride)
+            };
+            i64::try_from(count).unwrap_or(i64::MAX)
+        }
+        1 => {
+            let in_bounds = if start <= end {
+                value >= start && if inclusive { value <= end } else { value < end }
+            } else {
+                value <= start && if inclusive { value >= end } else { value > end }
+            };
+            let offset = i128::from(value) - i128::from(start);
+            i64::from(in_bounds && offset.rem_euclid(i128::from(stride)) == 0)
+        }
         _ => {
             let upper = if inclusive {
                 end
@@ -2897,11 +3136,29 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_materialize(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
-    let items: Vec<(i32, i64)> = if inclusive {
-        (start..=end).map(|value| (TAG_INT, value)).collect()
+    let stride = unsafe { interval_stride(interval) };
+    let distance = (i128::from(end) - i128::from(start)).unsigned_abs();
+    let stride_u = u128::try_from(stride).unwrap_or(1);
+    let count = if inclusive {
+        distance / stride_u + 1
     } else {
-        (start..end).map(|value| (TAG_INT, value)).collect()
+        distance.div_ceil(stride_u)
     };
+    let mut items = Vec::new();
+    let ascending = start <= end;
+    let mut current = start;
+    for index in 0..count {
+        items.push((TAG_INT, current));
+        if index + 1 == count {
+            break;
+        }
+        current = if ascending {
+            current.checked_add(stride)
+        } else {
+            current.checked_sub(stride)
+        }
+        .unwrap_or_else(|| exact_trap("interval materialization length overflow"));
+    }
     list_new_from(arena, &items)
 }
 
@@ -2918,13 +3175,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_range(
     interval: *const List,
 ) -> *const u8 {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let text = text_str(unsafe { text_bytes(text) });
     let chars: Vec<char> = text.chars().collect();
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, chars.len()) {
         Some((start, end)) => {
-            let window: String = chars[start..end].iter().collect();
+            let window: String = chars[start..end].iter().step_by(stride).collect();
             text_new(arena, window.as_bytes())
         }
         None => exact_trap(&trap_text::text_window_outside(start, end, chars.len())),
@@ -2944,11 +3202,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
     interval: *const List,
 ) -> *mut List {
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
+    let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
     let items = &unsafe { list_ref(list) }.items;
     let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
     match window_inside(start, end, items.len()) {
-        Some((start, end)) => list_new_from(arena, &items[start..end]),
+        Some((start, end)) => {
+            let selected: Vec<_> = items[start..end].iter().step_by(stride).copied().collect();
+            list_new_from(arena, &selected)
+        }
         None => exact_trap(&trap_text::list_window_outside(start, end, items.len())),
     }
 }
@@ -3283,10 +3545,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         return std::ptr::null_mut();
     };
     let mut bytes = Vec::new();
-    for &(tag, bits) in unsafe { list_ref(present.bits as *const List) }
-        .items
-        .iter()
-    {
+    let list = unsafe { list_ref(present.bits as *const List) };
+    for &(tag, bits) in &list.items {
         let (tag, bits) = match tag {
             TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
                 Some(inner) => (inner.tag, inner.bits),
@@ -3296,7 +3556,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         };
         let pattern = match tag {
             TAG_INT => u64::try_from(bits).ok(),
-            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits as u64),
+            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits.cast_unsigned()),
             _ => None,
         };
         match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {
@@ -3305,6 +3565,55 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         }
     }
     list_new_from(arena, &bytes)
+}
+
+/// An open-data list of scalars as a fresh list of one element kind, or null when the box is
+/// absent, holds another payload, or has an element of another kind. `kind` selects the element:
+/// 0 integer, 1 float (an integer element widens), 2 boolean, 3 text. This is the element check
+/// of a `json`/`value` document decoded into a struct field of type `list<int|float|bool|string>`:
+/// each element is a raw cell or a boxed `TAG_OPT` payload and is read by value, so the result is
+/// its own list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
+    arena: *const Arena,
+    handle: *const Present,
+    kind: i32,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let list = unsafe { list_ref(present.bits as *const List) };
+    let mut items = Vec::with_capacity(list.items.len());
+    for &(tag, bits) in &list.items {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let cell = match (kind, tag) {
+            (0, TAG_INT) => (TAG_INT, bits),
+            // WHY: the integer cell is stored into a float element here, and width limits apply
+            // only at the store, so the narrowing is the semantic operation.
+            (1, TAG_INT) => {
+                #[allow(clippy::cast_precision_loss)]
+                let float = bits as f64;
+                (TAG_FLOAT, float.to_bits().cast_signed())
+            }
+            (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
+            (2, TAG_BOOL) => (TAG_BOOL, bits),
+            (3, TAG_TEXT) => (TAG_TEXT, bits),
+            _ => return std::ptr::null_mut(),
+        };
+        items.push(cell);
+    }
+    list_new_from(arena, &items)
 }
 
 /// Whether one open-data cell is a supported, finite json node. A cell is raw (a number, text,

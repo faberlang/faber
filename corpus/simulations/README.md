@@ -12,6 +12,7 @@ public export.
 | [fusion-containment](fusion-containment/) | One Latin Faber source for particle orbits, compared on the reference route, multicore CPU and Metal, with a partition audit | reference, cpu, metal |
 | [drone-mission](drone-mission/) | Branchy aircraft mission evaluation: each GPU lane flies a whole mission | reference, cpu, metal |
 | [swarm-decimal](swarm-decimal/) | Deterministic many-actor simulation with fixed-point decimal arithmetic | see its README |
+| [global-flood](global-flood/) | The A2 flood solver on the whole sphere, binary64 only: a cubed-sphere grid built by device kernels, geometric ghost and seam tables, terrain on cell faces; today a C8 aquaplanet validation run (skeleton; the solver kernels are being built), pinned against an independent binary64 reference | cpu (threaded), reference |
 | [h264-encoder](h264-encoder/) | A constrained-baseline H.264 encoder on native multicore CPU work; no GPU acceleration is claimed | cpu |
 | [rocket-nozzle-flow](rocket-nozzle-flow/) | Quasi-one-dimensional compressible nozzle flow (paused spike): case schema, geometry, HLLE/SSP-RK2 host solver and f32 device primitives | reference, cpu |
 

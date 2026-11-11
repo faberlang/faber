@@ -226,10 +226,10 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
             },
         ],
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     };
-    let jit = compile_lane_kernel(&request)
-        .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"));
-    jit
+    compile_lane_kernel(&request)
+        .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"))
 }
 
 fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
@@ -244,19 +244,19 @@ fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
             element: 0,
         },
         PackedArgRepr {
-            read: (&output as *const i32).cast(),
-            scratch: (&mut output as *mut i32).cast(),
+            read: (&raw const output).cast(),
+            scratch: (&raw mut output).cast(),
             len: std::mem::size_of_val(&output),
             element: CellCodec::I32.width(),
         },
         PackedArgRepr {
-            read: (&source_extent as *const u32).cast(),
+            read: (&raw const source_extent).cast(),
             scratch: std::ptr::null_mut(),
             len: std::mem::size_of::<u32>(),
             element: 0,
         },
         PackedArgRepr {
-            read: (&output_extent as *const u32).cast(),
+            read: (&raw const output_extent).cast(),
             scratch: std::ptr::null_mut(),
             len: std::mem::size_of::<u32>(),
             element: 0,
@@ -291,8 +291,8 @@ fn reference_index(values: &[f32], maximum: bool) -> i32 {
     i32::try_from(winner).expect("fixture index fits i32")
 }
 
-// Before this lowering, --device cpu --strict-engine reported ENGINE002:
-// refusing to run kernel `amax` on the interpreted lane engine (strict engine mode):
+// Before this lowering, --device cpu refused with ENGINE002:
+// refusing to run kernel `amax` on the interpreted lane engine:
 // kernel reduce operator ArgMax (the argmin counterpart ended in `ArgMin`).
 #[test]
 fn argmax_native_lane_matches_reference_for_ties_nan_negative_and_singleton() {

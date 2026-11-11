@@ -34,25 +34,34 @@ const LITERAL_EXEMPLAR_DIRECTORIES: &[&str] = &["corpus/behavior/regex-literal-c
 /// Issue facts this census treats as a regex-literal regression.
 const REGEX_ISSUES: &[&str] = &["unterminated_regex_literal", "empty_regex_literal"];
 
-/// Guards against an empty walk passing the census vacuously.
-const MIN_FILES_VISITED: usize = 500;
+#[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps regex-literal-census"]
+fn no_corpus_fab_file_lexes_an_inline_regex_literal() {
+    // The minimum guards against an empty walk passing vacuously.
+    census("corpus", 500);
+}
 
 #[test]
-fn no_existing_fab_file_lexes_an_inline_regex_literal() {
+#[ignore = "Norma-wide sweep; run with scripta/norma-sweeps regex-literal-census"]
+fn no_norma_fab_file_lexes_an_inline_regex_literal() {
+    census("lib/norma", 50);
+}
+
+/// Lex every `.fab` file under `dir` (relative to the repository root) and
+/// fail on any inline regex literal outside the allowed sites.
+fn census(dir: &str, min_files_visited: usize) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .expect("canonicalize repository root");
     let mut files = Vec::new();
-    for dir in ["corpus", "lib", "acceptance", "examples", "corpus/product"] {
-        collect_fab_files(&root, &root.join(dir), &mut files);
-    }
+    collect_fab_files(&root, &root.join(dir), &mut files);
     assert!(
-        files.len() >= MIN_FILES_VISITED,
+        files.len() >= min_files_visited,
         "regex census visited only {} .fab files under {}; expected at least {}",
         files.len(),
-        root.display(),
-        MIN_FILES_VISITED
+        root.join(dir).display(),
+        min_files_visited
     );
 
     let mut failures: Vec<String> = Vec::new();

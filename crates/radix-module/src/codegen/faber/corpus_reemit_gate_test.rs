@@ -39,6 +39,9 @@ const EXPECTED_STRUCTURE_REFUSALS: &[(&str, &str)] = &[(
 )];
 
 /// Witness losses (strings, comments, annotation heads) the meaning fingerprint cannot see.
+/// Both profiles now keep every witness: the public export once lost strings in 53 files it
+/// projects without the workspace-only surfaces, and that list emptied, so one exact empty
+/// baseline holds for the full and the public build alike.
 const KNOWN_STRING_LOSS: &[(&str, &str)] = &[];
 
 fn corpus_root() -> PathBuf {
@@ -255,6 +258,16 @@ fn survey_corpus() -> Survey {
 }
 
 fn assert_exact(label: &str, found: &[String], known: &[(&str, &str)]) {
+    // A listed file this tree does not carry cannot be audited here: the public export omits
+    // whole corpus trees (`corpus/behavior/` among them), so its absence is not a fixed gap.
+    // Every listed file that is present still has to match exactly.
+    let root = corpus_root();
+    let known: Vec<(&str, &str)> = known
+        .iter()
+        .copied()
+        .filter(|(key, _)| root.join(key).exists())
+        .collect();
+    let known = known.as_slice();
     let unexpected: Vec<&String> = found
         .iter()
         .filter(|key| !known.iter().any(|(known_key, _)| known_key == key))
@@ -275,6 +288,7 @@ fn assert_exact(label: &str, found: &[String], known: &[(&str, &str)]) {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps faber-reemit"]
 fn corpus_reemit_keeps_meaning_and_authored_witnesses() {
     let survey = survey_corpus();
     assert!(

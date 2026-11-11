@@ -346,6 +346,7 @@ functio config_ssl_verify(bivalens enabled) {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
+#[ignore = "toolchain test: spawns wasm-tools; run with scripta/toolchain-tests"]
 fn wasm_cli_program_routes_through_the_ordinary_emit_path() {
     // wasm-host-parity P1 residual: the shared MIR CLI-program lowering is
     // already in MIR (P1 a5e4b69f1), so the Wasm/WasmText targets route CLI

@@ -398,6 +398,7 @@ fn elem_suffix(elem: Elem) -> &'static str {
         Elem::Bool => "bool",
         Elem::Float => "f64",
         Elem::Float32 => "f32",
+        Elem::Decimal => "d64",
         _ => "i64",
     }
 }

@@ -1,0 +1,43 @@
++++ toml
+term = "wrapping-u32-lane-hash"
+kind = "kernel"
+grammar = ["fab_file", "program", "nucleum_sugar", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "width_type_sugar", "itera_stmt", "filum_clause", "expression", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Wrapping-u32 lane hash agrees across the reference, CPU device, and Metal routes."
+related = ["nucleum", "wrapping<u32>", "tensor"]
+locale = "en"
+
++++ faber
+@ public
+kernel stages<size C>(tensor<u8, [C]> board, u32 k, mut tensor<f32, [C]> out) → void {
+    for from board at [y] thread lane let cv {
+        let wrapping<u32> a ← (k ↦ wrapping<u32>) * 2654435761
+        let wrapping<u32> b ← (y ↦ wrapping<u32>) * 40503
+        let wrapping<u32> c ← a + b
+        let wrapping<u32> d ← c ⊻ (c ⇒ 15)
+        let wrapping<u32> e ← d * 2246822519
+        let wrapping<u32> f ← e ⊻ (e ⇒ 13)
+        let wrapping<u32> g ← f * 3266489917
+        let wrapping<u32> h ← g ⊻ (g ⇒ 16)
+        out[y] ← h ↦ f32
+    }
+}
+
+main {
+    let size C ← 4
+    let list<u8> bl ← [1, 0, 0, 2]
+    let tensor<u8, [C]> board ← bl ↦ tensor<u8, [C]>
+    mut tensor<f32, [C]> out ← tensor<f32, [C]> {}
+    let u32 k ← 7
+    stages(board, k, mut out)
+    print out[0]
+    print out[1]
+    print out[2]
+    print out[3]
+}
+
++++ text stdout
+3235911000.0
+984285300.0
+2514390500.0
+2499183900.0

@@ -175,6 +175,9 @@ pub const EXACT_APPROX_F32: RuntimeItem = exact_row("approx_f32", RuntimeKind::F
 pub const EXACT_APPROX_F64: RuntimeItem = exact_row("approx_f64", RuntimeKind::Fn);
 /// `exact.cmp_int_float`: Comparison entry between integer and float representations.
 pub const EXACT_CMP_INT_FLOAT: RuntimeItem = exact_row("cmp_int_float", RuntimeKind::Fn);
+/// `exact.cmp_float_int`: Comparison entry that evaluates a float before an integer.
+pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
+    exact_row_for("cmp_float_int", RuntimeKind::Fn, EXACT_TS);
 /// `exact.cmp_scaled_float`: Comparison entry involving a scaled floating-point representation.
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
@@ -632,6 +635,8 @@ pub const TRAP_FAIL: RuntimeItem = trap_row("fail", RuntimeKind::Fn);
 pub const TRAP_RAISE: RuntimeItem = trap_row("raise", RuntimeKind::Fn);
 /// `trap.abort`: Rust abort helper entry; constructing or spelling the row has no process effect.
 pub const TRAP_ABORT: RuntimeItem = trap_row("abort", RuntimeKind::Fn);
+/// `trap.abort_result`: Rust failable-result abort helper entry.
+pub const TRAP_ABORT_RESULT: RuntimeItem = trap_row("abort_result", RuntimeKind::Fn);
 /// `trap.exit_on_trap`: Rust trap-exit policy setup entry; the catalog does not install that
 /// policy.
 pub const TRAP_EXIT_ON_TRAP: RuntimeItem = trap_row("exit_on_trap", RuntimeKind::Fn);
@@ -1378,6 +1383,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_APPROX_F32,
     EXACT_APPROX_F64,
     EXACT_CMP_INT_FLOAT,
+    EXACT_CMP_FLOAT_INT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
     EXACT_DIV_M,
@@ -1504,6 +1510,7 @@ pub const TABLE: &[RuntimeItem] = &[
     TRAP_TRAP,
     TRAP_FAIL,
     TRAP_ABORT,
+    TRAP_ABORT_RESULT,
     TRAP_EXIT_ON_TRAP,
     TRAP_RAISE,
     TRAP_SOME,

@@ -6,7 +6,7 @@ use crate::lower::{ProgramInput, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{BitsWidth, Primitive, Type, TypeTable};
+use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -92,6 +92,193 @@ fn runtime_call(
     }
 }
 
+fn list_access_program(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: &MirProjection,
+) -> MirProgram {
+    let vacuum = ty(types, Primitive::Vacuum);
+    let (initial, stored) = match types.get(element.semantic_id()) {
+        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            (MirConstant::Int(-7), MirConstant::Int(-4))
+        }
+        Type::Primitive(Primitive::Bivalens) => (MirConstant::Bool(false), MirConstant::Bool(true)),
+        _ => (MirConstant::Float(1.0), MirConstant::Float(9.0)),
+    };
+    let projected = || MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![projection.to_owned()],
+    };
+    single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, list), local(1, element)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Constant(initial),
+                        )]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(projected())),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: projected(),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Operand(MirOperand::Constant(stored)),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    })
+}
+
+fn emit_list_access(
+    types: &TypeTable,
+    list: MirType,
+    element: MirType,
+    projection: &MirProjection,
+) -> Vec<u8> {
+    emit_program(
+        &list_access_program(types, list, element, projection),
+        types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("list access lowers")
+    .bytes
+}
+
+fn names(object: &[u8], symbol: &str) -> bool {
+    object
+        .windows(symbol.len())
+        .any(|window| window == symbol.as_bytes())
+}
+
+#[test]
+fn proven_flat_f64_list_accesses_use_typed_cells() {
+    let mut types = TypeTable::new();
+    let element = ty(&types, Primitive::Fractus);
+    let list = MirType::semantic(types.array(element.semantic_id()));
+    let object = emit_list_access(
+        &types,
+        list,
+        element,
+        &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+    );
+    assert!(names(&object, "__faber_clif_v1_list_f64_cell"));
+    assert!(!names(&object, "__faber_clif_v1_list_get"));
+    assert!(!names(&object, "__faber_clif_v1_list_set"));
+}
+
+#[test]
+fn flat_i64_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let integer = ty(&types, Primitive::Numerus);
+    let explicit =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I64));
+    for element in [integer, explicit] {
+        let list = MirType::semantic(types.array(element.semantic_id()));
+        let object = emit_list_access(
+            &types,
+            list,
+            element,
+            &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
+        );
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+    }
+}
+
+#[test]
+fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let f64 = ty(&types, Primitive::Fractus);
+    let integer = ty(&types, Primitive::Numerus);
+    let boolean = ty(&types, Primitive::Bivalens);
+    let flat = MirType::semantic(types.array(f64.semantic_id()));
+    let integers = MirType::semantic(types.array(integer.semantic_id()));
+    let bools = MirType::semantic(types.array(boolean.semantic_id()));
+    let index = || MirOperand::Constant(MirConstant::Int(0));
+    for (list, element) in [(flat, f64), (integers, integer), (bools, boolean)] {
+        let object = emit_list_access(&types, list, element, &MirProjection::Index(index()));
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
+    }
+    let proven_bool =
+        emit_list_access(&types, bools, boolean, &MirProjection::ProvenIndex(index()));
+    assert!(names(&proven_bool, "__faber_clif_v1_list_get"));
+    assert!(names(&proven_bool, "__faber_clif_v1_list_set"));
+    assert!(!names(&proven_bool, "__faber_clif_v1_list_bool_cell"));
+}
+
+#[test]
+fn other_list_accesses_keep_checked_get_and_set() {
+    let mut types = TypeTable::new();
+    let f64 = ty(&types, Primitive::Fractus);
+    let f32 =
+        MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32));
+    let i32 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32));
+    let u64 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U64));
+    let narrow = MirType::semantic(types.array(f32.semantic_id()));
+    let i32s = MirType::semantic(types.array(i32.semantic_id()));
+    let u64s = MirType::semantic(types.array(u64.semantic_id()));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector = MirType::semantic(types.intern(Type::Vector(f64.semantic_id(), extent)));
+    let bounded = MirType::semantic(types.bounded_array(f64.semantic_id(), extent));
+    let index = || MirOperand::Constant(MirConstant::Int(0));
+    for (list, element, projection) in [
+        (narrow, f32, MirProjection::ProvenIndex(index())),
+        (i32s, i32, MirProjection::ProvenIndex(index())),
+        (u64s, u64, MirProjection::ProvenIndex(index())),
+        (vector, f64, MirProjection::ProvenIndex(index())),
+        (bounded, f64, MirProjection::ProvenIndex(index())),
+    ] {
+        let object = emit_list_access(&types, list, element, &projection);
+        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
+        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
+        assert!(names(&object, "__faber_clif_v1_list_get"));
+        assert!(names(&object, "__faber_clif_v1_list_set"));
+    }
+}
+
 #[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
@@ -164,6 +351,15 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
                 vacuum,
             ),
             runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCopyInto),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
                 MirIntrinsic::Collection(MirCollectionOp::Sum),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(2))),
@@ -194,6 +390,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
         crate::abi::device::TENSOR_GET.name,
         crate::abi::device::TENSOR_GET_OPT.name,
         crate::abi::device::TENSOR_SET.name,
+        crate::abi::device::TENSOR_COPY_INTO.name,
         crate::abi::device::TENSOR_SUM.name,
     ] {
         assert!(
@@ -547,7 +744,7 @@ fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     let map = MirType::semantic(types.map(text, text));
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, value), local(1, map.clone())],
+        locals: vec![local(0, value), local(1, map)],
         temps: Vec::new(),
         statements: vec![
             MirStatement {
@@ -1240,4 +1437,402 @@ fn optional_parameter_function_value_declines() {
     let error = emit_with_optional_parameter(&program, &mut types)
         .expect_err("optional boxes are inferred from direct calls, not function values");
     assert_eq!(error.shape, "function value with an optional parameter");
+}
+
+#[test]
+fn decimal_tensor_cells_lower_through_the_raw_carrier() {
+    // A stored d64 cell is its i64 mantissa: the element set applies the d64
+    // store policy through DEC_CELL and the read rebuilds the decimal handle
+    // through DEC_STORED around the raw carrier the bridge exchanges.
+    let mut types = TypeTable::new();
+    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
+    let index_list = MirType::semantic(types.array(integer_id));
+    let element = MirType::semantic(decimal_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(0))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("decimal tensor operations lower");
+    for symbol in [
+        crate::abi::DEC_CELL.name,
+        crate::abi::DEC_STORED.name,
+        crate::abi::device::TENSOR_CREATE.name,
+        crate::abi::device::TENSOR_GET.name,
+        crate::abi::device::TENSOR_SET.name,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "missing {symbol}"
+        );
+    }
+}
+
+#[test]
+fn decimal_tensor_sum_stays_declined_by_name() {
+    // The bridge sums i64 carriers with wrapping adds; the interpreter sums
+    // decimals exactly past that carrier, so the JIT declines by name instead
+    // of quietly diverging.
+    let mut types = TypeTable::new();
+    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
+    let index_list = MirType::semantic(types.array(integer_id));
+    let element = MirType::semantic(decimal_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, element),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(0))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                element,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let error = lower_program(&input).expect_err("a decimal tensor sum declines");
+    assert_eq!(error.shape, "decimal tensor sum");
+}
+
+/// The carrier alone is not a root policy: intervals and scalar tuples use lists too, but
+/// publishing them would add frame entry/exit and stores to ordinary device host loops.
+#[test]
+fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let scalar_tuple = types.intern(Type::Tuple(vec![integer, integer]));
+    let nested_scalar = types.intern(Type::Tuple(vec![scalar_tuple]));
+    let scalar_list = types.array(scalar_tuple);
+    let tuple_scalar_list = types.intern(Type::Tuple(vec![scalar_list]));
+    let interval = types.intervallum(integer);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tensor_tuple = types.intern(Type::Tuple(vec![tensor, integer]));
+    let nested_tensor = types.intern(Type::Tuple(vec![scalar_tuple, tensor_tuple]));
+    let tensor_list = types.array(nested_tensor);
+    let tuple_tensor_list = types.intern(Type::Tuple(vec![tensor_list]));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(42), nested_tensor));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for (tuple, expected_frame) in [
+        (scalar_tuple, false),
+        (nested_scalar, false),
+        (tuple_scalar_list, false),
+        (interval, false),
+        (tensor_tuple, true),
+        (nested_tensor, true),
+        (tuple_tensor_list, true),
+        (alias, true),
+    ] {
+        // No standalone tensor slot can accidentally supply the frame this test observes.
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, MirType::semantic(tuple))],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let bytes = lower_program(&input).expect("tuple-only function lowers");
+        for symbol in [
+            crate::abi::device::FRAME_ENTER.name,
+            crate::abi::device::FRAME_LEAVE.name,
+        ] {
+            assert_eq!(
+                bytes
+                    .windows(symbol.len())
+                    .any(|window| window == symbol.as_bytes()),
+                expected_frame,
+                "type {:?}, import {symbol}",
+                types.get(tuple)
+            );
+        }
+    }
+}
+
+thread_local! {
+    static CAPTURED_IR: std::cell::RefCell<Option<Vec<String>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+pub(super) fn capture_ir(function: &cranelift_codegen::ir::Function) {
+    CAPTURED_IR.with_borrow_mut(|captured| {
+        if let Some(functions) = captured {
+            functions.push(function.display().to_string());
+        }
+    });
+}
+
+/// A tuple parameter is published once on entry and a copied tuple once on assignment,
+/// regardless of the number of collecting calls between assignments.
+#[test]
+fn tuple_roots_update_on_assignment_not_collecting_calls() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = types.intern(Type::Tensor(integer, extent));
+    let tuple = MirType::semantic(types.intern(Type::Tuple(vec![tensor])));
+    let tensor = MirType::semantic(tensor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for calls in [1, 4] {
+        let mut program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tuple)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let mut callee = program.functions[0].clone();
+        callee.id = MirFunctionId(1);
+        callee.locals.push(local(1, tuple));
+        callee.locals.push(local(2, tensor));
+        callee.params = vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: tuple,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }];
+        callee.blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    ty: tuple,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }];
+        for _ in 0..calls {
+            callee.blocks[0].statements.push(MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(2)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            });
+        }
+        program.functions.push(callee);
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+        lower_program(&input).expect("tuple parameter and assignment lower");
+        let functions = CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap());
+        let callee = &functions[1];
+        assert_eq!(callee.matches(" = bor.").count(), 2, "{callee}");
+        let stores = callee
+            .lines()
+            .filter(|line| line.trim_start().starts_with("store"))
+            .count();
+        assert_eq!(stores, calls + 2, "{callee}");
+    }
+}
+
+#[test]
+fn applied_struct_field_uses_the_concrete_carrier() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let parameter = interner.intern("T");
+    let field = interner.intern("value");
+    let definition = radix_hir::DefId(12);
+    let raw = MirType::semantic(types.intern(Type::Param(parameter)));
+    let number = ty(&types, Primitive::Numerus);
+    let nominal = types.intern(Type::Struct(definition));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        vec![radix_types::AppliedArg::Type(number.semantic_id())],
+    )));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, applied), local(1, number)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Struct(definition),
+                        ty: applied,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: number,
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Field(field)],
+                        })),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(matches!(
+        crate::capability::classify_with_types(&program, &types),
+        radix_types::vocabulary::Lowerability::Capable
+    ));
+    let mut structs = StructMeta::default();
+    structs.order.insert(definition, vec![field]);
+    structs
+        .fields
+        .insert(definition, [(field, raw)].into_iter().collect());
+    structs.type_params.insert(definition, vec![parameter]);
+    emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("an applied field substitutes T before selecting its record-cell carrier");
 }

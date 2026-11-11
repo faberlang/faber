@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+term = "reducta-range-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+summary = "A range source takes no `at` coordinates: the binder is already the position."
+diagnostics = ["SEM010:reducta_range_source_apud"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# This exemplum intentionally fails to compile. A range source takes no `at` coordinates: the binder is already the position.
+main {
+    let tensor<f32, [4]> w ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print reduce via sum from 0 ‥ 4 at [i] let k { return w[[k]] }
+}

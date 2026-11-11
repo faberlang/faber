@@ -12,7 +12,7 @@ diagnostic = "SEM010:filum_independence_unproven"
 
 [case.expect]
 check_only = true
-stderr_contains = "{reason}"
+stderr_contains = "independence: write_not_own_coordinate"
 
 +++ faber
 

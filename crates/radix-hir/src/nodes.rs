@@ -53,7 +53,9 @@ use radix_types::{
     ContractRef, GenericParamDescriptor, GenericParamSort, IndexId, SemanticGenericParamDefault,
     TypeId, TypeParamConstraint,
 };
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeMap;
 
 // An optional wire value is still a required field: explicit `None` is not
@@ -1395,25 +1397,36 @@ pub enum HirIncDecOp {
     Dec,
 }
 
-/// Presentation metadata for source `size` declarations.
+/// Source spelling and evaluation mode of a local size declaration.
 ///
-/// Keeping the flags together prevents declaration presentation details from
-/// obscuring the core local binding state. The nested record sits at the tail of
-/// `HirLocal`; postcard serializes it positionally without adding a wrapper.
-/// Serde `flatten` cannot be used here because postcard needs a known sequence length.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct HirLocalSize {
-    /// Source declared this binding with the `size` (la `magnitudo`) form.
-    /// Presentation-only: the Faber re-emitter prints the declaration
-    /// spelling instead of an ordinary immutable binding.
-    #[serde(default)]
-    pub size_decl: bool,
+/// The declaration is either an ordinary local, a runtime size lift, or a
+/// compile-time size constant. Keeping these states together avoids an
+/// invalid `size_static` flag on a non-size declaration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HirLocalSize {
+    /// This local is not declared using `size` / `magnitudo`.
+    #[default]
+    None,
 
-    /// Static `const size N = 3` (compile-time natural) versus the runtime
-    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
-    /// older interface snapshots keep loading.
-    #[serde(default)]
-    pub size_static: bool,
+    /// Runtime `let size N ← e` form.
+    Runtime,
+
+    /// Static `const size N = 3` form.
+    Static,
+}
+
+impl HirLocalSize {
+    /// Whether this is one of the source-level size declaration forms.
+    #[must_use]
+    pub const fn is_decl(self) -> bool {
+        matches!(self, Self::Runtime | Self::Static)
+    }
+
+    /// Whether this is the compile-time size declaration form.
+    #[must_use]
+    pub const fn is_static(self) -> bool {
+        matches!(self, Self::Static)
+    }
 }
 
 /// Local binding introduced inside a block.
@@ -1452,32 +1465,9 @@ pub struct HirLocal {
     /// result is assignable to the slot.
     pub await_store: Option<HirStoreSite>,
 
-    /// Presentation flags for source `size` declarations.
+    /// Source declared this binding with the `size` (la `magnitudo`) form.
+    /// Static versus runtime spelling is represented by [`HirLocalSize`].
     pub size: HirLocalSize,
-}
-
-/// Positional postcard representation and named-map representation of [`HirLocal`].
-///
-/// `serde(flatten)` routes serialization through an unknown-length map, which postcard cannot
-/// encode. Keeping these flags as direct fields in the serde representation preserves the
-/// historical flattened field order while supporting both positional postcard and named formats.
-#[derive(Deserialize)]
-#[serde(rename = "HirLocal")]
-#[allow(clippy::struct_excessive_bools)]
-struct HirLocalSerde {
-    def_id: DefId,
-    name: Symbol,
-    ty: Option<TypeId>,
-    init: Option<HirExpression>,
-    mutable: bool,
-    is_await: bool,
-    runtime_provided: bool,
-    #[serde(deserialize_with = "required_option")]
-    await_store: Option<HirStoreSite>,
-    #[serde(default)]
-    size_decl: bool,
-    #[serde(default)]
-    size_static: bool,
 }
 
 impl Serialize for HirLocal {
@@ -1485,8 +1475,6 @@ impl Serialize for HirLocal {
     where
         S: serde::Serializer,
     {
-        use serde::ser::SerializeStruct;
-
         let mut state = serializer.serialize_struct("HirLocal", 10)?;
         state.serialize_field("def_id", &self.def_id)?;
         state.serialize_field("name", &self.name)?;
@@ -1496,8 +1484,10 @@ impl Serialize for HirLocal {
         state.serialize_field("is_await", &self.is_await)?;
         state.serialize_field("runtime_provided", &self.runtime_provided)?;
         state.serialize_field("await_store", &self.await_store)?;
-        state.serialize_field("size_decl", &self.size.size_decl)?;
-        state.serialize_field("size_static", &self.size.size_static)?;
+        // Retain the established artifact field names and shape while the
+        // in-memory representation uses the three-state size declaration.
+        state.serialize_field("size_decl", &self.size.is_decl())?;
+        state.serialize_field("size_static", &self.size.is_static())?;
         state.end()
     }
 }
@@ -1507,48 +1497,153 @@ impl<'de> Deserialize<'de> for HirLocal {
     where
         D: serde::Deserializer<'de>,
     {
-        let wire = HirLocalSerde::deserialize(deserializer)?;
-        Ok(Self {
-            def_id: wire.def_id,
-            name: wire.name,
-            ty: wire.ty,
-            init: wire.init,
-            mutable: wire.mutable,
-            is_await: wire.is_await,
-            runtime_provided: wire.runtime_provided,
-            await_store: wire.await_store,
-            size: HirLocalSize {
-                size_decl: wire.size_decl,
-                size_static: wire.size_static,
-            },
-        })
-    }
-}
+        struct LocalVisitor;
 
-impl std::ops::Deref for HirLocal {
-    type Target = HirLocalSize;
+        impl<'de> serde::de::Visitor<'de> for LocalVisitor {
+            type Value = HirLocal;
 
-    fn deref(&self) -> &Self::Target {
-        &self.size
-    }
-}
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a HIR local")
+            }
 
-impl std::ops::DerefMut for HirLocal {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.size
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut def_id = None;
+                let mut name = None;
+                let mut ty = None;
+                let mut init = None;
+                let mut mutable = None;
+                let mut is_await = None;
+                let mut runtime_provided = None;
+                let mut await_store = None;
+                let mut size_decl = None;
+                let mut size_static = None;
+
+                macro_rules! read_field {
+                    ($slot:ident, $field:literal) => {{
+                        if $slot.is_some() {
+                            return Err(serde::de::Error::duplicate_field($field));
+                        }
+                        $slot = Some(map.next_value()?);
+                    }};
+                }
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "def_id" => read_field!(def_id, "def_id"),
+                        "name" => read_field!(name, "name"),
+                        "ty" => read_field!(ty, "ty"),
+                        "init" => read_field!(init, "init"),
+                        "mutable" => read_field!(mutable, "mutable"),
+                        "is_await" => read_field!(is_await, "is_await"),
+                        "runtime_provided" => read_field!(runtime_provided, "runtime_provided"),
+                        "await_store" => read_field!(await_store, "await_store"),
+                        "size_decl" => read_field!(size_decl, "size_decl"),
+                        "size_static" => read_field!(size_static, "size_static"),
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                let size_static = size_static.unwrap_or(false);
+                let size_decl = size_decl.unwrap_or(false);
+                let size = if size_static {
+                    HirLocalSize::Static
+                } else if size_decl {
+                    HirLocalSize::Runtime
+                } else {
+                    HirLocalSize::None
+                };
+                Ok(HirLocal {
+                    def_id: def_id.ok_or_else(|| serde::de::Error::missing_field("def_id"))?,
+                    name: name.ok_or_else(|| serde::de::Error::missing_field("name"))?,
+                    ty: ty.ok_or_else(|| serde::de::Error::missing_field("ty"))?,
+                    init: init.ok_or_else(|| serde::de::Error::missing_field("init"))?,
+                    mutable: mutable.ok_or_else(|| serde::de::Error::missing_field("mutable"))?,
+                    is_await: is_await
+                        .ok_or_else(|| serde::de::Error::missing_field("is_await"))?,
+                    runtime_provided: runtime_provided
+                        .ok_or_else(|| serde::de::Error::missing_field("runtime_provided"))?,
+                    await_store: await_store
+                        .ok_or_else(|| serde::de::Error::missing_field("await_store"))?,
+                    size,
+                })
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let def_id = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                let name = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
+                let ty = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(2, &self))?;
+                let init = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(3, &self))?;
+                let mutable = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(4, &self))?;
+                let is_await = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(5, &self))?;
+                let runtime_provided = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(6, &self))?;
+                let await_store = seq
+                    .next_element()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(7, &self))?;
+                let size_decl: bool = seq.next_element()?.unwrap_or(false);
+                let size_static: bool = seq.next_element()?.unwrap_or(false);
+                let size = if size_static {
+                    HirLocalSize::Static
+                } else if size_decl {
+                    HirLocalSize::Runtime
+                } else {
+                    HirLocalSize::None
+                };
+                Ok(HirLocal {
+                    def_id,
+                    name,
+                    ty,
+                    init,
+                    mutable,
+                    is_await,
+                    runtime_provided,
+                    await_store,
+                    size,
+                })
+            }
+        }
+
+        deserializer.deserialize_struct(
+            "HirLocal",
+            &[
+                "def_id",
+                "name",
+                "ty",
+                "init",
+                "mutable",
+                "is_await",
+                "runtime_provided",
+                "await_store",
+                "size_decl",
+                "size_static",
+            ],
+            LocalVisitor,
+        )
     }
 }
 
 impl HirLocal {
-    /// Build the presentation flags for a source `size` declaration.
-    #[must_use]
-    pub const fn size_flags(size_decl: bool, size_static: bool) -> HirLocalSize {
-        HirLocalSize {
-            size_decl,
-            size_static,
-        }
-    }
-
     /// The stored value of a narrowing await-binding, as one expression a
     /// backend can emit through its ordinary checked-narrowing path:
     /// `Conversio { implicit, source: Reddet(init) }` targeting the slot.
@@ -1886,10 +1981,10 @@ pub enum HirExpressionKind {
     /// Lockstep `itera ex` walk over N >= 2 aligned collections.
     ///
     /// N == 1 lowers through [`HirExpressionKind::Itera`] unchanged; this node
-    /// exists only for the comma-separated source series with its matching
-    /// name-binder series. Length equality is a fail-closed law: statically
-    /// known lengths are compared at typecheck, dynamic lengths are guarded at
-    /// the MIR walk admission — the walk never truncates to the minimum.
+    /// exists only for same-clause source and binder series. Typecheck requires
+    /// exact equal-length evidence (or repeated use of one immutable binding),
+    /// and MIR retains a defensive admission guard. The walk never truncates to
+    /// the minimum length.
     IteraLockstep {
         /// Aligned source expressions, one per binder.
         sources: Vec<HirExpression>,

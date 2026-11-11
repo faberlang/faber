@@ -8,6 +8,49 @@ use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_types::{Primitive, Type, TypeTable};
 
+#[test]
+fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
+    let mut types = TypeTable::new();
+    let i8_type = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I8);
+    let axis = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
+    let tensor_type = MirType::semantic(types.tensor_with_shape(i8_type, shape));
+    let i8_mir_type = MirType::semantic(i8_type);
+    let op = crate::MirFilumReduceOp {
+        op: crate::MirReduceOp::Sum,
+        form: crate::MirFilumForm::Declared,
+        filum_binder: None,
+        term_binder: MirLocalId(2),
+        term_binder_name: None,
+        coordinates: Vec::new(),
+        lane_width: 32,
+        term_body: Vec::new(),
+        term_captures: None,
+        term_result: MirLocalId(2),
+        term_ty: i8_mir_type,
+        group: None,
+    };
+    let mir = program(
+        &types,
+        vec![
+            local(0, tensor_type),
+            local(1, i8_mir_type),
+            local(2, i8_mir_type),
+        ],
+        vec![runtime(
+            MirIntrinsic::FilumReduce(op),
+            vec![place(0)],
+            i8_mir_type,
+            Some(1),
+        )],
+    );
+
+    assert!(
+        issues(&mir, &types).is_empty(),
+        "the declared host sum retains its exact integer result type"
+    );
+}
+
 fn place(id: u32) -> MirOperand {
     MirOperand::Place(MirPlace::local(MirLocalId(id)))
 }

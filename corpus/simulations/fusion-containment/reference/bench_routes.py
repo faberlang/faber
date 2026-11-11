@@ -109,8 +109,18 @@ def route_run(route, args, out_dir, tag, stats_path):
         rec = run_one(route, cmd, args.timeout, out_dir, tag)
         if route != "faber-reference" and stats_path.exists():
             device = json.loads(stats_path.read_text()).get("device", {})
-            rec["device_execution_s"] = device.get("execution_ns", 0) / 1e9
+            runtime = device.get("runtime") or {}
             rec["gpu_busy_s"] = device.get("gpu_busy_ns", 0) / 1e9
+            # Report the device-specific counter that matches the route; the
+            # aggregate remains available as a consistency check.
+            rec["cpu_launches"] = runtime.get("cpu_launch_count", 0)
+            rec["gpu_launches"] = runtime.get("gpu_launch_count", 0)
+            rec["launches"] = rec["cpu_launches"] if route == "faber-cpu" else rec["gpu_launches"]
+            rec["total_launches"] = runtime.get("launch_count", 0)
+            if rec["total_launches"] != rec["cpu_launches"] + rec["gpu_launches"]:
+                raise RuntimeError("runtime CPU/GPU launch totals are inconsistent")
+            rec["submits"] = runtime.get("command_submit_count", 0)
+            rec["waits"] = runtime.get("blocking_wait_count", 0)
         return rec
     py = str(args.python)
     base = [py, str(HERE / "orbit_baseline.py")]

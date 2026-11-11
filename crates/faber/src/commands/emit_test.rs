@@ -58,6 +58,7 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
     feature = "mir-llvm"
 ))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_emit_outputs_are_pinned_for_direct_targets() {
     use std::process::Command;
 
@@ -70,11 +71,11 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
             [
                 (
                     "rust",
-                    "98836514e9c94ebcfc53b3e8f93ada56b9d4949ab67d3dd8d51e7d3282b2e730",
+                    "d5e1b023daa3ef87bffd21b65dc185dd802ddf3dfbd86cc9192d9573fd6fc796",
                 ),
                 (
                     "fhir",
-                    "aed447590ebf4f914d9601906ff93e2592b6012da940e9aab9cced07720b6aad",
+                    "4c697240aa62fb7906933aaa266f764e92116184729342ca9513d7403060160f",
                 ),
                 (
                     "metal-text",
@@ -82,7 +83,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "wasm-text",
-                    "baeb68fa26ad231e3812f2c50e63388b6a0d6539fa2164f3d17e859956d25794",
+                    "2956878dd4c5b69e85cd59af03ba924e955ac3780d9116375504bf27dd367117",
                 ),
                 (
                     "llvm-host",
@@ -96,11 +97,11 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
             [
                 (
                     "rust",
-                    "0228ed551013c4b92fc5f53bba0a8163f49e24fd8c8e4915c6fc04b2d55b6126",
+                    "92d389f08a4e8ca46f216c4abe72bd02e68272f1b87651ed35fd19f2c2f565f4",
                 ),
                 (
                     "fhir",
-                    "7b51f0bb11a8aaa99903c313834fe84e236d3b230039ec9aede916fafdbe2be6",
+                    "d8cd0e9700951e794741f4185f86c5318f9fd53852f40d72b7c6038f974c0eca",
                 ),
                 (
                     "metal-text",
@@ -108,7 +109,7 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 ),
                 (
                     "wasm-text",
-                    "54436938618306e07d1e12dae1026dbbb244c835118632768712628cbbe8eaa6",
+                    "df6d4b618a9775a4535f9fe6c923fb225d8456b3580b6980fc10f07a52f79c32",
                 ),
                 (
                     "llvm-host",

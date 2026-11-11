@@ -649,7 +649,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         else_body(self);
         let else_states = self.states.clone();
         let else_used = self.used.clone();
-        self.branch_depth = self.branch_depth.saturating_sub(1);
+        self.branch_depth -= 1;
         self.states = Self::join_states(&baseline_states, &then_states, &else_states);
         self.bindings = baseline_bindings;
         self.used = baseline_used;
@@ -739,7 +739,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
         if let Some(expr) = &block.expr {
             self.visit_expr(expr);
         }
-        let scope = self.scopes.pop().unwrap_or_default();
+        let scope = self.scopes.pop().expect("block scope was pushed");
         self.record_scope_end(block, &scope);
     }
 
@@ -781,7 +781,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                     self.visit_expr(&clause.cond);
                     self.branch_depth += 1;
                     self.visit_block(&clause.body);
-                    self.branch_depth = self.branch_depth.saturating_sub(1);
+                    self.branch_depth -= 1;
                 }
             }
             _ => walk_stmt(self, statement),
@@ -891,7 +891,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 let baseline_used = self.used.clone();
                 self.branch_depth += 1;
                 self.visit_expr(body);
-                self.branch_depth = self.branch_depth.saturating_sub(1);
+                self.branch_depth -= 1;
                 let closure_used = self.used.clone();
                 self.states = baseline_states;
                 self.bindings = baseline_bindings;
@@ -926,7 +926,7 @@ impl DeadSourceAnalyzer<'_> {
             self.used = used.clone();
             self.branch_depth += 1;
             self.visit_expr(&arm.body);
-            self.branch_depth = self.branch_depth.saturating_sub(1);
+            self.branch_depth -= 1;
             branch_states.push(self.states.clone());
             branch_used.push(self.used.clone());
         }

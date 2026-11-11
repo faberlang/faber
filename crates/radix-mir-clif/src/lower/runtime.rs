@@ -1,9 +1,22 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode, Value,
-    abi, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode,
+    Value, abi, types,
 };
+
+impl FunctionLower<'_, '_> {
+    /// Preserve the original fatal behavior when a shape check is not the precondition of a
+    /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
+    pub(super) fn trap_pending_shape_error(&mut self) -> Lowered<()> {
+        if let Some(error) = self.pending_shape_error.take() {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
+            self.trap_if(failed, "tensor runtime shape check failed")?;
+        }
+        Ok(())
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Render messages only on failure; absence selects default text.
@@ -22,8 +35,8 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(failing);
         let message = match call.args.get(1) {
             Some(argument) => {
-                let (value, rep) = self.scalar(argument)?;
-                self.render_text(value, rep)?
+                let (value, rep) = self.scalar_wide(argument)?;
+                self.render_text_operand(value, rep, argument, 0, false)?
             }
             None => self.text_literal(b"assertion failed")?,
         };
@@ -42,7 +55,11 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("duplicate shape"));
         };
         let (value, rep) = self.scalar(argument)?;
-        let copied = if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
+        let copied = if rep == Rep::Tensor {
+            // A copied tensor is independent storage: a plain handle copy would
+            // alias every element write through the other name.
+            self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?
+        } else if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
             let tag = self
                 .builder
                 .ins()
@@ -94,7 +111,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("result representation mismatch"));
         }
         if let Some(value) = value {
-            self.builder.def_var(variable, value);
+            self.define_slot(variable, value);
         }
         Ok(())
     }

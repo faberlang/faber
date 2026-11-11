@@ -838,6 +838,10 @@ help = "加入條件運算式"
 message = "需要 '{block}' 區塊或 '{ergo}' 主體"
 help = "加入 '{block}'，或使用 '{ergo}' 引入單一陳述式"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "需要 '{block}' 區塊或 '{ergo}' 主體"
+help = "加入 '{block}'，或使用 '{ergo}' 引入單一陳述式"
+
 [diagnostics.PARSE026]
 message = "∴ 僅適用於精簡閉包；單一陳述式主體請使用 ergo"
 help = "單一陳述式主體請使用 'ergo'，或以大括號包住主體"
@@ -901,6 +905,10 @@ help = "將提示寫成目標之後的 via 子句：`{lista}<b8, {magnitudo} 16>
 [diagnostics.PARSE030.issues.expected_expression]
 message = "需要運算式"
 help = "在此位置提供有效的運算式"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "關鍵字「{keyword}」未在此讀取器介面中宣告"
+help = "在此檔案的讀取器語言中使用「{expected}」"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "運算式形式的 ad 不得有區塊"
@@ -1675,8 +1683,8 @@ message = "f64 不受 nucleum 核心支援"
 help = "浮點核心值請使用 f32"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "寬度為 {width} 的儲存可能在 nucleum 核心中觸發陷阱"
-help = "證明儲存範圍有效，或使用環繞或飽和儲存格"
+message = "寬度為 {width} 的儲存在 nucleum 核心中無法容納：它產生的任何值都放不下"
+help = "此儲存每次執行都會觸發陷阱；請修改該值，或改用更寬、環繞或飽和儲存格"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' 區域不能包含另一個 '{fac} {machina}'"
@@ -3920,9 +3928,19 @@ radix_cubica = "立方根"
 exponentia = "指數"
 logarithmus = "自然對數"
 logarithmus_decimalis = "常用對數"
-sinus = "正弦"
-cosinus = "餘弦"
-tangens = "正切"
+sin = "正弦"
+cos = "餘弦"
+tan = "正切"
+asin = "反正弦"
+acos = "反餘弦"
+atan = "反正切"
+sinh = "雙曲正弦"
+cosh = "雙曲餘弦"
+tanh = "雙曲正切"
+asinh = "反雙曲正弦"
+acosh = "反雙曲餘弦"
+atanh = "反雙曲正切"
+atan2 = "象限反正切"
 activatio_relu = "ReLU"
 crux_entropia = "交叉熵"
 activatio_softmax = "Softmax"
@@ -4584,9 +4602,6 @@ help = "保留一個 de 來源；不要將 de 與巢狀子句組合"
 message = "迭代繫結組的數量與子句數不符"
 help = "每個迴圈子句寫一個逗號分隔的繫結組"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "暫不支援巢狀迴圈子句"
-help = "目前請使用一個迴圈子句"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "無法證明鎖步來源的長度相等"
@@ -4596,25 +4611,73 @@ help = "使用靜態可知長度相等的來源"
 message = "鎖步來源不支援映射和集合"
 help = "使用由 {et} 連接的清單來源"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "鎖步 {ex} 子句不能將範圍與可迭代來源混合"
 help = "使用範圍子句 {ab}，或在 {ex} 中僅使用可迭代來源"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "範圍子句 {ab} 不能用 {et} 連接來源"
 help = "將每個範圍寫成逗號後的獨立子句"
 
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "不支援此迭代繫結模式"
+help = "為每個範圍或 lockstep 來源使用一個普通名稱；單一來源迴圈支援解構"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "filum 迭代需要單一來源"
+help = "在單一來源迴圈中使用 {filum}"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "不支援此 lockstep 繫結模式"
+help = "為每個 lockstep 來源繫結一個普通名稱"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} 需要可索引的迭代來源"
+help = "使用支援座標索引的來源"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "迭代來源不可迭代"
+help = "使用集合、範圍或其他可迭代來源"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "lockstep 最多接受一個共用座標"
+help = "lockstep 走訪中的 {apud} 最多使用一個共用座標"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "lockstep 來源長度不同"
+help = "使用長度相同的來源"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "lockstep 繫結數量與來源數量不符"
+help = "為每個 lockstep 來源繫結一個名稱"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "lockstep 來源不是清單"
+help = "在 lockstep 迭代中使用清單來源"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "範圍界限繫結遮蔽了另一個繫結"
+help = "重新命名迴圈繫結，使其不與範圍界限中使用的名稱相同"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "範圍迭代混用了範圍與非範圍來源"
+help = "{ab} 後只使用範圍，或使用 {ex} 迭代清單來源"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "範圍繫結數量與來源數量不符"
+help = "為每個範圍來源繫結一個名稱"
+
 [diagnostics.ENGINE001]
-message = '正在 MIR 直譯器上執行（緩慢）：{detail}'
+message = '拒絕在 MIR 直譯器上執行：{detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = '拒絕在 MIR 直譯器上執行（嚴格引擎模式）：{detail}'
+message = '拒絕在 MIR 直譯器上執行：{detail}'
 
 [diagnostics.ENGINE002]
-message = '核心 `{kernel}` 正在直譯式 lane 引擎上執行（緩慢）：{detail}'
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`：{detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`（嚴格引擎模式）：{detail}'
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`：{detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = '{adfirma} 訊息前需要 `{mori}`'

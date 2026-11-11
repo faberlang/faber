@@ -1,7 +1,12 @@
-use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use super::super::selected_cases_inherit_group_noop;
+use super::{
+    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
+};
 use crate::commands::corpus::fixture::Fixture;
+use crate::commands::corpus::selection::{Selectors, select};
 use crate::commands::corpus::{
-    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, RawExpected, TargetExpectation,
+    judge_reject_tokens, load_suite,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +20,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         id: "case".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
@@ -56,6 +62,90 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
+    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+}
+
+#[test]
+fn roundtrip_group_noop_does_not_authorize_selected_individual_not_applicable_pins() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    let inherited = cases.join("inherited");
+    let overridden = cases.join("overridden");
+    fs::create_dir_all(&inherited).expect("inherited case directory");
+    fs::create_dir_all(&overridden).expect("overridden case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\ngroup = \"product\"\n\
+         [targets.roundtrip]\nmode = \"roundtrip\"\n\
+         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\nreason = \"product input\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(inherited.join("main.fab"), "main {}\n").expect("inherited source");
+    fs::write(
+        overridden.join("case.toml"),
+        "version = 1\ngroup = \"other\"\ninput = \"main.fab\"\
+         \n[targets.roundtrip]\noutcome = \"not-applicable\"\nreason = \"case pin\"\n",
+    )
+    .expect("overridden case manifest");
+    fs::write(overridden.join("main.fab"), "main {}\n").expect("overridden source");
+
+    let loaded = load_suite(suite.path(), "roundtrip")
+        .unwrap_or_else(|error| panic!("suite loads: {}", error.message));
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "inherited/main.fab")
+            .is_some_and(|case| case.inherits_suite_group_not_applicable)
+    );
+    assert!(
+        loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "overridden")
+            .is_some_and(|case| !case.inherits_suite_group_not_applicable)
+    );
+    let selected = select(
+        loaded.cases,
+        loaded.domains.as_ref(),
+        &Selectors {
+            cases: vec!["overridden".to_owned()],
+            ..Selectors::default()
+        },
+    )
+    .unwrap_or_else(|error| match error {
+        super::super::selection::SelectionError::Usage(message)
+        | super::super::selection::SelectionError::Empty(message) => {
+            panic!("overridden case selection: {message}")
+        }
+    });
+    assert_eq!(selected.len(), 1);
+    assert!(matches!(selected[0].target.outcome, Outcome::NotApplicable));
+    let authorized =
+        selected_cases_inherit_group_noop(loaded.group_target_not_applicable, &selected);
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, authorized),
+        "no-applicable-cases",
+        "the suite default group must not authorize a case that overrides it and supplies its own N/A pin"
+    );
+}
+
+#[test]
+fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
+    assert_eq!(
+        roundtrip_summary_status(1, 0, 0, 1, 0, false),
+        "no-applicable-cases"
+    );
+    assert_eq!(
+        roundtrip_summary_status(0, 0, 0, 0, 0, true),
+        "no-applicable-cases"
+    );
+    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
+    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
 }
 
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]
@@ -545,7 +635,7 @@ fn external_recipe() -> crate::commands::corpus::SuiteTarget {
 }
 
 #[test]
-fn check_only_library_detour_handles_emit_and_build_failures_only_for_no_entry_cases() {
+fn check_only_library_detour_handles_failures_and_target_scoped_passes() {
     fn run_case_with_failure(
         emit_failure: bool,
         build_failure: bool,
@@ -580,6 +670,7 @@ esac
         .expect("mark stand-in faber executable");
 
         let mut test_case = case(Outcome::Pass, None);
+        test_case.timeout = Duration::from_secs(30);
         test_case.dir = dir.path().to_path_buf();
         test_case.input = input;
         test_case.expect = Some(Expected {
@@ -592,6 +683,10 @@ esac
             check_only: true,
         });
         test_case.target.rejects = rejects;
+        test_case.target.expect = Some(RawExpected {
+            check_only: Some(true),
+            ..RawExpected::default()
+        });
 
         let mut recipe = external_recipe();
         recipe.build = if build_failure {
@@ -631,6 +726,23 @@ esac
         assert_eq!(row["lower_exit"], 0, "{row}");
     }
 
+    let (run_row, run_log) = run_case_with_failure(false, false, false, false);
+    assert_eq!(run_row["status"], "pass", "{run_row}");
+    assert_eq!(run_row["phase"], "lower", "{run_row}");
+    assert_eq!(run_row["lower_command"]["argv"][1], "check", "{run_row}");
+    assert_eq!(run_row["lower_command"]["argv"][2], "--lower", "{run_row}");
+    assert_eq!(run_row["lower_exit"], 0, "{run_row}");
+    assert_eq!(run_log, ["emit", "run", "check"]);
+
+    let (entry_pass_row, entry_pass_log) = run_case_with_failure(false, false, true, false);
+    assert_eq!(entry_pass_row["status"], "pass", "{entry_pass_row}");
+    assert_eq!(entry_pass_row["phase"], "run", "{entry_pass_row}");
+    assert!(
+        entry_pass_row.get("lower_command").is_none(),
+        "{entry_pass_row}"
+    );
+    assert_eq!(entry_pass_log, ["emit", "run"]);
+
     let (entry_row, entry_log) = run_case_with_failure(true, false, true, false);
     assert_eq!(entry_row["status"], "fail", "{entry_row}");
     assert_eq!(entry_row["phase"], "emit", "{entry_row}");
@@ -642,6 +754,53 @@ esac
     assert_eq!(reject_row["phase"], "emit", "{reject_row}");
     assert!(reject_row.get("lower_command").is_none(), "{reject_row}");
     assert_eq!(reject_log, ["emit"]);
+}
+
+#[test]
+fn c_check_only_library_cases_get_an_empty_corpus_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary C corpus case");
+    let input = dir.path().join("input.fab");
+    fs::write(&input, r#"test "future" todo "later" {}"#).expect("write input");
+    let fake_faber = dir.path().join("fake-faber");
+    fs::write(
+        &fake_faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}' >&2\nexit 1\n",
+            radix_mir::names::NO_ENTRY_FUNCTION
+        ),
+    )
+    .expect("write stand-in faber");
+    fs::set_permissions(&fake_faber, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let c = r#"int main(void) {
+    faber_trap_class("no entry function in MIR program", 70);
+}
+"#;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        "int main(void) {\n    return 0;\n}\n"
+    );
+
+    test_case.expect.as_mut().expect("expectation").check_only = false;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        c
+    );
 }
 
 #[test]
@@ -772,6 +931,7 @@ fn stdout_line_replacements_preserve_unmapped_lines_and_invalid_bytes() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
     use std::os::unix::fs::PermissionsExt;
 

@@ -365,6 +365,12 @@ impl Parser {
             return self.parse_check_ballot_tail(cond, start, first_inner_id);
         }
         if self.check(&TokenKind::Question) {
+            // In an `itera` source at the outer head depth, a bare `?` starts
+            // the optional-marker-free loop binder. Nested expressions retain
+            // the legacy conditional migration diagnostic.
+            if self.itera_source_and_barred_at == Some(self.expression_contexts) {
+                return Ok(cond);
+            }
             return Err(self.invalid_expression_error("conditional_question_colon_removed"));
         }
         if self.at_retired_sic_conditional() {
@@ -841,13 +847,52 @@ impl Parser {
     ///
     /// Deferring `↦` until after `parse_range` lets it apply to the whole interval
     /// rather than only the high bound. Chained conversions keep their order.
+    ///
+    /// The fold sits above the range tier, so a binary operator after a
+    /// conversion has no tier left to bind it: `x ↦ float / y` would otherwise
+    /// die downstream as `call_arguments_end` or a bare `expected_expression`.
+    /// Refuse here by name, with the parenthesized spelling.
     fn parse_range_with_conversion(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_range()?;
         let start = expr.span;
+        let mut folded = false;
         while self.check_keyword(TokenKind::Conversio) {
             expr = self.parse_conversion_postfix(expr, start)?;
+            folded = true;
+        }
+        if folded && self.peek_binary_operator().is_some() {
+            let span = self.current_span();
+            return Err(
+                ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                    .with_arg("issue", "conversio_before_binary_operator"),
+            );
         }
         Ok(expr)
+    }
+
+    /// The operator token of a tier already closed inside the range bound
+    /// (multiplicative and additive), which therefore cannot bind after the
+    /// fold. Comparison, bitwise, and shift tiers sit above this fold and
+    /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
+    /// another conversion is the fold's own continuation.
+    fn peek_binary_operator(&self) -> Option<()> {
+        if self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio) {
+            return None;
+        }
+        match self.peek().kind {
+            TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Obelus
+            | TokenKind::Percent
+            | TokenKind::MiddleDot
+            | TokenKind::Cross
+            | TokenKind::CircledTimes
+            | TokenKind::CircledDot
+            | TokenKind::CircledDivide
+            | TokenKind::Plus
+            | TokenKind::Minus => Some(()),
+            _ => None,
+        }
     }
 
     /// Parse an additive range bound without allowing its own postfix conversion.
@@ -1030,8 +1075,11 @@ impl Parser {
     ///
     /// ```text
     ///   unary := unary-op unary | postfix
-    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜'
+    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
+    ///
+    /// A math word (`sin`, `atanh`, …) is a prefix only under the rule of
+    /// [`Self::math_prefix_word`]; anywhere else it is an ordinary identifier.
     ///
     /// EDGE: `finge` is a unary-position variant constructor, not a prefix operator.
     fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
@@ -1040,6 +1088,7 @@ impl Parser {
         self.reject_retired_literal_prefix_predicate()?;
 
         let op = match self.peek().kind {
+            _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
             TokenKind::Minus => Some(UnOp::Neg),
             TokenKind::BitwiseNot => Some(UnOp::BitNot),
             TokenKind::RadicalSqrt => Some(UnOp::RadicalSqrt),
@@ -1078,6 +1127,50 @@ impl Parser {
         }
 
         self.parse_postfix_inner()
+    }
+
+    /// The canonical key when the current word is a math prefix word (`sin x`).
+    ///
+    /// GRAMMAR: a reader spelling of one of `radix_lexer::MATH_PREFIX_KEYS`
+    /// is a prefix operator only when (1) it stands in this unary slot,
+    /// (2) whitespace separates it from what follows (`sin(x)` is a call),
+    /// (3) the next token on the same line can only start an operand: a
+    /// non-keyword identifier, a number, a math atom (`π`), `(`, a radical or
+    /// a rounding opener.
+    /// A token that could also be a binary operator (`-`, `+`) never counts,
+    /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
+    /// `sin (-x)`. The word is never reserved.
+    fn math_prefix_word(&self) -> Option<&'static str> {
+        let current = self.peek();
+        let TokenKind::Ident(sym) = current.kind else {
+            return None;
+        };
+        let key = *self
+            .reader_math_prefix_keys
+            .get(self.interner.resolve(sym))?;
+        let next = self.peek_at(1);
+        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+            return None;
+        }
+        let operand_only = match next.kind {
+            TokenKind::Ident(next_sym) => self
+                .keyword_claim_key(next_sym)
+                .and_then(lookup_keyword_spec)
+                .is_none(),
+            TokenKind::Integer(_)
+            | TokenKind::BigInteger(_)
+            | TokenKind::Float(_)
+            | TokenKind::FloatText { .. }
+            | TokenKind::MathAtom(_)
+            | TokenKind::LParen
+            | TokenKind::RadicalSqrt
+            | TokenKind::RadicalCbrt
+            | TokenKind::RadicalFourth
+            | TokenKind::FloorOpen
+            | TokenKind::CeilOpen => true,
+            _ => false,
+        };
+        operand_only.then_some(key)
     }
 
     /// Parse the paired rounding delimiters.
@@ -1145,6 +1238,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -2692,6 +2786,11 @@ impl Parser {
                 self.advance();
                 ExprKind::Literal(Literal::FloatText { value, text })
             }
+            TokenKind::MathAtom(atom) => {
+                self.advance();
+                let text = self.interner.intern(atom.digits());
+                ExprKind::Literal(Literal::MathAtom { atom, text })
+            }
             TokenKind::String(s) => {
                 self.advance();
                 ExprKind::Literal(Literal::String(s))
@@ -3425,7 +3524,7 @@ impl Parser {
         // as a closure param pair and then hard-fail on the `ergo`
         // wrong-context rejection, which is intentionally not rolled back.
         let second_slot = |kind: &TokenKind| match kind {
-            TokenKind::Underscore(_) | TokenKind::Tag => true,
+            TokenKind::Underscore(_) | TokenKind::Tag | TokenKind::Question => true,
             TokenKind::Ident(sym) => !self.ident_is_structure_keyword(*sym),
             _ => false,
         };
@@ -3440,7 +3539,7 @@ impl Parser {
                 if is_param_mode {
                     match self.peek_at(1).kind {
                         TokenKind::Ident(name) => !self.ident_is_structure_keyword(name),
-                        TokenKind::Underscore(_) => true,
+                        TokenKind::Underscore(_) | TokenKind::Question => true,
                         _ => false,
                     }
                 } else {
@@ -3515,7 +3614,19 @@ impl Parser {
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
         let ty = self.parse_type()?;
-        let name = self.parse_ident()?;
+        let name = if self.check(&TokenKind::Question) {
+            let span = self.advance().span;
+            Ident {
+                name: self.interner.intern("?"),
+                span,
+            }
+        } else {
+            self.parse_ident()?
+        };
+        if self.interner.resolve(name.name) == "?" && ty.mode.is_some() {
+            self.errors
+                .push(Self::expected_issue_error("expected_identifier", name.span));
+        }
         let span = param_start.merge(self.previous_span());
         Ok(ClausuraParam { ty, name, span })
     }
@@ -3804,6 +3915,7 @@ impl Parser {
                 | TokenKind::Integer(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::LBracket
         ) && !matches!(

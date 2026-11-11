@@ -1,10 +1,36 @@
-//! Error-channel conversion lowering: conversions with recovery regions, fault crossing, and error
-//! returns. The open and opener intrinsics live in `calls.rs`.
-
 use super::{
-    BitsWidth, Block, Decline, FunctionLower, InstBuilder, Lowered, MirConversion, MirOperand,
-    MirPlace, Primitive, Rep, Type, Value, abi, convert, resolve, types,
+    BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MirConversion,
+    MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType, ModuleState,
+    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, types,
 };
+
+/// Use `SermoOpen` result types as conversation identities.
+pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
+    let mut handles = FxHashSet::default();
+    for function in &program.functions {
+        for block in &function.blocks {
+            for statement in &block.statements {
+                if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
+                    && matches!(call.intrinsic, MirIntrinsic::SermoOpen)
+                {
+                    handles.insert(call.return_ty.semantic_id());
+                }
+            }
+        }
+    }
+    handles
+}
+
+impl ModuleState<'_> {
+    /// Resolve aliases before testing collected conversation identities.
+    pub(super) fn is_sermo_handle(&self, ty: MirType) -> bool {
+        let mut id = ty.semantic_id();
+        while let Type::Alias(_, inner) = self.input.types.get(id) {
+            id = *inner;
+        }
+        self.sermo_handles.contains(&id)
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Materialize supported reply types, then handle recovery/faults/capacity. Unrecovered faults

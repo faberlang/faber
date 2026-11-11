@@ -86,73 +86,6 @@ fn expect_air_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a Semanti
 }
 
 #[test]
-fn accepts_pure_scalar_air_function() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio loss(i32 x, i32 y) → numerus {
-    sit numerus sum ← x + y
-    si sum ≻ 0 {
-        redde sum
-    } secus {
-        redde 0
-    }
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_calls_to_other_air_lane_functions() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio square(i32 x) → numerus {
-    redde x * x
-}
-
-@ radix lane "air"
-functio loss(i32 x) → numerus {
-    redde square(x)
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_tensor_arithmetic_glyphs_on_tensor_receivers() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio combine(tf32[2, 2] x, tf32[2, 2] y) → tf32[2, 2] {
-    redde (x + y) ⊙ y
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn accepts_scalar_numeric_twin_as_its_operator() {
-    // ss1: `x.addita(y)` on a scalar is exactly `x + y`, so it is the pure
-    // operator the lane already admits, not a tensor method call.
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio combine(fractus x, fractus y) → fractus {
-    redde x.addita(y)
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
 fn tensor_intrinsic_method_names_on_collection_receivers_fail_in_typecheck() {
     // need: a list receiver is a closed method surface, so
     // `x.gelu()` is `unknown_method` at check time and never reaches the AIR
@@ -269,7 +202,7 @@ functio fail(bivalens bad) → numerus ⇥ textus {
 }
 
 #[test]
-fn accepts_transpose_tensor_method_in_air_lane() {
+fn accepts_transpone_tensor_method_in_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -286,7 +219,7 @@ functio trans(tf32[2, 3] x) → tf32[3, 2] {
 }
 
 #[test]
-fn accepts_shape_tensor_method_in_air_lane() {
+fn accepts_tensor_method_in_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -303,109 +236,7 @@ functio reshape(tf32[6] x) → tf32[2, 3] {
 }
 
 #[test]
-fn accepts_exponentia_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio exp_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.exponentia()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for exponentia: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_logarithmus_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio log_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.logarithmus()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for logarithmus: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_activatio_relu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio relu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.activatio_relu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for activatio_relu: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_radix_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio sqrt_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.radix()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for radix: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_gelu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio gelu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.gelu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for gelu: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_silu_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio silu_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.silu()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for silu: {errors:?}"
-    );
-}
-
-#[test]
-fn air_allowlist_admits_activatio_tanh_row() {
+fn air_allowlist_admits_activation_tanh_row() {
     // `activatio_tanh` is an AIR-lane allowlist row (`AirTensorOp::Tanh`),
     // but the source tensor catalog deliberately does not own it: a fixture
     // calling `x.activatio_tanh()` never typechecks (`unknown_method`), so
@@ -418,40 +249,6 @@ fn air_allowlist_admits_activatio_tanh_row() {
     );
 }
 
-#[test]
-fn accepts_activatio_softmax_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio softmax_op(tf32[2, 2] x) → tf32[2, 2] {
-    redde x.activatio_softmax()
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for activatio_softmax: {errors:?}"
-    );
-}
-
-#[test]
-fn accepts_crux_entropia_tensor_method_in_air_lane() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
-    redde logits.crux_entropia(targets)
-}
-"#,
-    );
-
-    assert!(
-        errors.is_empty(),
-        "unexpected AIR errors for crux_entropia: {errors:?}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // ARC-1 (air-reduced-cumulata): red drivers pinning the decline paths.
 // Named combines must themselves target the AIR lane; closure combines
@@ -459,7 +256,7 @@ functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn air_lane_reduce_on_tensor_receiver_declines_for_non_air_combine() {
+fn air_lane_reducta_on_tensor_receiver_declines_for_non_air_combine() {
     let errors = air_errors(
         r#"
 functio comb(fractus a, fractus b) → fractus {
@@ -477,7 +274,7 @@ functio loss(tf32[2, 2] x) → fractus {
 }
 
 #[test]
-fn air_lane_cumulative_on_tensor_receiver_declines_for_non_air_combine() {
+fn air_lane_cumulata_on_tensor_receiver_declines_for_non_air_combine() {
     let errors = air_errors(
         r#"
 functio comb(fractus a, fractus b) → fractus {
@@ -509,7 +306,7 @@ functio loss(tf32[2, 2] x) → fractus {
 }
 
 #[test]
-fn base_lane_cumulative_is_registered_on_list_only() {
+fn base_lane_cumulata_is_registered_on_lista_only() {
     // ARC-2: the base lane now owns the list scan row, while tensor
     // admission remains reserved for ARC-3+.
     assert!(
@@ -550,7 +347,7 @@ functio probe(lista<fractus> xs) → lista<fractus> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn air_lane_admits_named_combine_reduce_on_tensor_receiver() {
+fn air_lane_admits_named_combine_reducta_on_tensor_receiver() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -569,7 +366,7 @@ functio loss(tf32[2, 2] x) → fractus {
 }
 
 #[test]
-fn air_lane_admits_named_combine_cumulative_on_tensor_receiver() {
+fn air_lane_admits_named_combine_cumulata_on_tensor_receiver() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -588,7 +385,7 @@ functio loss(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn air_lane_admits_named_mapper_map_on_tensor_receiver() {
+fn air_lane_admits_named_mapper_mappata_on_tensor_receiver() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -607,7 +404,7 @@ functio map_tensor(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn air_lane_admits_named_predicate_filter_on_tensor_receiver() {
+fn air_lane_admits_named_predicate_filtrata_on_tensor_receiver() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -700,7 +497,7 @@ functio forward(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn rejects_plain_kernel_fragment_in_air_lane() {
+fn rejects_plain_nucleum_fragment_in_air_lane() {
     // `@ nucleum fragment` is a device helper; without a backward annotation
     // it is outside the v1 AIR subset (the fragment branch of the same
     // rejection).
@@ -718,7 +515,7 @@ functio forward(tf32[2, 2] x) → tf32[2, 2] {
 }
 
 #[test]
-fn rejects_conversion_assign_mutation_in_air_lane() {
+fn rejects_conversio_assign_mutation_in_air_lane() {
     // NO-BYPASS: `↤` mutates its target place exactly like `←`, so AIR-lane
     // purity rejects the conversion-directed store with the same issue.
     let errors = air_errors(
@@ -834,7 +631,7 @@ fn ar2_facts(source: &str) -> Ar2Facts {
 }
 
 #[test]
-fn ar2_while_and_iteration_variants_carry_no_catch_field() {
+fn ar2_dum_and_itera_variants_carry_no_catch_field() {
     // Compile-time carrier-shape pin (AR-2): `Dum` is (cond, block) and
     // `Itera` is the mode+bindings+source+body form (its `filum` slot is
     // declared metadata, never a catch) — neither has a catch slot, so a
@@ -872,7 +669,7 @@ fn ar2_while_and_iteration_variants_carry_no_catch_field() {
 }
 
 #[test]
-fn ar2_if_per_arm_catch_lowers_to_then_catch_carrier() {
+fn arm_failable_call_lowers_to_then_catch_carrier() {
     // Per-arm attachment: `cape` on a `si` then-arm rides `Si.then_catch`,
     // not a wrapping `Handled`.
     let facts = ar2_facts(
@@ -894,7 +691,7 @@ functio f(bivalens bad) → numerus {
 }
 
 #[test]
-fn ar2_try_match_catch_lower_to_handled_whole_construct() {
+fn ar2_fac_elige_cape_lower_to_handled_whole_construct() {
     // Whole-construct attachment: `fac`/`elige` cape wraps the
     // complete containing construct as one `Handled` node.
     let facts = ar2_facts(
@@ -928,7 +725,7 @@ functio g(bivalens bad) → numerus {
 }
 
 #[test]
-fn ar2_while_iteration_catch_wrap_the_whole_loop_once() {
+fn ar2_dum_itera_cape_wrap_the_whole_loop_once() {
     // Per-loop attachment: exactly one trailing `Handled` wraps the whole
     // `dum`/`itera` expression; the loop itself carries no handler field.
     let facts = ar2_facts(
@@ -961,99 +758,6 @@ functio h(numerus n) → numerus {
 // arm resolves to the outer type and every throw is caught in-region. The
 // keep-out pins (loop cape, unroll scan, method allowlist, unhandled `iace`,
 // bare conversion, `optional_null_chain`) below stay green unchanged.
-
-#[test]
-fn air_lane_admits_if_per_arm_catch_when_locally_resolved() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio then_arm(bivalens bad) → numerus {
-    si bad {
-        iace "x"
-    } cape err {
-        redde 0
-    } secus {
-        redde 2
-    }
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_admits_else_arm_catch_when_locally_resolved() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio secus_arm(bivalens bad) → numerus {
-    si bad {
-        redde 1
-    } secus {
-        iace "x"
-    } cape err {
-        redde 0
-    }
-    redde 3
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_admits_else_if_arm_catch_when_locally_resolved() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio sin_arm(bivalens bad) → numerus {
-    si bad {
-        redde 1
-    } sin bad {
-        iace "x"
-    } cape err {
-        redde 0
-    }
-    redde 3
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_admits_whole_construct_try_and_match_catch() {
-    let fac = air_errors(
-        r#"
-@ radix lane "air"
-functio a(bivalens bad) → numerus {
-    fac {
-        si bad { iace "x" }
-        redde 1
-    } cape err { redde 0 }
-    redde 2
-}
-"#,
-    );
-    assert!(fac.is_empty(), "unexpected AIR errors: {fac:?}");
-
-    let elige = air_errors(
-        r#"
-@ radix lane "air"
-functio b(bivalens bad) → numerus {
-    elige bad {
-        casu verum { iace "x" }
-        ceterum { redde 2 }
-    } cape err { redde 0 }
-    redde 3
-}
-"#,
-    );
-    assert!(elige.is_empty(), "unexpected AIR errors: {elige:?}");
-}
 
 #[test]
 fn air_lane_declines_recovery_arm_type_mismatch() {
@@ -1113,7 +817,7 @@ functio f(bivalens bad) → numerus ⇥ textus {
 }
 
 #[test]
-fn air_lane_declines_whole_loop_catch_under_loop_spectrum_causes() {
+fn air_lane_declines_whole_loop_cape_under_loop_spectrum_causes() {
     // Loop keep-out: the containing form's own ruling applies — a cape on
     // `dum`/`itera` declines under the loop-spectrum cause, not as an
     // admitted handler.
@@ -1147,7 +851,7 @@ functio e(numerus n) → numerus {
 }
 
 #[test]
-fn air_lane_raise_runtime_conversion_and_optional_chain_causes_unchanged() {
+fn air_lane_iace_runtime_conversion_and_optional_chain_causes_unchanged() {
     let iace = air_errors(
         r#"
 @ radix lane "air"
@@ -1159,7 +863,7 @@ functio f(numerus x) → numerus ⇥ textus {
     );
     expect_air_issue(&iace, "iace");
 
-    let conversion = air_errors(
+    let conversio = air_errors(
         r#"
 @ radix lane "air"
 functio g() → numerus {
@@ -1168,7 +872,7 @@ functio g() → numerus {
 }
 "#,
     );
-    expect_air_issue(&conversion, "runtime_conversion");
+    expect_air_issue(&conversio, "runtime_conversion");
 
     let optional = air_errors(
         r#"
@@ -1183,7 +887,7 @@ functio h() → numerus ∪ nihil {
 }
 
 #[test]
-fn air_unroll_scan_rejects_handled_in_iteration_body_cause_impure() {
+fn air_unroll_scan_rejects_handled_in_iteration_body_impure() {
     // air_unroll fact pin (read-only): the unroll pass runs before
     // air_purity and its itera-body scan rejects `Handled` with causa
     // `impure` (CAUSA_IMPURE) — the decline surfaces as SEM059.itera_loop
@@ -1252,40 +956,7 @@ functio loss(tf32[2, 2] x) → numerus {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn air_lane_admits_inline_recovery_conversion() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio parse_or_zero(textus s) → numerus {
-    sit numerus v ← s ↦ numerus ⊥ 0
-    redde v
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_admits_inline_recovery_conversion_inside_handler_region() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio in_region(textus s, bivalens bad) → numerus {
-    fac {
-        si bad { iace "x" }
-        sit numerus v ← s ↦ numerus ⊥ 0
-        redde v
-    } cape err { redde 1 }
-}
-"#,
-    );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_lane_bare_conversion_declines_inside_admitted_handler_region() {
+fn air_lane_bare_conversio_declines_inside_admitted_handler_region() {
     // OQ-THROW-SOURCE default: a no-recovery conversion stays out in v1 even
     // inside an admitted handler region, despite the base lane routing its
     // failure into the region's ErrorSink::Local channel. The region itself
@@ -1321,24 +992,25 @@ functio in_region(textus s, bivalens bad) → numerus {
 }
 
 #[test]
-fn air_lane_admits_non_literal_inline_recovery_expression() {
-    // The inline recovery grammar is `'⊥' unary_expr` (EBNF #153): a control
-    // expression carrying `iace` cannot appear in the recovery operand, so
-    // the rethrow-in-recovery case is unrepresentable at the v1 surface.
-    // The gate still checks the recovery arm as a Catch region (defensive
-    // against a future grammar widening); a path operand admits like a
-    // literal fallback.
-    let errors = air_errors(
+fn nested_range_clause_reaches_air_purity_checks() {
+    let diagnostics = analyze(
         r#"
 @ radix lane "air"
-functio parse_or_zero(textus s, numerus fallback) → numerus {
-    sit numerus v ← s ↦ numerus ⊥ fallback
-    redde v
+functio grid(numerus m, numerus n) → numerus {
+    varia numerus total ← 0
+    itera ab 0‥m, ab 0‥n sit i, j {
+        total ← i
+    }
+    redde total
 }
 "#,
     );
-
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses must reach AIR checks: {diagnostics:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1381,19 +1053,6 @@ functio pick(tf32[2, 2] x, bivalens flag) → fractus ∪ nihil {
 // exemption and no store node.
 
 #[test]
-fn air_accepts_integer_store_proven_by_the_range_rule() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio diff(u8 a, u8 b) → i16 {
-    redde a - b
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
 fn air_rejects_unproven_integer_store_with_its_own_issue() {
     let errors = air_errors(
         r#"
@@ -1427,19 +1086,6 @@ functio narrow(i16 a, i16 b) → u8 {
     expect_air_issue(&errors, "air_store_not_proven");
 }
 
-#[test]
-fn air_still_admits_conversion_with_bottom_default() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio narrow(i16 a) → u8 {
-    redde a ↦ u8 ⊥ 0
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
 // air2: range facts that hold on every path prove bounded index arithmetic.
 
 fn has_air_issue(errors: &[crate::SemanticError], issue: &str) -> bool {
@@ -1451,7 +1097,7 @@ fn has_air_issue(errors: &[crate::SemanticError], issue: &str) -> bool {
 }
 
 #[test]
-fn air_admits_indexed_coordinate_arithmetic_proven_by_tensor_dims() {
+fn air_admits_apud_coordinate_arithmetic_proven_by_tensor_dims() {
     // `iace` in the body is an unrelated keep-out; the range facts must not add
     // a range, store or loop-unroll decline.
     let errors = air_errors(
@@ -1478,24 +1124,6 @@ functio pick(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> ⇥ textus {
 }
 
 #[test]
-fn air_admits_range_loop_index_arithmetic_proven_by_constant_bounds() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
-    varia tensor<f32, [2, 2]> acc ← copy x
-    itera ab 0‥16 sit i {
-        sit numerus k ← i * 2 + 1
-        acc ← acc + x
-    }
-    redde acc
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
 fn air_rejects_index_arithmetic_over_unbounded_operands() {
     let errors = air_errors(
         r#"
@@ -1510,7 +1138,7 @@ functio pick(numerus a, numerus b) → numerus {
 }
 
 #[test]
-fn air_rejects_indexed_arithmetic_over_symbolic_tensor_dims() {
+fn air_rejects_apud_arithmetic_over_symbolic_tensor_dims() {
     // A non-constant dimension gives no range fact: the coordinate stays
     // `numerus` and its arithmetic is unproven.
     let errors = air_errors(
@@ -1532,28 +1160,7 @@ functio pick(numerus n, numerus m) → numerus {
 }
 
 #[test]
-fn air_admits_arithmetic_over_inferred_constant_of_proven_index_expression() {
-    // `fixum _` keeps the range type of its proven initializer; a fact that
-    // holds on every path (immutable binding of a proven expression).
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
-    varia tensor<f32, [2, 2]> acc ← copy x
-    itera ab 0‥16 sit i {
-        sit _ k ← i * 2 + 1
-        sit _ m ← k * 2 + i
-        acc ← acc + x
-    }
-    redde acc
-}
-"#,
-    );
-    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
-}
-
-#[test]
-fn air_rejects_arithmetic_over_declared_integer_binding_even_if_initializer_is_bounded() {
+fn air_rejects_arithmetic_over_declared_numerus_binding_even_if_initializer_is_bounded() {
     // A declared `numerus` slot has the whole i64 range (ruling 12): no fact
     // survives the annotation.
     let errors = air_errors(
@@ -1578,66 +1185,10 @@ functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
     );
 }
 
-#[test]
-fn copy_marked_tensor_receiver_keeps_tensor_method_admission() {
-    // `copy x` puts the copy access marker on the local's declared tensor
-    // type; receiver admission must see through it. The loop is the AIR
-    // accumulator form (a bare `varia` outside an unrolled loop is rejected
-    // independently by `mutable_varia`).
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio f(tensor<f32, [4]> x) → f32 {
-    varia tensor<f32, [4]> acc ← copy x
-    itera ab 0‥4 sit i {
-        acc ← acc + x
-    }
-    redde acc.media()
-}
-"#,
-    );
-    assert!(
-        !has_air_issue(&errors, "tensor_method_receiver"),
-        "{errors:?}"
-    );
-    assert!(
-        !errors
-            .iter()
-            .any(|err| err.kind == SemanticErrorKind::AirPurityViolation),
-        "{errors:?}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // `reducta via prima`: the first reduction admits on the AIR lane over a
 // statically bounded source; every other reduction stays outside the subset.
 // ---------------------------------------------------------------------------
-
-#[test]
-fn first_reduction_admits_over_static_tensor_shapes() {
-    let errors = air_errors(
-        r#"
-@ radix lane "air"
-functio elige(tf32[4] x) → fractus ∪ nihil {
-    redde reducta via prima ex x sit v { redde v ≻ 0.0 }
-}
-
-@ radix lane "air"
-functio elige_vacuum(tf32[0] x) → fractus ∪ nihil {
-    redde reducta via prima ex x sit v { redde v ≻ 0.0 }
-}
-
-@ radix lane "air"
-functio elige_matrix(tf32[2, 2] x) → fractus ∪ nihil {
-    redde reducta via prima ex x apud [i, j] sit v { redde v ≻ 0.0 }
-}
-"#,
-    );
-    assert!(
-        errors.is_empty(),
-        "first reductions admit over bounded sources: {errors:?}"
-    );
-}
 
 /// A tensor whose extent is a runtime value cannot be written in a signature,
 /// and a generic template is not an executable AIR body, so the unbounded

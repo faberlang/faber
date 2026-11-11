@@ -47,6 +47,7 @@ fn first_error_identity(stderr: &str) -> Option<&str> {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps norma-integration"]
 fn norma_integration_packages_pass_faber_check() {
     let root = integration_root();
     let mut failures = Vec::new();

@@ -22,8 +22,9 @@ pub struct FacBatchCodemod {
 /// Replace only legacy `fac` modifier tokens with the reader pack's `batch` spelling.
 ///
 /// `source` is a whole document (optional frontmatter included); `pack` is its resolved reader
-/// locale. Lexical and parse errors refuse the complete rewrite. The parsed body is used to
-/// identify keyword identities, and the authored token spans—not text searching or HIR emission—
+/// locale. Lexical and structural parse errors refuse the complete rewrite; name-level locale
+/// hints with preserved identifier syntax do not. The parsed body is used to identify keyword
+/// identities, and the authored token spans—not text searching or HIR emission—
 /// determine the bytes replaced. A successful output is idempotent with the same reader pack.
 ///
 /// # Errors
@@ -72,7 +73,21 @@ fn legacy_modifier_offsets(pack: &LocalePack, body: &str) -> Result<Vec<crate::l
     let tokens: Vec<Token> = lexed.tokens.clone();
     let identities = lexed.reader_keyword_latin_keys.clone();
     let parsed = parser::parse_with_options(lexed, parser::ParseOptions { allow_bodyless_functions: true });
-    if !parsed.errors.is_empty() || parsed.program.is_none() {
+    // This is a structural, byte-preserving rewrite, not a name/locale admission check.
+    // A foreign keyword hint retains the original identifier syntax, so it must not
+    // prevent an unrelated `do all` migration. Genuine syntax errors still refuse.
+    let has_syntax_errors = parsed.errors.iter().any(|error| {
+        let is_keyword_hint = error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_keyword");
+        let syntax_preserved = error
+            .args
+            .iter()
+            .any(|arg| arg.name == "recovery" && arg.value == "identifier");
+        !is_keyword_hint || !syntax_preserved
+    });
+    if has_syntax_errors || parsed.program.is_none() {
         return Err(format!("source does not parse ({} error(s))", parsed.errors.len()));
     }
 

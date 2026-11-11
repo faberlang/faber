@@ -25,6 +25,15 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+fn run_device(source: &Path, device: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", device])
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber device route")
+}
+
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
 fn golden_section(case: &str) -> Option<Vec<u8>> {
     let source = fs::read_to_string(
@@ -62,6 +71,14 @@ fn first_error_code(stderr: &str) -> Option<&str> {
     })
 }
 
+fn first_error_issue(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        identity.split_once(':').map(|(_, issue)| issue)
+    })
+}
+
 fn assert_refused(source: &Path, shape: &str) {
     let jit = run(source, "clif-jit");
     let object = Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -84,6 +101,52 @@ fn assert_refused(source: &Path, shape: &str) {
 }
 
 #[test]
+fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
+    let case = "method/tensor/arithmetic-matmul";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
+    let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit"])
+        .arg(&source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run clif-jit");
+    assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "{case}: jit matches the runner");
+}
+
+#[test]
+fn corpus_tensor_mean_refuses_by_target_name_when_the_clif_route_cannot_run_it() {
+    let case = "method/tensor/arithmetic-reduction";
+    let issue = "clif_jit_tensor_mean_unsupported";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
+    let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit"])
+        .arg(&source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run clif-jit");
+    assert_eq!(jit.status.code(), Some(65), "{case}: {jit:?}");
+    assert!(jit.stdout.is_empty(), "{case}: refusal precedes execution");
+    assert_eq!(
+        first_error_issue(&String::from_utf8_lossy(&jit.stderr)),
+        Some(issue),
+        "{case}: target refusal names the unsupported method"
+    );
+}
+
+#[test]
 fn corpus_optional_parameter_omissions_match_the_runner() {
     for (case, stdout) in [
         ("keyword/functio/sponte-vel", None),
@@ -103,6 +166,32 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
         let expected = stdout.map_or_else(|| golden(case), |text| text.as_bytes().to_vec());
         assert_eq!(runner.stdout, expected, "{case}: runner oracle");
         assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT parity");
+    }
+}
+
+// The device routes run through the device runtime; a build without it (the public export)
+// sends `--device` to the runner and refuses kernel programs, so there is no route to compare.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
+    let case = "operator-group/modulus-u64/u64-host-jit-miscompile";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let expected = golden(case);
+    let reference = run(&source, "runner");
+    assert_eq!(reference.status.code(), Some(0), "reference: {reference:?}");
+    assert_eq!(reference.stdout, expected, "reference oracle");
+
+    for device in ["cpu", "metal"] {
+        let output = run_device(&source, device);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if device == "metal" && stderr.contains("E_DEVICE_UNAVAILABLE") {
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(0), "{device}: {output:?}");
+        assert_eq!(output.stdout, expected, "{device} host/device route");
     }
 }
 
@@ -154,17 +243,17 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     }
     let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
-    #[cfg(feature = "device-runtime")]
-    {
-        assert!(!runner.status.success());
-        assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
-    }
-    #[cfg(not(feature = "device-runtime"))]
+    // Some runner builds now accept this AIR-only exemplar. The remaining listed lowering gaps
+    // above still prove the refusal boundary; this case applies only where the runner declines it.
     if runner.status.success() {
-        // The public runner no longer refuses this corpus exemplar; the lowering-gap
-        // refusals above remain the portable part of this regression.
         return;
     }
+    let runner_stderr = String::from_utf8_lossy(&runner.stderr);
+    assert!(
+        runner_stderr.contains("TARGETLANE001")
+            || runner_stderr.contains("unsupported MIR lowering"),
+        "the reference route must refuse this unsupported AIR shape by name: {runner_stderr}"
+    );
     let output = run(&source, "clif-jit");
     assert_eq!(output.status.code(), Some(65));
     assert!(

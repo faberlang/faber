@@ -20,6 +20,7 @@ fn run_mir(args: &[&str]) -> (bool, String, String) {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn mir_reads_plain_english_source_without_frontmatter() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("plain.fab");
@@ -34,6 +35,7 @@ fn mir_reads_plain_english_source_without_frontmatter() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn mir_keeps_a_files_own_frontmatter_locale() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("latin.fab");
@@ -52,6 +54,7 @@ fn mir_keeps_a_files_own_frontmatter_locale() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn mir_reads_plain_english_source_on_stdin() {
     use std::io::Write;
     let binary = super::format_test::faber_binary()

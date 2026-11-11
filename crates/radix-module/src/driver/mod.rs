@@ -601,6 +601,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.types,
                 &analysis.interner,
                 cli_program,
+                &analysis.presentation,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {
@@ -1377,7 +1378,12 @@ fn generate_clif_output(
     };
     match engine {
         crate::ClifEngine::Object => {
-            let object = radix_mir_clif::emit_object(&mir.validated, &mir.interner).map_err(codegen_error)?;
+            // The empty route binds the runtime archive's host-tensor entries
+            // (dense tensor values, the tensor collection and arithmetic
+            // operations); kernel dispatch stays refused by name.
+            let route = radix_mir_clif::capability::DeviceRoute::default();
+            let object = radix_mir_clif::emit_object_with_device(&mir.validated, &mir.interner, &route)
+                .map_err(codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
         crate::ClifEngine::Jit(runtime) => {

@@ -1,5 +1,5 @@
 use super::*;
-use radix_types::{DefId, Primitive, RuntimeExtentId, SemanticParamMode};
+use radix_types::{BitsWidth, DefId, IndexExpr, Primitive, RuntimeExtentId, SemanticParamMode};
 
 /// Build a self-referential Alias: `Alias(_, TypeId(n))` interned at index `n`.
 fn self_cyclic_alias(types: &mut TypeTable, def: u32) -> TypeId {
@@ -122,6 +122,75 @@ fn shared_alias_in_map_still_binds() {
         bindings.get(&Symbol(3)).copied().map(MirType::semantic_id),
         Some(text)
     );
+}
+
+#[test]
+fn bounded_byte_list_witness_binds_generic_container() {
+    let mut types = TypeTable::new();
+    let type_param = Symbol(201);
+    let size_param = Symbol(202);
+    let element = types.intern(Type::Param(type_param));
+    let formal_capacity = types.intern_index(IndexExpr::Param(size_param));
+    let actual_capacity = types.intern_index(IndexExpr::Literal(3));
+    let expected = types.bounded_array(element, formal_capacity);
+    let actual = types.bounded_octeti(actual_capacity);
+    let byte_element = types.bits(BitsWidth::B8);
+    let mut type_bindings = MirGenericBindings::default();
+    let mut shape_bindings = MirShapeBindings::default();
+
+    assert!(bind_generic_type_witness_with_shapes(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut type_bindings,
+        &mut shape_bindings,
+    ));
+    assert_eq!(
+        type_bindings
+            .get(&type_param)
+            .copied()
+            .map(MirType::semantic_id),
+        Some(byte_element)
+    );
+    assert_eq!(
+        shape_bindings.get(&size_param).copied(),
+        Some(actual_capacity)
+    );
+}
+
+#[test]
+fn generic_bounded_byte_list_instantiation_uses_byte_buffer_carrier() {
+    let mut types = TypeTable::new();
+    let type_param = Symbol(301);
+    let size_param = Symbol(302);
+    let element = types.intern(Type::Param(type_param));
+    let formal_capacity = types.intern_index(IndexExpr::Param(size_param));
+    let generic = types.bounded_array(element, formal_capacity);
+    let byte_element = types.bits(BitsWidth::B8);
+    let capacity = types.intern_index(IndexExpr::Literal(3));
+    let mut type_bindings = MirGenericBindings::default();
+    type_bindings.insert(type_param, MirType::semantic(byte_element));
+    let mut shape_bindings = MirShapeBindings::default();
+    shape_bindings.insert(size_param, capacity);
+
+    let instantiated = instantiate_generic_type_with_shapes(
+        &mut types,
+        MirType::semantic(generic),
+        &type_bindings,
+        &shape_bindings,
+        Span::default(),
+    )
+    .expect("bounded byte-list generic should instantiate");
+    let Type::BoundedOcteti {
+        capacity: actual_capacity,
+    } = types.get(instantiated.semantic_id())
+    else {
+        panic!(
+            "b8 generic bounded list lost its octeti carrier: {:?}",
+            types.get(instantiated.semantic_id())
+        );
+    };
+    assert!(types.index_equals(*actual_capacity, capacity));
 }
 
 #[test]

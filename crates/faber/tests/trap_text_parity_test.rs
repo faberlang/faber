@@ -368,7 +368,16 @@ fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, St
         "runner run",
         budget,
     );
-    (output.status.code(), first_stderr_line(&output.stderr))
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let receipt = "engine: runner (explicit reference)\n";
+    assert!(
+        stderr.starts_with(receipt),
+        "{case}: explicit reference route receipt missing: {stderr}"
+    );
+    (
+        output.status.code(),
+        first_stderr_line(stderr[receipt.len()..].as_bytes()),
+    )
 }
 
 fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Option<i32>, String) {
@@ -394,6 +403,7 @@ fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Optio
 
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn reader_wait_is_bounded_when_a_descendant_holds_the_output_pipe() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -434,6 +444,7 @@ fn reader_wait_is_bounded_when_a_descendant_holds_the_output_pipe() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc; run with scripta/toolchain-tests"]
 fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() {
     let _ = fs::remove_file(progress_log());
     let budget = Budget::start();

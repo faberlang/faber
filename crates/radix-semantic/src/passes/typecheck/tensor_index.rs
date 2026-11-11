@@ -88,8 +88,8 @@ fn is_tensor_matmul(method_name: &str) -> bool {
 
 /// Record initializer evidence under a local definition from the current analysis.
 ///
-/// Expression-only lists and witnessed paths contribute a collection length, independent
-/// of element values or types. Unsigned integer-literal lists and witnessed paths also
+/// Expression-only lists and witnessed immutable paths contribute a collection length,
+/// independent of element values or types. Unsigned integer-literal lists and witnessed paths also
 /// contribute shape tuples. The initializer must already have been checked by `stmt`;
 /// this helper does not validate its type, mutability, or a later write.
 ///
@@ -740,10 +740,12 @@ pub(super) fn conversion_value_shape_target(
     // Only a list-typed binding is a value shape; a scalar extent keeps the
     // scalar-extent reading of the same index form.
     let binding = checker.lookup_binding(def_id)?;
-    if !crate::numeric_width::is_integer_index_vector(
-        checker.types,
-        checker.resolve_inferred_type(binding.ty),
-    ) {
+    if binding.mutable
+        || !crate::numeric_width::is_integer_index_vector(
+            checker.types,
+            checker.resolve_inferred_type(binding.ty),
+        )
+    {
         return None;
     }
     let witness = checker.shape_witnesses.get(&def_id).copied()?;
@@ -850,8 +852,14 @@ fn static_tensor_element_count(checker: &mut TypeChecker<'_>, ty: TypeId) -> Opt
     })
 }
 
-/// Count expression-only list elements, or recover a binding's recorded count.
+/// Count expression-only list elements, or recover an immutable binding's recorded count.
 /// Spread/inference elements and other expression forms have no static count here.
+///
+/// A mutable binding's entry is only its initializer's count: a later store or call may
+/// have changed the live length, so it is never read, directly or by copying it into
+/// another binding. An immutable binding gets an entry only from a literal or another
+/// immutable binding, and deep `const` refuses writable sharing of that list, so its
+/// count stays exact without any invalidation.
 fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Array(elements)
@@ -861,7 +869,9 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
         {
             u64::try_from(elements.len()).ok()
         }
-        HirExpressionKind::Path(def_id) => checker.static_collection_lengths.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.static_collection_lengths.get(def_id).copied()
+        }
         _ => None,
     }
 }
@@ -955,9 +965,10 @@ pub(super) fn classify_static_index_range(
         let out_of_bounds = |value: i128| {
             value < 0 || u128::try_from(value).map_or(true, |value| value >= u128::from(bound))
         };
-        if out_of_bounds(start) || out_of_bounds(end_eff - 1) {
+        let last = end_eff.saturating_sub(1);
+        if out_of_bounds(start) || out_of_bounds(last) {
             return StaticIndexRange::OutOfRange {
-                indices: vec![start, end_eff - 1],
+                indices: vec![start, last],
                 bound,
                 axis: 0,
             };
@@ -1988,7 +1999,9 @@ fn static_number_list_index(
             }
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
-        HirExpressionKind::Path(def_id) => checker.shape_witnesses.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.shape_witnesses.get(def_id).copied()
+        }
         _ => None,
     }
 }
@@ -2333,7 +2346,9 @@ fn shape_list_index(checker: &mut TypeChecker<'_>, expr: &HirExpression) -> Opti
             }
             Some(checker.types.intern_index(IndexExpr::Tuple(dims)))
         }
-        HirExpressionKind::Path(def_id) => checker.shape_witnesses.get(def_id).copied(),
+        HirExpressionKind::Path(def_id) if !checker.path_binding_is_mutable(expr) => {
+            checker.shape_witnesses.get(def_id).copied()
+        }
         _ => None,
     }
 }

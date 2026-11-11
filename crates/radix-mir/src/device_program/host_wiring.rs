@@ -275,6 +275,20 @@ impl HostWiring {
             .any(|&host| self.is_before_unopposed_in(host, first, second))
     }
 
+    /// Callers that independently establish an unopposed order for this kernel pair.
+    #[must_use]
+    pub(super) fn unopposed_callers(
+        &self,
+        first: MirFunctionId,
+        second: MirFunctionId,
+    ) -> Vec<MirFunctionId> {
+        self.orders
+            .keys()
+            .copied()
+            .filter(|&host| self.is_before_unopposed_in(host, first, second))
+            .collect()
+    }
+
     /// Whether one caller supplies both an RPO-before pair and a reachable-after pair.
     ///
     /// Both facts must belong to `host`, but they may come from different call-site pairs of the

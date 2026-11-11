@@ -10,8 +10,8 @@
 //! Compilation first returns an image or an unprinted failure. The explicit JIT
 //! command reports failures and never falls back. The command layer may also try
 //! the default engine for eligible runs: a host compile-time decline returns a
-//! [`DefaultDecline`] for the route policy to refuse or, for other reasons, announce
-//! before interpretation. Once an image starts, no fallback is possible; retrying
+//! [`DefaultDecline`] for the route policy to refuse. Nothing here ever hands a program to the
+//! interpreter. Once an image starts, no fallback is possible; retrying
 //! would duplicate program output and effects.
 //!
 //! Accepted images keep their executable code alive across the runtime call.
@@ -205,20 +205,19 @@ pub fn cmd_run_clif_jit(
 /// How the default engine left a run it did not execute on the JIT.
 ///
 /// Only a compile-time outcome produces one of these; an accepted image owns the process and never
-/// returns. Except for [`DefaultDecline::Interpreted`], the caller then interprets the input
-/// exactly as the ordinary MIR-runner fallback does.
+/// returns. No variant runs the program on the interpreter.
 #[derive(Debug)]
 pub enum DefaultDecline {
-    /// The JIT, or its kernel-package route, declined. The caller reports the reason; host JIT
-    /// declines are refused by default, while other reasons can lead to interpretation.
+    /// The JIT, or its kernel-package route, declined. The caller refuses the run with `ENGINE001`
+    /// naming the reason.
     Announce(crate::engine_route::HostFallback),
     /// There is nothing to announce: the input does not compile or configure, or its device cannot
-    /// be admitted, and the interpreter route reports that failure itself without running anything.
+    /// be admitted, and the interpreter route reports that failure itself without running anything
+    /// (its execution gate stays closed).
     Silent,
-    /// The kernel-package route prepared the package and completed its interpreted execution over
-    /// that preparation. Holds the run's outcome: the caller reports a failure, as the interpreted
-    /// device route does, and must not run the input again.
-    Interpreted(Result<(), Vec<Diagnostic>>),
+    /// The kernel-package route refused the run over its own preparation (the JIT declined the host
+    /// half of a kernel program). The caller reports these diagnostics and exits.
+    Refused(Vec<Diagnostic>),
 }
 
 /// How a device failure raised while the JIT image runs is rendered: the same diagnostic mode and
@@ -240,9 +239,6 @@ pub struct KernelRouting<'a> {
     pub selection: radix::program::mir::DeviceSelection,
     /// CPU workers and partitions the device session is opened with.
     pub shape: crate::package::mir::CpuDeviceShape,
-    /// Product setup the interpreter route would perform before it starts. A host JIT decline is
-    /// refused before this setup under the default policy.
-    pub before_interpreter: &'a dyn Fn(),
     /// Why the JIT must prepare this unit like the interpreter's package route (it declares an
     /// `@ cli` entry, or is a lone file importing a sibling module), or `None`. A kernel-free
     /// program is then compiled over that preparation instead of the generic compile, which binds
@@ -259,7 +255,11 @@ pub struct KernelRouting<'a> {
     #[cfg(feature = "device-runtime")]
     pub stats_reporter: Option<
         std::rc::Rc<
-            dyn Fn(crate::package::mir::DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>),
+            dyn Fn(
+                crate::package::mir::DeviceRunReceipt,
+                Option<radix_mir_runner::RunnerStats>,
+                i32,
+            ),
         >,
     >,
 }
@@ -272,9 +272,8 @@ pub struct KernelRouting<'a> {
 /// partition shape. Any other program compiles through the same route as [`cmd_run_clif_jit`].
 /// When the compiler returns a JIT image the program runs exactly as the explicit target runs
 /// it and this function never returns. A [`DefaultDecline`] means the lane declined at compile
-/// time and nothing program-visible has run; host JIT declines are refused by the caller, while
-/// other reasons may select the MIR interpreter. [`DefaultDecline::Interpreted`] carries a kernel
-/// package route's already-completed interpreter outcome. The route is decided only from the
+/// time and nothing program-visible has run; the caller refuses every decline it names.
+/// [`DefaultDecline::Refused`] carries the kernel package route's own refusal. The route is decided only from the
 /// compile-time result: a program that accepted and then trapped or exited
 /// nonzero on the JIT owns its process inside `run_image` and is never re-run, so there is no
 /// double output and no second side effect.
@@ -374,7 +373,7 @@ enum KernelEntry<'a> {
         /// The entry declares an `@ cli` surface the JIT must bind.
         package_prep: bool,
     },
-    /// The default engine: a refused host half is announced and interpreted.
+    /// The default engine: a refused host half is refused with `ENGINE001`.
     Default {
         /// The resolved device facts and interpreter setup.
         routing: &'a KernelRouting<'a>,
@@ -428,7 +427,6 @@ fn try_kernel_route(
                 routing.shape,
                 note,
                 routing.rendering,
-                routing.before_interpreter,
                 routing.package_prep.is_some(),
                 routing.stats_reporter.clone(),
             ) {
@@ -437,7 +435,9 @@ fn try_kernel_route(
                 )),
                 DefaultKernelRoute::NotClaimed => Ok(()),
                 DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
-                DefaultKernelRoute::Interpreted(result) => Err(DefaultDecline::Interpreted(result)),
+                DefaultKernelRoute::Refused(diagnostics) => {
+                    Err(DefaultDecline::Refused(diagnostics))
+                }
                 DefaultKernelRoute::HostDeclined(diagnostics) => Err(DefaultDecline::Announce(
                     crate::engine_route::HostFallback::JitDeclined(
                         diagnostics.first().map_or_else(

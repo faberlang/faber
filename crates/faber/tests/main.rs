@@ -28,6 +28,7 @@ mod fhir_integration_test;
 mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
+mod host_copy_into_device_route_test;
 mod hygiene;
 #[cfg(feature = "device")]
 mod kernel_clusters;
@@ -49,6 +50,7 @@ mod norma_value_missing_key_test;
 mod norma_vector_test;
 mod public_cut_target_gate_test;
 mod run_default_engine_test;
+mod run_host_tensor_jit_test;
 mod run_integration_test;
 mod run_target_test;
 mod runtime_rowops_source;

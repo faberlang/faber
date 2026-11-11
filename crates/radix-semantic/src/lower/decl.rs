@@ -411,7 +411,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -535,7 +535,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size: HirLocal::size_flags(false, false),
+                        size: radix_hir::HirLocalSize::None,
                     }),
                     span,
                 },
@@ -677,7 +677,9 @@ impl Lowerer<'_> {
                 true,
                 Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
             );
-            self.bind_local(lowered.name, lowered.def_id);
+            if self.interner.resolve(lowered.name) != "?" {
+                self.bind_local(lowered.name, lowered.def_id);
+            }
             self.parameter_ordinals
                 .insert(lowered.def_id, u32::try_from(ordinal).unwrap_or(u32::MAX));
             params.push(lowered);
@@ -1036,7 +1038,9 @@ impl Lowerer<'_> {
         // order so earlier parameters can appear in later dependent signature positions.
         self.push_scope();
         for param in &params {
-            self.bind_local(param.name, param.def_id);
+            if self.interner.resolve(param.name) != "?" {
+                self.bind_local(param.name, param.def_id);
+            }
         }
         let prev_ego = self.current_ego_struct;
         self.current_ego_struct = Some(struct_def_id);

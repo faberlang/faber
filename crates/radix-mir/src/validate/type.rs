@@ -64,8 +64,8 @@ impl Validator<'_, '_> {
     /// Records carry their fields directly; structs and applied structs need the
     /// context maps. Map/ledger fields are text keys, enum fields must agree on
     /// every variant, and handler-message/unknown bases have special treatment.
-    /// Applied arguments must all be types: a size argument returns `None`
-    /// without a diagnostic here. A key mismatch can still return a value type.
+    /// Applied fields substitute both type and size arguments in declaration order.
+    /// A key mismatch can still return a value type.
     /// Unlike variant-parent lookup, this dispatch does not peel aliases or
     /// references. Producer normalization must supply a supported base directly.
     pub(crate) fn project_field(
@@ -133,26 +133,21 @@ impl Validator<'_, '_> {
                     );
                     return None;
                 }
-                let type_args = args
-                    .into_iter()
-                    .map(|arg| match arg {
-                        radix_types::AppliedArg::Type(id) => Some(id),
-                        radix_types::AppliedArg::Size(_) => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let bindings = params
-                    .iter()
-                    .copied()
-                    .zip(type_args.into_iter().map(MirType::semantic))
-                    .collect::<MirGenericBindings>();
-                self.instantiate_existing(
-                    raw_field_ty,
-                    &bindings,
-                    &MirShapeBindings::default(),
-                    span,
-                )
-                .map_err(|error| self.error(error.span, error.message))
-                .ok()
+                let mut bindings = MirGenericBindings::default();
+                let mut shapes = MirShapeBindings::default();
+                for (param, arg) in params.iter().zip(args) {
+                    match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            bindings.insert(*param, MirType::semantic(id));
+                        }
+                        radix_types::AppliedArg::Size(index) => {
+                            shapes.insert(*param, index);
+                        }
+                    }
+                }
+                self.instantiate_existing(raw_field_ty, &bindings, &shapes, span)
+                    .map_err(|error| self.error(error.span, error.message))
+                    .ok()
             }
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.require_assignable(

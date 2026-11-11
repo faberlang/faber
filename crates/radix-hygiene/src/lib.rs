@@ -1055,3 +1055,89 @@ pub fn scrub_rust_source(source: &str) -> String {
 
     out
 }
+
+/// One workspace member: its package name and the directory holding its `Cargo.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceMember {
+    /// The `[package] name` from the member's own manifest.
+    pub name: String,
+    /// The member's directory (the root manifest's `members` entry, joined to the workspace).
+    pub dir: PathBuf,
+}
+
+/// The members of the Cargo workspace rooted at `workspace`, read from the manifests themselves.
+///
+/// Reads the root `Cargo.toml`'s `[workspace] members = [...]` list of literal paths, then each
+/// member's `[package] name`. It runs no process (no `cargo metadata`), so the ratchets that use it
+/// stay pure source checks. Glob patterns in `members` are not expanded: this workspace lists every
+/// member by path.
+///
+/// # Errors
+///
+/// Returns a message when the root manifest cannot be read or has no members list, or a member
+/// manifest is missing or has no package name, so a scan cannot pass vacuously.
+pub fn workspace_members(workspace: &Path) -> Result<Vec<WorkspaceMember>, String> {
+    let root = fs::read_to_string(workspace.join("Cargo.toml"))
+        .map_err(|err| format!("read {}/Cargo.toml: {err}", workspace.display()))?;
+    let paths = toml_string_array(&root, "[workspace]", "members").ok_or_else(|| {
+        format!(
+            "{}/Cargo.toml has no [workspace] members list",
+            workspace.display()
+        )
+    })?;
+    paths
+        .into_iter()
+        .map(|path| {
+            let dir = workspace.join(&path);
+            let manifest = fs::read_to_string(dir.join("Cargo.toml"))
+                .map_err(|err| format!("read member manifest {path}/Cargo.toml: {err}"))?;
+            let name = toml_string_value(&manifest, "[package]", "name").ok_or_else(|| {
+                format!("member manifest {path}/Cargo.toml has no [package] name")
+            })?;
+            Ok(WorkspaceMember { name, dir })
+        })
+        .collect()
+}
+
+/// The lines of one top-level TOML table, from its header to the next table header.
+fn toml_table<'a>(text: &'a str, header: &str) -> Option<Vec<&'a str>> {
+    let mut lines = text.lines().skip_while(|line| line.trim() != header);
+    lines.next()?;
+    Some(
+        lines
+            .take_while(|line| !line.trim_start().starts_with('['))
+            .collect(),
+    )
+}
+
+/// A `key = "value"` string inside `header`'s table.
+fn toml_string_value(text: &str, header: &str, key: &str) -> Option<String> {
+    toml_table(text, header)?.into_iter().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == key).then(|| value.trim().trim_matches('"').to_owned())
+    })
+}
+
+/// A `key = [ "a", "b", ... ]` string array inside `header`'s table, possibly over several lines.
+/// `#` comments are dropped; every quoted string between the brackets is an item.
+fn toml_string_array(text: &str, header: &str, key: &str) -> Option<Vec<String>> {
+    let table = toml_table(text, header)?;
+    let mut lines = table
+        .into_iter()
+        .map(|line| line.split('#').next().unwrap_or(""));
+    let first = lines.find(|line| {
+        line.split_once('=')
+            .is_some_and(|(name, value)| name.trim() == key && value.trim_start().starts_with('['))
+    })?;
+    let mut items = Vec::new();
+    let mut rest = first.split_once('[')?.1;
+    loop {
+        let closed = rest.contains(']');
+        let body = rest.split(']').next().unwrap_or("");
+        items.extend(body.split('"').skip(1).step_by(2).map(str::to_owned));
+        if closed {
+            return Some(items);
+        }
+        rest = lines.next()?;
+    }
+}

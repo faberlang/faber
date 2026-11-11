@@ -47,6 +47,7 @@ mod names;
 mod numeric;
 mod option;
 mod range;
+mod regex;
 mod set;
 mod stmt;
 mod switch;
@@ -74,6 +75,8 @@ mod bits_test;
 #[cfg(test)]
 mod bounded_test;
 #[cfg(test)]
+mod char_test;
+#[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
 mod closure_test;
@@ -94,6 +97,8 @@ mod float_math_test;
 #[cfg(test)]
 mod genus_list_test;
 #[cfg(test)]
+mod instans_test;
+#[cfg(test)]
 mod item_test;
 #[cfg(test)]
 mod leaf_routes_test;
@@ -101,6 +106,8 @@ mod leaf_routes_test;
 mod list_test;
 #[cfg(test)]
 mod map_test;
+#[cfg(test)]
+mod name_hole_test;
 #[cfg(test)]
 mod names_test;
 #[cfg(test)]
@@ -124,6 +131,8 @@ mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
+mod tensor_test;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod textops_test;
@@ -136,11 +145,11 @@ use crate::error::unsupported;
 use crate::helpers::Support;
 use crate::items::{Function, Returns};
 use crate::names::Namer;
-use crate::ty::{Elem, Ty};
+use crate::ty::{Elem, Ty, classify};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirFunction, HirModule};
+use radix_hir::{DefId, HirFunction, HirId, HirModule};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -241,6 +250,8 @@ pub struct CCodegen<'a> {
     package_mode: bool,
     /// The analyzed CLI program's plan, when emission drives a CLI entry.
     cli: Option<crate::cli::CliPlan>,
+    /// Expression IDs whose values are discarded by authored wildcard/name-hole bindings.
+    discard_binding_exprs: FxHashSet<HirId>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -259,6 +270,7 @@ impl<'a> CCodegen<'a> {
             module_only: false,
             package_mode: false,
             cli: None,
+            discard_binding_exprs: FxHashSet::default(),
         }
     }
 
@@ -269,6 +281,15 @@ impl<'a> CCodegen<'a> {
     /// when used in generated literals, so an unsupported payload can fail emission later.
     pub fn set_display_tokens(&mut self, tokens: DisplayTokens) {
         self.names.set_display_tokens(tokens);
+    }
+
+    /// Install expression IDs for authored wildcard/name-hole bindings.
+    ///
+    /// The lowering sidecar records these expressions outside executable HIR. C effect-position
+    /// emission uses the IDs to evaluate and discard the initializer instead of rejecting it as
+    /// an unsupported bare value expression. IDs must belong to this codegen module's HIR.
+    pub fn set_discard_binding_exprs(&mut self, exprs: impl IntoIterator<Item = HirId>) {
+        self.discard_binding_exprs = exprs.into_iter().collect();
     }
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
@@ -516,6 +537,9 @@ impl CCodegen<'_> {
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
             closures: Vec::new(),
+            thunks: Vec::new(),
+            thunk_names: FxHashMap::default(),
+            mutable_defs: FxHashSet::default(),
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
             closure_seq: 0,
@@ -530,6 +554,7 @@ impl CCodegen<'_> {
             used_imports: Vec::new(),
             used_import_names: FxHashSet::default(),
             cli: self.cli.clone(),
+            discard_binding_exprs: self.discard_binding_exprs.clone(),
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
         }
@@ -628,6 +653,13 @@ pub(crate) struct Emitter<'a> {
     /// Non-capturing closures discovered while writing bodies, each waiting for
     /// its synthesized top-level C function (`closure::PendingClosure`).
     closures: Vec<closure::PendingClosure>,
+    /// Prototype and definition of each thunk that lets a named function be a function value.
+    thunks: Vec<(String, String)>,
+    /// The thunk already synthesized for each named function used as a value.
+    thunk_names: FxHashMap<DefId, String>,
+    /// Locals declared `mut`: a closure copies its captures, so it refuses these. Definition ids
+    /// are unique, so the set never needs clearing.
+    mutable_defs: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,
@@ -660,6 +692,8 @@ pub(crate) struct Emitter<'a> {
     used_import_names: FxHashSet<String>,
     /// The analyzed CLI program's plan, when emission drives a CLI entry.
     cli: Option<crate::cli::CliPlan>,
+    /// Authored discard-binding initializer IDs carried by the matching presentation sidecar.
+    discard_binding_exprs: FxHashSet<HirId>,
     /// A binding holding a CLI argument record: its surface index and the
     /// claimed C variable name, by definition id.
     cli_bindings: FxHashMap<DefId, (usize, String)>,
@@ -863,7 +897,6 @@ impl Emitter<'_> {
         let (equal_prototypes, equal_definitions) = self.equal_functions()?;
         let (copy_prototypes, copy_definitions) = self.copy_functions()?;
         let genus_order = items.genus_order.clone();
-        items.genera = self.genus_declarations(&genus_order)?;
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
@@ -872,9 +905,14 @@ impl Emitter<'_> {
         // collected after the bodies too.
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
+        let record_declarations = self.record_declarations()?;
+        // A structural record's by-value body needs its list field family first.
+        // Without structural records, retain the families beside genus declarations.
+        items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);
+        out.push_str(&record_declarations);
         out.push_str(&cli_structs);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
@@ -964,7 +1002,12 @@ impl Emitter<'_> {
     /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
-            Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => {
+            Ty::Int
+            | Ty::Char
+            | Ty::Sized(_)
+            | Ty::Modular(_)
+            | Ty::Saturating(_)
+            | Ty::Bits(_) => {
                 self.support.need_ints();
             }
             Ty::Opt(inner) => self.need_class(inner.ty()),
@@ -972,13 +1015,29 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Record(id) => {
+                let fields = match self.types.get(radix_types::TypeId(id)) {
+                    radix_types::Type::Record(fields) => {
+                        fields.values().copied().collect::<Vec<_>>()
+                    }
+                    _ => Vec::new(),
+                };
+                for field in fields {
+                    if let Ok(class) = classify(self.types, field) {
+                        self.need_class(class);
+                    }
+                }
+            }
             Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
-            Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
+            Ty::Regex | Ty::Match => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
                     elem,
                     crate::helpers::ListOp::Struct,
                 ));
+                if elem == crate::ty::Elem::Match {
+                    self.support.need(crate::helpers::Helper::Regex);
+                }
                 if let Elem::Genus(def_id) = elem {
                     self.genus_list_elements.insert(def_id);
                 }

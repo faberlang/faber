@@ -1,0 +1,11 @@
+[package]
+name = "schelling-nd"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"

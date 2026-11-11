@@ -14,11 +14,11 @@ use radix_types::TypeTable;
 struct PlainSurface;
 
 impl KeywordSurface for PlainSurface {
-    fn keyword(&self, _kind: TokenKind) -> &str {
+    fn keyword(&self, _kind: TokenKind) -> &'static str {
         "kw"
     }
 
-    fn type_surface(&self, _kind: TypeBindingKind) -> &str {
+    fn type_surface(&self, _kind: TypeBindingKind) -> &'static str {
         "ignotum"
     }
 }

@@ -214,6 +214,7 @@ abi_string_family! {
         SYMBOL_FORMAT_I64 = "__faber_rt_v1_format_i64",
         SYMBOL_FORMAT_I1 = "__faber_rt_v1_format_i1",
         SYMBOL_FORMAT_I64_I64 = "__faber_rt_v1_format_i64_i64",
+        SYMBOL_FORMAT_D64_D64 = "__faber_rt_v1_format_d64_d64",
         SYMBOL_FORMAT_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64",
         SYMBOL_FORMAT_F64 = "__faber_rt_v1_format_f64",
         // `display_fractus` keeps f32 precision (`0.1f32` renders `0.1`, not the widened
@@ -228,10 +229,15 @@ abi_string_family! {
         // Opaque collection formatting needs host knowledge of the handle; the pointer spelling
         // alone does not authorize dereferencing arbitrary memory.
         SYMBOL_FORMAT_1_PTR_TO_PTR = "__faber_rt_v1_format_1_ptr_to_ptr",
-        // One option (`T ∪ none`) argument plus its payload value kind: the null-encoded option
-        // carries no kind, so the call site supplies it (the format twin of
-        // `__faber_rt_v1_diagnostic_nota_option`).
+        // A single option (`T ∪ none`) argument plus payload value kind. The LLVM
+        // compiler now emits the generic descriptor entry below; this fixed row remains a
+        // compatibility entry for already-generated LLVM modules.
         SYMBOL_FORMAT_OPTION = "__faber_rt_v1_format_option",
+        // Generic typed descriptor slice used by newly emitted template calls; its argument
+        // count and kinds travel in one flat array rather than in shape-specific symbols.
+        SYMBOL_FORMAT_ARGS = "__faber_rt_v1_format_args",
+        // Render one exact decimal expression using the shared ¶ layout renderer.
+        SYMBOL_FORMAT_VALUE_D64 = "__faber_rt_v1_format_value_d64",
         // Text and ASCII have distinct carriers: text uses a byte-slice descriptor, ASCII a
         // NUL-terminated payload. Equality symbols compare contents, not pointer identities.
         SYMBOL_TEXT_LENGTH = "__faber_rt_v1_text_length",
@@ -255,12 +261,34 @@ abi_string_family! {
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
         SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
+        SYMBOL_FLOAT_TO_D64 = "__faber_rt_v1_float_to_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
         SYMBOL_TEXT_PARSE_FLOAT_OR = "__faber_rt_v1_text_parse_float_or",
         SYMBOL_TEXT_TRUTHY = "__faber_rt_v1_text_truthy",
         SYMBOL_TEXT_I64 = "__faber_rt_v1_text_i64",
         SYMBOL_TEXT_F64 = "__faber_rt_v1_text_f64",
         SYMBOL_TEXT_I1 = "__faber_rt_v1_text_i1",
+        // Transcendental scalar operations are host calls because core Wasm has no math ABI.
+        // Float operands and results use the f64 carrier; an f32 result is rounded in the emitter.
+        SYMBOL_SCALAR_MATH_ABS = "__faber_rt_v1_scalar_math_abs",
+        SYMBOL_SCALAR_MATH_SQRT = "__faber_rt_v1_scalar_math_sqrt",
+        SYMBOL_SCALAR_MATH_CBRT = "__faber_rt_v1_scalar_math_cbrt",
+        SYMBOL_SCALAR_MATH_EXP = "__faber_rt_v1_scalar_math_exp",
+        SYMBOL_SCALAR_MATH_LN = "__faber_rt_v1_scalar_math_ln",
+        SYMBOL_SCALAR_MATH_LOG10 = "__faber_rt_v1_scalar_math_log10",
+        SYMBOL_SCALAR_MATH_SIN = "__faber_rt_v1_scalar_math_sin",
+        SYMBOL_SCALAR_MATH_COS = "__faber_rt_v1_scalar_math_cos",
+        SYMBOL_SCALAR_MATH_TAN = "__faber_rt_v1_scalar_math_tan",
+        SYMBOL_SCALAR_MATH_ASIN = "__faber_rt_v1_scalar_math_asin",
+        SYMBOL_SCALAR_MATH_ACOS = "__faber_rt_v1_scalar_math_acos",
+        SYMBOL_SCALAR_MATH_ATAN = "__faber_rt_v1_scalar_math_atan",
+        SYMBOL_SCALAR_MATH_SINH = "__faber_rt_v1_scalar_math_sinh",
+        SYMBOL_SCALAR_MATH_COSH = "__faber_rt_v1_scalar_math_cosh",
+        SYMBOL_SCALAR_MATH_TANH = "__faber_rt_v1_scalar_math_tanh",
+        SYMBOL_SCALAR_MATH_ASINH = "__faber_rt_v1_scalar_math_asinh",
+        SYMBOL_SCALAR_MATH_ACOSH = "__faber_rt_v1_scalar_math_acosh",
+        SYMBOL_SCALAR_MATH_ATANH = "__faber_rt_v1_scalar_math_atanh",
+        SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
         // Filesystem effects belong to the host. Returned text, line arrays, and byte sequences are
         // different carriers even when their source is the same file.
@@ -540,15 +568,6 @@ abi_string_family! {
         SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
         // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
         SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
-        // Scalar transcendental math receives and returns an f64 carrier. Host implementations
-        // preserve IEEE domain and range behavior; float32 callers round the returned carrier.
-        SYMBOL_SCALAR_MATH_CBRT = "__faber_rt_v1_scalar_math_cbrt",
-        SYMBOL_SCALAR_MATH_EXP = "__faber_rt_v1_scalar_math_exp",
-        SYMBOL_SCALAR_MATH_LN = "__faber_rt_v1_scalar_math_ln",
-        SYMBOL_SCALAR_MATH_LOG10 = "__faber_rt_v1_scalar_math_log10",
-        SYMBOL_SCALAR_MATH_SIN = "__faber_rt_v1_scalar_math_sin",
-        SYMBOL_SCALAR_MATH_COS = "__faber_rt_v1_scalar_math_cos",
-        SYMBOL_SCALAR_MATH_TAN = "__faber_rt_v1_scalar_math_tan",
     }
 }
 

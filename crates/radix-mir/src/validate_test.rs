@@ -2430,6 +2430,61 @@ fn tuple_field_projection_rejected() {
     );
 }
 
+#[test]
+fn applied_field_projection_substitutes_type_and_size_arguments() {
+    let mut types = TypeTable::new();
+    let element_param = Symbol(41);
+    let size_param = Symbol(42);
+    let field = Symbol(43);
+    let element = types.intern(Type::Param(element_param));
+    let shape = types.intern_index(IndexExpr::Param(size_param));
+    let raw_field = MirType::semantic(types.tensor_with_shape(element, shape));
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let float = types.primitive(Primitive::Fractus);
+    let expected = MirType::semantic(types.tensor_with_shape(float, extent));
+    let nominal = types.intern(Type::Struct(DefId(10)));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        vec![AppliedArg::Type(float), AppliedArg::Size(extent)],
+    )));
+    let wrong_arity =
+        MirType::semantic(types.intern(Type::Applied(nominal, vec![AppliedArg::Size(extent)])));
+    let mut context = MirValidationContext::new(&types);
+    context
+        .struct_fields
+        .insert(DefId(10), [(field, raw_field)].into_iter().collect());
+    context
+        .struct_type_params
+        .insert(DefId(10), vec![element_param, size_param]);
+    let program = MirProgram {
+        functions: Vec::new(),
+    };
+    let mut validator = Validator {
+        program: &program,
+        context: &context,
+        errors: Vec::new(),
+        existing_type_index: std::cell::OnceCell::new(),
+    };
+    assert_eq!(
+        validator.project_field(applied, field, Span::default()),
+        Some(expected)
+    );
+    assert!(validator.errors.is_empty());
+    assert_eq!(
+        validator.project_field(wrong_arity, field, Span::default()),
+        None
+    );
+    assert!(validator.errors.iter().any(|error| error.issue
+        == "mir_validation_applied_struct_field_projection_type_argument_count_mismatch"));
+    validator.errors.clear();
+    assert_eq!(
+        validator.project_field(applied, Symbol(99), Span::default()),
+        None
+    );
+    assert!(validator.errors.iter().any(|error| error.issue
+        == "mir_validation_applied_struct_field_projection_is_missing_field_metadata"));
+}
+
 // -----------------------------------------------------------------------
 // F-027 – non-function Value callee unchecked
 // -----------------------------------------------------------------------
@@ -6375,6 +6430,58 @@ fn option_chain_call_method_callee_arity_still_checked() {
             .iter()
             .any(|error| error.contains("call argument count mismatch")),
         "a method call through ?. must still require its non-receiver arguments, got: {errors:?}"
+    );
+}
+
+#[test]
+fn definition_callee_accepts_immutable_ref_payload_arguments() {
+    let mut types = TypeTable::new();
+    let string = types.primitive(Primitive::Textus);
+    let int = types.primitive(Primitive::Numerus);
+    let ref_string = types.reference(SemanticMutability::Immutable, string);
+    let option_string = MirType::semantic(types.option(string));
+    let option_int = MirType::semantic(types.option(int));
+    let mut program = option_chain_call_program(
+        &mut types,
+        option_string,
+        option_int,
+        MirCallee::definition(DefId(7)),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+        ],
+    );
+    program.functions[0].locals.push(MirLocal {
+        id: MirLocalId(2),
+        ty: MirType::semantic(string),
+        name: None,
+        mutable: false,
+        span: Span::default(),
+    });
+    let mut context = MirValidationContext::new(&types);
+    context.functions.insert(
+        DefId(7),
+        MirFunctionSignature {
+            params: vec![
+                MirParamSignature {
+                    ty: MirType::semantic(string),
+                    optional: false,
+                },
+                MirParamSignature {
+                    ty: MirType::semantic(ref_string),
+                    optional: false,
+                },
+            ],
+            return_ty: MirType::semantic(int),
+            error_ty: None,
+        },
+    );
+    context.method_defs.insert(DefId(7));
+
+    let errors = validate_with(&program, &context);
+    assert!(
+        errors.is_empty(),
+        "the MIR call ABI carries immutable access in the parameter mode and accepts the payload place, got: {errors:?}"
     );
 }
 

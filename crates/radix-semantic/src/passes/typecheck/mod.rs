@@ -590,6 +590,9 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) current_shape_argument: Option<u32>,
     /// Field path while recursively checking a record-valued call argument.
     pub(crate) current_shape_fields: Vec<Symbol>,
+    /// Set while relating the element types of lists at a call boundary, so a retained axis
+    /// equation reads the first element of the list argument rather than the list itself.
+    pub(crate) current_shape_element: bool,
     /// Runtime carrier axes that witness generic size symbols in this function.
     pub(crate) current_shape_param_sources: FxHashMap<Symbol, IndexId>,
     /// Caller-owned binding witnesses used inside a nested call's index space.
@@ -616,6 +619,9 @@ pub(crate) struct TypeChecker<'a> {
     /// Locals declared `fixum T x = e`: their initializer is an `=`
     /// position, a compile-time store.
     compile_time_locals: FxHashSet<DefId>,
+    /// Authored glyph node ids from lowering. On a decimal literal the only
+    /// glyph is a math atom (`π`, `ℯ`), whose digits round into a `d64`.
+    glyph_ids: FxHashSet<HirId>,
     /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
@@ -813,8 +819,9 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Compile-time `lista<numerus>` shape witnesses for index constraint sources.
     pub shape_witnesses: FxHashMap<DefId, crate::index::IndexId>,
-    /// Statically known live lengths of list literals, retained for shape-hole
-    /// inference when a flat source is first bound to a local.
+    /// List lengths recorded from initializers, for lockstep length proofs and
+    /// shape-hole inference. Only immutable bindings' entries are read: a mutable
+    /// binding's entry is its initializer count, not its live length.
     pub static_collection_lengths: FxHashMap<DefId, u64>,
 
     /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped
@@ -992,6 +999,9 @@ pub(crate) fn typecheck_with_config(
         checker
             .compile_time_locals
             .extend(presentation.compile_time_locals.iter().copied());
+        checker
+            .glyph_ids
+            .extend(presentation.glyph_ids.iter().copied());
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1102,6 +1112,7 @@ impl<'a> TypeChecker<'a> {
             current_shape_return_expr: None,
             current_shape_argument: None,
             current_shape_fields: Vec::new(),
+            current_shape_element: false,
             current_shape_param_sources: FxHashMap::default(),
             current_shape_param_call_sources: FxHashMap::default(),
             shape_obligations: ShapeObligationTable::default(),
@@ -1111,6 +1122,7 @@ impl<'a> TypeChecker<'a> {
             tensor_edge_policy_imported_requirements: FxHashMap::default(),
             tensor_edge_policy_runtime_params: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
+            glyph_ids: FxHashSet::default(),
             static_size_values: FxHashMap::default(),
             const_int_values: FxHashMap::default(),
             module_const_ints: FxHashSet::default(),
@@ -1375,6 +1387,7 @@ impl<'a> TypeChecker<'a> {
         if let Some(entry) = &mut hir.entry {
             let prev_await_context = self.current_await_context;
             let prev_await_return_context = self.current_await_return_context;
+            let prev_main_frame = self.in_main_frame;
             self.current_await_context = hir.entry_is_async;
             self.current_await_return_context = false;
             self.in_main_frame = true;
@@ -1394,7 +1407,7 @@ impl<'a> TypeChecker<'a> {
                     );
                 }
             }
-            self.in_main_frame = false;
+            self.in_main_frame = prev_main_frame;
             self.current_await_context = prev_await_context;
             self.current_await_return_context = prev_await_return_context;
         }

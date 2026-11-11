@@ -295,11 +295,17 @@ impl Target {
     /// a transposition is not a single edit. Exact matches can return themselves. Equal-distance
     /// ties keep the first candidate in [`Target::import_words`] order, including aliases rather
     /// than forcing a canonical label. `None` means every candidate is farther than two edits.
-    /// Uses temporary scratch vectors but performs no locale or feature lookup.
+    /// Uses temporary scratch vectors but performs no locale or feature lookup. Inputs whose
+    /// scalar length differs from every candidate by more than two are rejected before scratch
+    /// allocation, so distant long spellings need only one length scan.
     #[must_use]
     pub fn nearest_import_word(word: &str) -> Option<&'static str> {
+        let word_len = word.chars().count();
         let mut best: Option<(usize, &'static str)> = None;
         for candidate in Self::import_words() {
+            if word_len.abs_diff(candidate.chars().count()) > 2 {
+                continue;
+            }
             let distance = edit_distance(word, candidate);
             // A strict improvement preserves the vocabulary's deterministic first-match tie break.
             if distance <= 2 && best.is_none_or(|(d, _)| distance < d) {
@@ -408,6 +414,16 @@ impl Target {
     #[must_use]
     pub fn supports_wrapping_kernel_integers(self) -> bool {
         matches!(self, Self::MirMetal | Self::MirWgsl)
+    }
+
+    /// Whether kernel lowering checks an unproved implicit integer store on device.
+    ///
+    /// Metal emits a run-time range guard and records a device fault on failure. The other
+    /// device targets do not lower that guard and must refuse such a kernel. This capability
+    /// does not establish that a particular store is in range or that the target is available.
+    #[must_use]
+    pub fn lowers_checked_implicit_store(self) -> bool {
+        matches!(self, Self::MirMetal)
     }
 
     /// Whether kernel admission permits wide integer lanes and the 128-bit `d64` carrier.

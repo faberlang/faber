@@ -1142,6 +1142,14 @@ pub fn use_package_compiler_with_locale(
         {
             return true;
         }
+        // A `norma:` library import is package-shaped for `clif` as well: the package emitter
+        // links the library's source bodies into the program, while the single-file route
+        // leaves every library call a provider call, which the object declines.
+        if target == Target::MirClif
+            && super::manifestless_file_declares_norma_import_with_locale(path, locale)
+        {
+            return true;
+        }
     }
     false
 }

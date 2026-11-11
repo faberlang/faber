@@ -101,6 +101,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                 // Register after initialization so resource bookkeeping can use the installed
                 // binding and its resolved storage type, rather than the optional source annotation.
                 self.lower_local(local, stmt.span);
+                self.record_copy_floor(local);
                 // Only an installed resource-bearing binding is recorded; a failed initializer
                 // need not have created one. This hook still relies on the lowerer's error list.
                 self.record_resource_local(local.def_id);

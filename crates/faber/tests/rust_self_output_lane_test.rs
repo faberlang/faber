@@ -90,6 +90,7 @@ fn faber(action: &str, package: &Path) -> Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn coordinate_self_output_lane_builds_and_runs_on_rust() {
     let dir = tempfile::tempdir().expect("temporary package");
     write_package(dir.path(), COORDINATE_SOURCE);

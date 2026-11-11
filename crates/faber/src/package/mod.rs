@@ -203,14 +203,13 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_format_width, resolve_safe_kernels, resolve_strict_engine,
+    resolve_format_width, resolve_safe_kernels,
 };
 #[cfg(feature = "runner")]
 /// Runner device/provider configuration resolution owned by `manifest`.
 pub use manifest::{
     manifest_device_choice, resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
 };
-#[cfg(feature = "runner")]
 #[cfg(feature = "runner")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
 pub use mir::with_lowered_package_mir;
@@ -343,9 +342,9 @@ pub fn missing_package_path_diagnostic(path: &Path) -> Box<Diagnostic> {
     let error = std::io::Error::from_raw_os_error(2);
     Box::new(
         crate::package_diagnostic_error(format!(
-            "cannot read manifest at '{}' resolved against '{}': {error}",
-            path.display(),
-            base.display()
+            "cannot read manifest resolved against '{}' (path '{}'): {error}",
+            base.display(),
+            path.display()
         ))
         .with_phase(radix::module::diagnostics::DiagnosticPhase::Io)
         .with_file(path.display().to_string())
@@ -463,7 +462,14 @@ pub fn absolutize_path(path: &Path) -> std::path::PathBuf {
 /// manifest diagnostic when a present manifest cannot be read or validated.
 pub fn discover_package(input: &Path) -> Result<PackageSpec, Box<Diagnostic>> {
     let path = absolutize_path(input);
-    let spec = radix::program::discovery::discover_package_with_base(&path, &resolution_base())?;
+    let spec =
+        match radix::program::discovery::discover_package_with_base(&path, &resolution_base()) {
+            Ok(spec) => spec,
+            Err(diagnostic) if diagnostic.issue() == Some("package_path_missing") => {
+                return Err(missing_package_path_diagnostic(&path));
+            }
+            Err(diagnostic) => return Err(diagnostic),
+        };
     if spec.manifest_backed {
         let manifest_path = spec.package_root.join(MANIFEST_FILE);
         if manifest_path.exists() {
@@ -606,6 +612,19 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
         !radix::module::kernel::is_kernel_import_path(import_path)
             && !import_path.starts_with("norma:")
+    })
+}
+
+/// Whether an existing `.fab` file declares an import of a `norma:` library module.
+///
+/// A routing probe like [`manifestless_file_declares_non_kernel_import_with_locale`]: read,
+/// locale, or lexical failures return false without diagnostics.
+pub fn manifestless_file_declares_norma_import_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        import_path.starts_with("norma:")
     })
 }
 
@@ -800,7 +819,7 @@ pub fn library_resolver_for_package(
     config: &radix::module::driver::Config,
     package_root: &std::path::Path,
 ) -> Result<LibraryResolver, Vec<Diagnostic>> {
-    let mut resolver = library_resolver_from_config(config);
+    let resolver = library_resolver_from_config(config);
     let manifest_path = package_root.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Ok(resolver);
@@ -858,8 +877,7 @@ pub fn library_resolver_for_package(
                 interface_root: package_root.join(&manifest.paths.source),
             });
     }
-    resolver = resolver.with_package_lock(manifest.dependencies, locked);
-    Ok(resolver)
+    Ok(resolver.with_package_lock(manifest.dependencies, locked))
 }
 
 /// Supply product callbacks for package analysis in `radix-program`.

@@ -426,9 +426,19 @@ radix_cubica = "cbrt"
 exponentia = "exp"
 logarithmus = "ln"
 logarithmus_decimalis = "log10"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "relu"
 crux_entropia = "cross_entropy"
 activatio_softmax = "softmax"
@@ -1200,6 +1210,10 @@ help = "add a condition expression"
 message = "expected '{block}' block or '{ergo}' body"
 help = "add '{block}' or introduce a single statement with '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "expected '{block}' block or '{ergo}' body"
+help = "add '{block}' or introduce a single statement with '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"
@@ -1276,6 +1290,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
 
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
+
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
 help = "move the choices into `{si}`/`{sin}` or `{discerne}` statements, or use a helper function that `{redde}`s each value"
@@ -1323,6 +1341,10 @@ help = "put '⊥' right after the call or conversion it defaults; use {capta} to
 [diagnostics.PARSE030.issues.expected_expression]
 message = "expected expression"
 help = "provide a valid expression in this position"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "keyword '{keyword}' is not declared on this reader surface"
+help = "use '{expected}' for this file's reader locale"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad must not have a block"
@@ -2463,9 +2485,6 @@ help = "Use a plain name for each range or lockstep source; destructuring works 
 message = "iteration binder groups do not match the clause count"
 help = "write one comma-separated binder group for each loop clause"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "nested loop clauses are not supported yet"
-help = "use one loop clause for now"
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "filum iteration requires a single source"
@@ -2504,8 +2523,8 @@ message = "f64 is not supported in a nucleum kernel"
 help = "use f32 for floating-point kernel values"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "store of width {width} may trap in a nucleum kernel"
-help = "prove the store is in range or use a wrapping or saturating cell"
+message = "store of width {width} cannot fit in a nucleum kernel: no value it can produce fits"
+help = "every execution of this store would trap; change the value, or store into a wider, wrapping or saturating cell"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "kernel intermediate extent {extent} exceeds the integer intermediate range"
@@ -3480,8 +3499,8 @@ message = "dynamic receiver does not accept method type arguments"
 help = "remove the explicit type argument list"
 
 [diagnostics.SEM011.issues.failable_call_requires_handler]
-message = "failable call requires a ⇥ declaring context, a local handler, or a {capta} trap"
-help = "handle the call with {fac}/{cape}, capture its error with {capta}, or declare the caller's error channel with `⇥ E`"
+message = "failable call requires `do {{ } catch err {{ }`, a `⊥ default`, or an enclosing `⇥ E`"
+help = "handle the call with `do {{ } catch err {{ }`, use `⊥ default`, or declare the caller's error channel with `⇥ E`"
 
 [diagnostics.SEM011.issues.failable_conversio_requires_handler]
 message = "failable conversion from {source} to {target} requires a '⊥' default, a ⇥ declaring context, a local handler, or a {capta} trap"
@@ -5775,11 +5794,11 @@ help = "use sources with statically equal lengths"
 message = "maps and sets are not supported as lockstep sources"
 help = "use list sources joined by `{et}`"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "a lockstep `{ex}` clause cannot mix a range with iterable sources"
 help = "use a range clause `{ab}` or use only iterable sources with `{ex}`"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "a range clause `{ab}` cannot join sources with `{et}`"
 help = "write each range as its own comma-separated clause"
 
@@ -5825,7 +5844,27 @@ help = "write `{reducta} {via} {prima} {ex} source` followed by a binder and a b
 
 [diagnostics.SEM010.issues.reducta_requires_shaped_iterable]
 message = "reduction source is not a shaped iterable"
-help = "Use a tensor or matrix as the reduction source; lists are not supported"
+help = "Use a tensor, a matrix or a written range (`a ‥ b`) as the reduction source; lists are not supported"
+
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "a range reduction source takes no coordinates"
+help = "drop the `{apud}` clause: the binder already holds the range's value at each step"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "a range reduction source cannot be grouped"
+help = "a range has no buckets; reduce over a tensor to group, or fold the range into one result"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "a range reduction source takes no `{filum}` clause"
+help = "drop `{filum}`: the enclosing lane loop runs in parallel, and each lane folds its range in order"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "argmax, argmin and first are not admitted over a range"
+help = "over a range the selected position is the binder's own value; fold it with max, min or count instead"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "a range reduction needs a term body"
+help = "bind the range value and return the term: `{reducta} {via} … {ex} a ‥ b {sit} k {{ {redde} … }`"
 
 [diagnostics.SEM010.issues.reducta_term_type_non_scalar]
 message = "reduction term type is not scalar"
@@ -6451,6 +6490,18 @@ help = "Follow the audit reason to find the dependency. Keep partitioned reads a
 message = "EVM spike refuses {shape} ({reason})"
 help = "Use only the bounded scalar evm_entry subset; this experimental target has no package or execution surface."
 
+# Package MIR generic AIR instance planning failures.
+[diagnostics.GAS001]
+message = "generic AIR instance could not be resolved"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "the analyzed provider for a generic AIR instance is missing"
+help = "Keep the sibling module or linked-library analysis available through package linking."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "the linked-library import for a generic AIR instance is missing"
+help = "Restore the library import binding before planning generic AIR instances."
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
@@ -6459,24 +6510,22 @@ help = "execute resource scopes with the runner or generated Rust"
 message = "tensor lockstep sources do not have proved equal shapes"
 help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
 
-# Engine-route rows (info severity, never a fault in the program): the default
-# `faber run` engine is the Cranelift JIT. Every run that lands on a slower
-# route says so once, with the cause in `detail`. `ENGINE001` is the host half
-# on the MIR interpreter; `ENGINE002` is one device kernel on the interpreted
-# CPU lane engine (`kernel` is its name). Host JIT declines are default refusals;
-# other host reasons are notes unless strict engine mode is enabled. The
-# `refused` issue supplies the matching strict-mode context or default guidance.
+# Engine-route refusals (never a fault in the program): no program runs on an
+# interpreter unless the caller asked for it with `--device reference`. The
+# cause is in `detail`. `ENGINE001` refuses the host half on the MIR
+# interpreter; `ENGINE002` refuses one device kernel on the interpreted CPU lane
+# engine (`kernel` is its name). Both are emitted with the `refused` issue.
 [diagnostics.ENGINE001]
-message = "running on the MIR interpreter (slow): {detail}"
+message = "refusing to run on the MIR interpreter: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter{mode}: {detail}{guidance}"
+message = "refusing to run on the MIR interpreter: {detail}; pass `--device reference` to run on the interpreter"
 
 [diagnostics.ENGINE002]
-message = "kernel `{kernel}` runs on the interpreted lane engine (slow): {detail}"
+message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
 
 [diagnostics.ENGINE002.issues.refused]
-message = "refusing to run kernel `{kernel}` on the interpreted lane engine (strict engine mode): {detail}"
+message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
 
 # Stable runtime fault-code explanations.
 

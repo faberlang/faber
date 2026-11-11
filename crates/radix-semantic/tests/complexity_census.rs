@@ -118,9 +118,12 @@ fn nearest_rank(sorted: &[u32], pct: u32) -> Option<u32> {
     if count == 0 {
         return None;
     }
-    let rank = ((count as u64) * u64::from(pct))
-        .div_ceil(100)
-        .clamp(1, count as u64) as usize;
+    let rank = usize::try_from(
+        ((count as u64) * u64::from(pct))
+            .div_ceil(100)
+            .clamp(1, count as u64),
+    )
+    .unwrap_or(count);
     Some(sorted[rank - 1])
 }
 

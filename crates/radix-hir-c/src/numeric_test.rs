@@ -101,6 +101,21 @@ fn value_equality_crosses_families_without_rounding() {
 }
 
 #[test]
+fn policy_word_arguments_apply_their_store_at_call_sites() {
+    let code = emitted(
+        "fn clamp(saturating<u8> value) → saturating<u8> { return value }\nfn wrap(wrapping<u8> value) → wrapping<u8> { return value }\nmain { print clamp(250 + 10)\n print wrap(250 + 10) }",
+    );
+    assert!(
+        code.contains("f_clamp(((int64_t)faber_store_saturating_u8("),
+        "saturating argument must clamp before the call:\n{code}"
+    );
+    assert!(
+        code.contains("f_wrap(((int64_t)faber_store_wrapping_u8("),
+        "wrapping argument must reduce before the call:\n{code}"
+    );
+}
+
+#[test]
 fn a_u64_constant_that_fits_i64_reads_exact() {
     let code = emitted("main {\n    let u64 b ← 9007199254740992\n    print b\n}");
     assert!(code.contains("((faber_i128)"), "{code}");

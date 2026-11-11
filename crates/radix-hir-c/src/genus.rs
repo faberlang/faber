@@ -31,6 +31,7 @@ use handroll::FxHashSet;
 use radix_codegen_shared::CodegenError;
 use radix_hir::{DefId, HirExpression, HirStruct};
 use radix_lexer::Symbol;
+use radix_types::{Type, TypeId};
 use std::fmt::Write as _;
 
 /// Collected C representation of one module-local class or enumeration.
@@ -120,6 +121,199 @@ pub(crate) struct Field {
 }
 
 impl Emitter<'_> {
+    /// Emit deterministic typedefs for structural records in the type arena.
+    /// Record IDs are assigned after their child types, so ascending arena order emits nested
+    /// by-value records before their parents. Genus-list families are declared between the genus
+    /// forward typedefs and record bodies so structural fields can use those list pointers.
+    pub(crate) fn record_declarations(&mut self) -> Result<String, CodegenError> {
+        let record_ids = self
+            .types
+            .types()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, ty)| {
+                if matches!(ty, Type::Record(_)) {
+                    u32::try_from(index).ok()
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let records = record_ids
+            .into_iter()
+            .filter_map(|id| self.structural_fields(id).ok().map(|fields| (id, fields)))
+            .collect::<Vec<_>>();
+        if records.is_empty() {
+            return Ok(String::new());
+        }
+        for (_, fields) in &records {
+            for field in fields {
+                self.need_class(field.ty);
+            }
+        }
+
+        let mut out = String::new();
+        let mut genera = self
+            .genera
+            .values()
+            .map(|genus| genus.c_name.clone())
+            .collect::<Vec<_>>();
+        genera.sort();
+        for name in genera {
+            writeln!(out, "typedef struct {name} {name};").ok();
+        }
+        out.push_str(&self.genus_list_family_declarations());
+        for (id, _) in &records {
+            writeln!(out, "typedef struct faber_record_{id} faber_record_{id};").ok();
+        }
+        for (id, fields) in records {
+            writeln!(out, "struct faber_record_{id} {{").ok();
+            if fields.is_empty() {
+                out.push_str("    char faber_record_empty;\n");
+            }
+            for field in fields {
+                writeln!(out, "    {};", self.declare(field.ty, &field.c_name, true)?).ok();
+            }
+            out.push_str("};\n\n");
+        }
+        Ok(out)
+    }
+
+    /// Emit aliases and runtime list-family definitions for collected genus elements.
+    /// Genus pointers are valid with only the forward typedefs emitted by `record_declarations`.
+    fn genus_list_family_declarations(&mut self) -> String {
+        let mut out = String::new();
+        let mut elements = self
+            .genus_list_elements
+            .iter()
+            .filter_map(|def_id| {
+                self.genera
+                    .get(def_id)
+                    .map(|genus| (*def_id, genus.c_name.clone()))
+            })
+            .collect::<Vec<_>>();
+        elements.sort_by(|left, right| left.1.cmp(&right.1));
+        for (def_id, c_name) in elements {
+            self.support.need(crate::helpers::Helper::List(
+                Elem::Genus(def_id),
+                ListOp::Struct,
+            ));
+            writeln!(out, "typedef {c_name} *faber_elem_{c_name};").ok();
+            // The element is a pointer, so a bounded genus list's spare cells hold NULL.
+            writeln!(
+                out,
+                "FABER_LIST_FAMILY({c_name}, faber_elem_{c_name}, NULL)"
+            )
+            .ok();
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Build deterministic field metadata for a table-local structural record type.
+    fn structural_fields(&self, id: u32) -> Result<Vec<Field>, CodegenError> {
+        let Type::Record(fields) = self.types.get(TypeId(id)) else {
+            return Err(unsupported("record type without a structural layout"));
+        };
+        let mut ordered = fields.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|(symbol, _)| self.names.resolve_symbol(**symbol).to_owned());
+        let mut scope = Namer::program_scope();
+        ordered
+            .into_iter()
+            .map(|(symbol, ty)| {
+                let name = self.names.resolve_symbol(*symbol).to_owned();
+                let c_name = scope.claim(&format!("f_{name}"));
+                Ok(Field {
+                    name,
+                    c_name,
+                    ty: classify(self.types, *ty)?,
+                    default: None,
+                    sponte: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Construct an ad-hoc record by value. A spread evaluates its source once and copies fields
+    /// shared with the target shape, supporting partial object-pattern rest records.
+    pub(crate) fn construct_record(
+        &mut self,
+        id: u32,
+        entries: &[radix_hir::HirObjectField],
+    ) -> Result<Operand, CodegenError> {
+        let fields = self.structural_fields(id)?;
+        let c_type = self.c_type(Ty::Record(id))?;
+        let target = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let mut body = format!("{c_type} {target} = {{0}}; ");
+        let mut assigned = FxHashSet::default();
+        let mut effect = false;
+        for entry in entries {
+            match &entry.key {
+                radix_hir::HirObjectKey::Ident(symbol) => {
+                    let Some(value) = &entry.value else {
+                        return Err(unsupported("shorthand field in a record literal"));
+                    };
+                    let name = self.names.resolve_symbol(*symbol);
+                    let field = fields
+                        .iter()
+                        .find(|field| field.name == name)
+                        .ok_or_else(|| unsupported("field the record does not declare"))?;
+                    let value = self.field_value(value, field.ty)?;
+                    effect |= value.effect;
+                    write!(body, "{target}.{} = {}; ", field.c_name, value.text).ok();
+                    assigned.insert(field.name.clone());
+                }
+                radix_hir::HirObjectKey::Spread(source) => {
+                    let source = self.expr(source)?;
+                    let Value::Record(source_id) = source.value else {
+                        return Err(unsupported("record spread from a non-record value"));
+                    };
+                    effect |= source.effect;
+                    let source_fields = self.structural_fields(source_id)?;
+                    let base = format!("faber_t{}", self.temps);
+                    self.temps += 1;
+                    let source_type = self.c_type(Ty::Record(source_id))?;
+                    write!(body, "{source_type} {base} = {}; ", source.text).ok();
+                    for field in &fields {
+                        if assigned.contains(&field.name) {
+                            continue;
+                        }
+                        if let Some(source_field) = source_fields
+                            .iter()
+                            .find(|candidate| candidate.name == field.name)
+                        {
+                            let read = Self::cell_read(
+                                &format!("{base}.{}", source_field.c_name),
+                                source_field.ty,
+                            );
+                            let value = self.settle(read, field.ty)?;
+                            if value.value != Value::from(field.ty) {
+                                return Err(unsupported(
+                                    "record spread field has an incompatible type",
+                                ));
+                            }
+                            self.need_class(field.ty);
+                            write!(body, "{target}.{} = {}; ", field.c_name, value.text).ok();
+                            assigned.insert(field.name.clone());
+                        }
+                    }
+                }
+                _ => return Err(unsupported("record literal key that is not a field name")),
+            }
+        }
+        if fields.iter().any(|field| !assigned.contains(&field.name)) {
+            return Err(unsupported("record construction that omits a field"));
+        }
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {body}{target}; }}))"),
+            Value::Record(id),
+        )
+        .with_effect(effect))
+    }
+
     /// Spell list element storage, using a `faber_elem_<genus>` alias for genus pointers.
     /// Records no helper needs; the caller must arrange the runtime or alias declaration.
     ///
@@ -132,7 +326,11 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
-            Elem::Sized(width) | Elem::Modular(width) => width.c_type().to_owned(),
+            Elem::Decimal => "faber_dec".to_owned(),
+            Elem::Match => "faber_elem_match".to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
+                width.c_type().to_owned()
+            }
             Elem::Bits(width) => crate::ty::int_width_of_bits(width).c_type().to_owned(),
             Elem::OptionalInt => "faber_opt_i64".to_owned(),
             Elem::Genus(def_id) => {
@@ -163,7 +361,11 @@ impl Emitter<'_> {
             Elem::Bool => "bool".to_owned(),
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
-            Elem::Sized(width) | Elem::Modular(width) => width.marker().to_owned(),
+            Elem::Decimal => "d64".to_owned(),
+            Elem::Match => "match".to_owned(),
+            Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
+                width.marker().to_owned()
+            }
             Elem::Bits(width) => width.faber_marker().to_owned(),
             Elem::OptionalInt => "opt_i64".to_owned(),
             Elem::Genus(def_id) => self
@@ -254,11 +456,14 @@ impl Emitter<'_> {
             }
             return self.c_type(inner.ty());
         }
-        if let Ty::Func(id) = ty {
-            return self.func_c_type(id);
+        if let Ty::Func(_) = ty {
+            return Ok("faber_fn".to_owned());
         }
         if let Some(builtin) = ty.builtin_c_type() {
             return Ok(builtin.to_owned());
+        }
+        if let Ty::Record(id) = ty {
+            return Ok(format!("faber_record_{id}"));
         }
         let Ty::Genus(def_id) = ty else {
             return Err(unsupported("type without a C spelling"));
@@ -269,21 +474,22 @@ impl Emitter<'_> {
         }
     }
 
-    /// Spell a function pointer using a `Type::Func` ID from this pass's type arena.
+    /// Spell the code pointer behind a function value of a `Type::Func` ID from this pass's type
+    /// arena, for the cast at its call sites.
     ///
-    /// The hidden arena, when enabled, must match direct-call signatures. Returns an unsupported
-    /// error if the ID does not name a function or any parameter/result cannot be classified.
-    /// The classifier is expected to have rejected unsupported effects before this point.
-    /// An empty slot list currently stays empty, rather than spelling the C `(void)` prototype.
-    /// Invalid or foreign type IDs panic through type-table lookup.
-    fn func_c_type(&self, id: u32) -> Result<String, CodegenError> {
+    /// Every function value's code takes the hidden arena (when enabled), then its environment
+    /// pointer, then the source parameters. Returns an unsupported error if the ID does not name a
+    /// function or any parameter/result cannot be classified. Invalid or foreign type IDs panic
+    /// through type-table lookup.
+    pub(crate) fn func_code_type(&self, id: u32) -> Result<String, CodegenError> {
         let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) else {
             return Err(unsupported("function value without a signature"));
         };
-        let mut slots = Vec::with_capacity(sig.params.len() + 1);
+        let mut slots = Vec::with_capacity(sig.params.len() + 2);
         if self.arena {
             slots.push("faber_arena *".to_owned());
         }
+        slots.push("void *".to_owned());
         for param in &sig.params {
             let class = classify(self.types, param.ty)?;
             slots.push(self.c_type(class)?);
@@ -299,8 +505,7 @@ impl Emitter<'_> {
     /// Format a declarator for a caller-supplied valid C name, without initializer or semicolon.
     ///
     /// Immutable scalar bindings gain `const`; immutable pointer bindings fix the pointer, not
-    /// the pointed-to object's fields. Function-pointer declarators insert the name inside `(*)`
-    /// and currently ignore `mutable`. Requests no helpers and performs no name validation.
+    /// the pointed-to object's fields. Requests no helpers and performs no name validation.
     ///
     /// # Errors
     /// Propagates unsupported storage-spelling errors from `c_type`.
@@ -313,11 +518,6 @@ impl Emitter<'_> {
         name: &str,
         mutable: bool,
     ) -> Result<String, CodegenError> {
-        // C puts a function-pointer binding name inside `(*)`, not after the parameter list.
-        if let Ty::Func(_) = ty {
-            let full = self.c_type(ty)?;
-            return Ok(full.replacen("(*)", &format!("(*{name})"), 1));
-        }
         let c_type = self.c_type(ty)?;
         Ok(match (c_type.ends_with('*'), mutable) {
             (true, false) => format!("{c_type}const {name}"),
@@ -356,6 +556,9 @@ impl Emitter<'_> {
         let mut fields = Vec::with_capacity(genus.fields.len());
         let mut consts = Vec::new();
         for field in &genus.fields {
+            if crate::ty::instans_precision(self.types, field.ty).is_some() {
+                return Err(unsupported("time instant type"));
+            }
             if field
                 .annotations
                 .iter()
@@ -435,44 +638,34 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Emit forward typedefs, required genus-list family aliases, and struct bodies in `order`.
+    /// Emit genus forward typedefs, optionally including their list families, and struct bodies.
     ///
     /// Supply collected definition IDs in declaration order without duplicates; absent IDs are
     /// silently skipped. Pointer aliases must precede bodies for mutually referring genera.
-    /// Empty classes receive a dummy byte because C forbids empty structs. Enumeration bodies
-    /// come from `enumeration.rs`. This records requested genus-list family support, but does not
-    /// discover additional genera by traversing field types; `need_class` supplies that worklist.
+    /// If structural records exist, their list families have already been emitted before the
+    /// record bodies; otherwise family declarations stay here with the genus bodies. Empty
+    /// classes receive a dummy byte because C forbids empty structs. Enumeration bodies come from
+    /// `enumeration.rs`. This does not discover additional genera by traversing field types;
+    /// `need_class` supplies that worklist.
     ///
     /// # Errors
     /// Propagates unsupported field type spellings or enum-body errors.
     ///
     /// # Panics
     /// Panics if a field's function signature refers outside the matching type arena.
-    pub(crate) fn genus_declarations(&mut self, order: &[DefId]) -> Result<String, CodegenError> {
+    pub(crate) fn genus_declarations(
+        &mut self,
+        order: &[DefId],
+        include_list_families: bool,
+    ) -> Result<String, CodegenError> {
         let mut out = String::new();
         for def_id in order {
             if let Some(genus) = self.genera.get(def_id) {
                 writeln!(out, "typedef struct {0} {0};", genus.c_name).ok();
             }
         }
-        for def_id in order {
-            if self.genus_list_elements.contains(def_id)
-                && let Some(genus) = self.genera.get(def_id)
-            {
-                self.support.need(crate::helpers::Helper::List(
-                    Elem::Genus(*def_id),
-                    ListOp::Struct,
-                ));
-                writeln!(out, "typedef {0} *faber_elem_{0};", genus.c_name).ok();
-                // The element is a pointer, so its typed zero is NULL: a
-                // bounded genus list's spare cells hold a null element.
-                writeln!(
-                    out,
-                    "FABER_LIST_FAMILY({0}, faber_elem_{0}, NULL)",
-                    genus.c_name
-                )
-                .ok();
-            }
+        if include_list_families {
+            out.push_str(&self.genus_list_family_declarations());
         }
         if !out.is_empty() {
             out.push('\n');
@@ -685,10 +878,19 @@ impl Emitter<'_> {
     /// # Panics
     /// Panics if `name` is outside the name catalog's interner.
     pub(crate) fn field_of(&self, base: &Operand, name: Symbol) -> Result<Field, CodegenError> {
-        let Value::Genus(def_id) = base.value else {
-            return Err(unsupported("field access on a value that is not a genus"));
-        };
         let name = self.names.resolve_symbol(name);
+        if let Value::Record(id) = base.value {
+            return self
+                .structural_fields(id)?
+                .into_iter()
+                .find(|field| field.name == name)
+                .ok_or_else(|| unsupported("field the record does not declare"));
+        }
+        let Value::Genus(def_id) = base.value else {
+            return Err(unsupported(
+                "field access on a value that is not a genus or record",
+            ));
+        };
         self.genus(def_id)?
             .fields
             .iter()
@@ -839,7 +1041,11 @@ impl Emitter<'_> {
         name: Symbol,
     ) -> Result<Operand, CodegenError> {
         let field = self.field_of(base, name)?;
-        let text = format!("({})->{}", base.text, field.c_name);
+        let text = if matches!(base.value, Value::Record(_)) {
+            format!("({}).{}", base.text, field.c_name)
+        } else {
+            format!("({})->{}", base.text, field.c_name)
+        };
         let mut operand = Self::cell_read(&text, field.ty).with_effect(base.effect);
         // A fallback must not repeat a receiver call just to retry arithmetic at wider precision.
         if base.effect {
@@ -873,10 +1079,12 @@ impl Emitter<'_> {
         if base.effect && value.effect {
             return Err(unsupported("field assignment with calls on both sides"));
         }
-        Ok(format!(
-            "({})->{} = {};",
-            base.text, field.c_name, value.text
-        ))
+        let access = if matches!(base.value, Value::Record(_)) {
+            format!("({}).{}", base.text, field.c_name)
+        } else {
+            format!("({})->{}", base.text, field.c_name)
+        };
+        Ok(format!("{access} = {};", value.text))
     }
 
     /// Whether an annotation needs no C representation.
@@ -1099,6 +1307,7 @@ impl Emitter<'_> {
                 // scalar optional is a value struct.
                 Inner::Text
                 | Inner::Regex
+                | Inner::Match
                 | Inner::Int
                 | Inner::Bool
                 | Inner::Float

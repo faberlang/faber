@@ -42,6 +42,7 @@ fn output(command: &mut Command) -> Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let root = repository();
     let runner = output(
@@ -51,7 +52,10 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
             .current_dir(&root),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
-    assert!(runner.stderr.is_empty(), "runner stderr: {runner:?}");
+    assert_eq!(
+        runner.stderr, b"engine: runner (explicit reference)\n",
+        "the explicit route receipt is separate from program diagnostics"
+    );
 
     let suite = focused_suite(&root);
     let corpus = output(

@@ -280,20 +280,17 @@ impl TypeChecker<'_> {
         let Some(owner) = self.current_function_def else {
             return;
         };
-        let params = self
+        for symbol in self
             .current_generic_param_kinds
             .iter()
             .filter(|(_, kind)| **kind == radix_syntax::GenericParamKind::Typus)
             .map(|(symbol, _)| *symbol)
-            .collect::<Vec<_>>();
-        let used = params
-            .into_iter()
-            .filter(|symbol| {
-                type_contains_param(self.types, ty, *symbol, &mut FxHashSet::default())
-            })
-            .map(|symbol| (owner, symbol))
-            .collect::<Vec<_>>();
-        self.tensor_edge_policy_runtime_params.extend(used);
+        {
+            if type_contains_param(self.types, ty, symbol, &mut FxHashSet::default()) {
+                self.tensor_edge_policy_runtime_params
+                    .insert((owner, symbol));
+            }
+        }
     }
 
     /// Whether recorded facts allow a formal parameter to receive a builtin policy marker.

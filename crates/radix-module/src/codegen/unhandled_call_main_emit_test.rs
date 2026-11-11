@@ -73,12 +73,10 @@ fn main_body(code: &str, marker: &str) -> String {
 fn rust_aborts_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirRust, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "fn main()");
-    assert!(main.contains("faber::trap::ok(check(1), faber::Trap::FailableCall)"), "{main}");
-    assert!(main.contains("faber::trap::ok(risky(2), faber::Trap::FailableCall)"), "{main}");
-    assert!(
-        main.contains("faber::trap::ok(l_k.nimm(1), faber::Trap::FailableCall)"),
-        "{main}"
-    );
+    // An unhandled failable call in main takes the abort path (abort-class wording).
+    assert!(main.contains("faber::trap::abort_result(check(1))"), "{main}");
+    assert!(main.contains("faber::trap::abort_result(risky(2))"), "{main}");
+    assert!(main.contains("faber::trap::abort_result(l_k.nimm(1))"), "{main}");
 }
 
 #[test]

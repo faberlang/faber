@@ -161,7 +161,12 @@ impl TypeChecker<'_> {
         axis: u32,
     ) -> Option<(IndexId, ShapeRelationBoundary)> {
         let source = if let Some(argument) = self.current_shape_argument {
-            let source = if self.current_shape_fields.is_empty() {
+            let source = if self.current_shape_element {
+                if !self.current_shape_fields.is_empty() {
+                    return None;
+                }
+                RuntimeExtentId::CallArgumentElementAxis { argument, axis }
+            } else if self.current_shape_fields.is_empty() {
                 RuntimeExtentId::CallArgumentAxis { argument, axis }
             } else {
                 RuntimeExtentId::CallArgumentFieldAxis {
@@ -171,6 +176,9 @@ impl TypeChecker<'_> {
                 }
             };
             Some((source, ShapeRelationBoundary::Call))
+        } else if self.current_shape_element {
+            // Return and store boundaries have no first-element carrier for a list value.
+            return None;
         } else if let Some(expression) = self.current_shape_return_expr {
             let source = if self.current_shape_fields.is_empty() {
                 RuntimeExtentId::ExpressionAxis {
@@ -577,13 +585,21 @@ impl TypeChecker<'_> {
                 param.span,
             );
         }
+        // A list element's extent is a carrier of last resort: an empty list has none. Rank the
+        // witnesses so a tensor parameter (or record field) always supplies a size first.
+        shapes.sort_by_key(|(_, _, _, _, element)| *element);
 
         // Witnesses must be installed before repeated dimensions are compared.
         // A direct N or invertible N + offset can supply N; later axes then
         // constrain that same witness instead of creating independent sizes.
         self.install_shape_symbol_witnesses(type_params, params, &shapes);
 
-        for (parameter, fields, shape, span) in shapes {
+        for (parameter, fields, shape, span, element) in shapes {
+            // A list's elements need not agree with each other or with the list's first one at
+            // entry, and an empty list has no first element to read: no entry equation.
+            if element {
+                continue;
+            }
             let Some(dims) = Self::shape_dimensions(shape, self.types) else {
                 continue;
             };
@@ -645,9 +661,9 @@ impl TypeChecker<'_> {
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
         params: &[HirParam],
-        shapes: &[(u32, Vec<Symbol>, IndexId, Span)],
+        shapes: &[(u32, Vec<Symbol>, IndexId, Span, bool)],
     ) {
-        for (parameter, fields, shape, span) in shapes {
+        for (parameter, fields, shape, span, element) in shapes {
             let Some(dims) = Self::shape_dimensions(*shape, self.types) else {
                 continue;
             };
@@ -664,8 +680,8 @@ impl TypeChecker<'_> {
                     let var = *var;
                     let axis_witness =
                         self.types
-                            .intern_index(IndexExpr::Runtime(runtime_formal_axis(
-                                *parameter, fields, axis,
+                            .intern_index(IndexExpr::Runtime(runtime_formal_axis_of(
+                                *parameter, fields, axis, *element,
                             )));
                     self.index_infer.rebind(var, axis_witness);
                 }
@@ -688,7 +704,7 @@ impl TypeChecker<'_> {
                 let Some(inverse) = offset.checked_neg() else {
                     continue;
                 };
-                let axis_source = runtime_formal_axis(*parameter, fields, axis);
+                let axis_source = runtime_formal_axis_of(*parameter, fields, axis, *element);
                 let axis_witness = self.types.intern_index(IndexExpr::Runtime(axis_source));
                 let Ok(witness) =
                     radix_types::add_index_constant(self.types, axis_witness, inverse)
@@ -696,7 +712,9 @@ impl TypeChecker<'_> {
                     continue;
                 };
                 let binding = params[*parameter as usize].def_id;
-                let call_source = if fields.is_empty() {
+                let call_source = if *element {
+                    RuntimeExtentId::TensorBindingElementAxis { binding, axis }
+                } else if fields.is_empty() {
                     RuntimeExtentId::TensorBindingAxis { binding, axis }
                 } else {
                     RuntimeExtentId::TensorFieldAxis {
@@ -840,7 +858,7 @@ impl TypeChecker<'_> {
         ty: TypeId,
         fields: &mut Vec<Symbol>,
         seen: &mut FxHashSet<TypeId>,
-        out: &mut Vec<(u32, Vec<Symbol>, IndexId, Span)>,
+        out: &mut Vec<(u32, Vec<Symbol>, IndexId, Span, bool)>,
         span: Span,
     ) {
         let ty = self.resolve_inferred_type(ty);
@@ -852,7 +870,19 @@ impl TypeChecker<'_> {
             | Type::Matrix(_, shape)
             | Type::Sparsa(_, shape)
             | Type::Vector(_, shape) => {
-                out.push((parameter, fields.clone(), shape, span));
+                out.push((parameter, fields.clone(), shape, span, false));
+            }
+            // A list parameter directly holding tensors carries their extent through its first
+            // element. Lists nested in records, or inside other lists, carry nothing.
+            Type::Array(element) if fields.is_empty() => {
+                let element = self.resolve_inferred_type(element);
+                if let Type::Tensor(_, shape)
+                | Type::Matrix(_, shape)
+                | Type::Sparsa(_, shape)
+                | Type::Vector(_, shape) = self.types.get(element).clone()
+                {
+                    out.push((parameter, Vec::new(), shape, span, true));
+                }
             }
             Type::Record(record_fields) => {
                 for (name, field_ty) in record_fields {
@@ -1052,6 +1082,21 @@ impl TypeChecker<'_> {
             return true;
         }
         self.index_contains_unresolved_hole(capacity)
+    }
+}
+
+/// The formal axis source of a tensor reached through a list parameter's first element when
+/// `element` is set, otherwise [`runtime_formal_axis`]. A list element carries no field path.
+fn runtime_formal_axis_of(
+    parameter: u32,
+    fields: &[Symbol],
+    axis: u32,
+    element: bool,
+) -> RuntimeExtentId {
+    if element {
+        RuntimeExtentId::FunctionParameterElementAxis { parameter, axis }
+    } else {
+        runtime_formal_axis(parameter, fields, axis)
     }
 }
 

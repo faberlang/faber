@@ -480,12 +480,16 @@ impl Emitter<'_> {
             format!("b->{}", field.c_name),
         );
         match field.ty {
-            Ty::Int | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+            Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+
             Ty::Text => {
                 self.support.need_stdio();
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
             }
             Ty::Regex => Err(unsupported("equality of a union with a regex payload")),
+            Ty::Match => Err(unsupported(
+                "equality of a union with a regex match payload",
+            )),
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
             Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
             Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
@@ -500,6 +504,7 @@ impl Emitter<'_> {
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
+            | Ty::Record(_)
             | Ty::Func(_) => Err(unsupported(
                 "equality of a union with a payload of this class",
             )),

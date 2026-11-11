@@ -70,6 +70,17 @@ impl FunctionBuilder<'_> {
         self.add_lane_param_with_mode(def_id, name, ty, span, MirParamMode::Lane);
     }
 
+    /// Allocate the lane parameter of a region no source name refers to (a grouped reduction
+    /// written without a `thread lane` binder).
+    pub(super) fn add_unbound_lane_param(&mut self, ty: TypeId, span: Span) {
+        let local = self.next_local_id();
+        let mir_ty = MirType::semantic(ty);
+        self.params
+            .push(MirParam { local, name: None, ty: mir_ty, mode: MirParamMode::Lane, span });
+        self.locals
+            .push(MirLocalDecl { id: local, name: None, ty: mir_ty, mutable: false, span });
+    }
+
     /// Bind a fragment's runtime lane with the distinct inherited-lane ABI mode.
     pub(super) fn add_inherited_lane_param(
         &mut self,

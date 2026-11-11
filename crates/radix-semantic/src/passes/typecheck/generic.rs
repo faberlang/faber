@@ -1000,8 +1000,9 @@ impl TypeChecker<'_> {
     /// Composite types rebuild as in `substitute_type_params`; generic symbols
     /// and unhandled leaves retain their original identity. Nominal definitions
     /// are not expanded. `holes` preserves sharing outside nested function types.
-    /// This traversal does not descend into `Atomic`; interval reconstruction
-    /// uses the default step rather than retaining the declared step index.
+    /// Nested function signatures use their own hole map.
+    /// Interval reconstruction uses the default step rather than retaining the
+    /// declared step index.
     fn freshen_anonymous_type_holes(
         &mut self,
         ty: TypeId,
@@ -1270,9 +1271,8 @@ impl TypeChecker<'_> {
     /// index arithmetic. Unhandled leaves return the original `ty`, not
     /// necessarily its resolved representative. Root resolution can peel aliases
     /// and compress type substitutions even though this is not a solving pass.
-    /// Only the matched constructors are rebuilt: `Atomic` is currently opaque,
-    /// and an interval is rebuilt with the default step rather than its declared
-    /// step index.
+    /// Only the matched constructors are rebuilt: interval reconstruction uses
+    /// the default step rather than retaining its declared step index.
     pub fn substitute_type_params(
         &mut self,
         ty: TypeId,
@@ -1942,8 +1942,8 @@ fn collect_type_param_symbols(
 /// Shared visited sets bound traversal across both arenas. Unhandled types,
 /// including nominal definitions, contribute no error; `None` is not a proof
 /// that every possible type form has been recursively validated. In particular,
-/// ledger entries, ranged-array elements, and interval step indices are not
-/// inspected by this walk, although other traversals may reach those types.
+/// interval step indices are not inspected by this walk, although other
+/// traversals may reach them.
 fn first_index_arithmetic_error_in_type(
     ty: TypeId,
     types: &TypeTable,
@@ -1984,9 +1984,14 @@ fn first_index_arithmetic_error_in_type(
         | radix_types::Type::BoundedOcteti { capacity } => check_index(*capacity, seen_indices),
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
+        radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)
+            .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Record(fields) => fields
             .values()
             .find_map(|field| check_type(*field, seen_types, seen_indices)),
+        radix_types::Type::RangedArray { element, .. } => {
+            check_type(*element, seen_types, seen_indices)
+        }
         radix_types::Type::PromissumFailable(success, alternate)
         | radix_types::Type::AsyncCursor(success, alternate) => {
             check_type(*success, seen_types, seen_indices)

@@ -356,6 +356,21 @@ impl FunctionBuilder<'_> {
                 }
                 Ok(MirShapeExpr::TensorAxis { argument, axis })
             }
+            RuntimeExtentId::CallArgumentElementAxis { argument, axis } => {
+                if boundary != ShapeRelationBoundary::Call {
+                    return Err("runtime shape call-argument element axis appeared outside a call".to_owned());
+                }
+                let argument = argument
+                    .checked_add(callee_parameter_offset)
+                    .ok_or_else(|| "runtime shape call-argument ordinal overflow".to_owned())?;
+                let list = usize::try_from(argument)
+                    .ok()
+                    .and_then(|index| arguments.get(index))
+                    .cloned()
+                    .ok_or_else(|| "runtime shape call-argument element axis is out of range".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, first_element_operand(list)?)?;
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
+            }
             RuntimeExtentId::CallArgumentFieldAxis { argument, fields, axis } => {
                 let argument = if boundary == ShapeRelationBoundary::Call {
                     argument
@@ -381,6 +396,24 @@ impl FunctionBuilder<'_> {
             }
             RuntimeExtentId::FunctionParameterFieldAxis { parameter, fields, axis } => {
                 parameter_shape(self, arguments, parameter, Some((fields, axis)))
+            }
+            RuntimeExtentId::FunctionParameterElementAxis { parameter, axis } => {
+                // The carrier is the list's first element, read as an indexed place operand; an
+                // empty list fails that read like any other out-of-range index.
+                let list = if boundary == ShapeRelationBoundary::Call {
+                    let ordinal = call_operand(arguments, parameter)?;
+                    arguments
+                        .get(
+                            usize::try_from(ordinal)
+                                .map_err(|_| "runtime shape call argument is out of range".to_owned())?,
+                        )
+                        .cloned()
+                        .ok_or_else(|| "runtime shape call argument is out of range".to_owned())?
+                } else {
+                    formal_operand(self, parameter)?
+                };
+                let argument = append_runtime_shape_argument(arguments, first_element_operand(list)?)?;
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
             }
             other => self.lower_runtime_shape_leaf_source(other, arguments, expression_value),
         }
@@ -409,6 +442,13 @@ impl FunctionBuilder<'_> {
                     .runtime_shape_binding_operand(binding)
                     .ok_or_else(|| "runtime tensor extent binding is unavailable in MIR".to_owned())?;
                 let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::TensorAxis { argument, axis })
+            }
+            RuntimeExtentId::TensorBindingElementAxis { binding, axis } => {
+                let list = self
+                    .runtime_shape_binding_operand(binding)
+                    .ok_or_else(|| "runtime list extent binding is unavailable in MIR".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, first_element_operand(list)?)?;
                 Ok(MirShapeExpr::TensorAxis { argument, axis })
             }
             RuntimeExtentId::TensorFieldAxis { binding, fields, axis } => {
@@ -460,4 +500,16 @@ impl FunctionBuilder<'_> {
                 .map(|binding| MirOperand::Place(MirPlace::local(binding.local)))
         }
     }
+}
+
+/// The first element of a list operand, as an indexed place read. Only a place can be indexed;
+/// reading it out of an empty list fails as any other out-of-range index does.
+fn first_element_operand(list: MirOperand) -> Result<MirOperand, String> {
+    let MirOperand::Place(mut place) = list else {
+        return Err("runtime shape element-axis source is not a list place".to_owned());
+    };
+    place
+        .projections
+        .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+    Ok(MirOperand::Place(place))
 }

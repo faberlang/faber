@@ -1,6 +1,7 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_resolves_parent_relative_package_from_nested_cwd() {
     let root = tempfile::tempdir().expect("create check fixture root");
     let package = root.path().join("sibling");
@@ -52,6 +53,7 @@ entry = "main.fab"
 /// A bodyless function in an `en` file: expanded check output is the default,
 /// and `--no-diagnostics` preserves the compact form.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_default_prints_help_and_no_diagnostics_keeps_the_compact_form() {
     let root = tempfile::tempdir().expect("create check fixture root");
     let file = root.path().join("bodyless.fab");
@@ -104,6 +106,7 @@ fn check_default_prints_help_and_no_diagnostics_keeps_the_compact_form() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_check_honours_reader_locale_override() {
     let root = tempfile::tempdir().expect("create check fixture root");
     let file = root.path().join("latin.fab");
@@ -120,6 +123,7 @@ fn single_file_check_honours_reader_locale_override() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn single_file_check_honours_diagnostics_locale_override() {
     let root = tempfile::tempdir().expect("create check fixture root");
     let file = root.path().join("broken.fab");
@@ -175,6 +179,7 @@ fn greet() { }
 "#;
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_reports_a_program_that_checks_but_does_not_lower() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("cli_surface.fab");
@@ -214,6 +219,7 @@ fn check_lower_reports_a_program_that_checks_but_does_not_lower() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_accepts_a_program_that_lowers() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("lowers.fab");
@@ -233,6 +239,7 @@ fn check_lower_accepts_a_program_that_lowers() {
 /// An omitted bare-`optional` argument lowers: the placeholder the caller keeps
 /// for the missing position validates as the parameter's declared slot.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_accepts_the_optional_parameter_exemplar() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/reference/keyword/functio/sponte-vel.fab")
@@ -251,6 +258,7 @@ fn check_lower_accepts_the_optional_parameter_exemplar() {
 
 /// Default expanded diagnostics render the lowering failure with its named issue too.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_diagnostics_mode_keeps_the_named_issue() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("located.fab");
@@ -264,6 +272,7 @@ fn check_lower_diagnostics_mode_keeps_the_named_issue() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_accepts_a_single_command_cli_with_a_required_operand() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/reference/keyword/operandus/operandus.fab")
@@ -281,6 +290,7 @@ fn check_lower_accepts_a_single_command_cli_with_a_required_operand() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_accepts_a_subcommand_cli_without_argumenta() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/reference/annotation/cli/cli.fab")
@@ -296,6 +306,7 @@ fn check_lower_accepts_a_subcommand_cli_without_argumenta() {
 
 /// A library package has no entry unit: `--lower` lowers each module on its own.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_lowers_each_module_of_a_package_without_an_entry() {
     let root = tempfile::tempdir().expect("create fixture root");
     std::fs::create_dir_all(root.path().join("src")).expect("create src");
@@ -322,6 +333,7 @@ fn check_lower_lowers_each_module_of_a_package_without_an_entry() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_lower_cannot_combine_with_air_or_permissive_or_stdin() {
     use clap::Parser;
     assert!(
@@ -360,6 +372,7 @@ fn run_faber_stderr(args: &[&str], path: &std::path::Path) -> String {
 /// The footer is generated once per run, for the first error, in the default
 /// form; `--no-diagnostics` has none.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_default_prints_one_explain_footer_for_the_first_error() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("two.fab");
@@ -387,6 +400,7 @@ fn check_default_prints_one_explain_footer_for_the_first_error() {
 /// Cranelift build route and the runner/formatter routes all retain the help
 /// footer by default and omit it under `--no-diagnostics`.
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("bodyless.fab");
@@ -459,6 +473,7 @@ main {
 
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_target_refuses_what_the_target_policy_refuses() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("stream.fab");
@@ -497,6 +512,7 @@ fn check_target_refuses_what_the_target_policy_refuses() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_target_reports_codegen_refusals_analysis_cannot_see() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("decimal.fab");
@@ -536,6 +552,7 @@ fn check_target_reports_codegen_refusals_analysis_cannot_see() {
 
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn plain_check_uses_a_manifest_declared_target_and_the_flag_wins() {
     let root = tempfile::tempdir().expect("create fixture root");
     let package = root.path().join("declared");
@@ -618,6 +635,7 @@ entry = "main.fab"
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn plain_check_on_a_library_declaring_fmir_keeps_the_library_contract() {
     let root = tempfile::tempdir().expect("create fixture root");
     let package = root.path().join("gradi");
@@ -713,9 +731,14 @@ locale = "en"
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_target_needs_a_path_not_stdin() {
+    // Other tests can change the test process's cwd in parallel. Give this
+    // child a private cwd rather than inheriting that process-wide state.
+    let cwd = tempfile::tempdir().expect("create isolated cwd");
     let binary = super::format_test::faber_binary();
     let mut child = Command::new(&binary)
+        .current_dir(cwd.path())
         .args(["check", "--target", "rust"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -743,6 +766,7 @@ fn check_target_needs_a_path_not_stdin() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn check_target_refuses_a_target_this_build_lacks() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("plain.fab");
