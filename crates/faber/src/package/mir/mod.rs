@@ -179,6 +179,11 @@ fn device_section_builder(
     let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
     let cuda_libdevice =
         super::resolve_cuda_libdevice(diagnostic_path).map_err(|diagnostic| vec![*diagnostic])?;
+    let amd_device_libs = if selection == DeviceSelection::Amd {
+        super::resolve_amd_device_libs(diagnostic_path).map_err(|diagnostic| vec![*diagnostic])?
+    } else {
+        None
+    };
     let section = super::device::device_section_for_program(
         &program,
         &semantics,
@@ -189,6 +194,7 @@ fn device_section_builder(
             inputs: &device_inputs,
             ptx_target: super::device::ptx_target_for(None),
             cuda_libdevice: cuda_libdevice.as_deref(),
+            amd_device_libs: amd_device_libs.as_deref(),
             repeating_steps: step_count,
             device_function_metadata: &lowered.device_function_metadata,
         },
@@ -984,6 +990,9 @@ pub(crate) fn open_device_session(
             DeviceImageBackend::CudaSpanned
         }
         DeviceClass::Backend(DeviceBackend::Cuda) => DeviceImageBackend::Cuda,
+        // AMD spanning is not built: the request is refused before admission, so an admitted
+        // AMD session is always one partition and takes the unspanned image.
+        DeviceClass::Backend(DeviceBackend::Amd) => DeviceImageBackend::Amd,
         DeviceClass::Cpu => DeviceImageBackend::Cpu,
     };
     let session =
@@ -1144,13 +1153,20 @@ pub(crate) fn session_dispatcher(
         backend,
         super::device::DeviceImageBackend::Cuda | super::device::DeviceImageBackend::CudaSpanned
     );
-    let cuda_libdevice = if cuda {
+    let amd = backend == super::device::DeviceImageBackend::Amd;
+    // CUDA and AMD share one emitter and so one kernel ABI: count-one resources (scalars,
+    // vectors, by-value structs, extents) are device pointers, never inline bytes, and
+    // neither refuses a width the way Metal's requirement rows do.
+    let pointer_abi = cuda || amd;
+    let gpu_library = if cuda {
         super::resolve_cuda_libdevice(input).map_err(|diagnostic| vec![*diagnostic])?
+    } else if amd {
+        super::resolve_amd_device_libs(input).map_err(|diagnostic| vec![*diagnostic])?
     } else {
         None
     };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_with(lowered, backend, cuda_libdevice.as_deref(), true).map_err(
+        device_image_for_lowered_with(lowered, backend, gpu_library.as_deref(), true).map_err(
             |mut diagnostics| {
                 super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
                 diagnostics
@@ -1179,7 +1195,7 @@ pub(crate) fn session_dispatcher(
         // Auto stays GPU-only for a program its GPU backends refuse (ruling
         // 2026-10-31, device limits 1): name the explicit CPU routes in the
         // refusal itself, in every rendering mode.
-        let gpu_refused_widths = !cuda
+        let gpu_refused_widths = !pointer_abi
             && omitted
                 .iter()
                 .any(|(_, reason)| reason.contains(super::device::TARGET_REQUIREMENTS_ISSUE));
@@ -1327,7 +1343,7 @@ on the CPU device",
             })
             .collect(),
     );
-    dispatcher.borrow_mut().set_scalars_by_buffer(cuda);
+    dispatcher.borrow_mut().set_scalars_by_buffer(pointer_abi);
     dispatcher.borrow_mut().set_extents(extents);
     dispatcher
         .borrow_mut()
@@ -1782,6 +1798,9 @@ pub enum MetalSpan {
 
 /// Register available system GPU runtimes with the requested spanning policies.
 ///
+/// AMD is always registered, as a single device (spanning several AMD GPUs is not built); a
+/// host without the HIP runtime library fails its discovery with that reason.
+///
 /// CUDA is registered only when the driver library is present. `cuda_partitions > 1` requests a
 /// physical-device spanning wrapper; otherwise the plain runtime is installed. Wrapper-construction
 /// failure also installs the plain runtime, which refuses a later multi-partition request. This
@@ -1805,6 +1824,12 @@ pub fn system_device_registry_spanning(
             cuda_partitions,
         ));
     }
+    // AMD registers after CUDA: automatic selection takes the first healthy class in backend
+    // order (Metal, CUDA, AMD), so AMD never displaces an existing choice. Unlike CUDA it is
+    // registered even without the HIP runtime library: discovery then fails closed with the
+    // runtime's own reason, so an explicit `--device amd` says the library is missing rather
+    // than only that no runtime exists. Automatic selection skips a failed discovery.
+    registry.register(Box::new(radix_device_amd::system_runtime()));
     #[cfg(target_os = "macos")]
     if let Some(info) = radix_device_metal::system_devices().into_iter().next()
         && let Ok(driver) = radix_device_metal::SystemMetalDriver::open(info.registry_id)

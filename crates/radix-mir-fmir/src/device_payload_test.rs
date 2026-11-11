@@ -1796,6 +1796,108 @@ fn amd_selection_requires_an_amd_artifact() {
     ));
 }
 
+/// The finalized AMD code object: format `elf`, stage `finalized-binary`,
+/// target `gfx942`, binary payload, hash-bound to its `llvm-ir` sibling.
+fn amd_code_object(bytes: &[u8], parent: &FmirDeviceArtifact) -> FmirDeviceArtifact {
+    let mut artifact = FmirDeviceArtifact {
+        backend: FmirDeviceBackend::Amd,
+        format: DeviceArtifactFormat::Elf,
+        stage: MaterializationStage::FinalizedBinary,
+        target: DeviceTargetId {
+            id: "gfx942".to_owned(),
+            required_features: vec!["amdgpu".to_owned(), "cdna3".to_owned(), "gfx942".to_owned()],
+        },
+        encoding: DevicePayloadEncoding::Binary {
+            encoding_tag: "elf".to_owned(),
+            decoded_byte_length: bytes.len() as u64,
+            canonical_unpadded_base64: canonical_unpadded_base64(bytes),
+        },
+        bytes: bytes.to_vec(),
+        compiler_input_packet_sha256: Some(parent.packet_sha256.clone()),
+        ..parent.clone()
+    };
+    artifact.content_sha256 = artifact.compute_content_sha256();
+    artifact.packet_sha256 = artifact.compute_packet_sha256();
+    artifact
+}
+
+#[test]
+fn amd_elf_finalized_binary_admits_when_parented_by_its_llvm_ir_sibling() {
+    // The AMD finalized-binary row: an `elf` code object for `gfx942`,
+    // parented by the `llvm-ir` compiler-input sibling exactly as CUDA's
+    // finalized `ptx` is parented by its compiler input, admits and
+    // round-trips both codecs; the explicit `amd` selection finds it.
+    let parent = amd_artifact("; amd module");
+    let code_object = amd_code_object(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 64], &parent);
+    let mut section = sample_device_section();
+    section.selection = FmirDeviceSelection::Amd;
+    section.artifacts.artifact.push(parent.clone());
+    section.artifacts.artifact.push(code_object.clone());
+
+    let image = binary_image_with_device(Some(section.clone()));
+    let bytes = encode_binary_image(&image).expect("encode binary image");
+    let decoded = decode_binary_image(&bytes, TOOLCHAIN)
+        .expect("the amd elf finalized-binary row admits with its llvm-ir parent");
+    let device = decoded.device.expect("device section present");
+    let elf = device
+        .artifacts
+        .artifact
+        .iter()
+        .find(|artifact| artifact.format == DeviceArtifactFormat::Elf)
+        .expect("amd code object present");
+    assert_eq!(elf.backend, FmirDeviceBackend::Amd);
+    assert_eq!(elf.stage, MaterializationStage::FinalizedBinary);
+    assert_eq!(elf.target.id, "gfx942");
+    assert_eq!(elf.bytes, code_object.bytes);
+
+    let image = text_image_with_device(Some(section));
+    let text = encode_text_image(&image).expect("encode text image");
+    decode_text_image(&text, TOOLCHAIN).expect("the amd code object round-trips the text codec");
+}
+
+#[test]
+fn amd_elf_finalized_binary_fails_closed_without_its_parent_or_at_the_wrong_stage() {
+    let parent = amd_artifact("; amd module");
+    let code_object = amd_code_object(&[1, 2, 3, 4], &parent);
+
+    // No compiler-input sibling in the section: the parent is unresolved.
+    let mut section = sample_device_section();
+    section.artifacts.artifact = vec![code_object.clone()];
+    let image = binary_image_with_device(Some(section));
+    let bytes = encode_binary_image(&image).expect("encode binary image");
+    assert!(matches!(
+        decode_binary_image(&bytes, TOOLCHAIN),
+        Err(FmirImageError::CompilerInputProvenance { backend, .. }) if backend == "amd"
+    ));
+
+    // The row is finalized-binary only: `elf` as compiler input is refused.
+    let mut input = code_object.clone();
+    input.stage = MaterializationStage::CompilerInput;
+    input.compiler_input_packet_sha256 = None;
+    input.packet_sha256 = input.compute_packet_sha256();
+    let mut section = sample_device_section();
+    section.artifacts.artifact = vec![input];
+    let image = binary_image_with_device(Some(section));
+    let bytes = encode_binary_image(&image).expect("encode binary image");
+    assert!(matches!(
+        decode_binary_image(&bytes, TOOLCHAIN),
+        Err(FmirImageError::IncompatibleArtifactCombination { backend, .. }) if backend == "amd"
+    ));
+
+    // A different gfx target is not the admitted one.
+    let mut wrong = code_object;
+    wrong.target.id = "gfx90a".to_owned();
+    wrong.packet_sha256 = wrong.compute_packet_sha256();
+    let mut section = sample_device_section();
+    section.artifacts.artifact = vec![parent, wrong];
+    let image = binary_image_with_device(Some(section));
+    let bytes = encode_binary_image(&image).expect("encode binary image");
+    assert!(matches!(
+        decode_binary_image(&bytes, TOOLCHAIN),
+        Err(FmirImageError::TargetIdMismatch { backend, .. }) if backend == "amd"
+    ));
+}
+
 #[test]
 fn amd_spelling_round_trips_as_explicit_variant_not_unknown() {
     // AMD-A3 done_when (a)+(c): the OQ1 `amd` id decodes to the explicit
