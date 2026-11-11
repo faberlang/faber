@@ -47,6 +47,7 @@ mod names;
 mod numeric;
 mod option;
 mod range;
+mod regex;
 mod set;
 mod stmt;
 mod switch;
@@ -1028,7 +1029,7 @@ impl Emitter<'_> {
                 }
             }
             Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
-            Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
+            Ty::Regex | Ty::Match => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
                     elem,
