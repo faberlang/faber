@@ -83,8 +83,9 @@ pub struct ArtifactCompatibilityTable {
 /// (finalized-binary) for target `macos-arm64` with the `metal` and
 /// `macos-arm64` features; CUDA artifacts carry `ptx` for target `sm_120`
 /// with the `cuda`, `sm_80`, and `sm_120` features; AMD artifacts carry
-/// `llvm-ir` for the explicit `gfx942` target with the `amdgpu`, `cdna3`,
-/// and `gfx942` features. It exists so decode paths that do not assemble a
+/// `llvm-ir` (compiler-input) and `elf` (the finalized HSACO code object) for
+/// the explicit `gfx942` target with the `amdgpu`, `cdna3`, and `gfx942`
+/// features. It exists so decode paths that do not assemble a
 /// leaf-owned table (the crate-internal admission used by the codecs) still
 /// admit the known backends; the leaf crates export the same facts as their
 /// own rows for caller-supplied assembly.
@@ -124,6 +125,13 @@ pub fn default_compatibility_table() -> ArtifactCompatibilityTable {
                 backend: "amd",
                 format: "llvm-ir",
                 stage: "compiler-input",
+                target: "gfx942",
+                features: &["amdgpu", "cdna3", "gfx942"],
+            },
+            ArtifactCompatibilityRow {
+                backend: "amd",
+                format: "elf",
+                stage: "finalized-binary",
                 target: "gfx942",
                 features: &["amdgpu", "cdna3", "gfx942"],
             },

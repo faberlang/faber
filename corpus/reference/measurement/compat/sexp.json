@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 525,
-    "analyzable": 578
+    "capable": 533,
+    "analyzable": 586
   },
   "terms": [
     {
@@ -156,8 +156,8 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 6,
-      "analyzable": 7
+      "capable": 7,
+      "analyzable": 8
     },
     {
       "term": "cli",
@@ -510,8 +510,8 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 22,
-      "analyzable": 25
+      "capable": 24,
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -918,8 +918,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 23,
-      "analyzable": 27
+      "capable": 27,
+      "analyzable": 31
     },
     {
       "term": "textus",
@@ -1134,8 +1134,8 @@
     {
       "term": "∈",
       "rule": "operator-group",
-      "capable": 4,
-      "analyzable": 4
+      "capable": 5,
+      "analyzable": 5
     },
     {
       "term": "∧",

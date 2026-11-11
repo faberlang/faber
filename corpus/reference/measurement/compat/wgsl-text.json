@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 5,
-    "analyzable": 578
+    "analyzable": 586
   },
   "terms": [
     {
@@ -157,7 +157,7 @@
       "term": "clausura",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 7
+      "analyzable": 8
     },
     {
       "term": "cli",
@@ -511,7 +511,7 @@
       "term": "lista",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 25
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -919,7 +919,7 @@
       "term": "tensor",
       "rule": "type",
       "capable": 0,
-      "analyzable": 27
+      "analyzable": 31
     },
     {
       "term": "textus",
@@ -1135,7 +1135,7 @@
       "term": "∈",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 4
+      "analyzable": 5
     },
     {
       "term": "∧",

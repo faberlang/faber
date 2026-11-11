@@ -49,6 +49,17 @@ impl super::FaberCodegen<'_> {
             {
                 14
             }
+            // Authored math-prefix calls print as unary words (`sin x`),
+            // rather than as postfix method calls. HIR method names are the
+            // canonical intrinsic keys; localization only changes the word.
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && self.glyph_ids.contains(&expr.id)
+                    && radix_lexer::MATH_PREFIX_KEYS.contains(&self.interner.resolve(*name)) =>
+            {
+                12
+            }
             HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversioAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above
