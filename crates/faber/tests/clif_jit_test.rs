@@ -44,6 +44,10 @@ fn first_error_code(stderr: &str) -> Option<&str> {
     })
 }
 
+fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
+    stderr.lines().any(|line| line.starts_with(identity))
+}
+
 fn without_route_lines(stderr: &str) -> String {
     stderr
         .lines()
@@ -161,9 +165,11 @@ fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
     );
     assert_eq!(result.status, Some(64), "{result:?}");
     assert!(
-        result.stderr.contains("--device reference"),
-        "the refusal names the unsupported selection: {}",
-        result.stderr
+        has_diagnostic_identity(
+            &result.stderr,
+            "error[PKG001:clif_jit_reference_kernel_device_unavailable]"
+        ),
+        "the refusal has a stable diagnostic identity: {result:?}"
     );
 }
 

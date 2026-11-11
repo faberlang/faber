@@ -57,6 +57,21 @@ use super::mir::{
     AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt, SessionDispatcher,
 };
 
+const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
+    "clif_jit_reference_kernel_device_unavailable";
+
+/// Build the structured refusal for `--device reference` when an explicit CLIF-JIT kernel route
+/// has no device session. The issue and selection arguments identify this route independently of
+/// the message text; the usage class retains its existing exit status.
+fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
+    crate::exit_status::usage_diagnostic_error(
+        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
+    )
+    .with_arg("issue", CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE)
+    .with_arg("device", "reference")
+    .with_arg("target", "clif-jit")
+}
+
 /// The device-bridge half of `faber run --target clif-jit`.
 ///
 /// `analysis` is the run command's interpreter-shaped config result (with the
@@ -406,9 +421,7 @@ fn run_clif_jit_on_device_with(
                 && selection == DeviceSelection::Reference
             {
                 return Ok(DeviceJitOutcome::Failed(vec![
-                    crate::exit_status::usage_diagnostic_error(
-                        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
-                    ),
+                    clif_jit_reference_kernel_device_unavailable(),
                 ]));
             }
             let admitted = match &route {
