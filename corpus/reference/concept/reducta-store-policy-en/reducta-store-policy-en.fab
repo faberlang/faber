@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "reducta-store-policy-en"
+kind = "concept"
+category = "reduction"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "reducta_expr", "reducta_op", "reducta_body", "range_expr", "redde_stmt", "literal", "conversio_expr", "nota_stmt"]
+canonical = false
+summary = "An integer range reduction stays exact until its enclosing wrapping store applies the destination policy."
+syntax = "let wrapping<W> value ← reduce via sum from <a> ‥ <b> let <binder> { return <term> }"
+related = ["reduce", "wrapping", "integer"]
+
++++ faber
+main {
+    let int max ← 9223372036854775807
+    let wrapping<u8> wrapped ← (reduce via sum from 0 ‥ 2 let i {
+        return max
+    }) ↦ wrapping<u8>
+    print wrapped
+}
+
++++ text stdout
+254
