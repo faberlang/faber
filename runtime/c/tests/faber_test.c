@@ -230,7 +230,24 @@ int main(int argc, char **argv) {
     {
         const char *error = NULL;
         unsigned options = 0;
-        const char *translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
+        const char *translated;
+        translated = faber_regex_scan(&arena, "a|ab", "", &options, &error);
+        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
+            fprintf(stderr, "FAIL regex rejects alternatives that differ under POSIX matching\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(a)|(b)", "", &options, &error);
+        if (translated == NULL || error != NULL) {
+            fprintf(stderr, "FAIL regex admits disjoint ordered alternatives: %s\n",
+                    error == NULL ? "no error" : error);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)a|A", "", &options, &error);
+        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
+            fprintf(stderr, "FAIL regex rejects case-insensitive ordered alternatives\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
         if (translated == NULL || strcmp(translated, "^([0-9]+)$") != 0 || error != NULL) {
             fprintf(stderr, "FAIL regex digit translation: got [%s] (%s)\n",
                     translated == NULL ? "<rejected>" : translated,
@@ -414,12 +431,15 @@ int main(int argc, char **argv) {
         faber_regex *empty = faber_regex_literal(&arena, "", "");
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=(?P<val>[0-9]+)", "");
+        faber_regex *disjoint_alternatives = faber_regex_literal(&arena, "(a)|(b)", "");
         faber_text replaced = faber_regex_replace(&arena, literal, "ab cd", "$1");
+        faber_text disjoint = faber_regex_replace(&arena, disjoint_alternatives, "ab", "x");
         faber_text empties = faber_regex_replace(&arena, empty, "ab", "-");
         faber_text closure = faber_regex_replace_each(
             &arena, named, "x=1 yy=22",
             (faber_fn){(void (*)(void))regex_test_replacer, NULL});
         check_text("regex literal replacement", replaced, "$1 $1");
+        check_text("regex disjoint alternatives remain supported", disjoint, "xx");
         check_text("regex empty replacement", empties, "-a-b-");
         check_text("regex callback and named captures", closure, "1 22");
     }
