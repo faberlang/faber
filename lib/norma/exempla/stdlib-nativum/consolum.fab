@@ -7,6 +7,7 @@ summary = "norma:consolum console I/O API contract tests."
 syntax = "norma:consolum — read_line | write_line | warn_line | debug_line | stdin_is_tty (all ad-routed)"
 related = ["consolum", "stdlib-nativum"]
 locale = "en"
+
 +++ faber
 
 # stdlib-nativum/consolum — norma:consolum console I/O API contract tests

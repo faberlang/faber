@@ -9,18 +9,6 @@ syntax = "<genus|lista|tabula|tensor> ↦ valor | <valor> ↦ <genus|lista|tabul
 related = ["↦", "valor", "lista", "tabula", "genus", "tensor"]
 locale = "en"
 
-+++ text stdout
-{"y": 4, "x": 3}
-3
-4
-[1, 2]
-[1, 2]
-[a, b]
-["a", "b"]
-{"alpha": 10}
-10
-[5, 6]
-
 +++ faber
 # =============================================================================
 # valor — genus, lista, tabula, and tensor behind a valor
@@ -86,3 +74,15 @@ main {
     let value boxedGrid ← grid ↦ value
     print boxedGrid
 }
+
++++ text stdout
+{"y": 4, "x": 3}
+3
+4
+[1, 2]
+[1, 2]
+[a, b]
+["a", "b"]
+{"alpha": 10}
+10
+[5, 6]

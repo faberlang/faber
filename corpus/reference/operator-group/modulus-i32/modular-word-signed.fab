@@ -9,18 +9,6 @@ syntax = "wrapping<i32>"
 related = ["numerus", "modulus<u32>", "¬", "⇒"]
 locale = "en"
 
-+++ text stdout
--128
--128
--4
-1
--4
-7
-44
--56
--56
-99162322
-
 +++ faber
 # =============================================================================
 # modulus<i32> — Signed wrapping integers: the ring of 2^W values with signed representatives.
@@ -76,3 +64,15 @@ main {
     print c
     print javaHash([104, 101, 108, 108, 111])
 }
+
++++ text stdout
+-128
+-128
+-4
+1
+-4
+7
+44
+-56
+-56
+99162322

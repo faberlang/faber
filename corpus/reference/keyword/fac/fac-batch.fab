@@ -1,0 +1,37 @@
++++ toml
+term = "gregatim"
+explains = ["gregatim"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "error"
+locale = "en"
+summary = "do batch defers recoverable kernel errors to its owning catch"
+syntax = "do batch <block> catch <name> <block>"
+
++++ faber
+
+fn attempt(bool fail) → int {
+    do batch {
+        if fail {
+            throw "casu"
+        }
+        return 1
+    } catch err {
+        return 0
+    }
+}
+
+main {
+    print attempt(false)
+    print attempt(true)
+    do batch {
+        print "planum"
+    } catch err {
+        print "interceptum"
+    }
+}
+
++++ text stdout
+1
+0
+planum

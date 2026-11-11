@@ -1,0 +1,20 @@
++++ toml
+term = "functio"
+kind = "feature"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "block_stmt", "fixum_decl", "redde_stmt", "expression", "literal"]
+category = "function"
+canonical = false
+summary = "A completed binding statement keeps its same-line trailing # comment."
+syntax = "sit numerus value ← 1 # retained"
+related = ["functio", "fixum", "redde"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn value() → int {
+    let int answer ← 1 # preserved trailing comment
+    return answer
+}

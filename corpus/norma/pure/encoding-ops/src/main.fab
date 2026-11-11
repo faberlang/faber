@@ -1,25 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-
-YQ==
-YWI=
-YWJjZA==
-//79
-00ff
-00ff
-true
-false
-true
-false
-61
-6162
-a+b%26c%3Dd%2F%C3%A9~-_.
-a%20b%26c%3Dd%2F%C3%A9~-_.
-a b cé
-a b+c
-
 +++ faber
 # Pure-module proof for norma:encoding edges (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
@@ -46,3 +27,22 @@ main {
     print encoding.decode_url_component("a%20b+c")
     print encoding.url("")
 }
+
++++ text stdout
+
+YQ==
+YWI=
+YWJjZA==
+//79
+00ff
+00ff
+true
+false
+true
+false
+61
+6162
+a+b%26c%3Dd%2F%C3%A9~-_.
+a%20b%26c%3Dd%2F%C3%A9~-_.
+a b cé
+a b+c

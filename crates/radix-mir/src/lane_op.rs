@@ -120,7 +120,7 @@ pub fn stored_lane<S: LaneSink>(
 }
 
 /// Whether a lane type classifies as an integer for the `÷` rule:
-/// `numerus` in any form (bare, any sized width — which includes the `inf`
+/// `number` in any form (bare, any sized width — which includes the `inf`
 /// bignum and the `d64` decimal cell — a `modulus` word, a saturating word,
 /// or a ranged integer). Float lanes never classify as integers.
 fn is_integer_lane(types: &TypeTable, ty: MirType) -> bool {

@@ -10,14 +10,6 @@ syntax = "scribe <expression>"
 related = ["vide", "mone"]
 locale = "en"
 
-+++ text stdout
-Salve, Munde!
-Marcus
-nomen: Marcus
-aetas: 30
-summa: 30
-coordinata: 10 20
-
 +++ faber
 # =============================================================================
 # scribe — Writes a value to standard output.
@@ -67,3 +59,11 @@ main {
     # Multiple values in one statement
     print "coordinata: § §"(x, y)
 }
+
++++ text stdout
+Salve, Munde!
+Marcus
+nomen: Marcus
+aetas: 30
+summa: 30
+coordinata: 10 20

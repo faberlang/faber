@@ -30,16 +30,17 @@ The en forms writers most often need (all probed against the built binary):
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
-| `for from … at [i, j]` | `itera … apud [i, j]` | coordinate-binding walk of a tensor/matrix/list/map (binds indices; tensor rank must match) |
+| `for from a and b, range 0 ‥ n let x and y, i` | `itera ex a et b, ab 0 ‥ n sit x et y, i` | comma-separated clauses are nested loops (leftmost outermost); `and`/`et` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop |
+| `for from a and b at [i]` | `itera ex a et b apud [i]` | coordinates are clause-by-clause, outer first; lockstep sources in one clause share a coordinate set |
 | `reduce via sum from x at [i]? thread f let s { … }` | `reducta via summa ex x apud? filum f sit s { … }` | device sum reduction (see below) |
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |
-| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / re-pointable read-only) and the compile-time constant (`const` / la `fixum` takes `=` only) |
+| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / re-pointable read-only) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`) |
 | `fn` / `main` / `print` | `functio` / `incipit` / `nota` | declaration, entry, output |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | classes |
 | `union` / `enum` / `variant` | `discretio` / `ordo` / `finge` | tagged unions, enums |
-| `match` / `switch` / `case` / `default` | `discerne` / `elige` / `casu` / `ceterum` | dispatch |
+| `match` / `switch` / `case` / `default` | `discerne` / `elige` / `casu` / `ceterum` | dispatch; `match a and b` lists subject paths, with one pattern per subject in each arm (`and` = la `et`) |
 | `do … catch` / `guard` | `fac … cape` / `custodi` | handler block, guards |
 | `coalesce` / `null` / `none` | `vel` / `nulla` / `nihil` (type) | nullable default, null value, null type |
 
@@ -411,7 +412,7 @@ Collections and buffers:
 - **Invariant type arguments:** a named `list<u8>` does not become `list<int>`; container, tuple, reference and function type arguments are invariant. Write `↦ list<int>` or build a fresh destination (fresh literals, spreads and lifted results are built by element stores). A generic class method keeps its type parameters rigid, so `T ∪ none` cannot be stored into `T` unhandled. A function or module value may share a pack type word such as `list` or `tensor`; type lookup still finds the builtin.
 - `promise<T>`, `iterator<T>` (la `promissum`, `cursor`)
 - `tensor<T, Figura>`, `sparsa<T, Figura>` — shaped buffers
-- **Size lift and force:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. Make the lift explicit at its checked store: `const size N ← n` snapshots an in-scope integer, and `size n` marks a run-time tensor extent; a negative value reports a recoverable error. A bare value name is never an implicit lift: an `int` parameter does not become a size by inference, so write the explicit `size` marker where the run-time value is supplied. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`, `print N`). Compile-time sizes use `const size N = 2`. See `corpus/reference/concept/size-law/size-law.fab` and the size paragraph in `grammar/EBNF.md`.
+- **Size lift and force:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time lift is the initialized, write-once witness `let size N ← n` (la `sit magnitudo N ← n`); it may appear in tensor dimensions, including tensor literals. A deferred `let size`, `mut size` and `ref size` are not witnesses. A static size uses `const size N = 2` (la `fixum magnitudo N = 2`), with a natural literal; `const size N ← n` is `PARSE010 runtime_const_retired`. A negative value reports a recoverable error. A bare value name is never an implicit lift: an `int` parameter does not become a size by inference, so write the explicit `size` marker where the run-time value is supplied. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`, `print N`). See `corpus/reference/concept/size-law/size-law.fab` and the size paragraph in `grammar/EBNF.md`.
 - `vector<T, size N>`, `matrix<T, [R, C]>` — register-class, not buffer aliases. The vector long form writes its lane count after `size` (la `magnitudo`), as a list does; a bare `vector<T, 4>` or `vector<T, N>` is `SEM008 vector_width_needs_size` (clean break, no alias). The `vf32[4]` shorthand, `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent
 - `atomic<T>` — storage-sensitive atomic cell; `T` is `i32` or `u32` only (`SEM008 atomic_element`), access through `load`/`store`/`exchange`/`compare_exchange`
 - `record<Label: T, …>` (la `ratio`) — labeled record type; every element needs a unique label, fields are accessed by label only (no positional or bracket access). Record identity ignores field order and compares field types exactly (no width subtyping); a record is not a class. `record<*>` (la `ratio<*>`) is the whole-field-list hole, legal only as the sole `record` argument: `record<g: f32, *>` is `PARSE001 ratio_field_list_hole_not_sole` and `record<_>` is `ratio_type_arg_label_required`. A bare `{ field = value }` with no typed cell is `record<*>`, each field taking its default type, while `_ { … }` still needs a cell. A record is immutable (no field assignment), prints like a genus value without the name (`{ g = 1.0, w = 2 }`, written order), and `↦` converts a record to and from a genus with the same fields. `faber explain record` for construction forms; see `corpus/reference/keyword/ratio/ratio.fab`.
@@ -459,10 +460,19 @@ Banned:
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
 - `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`PARSE026`): `∴` is the compact-closure joint only (`(int a) ∴ a * 2`)
 - `while` — loops
-- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); the binder is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`) plus a name or an array/object pattern, and an optional `at [i, j]` clause (only on `for from`, over an indexed iterable) binds coordinates
+- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `and` joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. `let`/`mut` is mandatory (the `ref` binder is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`). A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`SEM044 catchall_arm`, `SEM040 missing_variants`); patterns are flat (no nesting, no guards, no range patterns)
-  - closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `SEM010 discerne_pattern_not_in_closed_set`; width (`case u32`) and length-shape (`case list<int, size 4>`) patterns are retired — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
+  - Multi-subject form: `match a and b { case Circle let r and Square let s { … } case _ and _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`SEM010 discerne_subject_not_in_closed_set`).
+  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `SEM010 discerne_pattern_not_in_closed_set`; width (`case u32`) and length-shape (`case list<int, size 4>`) patterns are retired — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
+
+  ```faber
+  match a and b {
+      case Circle let r and Square let s { … }
+      case _ and _ { … }
+  }
+  ```
+
 - concrete patterns bind in `match`/`case` clauses, `for` binders, and `←` destructuring: `_`, literals, `ID as alias`, multi-bind `(let|mut) a as b, c as d`, arrays `[a, _, rest tail]`, objects `{ f, f as alias, rest … }` (`pattern`, `array_pattern`, `object_pattern`)
 - `reduce via op from expr at? per? (thread? (let | mut) binder { … } | coalesce identity)?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
 - `guard { if cond … }` — guard

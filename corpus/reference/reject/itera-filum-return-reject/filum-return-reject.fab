@@ -2,6 +2,7 @@
 locale = "en"
 term = "itera-filum-return-reject"
 kind = "reject"
+diagnostics = ["SEM010:return_in_thread_body"]
 category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "redde_stmt", "expression"]
 canonical = false
@@ -11,6 +12,7 @@ diagnostic = "SEM010:return_in_thread_body"
 
 [case.expect]
 check_only = true
+stderr_contains = "SEM010:return_in_thread_body"
 
 +++ faber
 

@@ -9,9 +9,6 @@ aliases = ["import"]
 related = ["importa", "ex", "publica", "ut", "nomen"]
 locale = "la"
 
-+++ text stdout
-braced-fields-la
-
 +++ faber
 # =============================================================================
 # importa — braced record fields in a Latin file
@@ -37,3 +34,6 @@ braced-fields-la
 importa ex "norma:text" publica text ut t
 
 nota "braced-fields-la"
+
++++ text stdout
+braced-fields-la

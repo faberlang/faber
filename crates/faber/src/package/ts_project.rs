@@ -76,6 +76,7 @@ pub(crate) struct TsProjectFiles {
 /// callers must supply the complete analyzed graph rather than using this as graph validation.
 pub(crate) fn generate_ts_project_files(
     package: &AnalyzedProgram,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
 ) -> Result<TsProjectFiles, Vec<radix::module::diagnostics::Diagnostic>> {
     let Some(entry) = package.entry_node() else {
         return Err(vec![
@@ -103,7 +104,7 @@ pub(crate) fn generate_ts_project_files(
         let Some(unit) = package.nodes.get(&id) else {
             continue;
         };
-        let is_entry = unit.path == entry.path;
+        let is_entry = package.entry.as_ref() == Some(&id);
         let stem = unit
             .path
             .file_stem()
@@ -118,12 +119,13 @@ pub(crate) fn generate_ts_project_files(
         } else {
             radix::module::codegen::OutputMode::Library
         };
-        let code = match radix::module::codegen::generate_from_analyzed_with_options(
+        let code = match radix::module::codegen::generate_from_analyzed_with_worker_count(
             TS_TARGET,
             &unit.analysis,
             &surface,
             mode,
             Some(&module_name),
+            if is_entry { host_worker_count } else { None },
         ) {
             Ok(Output::TypeScript(output)) => output.code,
             Ok(_) => {

@@ -112,7 +112,6 @@ use radix_hir_faber::KeywordSurface as LeafKeywordSurface;
 ///
 /// A local wrapper permits the trait implementation without making the leaf depend
 /// on the module layer or implementing a foreign trait for a foreign locale type.
-/// Construction performs no validation or I/O.
 pub struct LocaleKeywordBridge<'a>(pub locale::KeywordSurface<'a>);
 
 impl LeafKeywordSurface for LocaleKeywordBridge<'_> {

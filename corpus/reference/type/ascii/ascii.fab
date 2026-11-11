@@ -9,11 +9,6 @@ syntax = "ascii<size N>"
 related = ["longitudo", "appende", "accipe", "sectio", "vacua", "textus"]
 locale = "en"
 
-+++ text stdout
-2
-false
-1
-
 +++ faber
 # =============================================================================
 # ascii<size N> — bounded ASCII cord (BB-8R)
@@ -45,3 +40,8 @@ main {
         print 1
     }
 }
+
++++ text stdout
+2
+false
+1

@@ -8,14 +8,6 @@ syntax = "fn f(…) → T ⇥ E"
 related = ["⇥", "throw", "catch", "functio-fallibilis"]
 locale = "en"
 
-+++ text stdout
-5
-int payload: -299
-2
-bool payload: true
-6
-class payload: too big, 9
-
 +++ faber
 # =============================================================================
 # ⇥ — A failable function's error channel carries an int, a bool or a class value, and the handler reads the payload.
@@ -95,3 +87,11 @@ main {
         print "class payload: §, §"(err.reason, err.code)
     }
 }
+
++++ text stdout
+5
+int payload: -299
+2
+bool payload: true
+6
+class payload: too big, 9

@@ -9,10 +9,6 @@ syntax = "sit tensor<f32, [2, 8]> ctx ← scaled_dot_product(qb, kb, vb, scale)"
 related = ["tensor", "magnitudo", "functio", "matmul"]
 locale = "la"
 
-+++ text stdout
-shape-generic scaled_dot_product [2, 8] ligata
-16
-
 +++ faber
 # =============================================================================
 # tensor-shape-generic — generic scaled_dot_product call site (implicit binding)
@@ -61,3 +57,7 @@ incipit {
     nota "shape-generic scaled_dot_product [2, 8] ligata"
     nota ctx.planata().longitudo()
 }
+
++++ text stdout
+shape-generic scaled_dot_product [2, 8] ligata
+16

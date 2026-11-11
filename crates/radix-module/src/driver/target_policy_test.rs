@@ -31,6 +31,24 @@ fn rust_empty_program_has_no_unsupported_errors() {
 }
 
 #[test]
+fn rust_policy_retains_future_syntax_traversal_surface() {
+    // Rust currently emits no target-policy diagnostics, so runtime output alone cannot catch
+    // accidental deletion of the traversal documented for future syntax refusals.
+    let source = include_str!("target_policy.rs");
+    for traversal in [
+        "fn scan_rust_stmt(",
+        "fn scan_rust_probandum(",
+        "fn scan_rust_block(",
+        "fn scan_rust_if_body(",
+        "fn scan_rust_else(",
+        "fn scan_rust_expr(",
+        "scan_rust_stmt(stmt, file, &mut diagnostics);",
+    ] {
+        assert!(source.contains(traversal), "missing retained Rust traversal: {traversal}");
+    }
+}
+
+#[test]
 fn rust_simple_function_has_no_unsupported_errors() {
     let (program, _) = parse_program("functio f() → vacuum { tacet }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
@@ -45,21 +63,21 @@ fn rust_variable_declaration_has_no_unsupported_errors() {
 }
 
 #[test]
-fn rust_if_without_cape_has_no_unsupported_errors() {
+fn rust_if_without_catch_has_no_unsupported_errors() {
     let (program, _) = parse_program("functio f() → vacuum { si verum { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(errors.is_empty(), "if without cape should have no Rust unsupported errors");
 }
 
 #[test]
-fn rust_fac_cape_does_not_emit_unsupported_error() {
+fn rust_do_catch_does_not_emit_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { fac { tacet } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(errors.is_empty(), "fac/cape should not produce Rust unsupported errors");
 }
 
 #[test]
-fn rust_si_with_cape_has_no_unsupported_error() {
+fn rust_if_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { si verum { } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(
@@ -71,7 +89,7 @@ fn rust_si_with_cape_has_no_unsupported_error() {
 }
 
 #[test]
-fn rust_dum_with_cape_has_no_unsupported_error() {
+fn rust_while_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { dum verum { perge } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(
@@ -83,7 +101,7 @@ fn rust_dum_with_cape_has_no_unsupported_error() {
 }
 
 #[test]
-fn rust_itera_with_cape_has_no_unsupported_error() {
+fn rust_for_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { itera ex items sit n { tacet } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(
@@ -95,7 +113,7 @@ fn rust_itera_with_cape_has_no_unsupported_error() {
 }
 
 #[test]
-fn rust_elige_with_cape_has_no_unsupported_error() {
+fn rust_switch_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(
@@ -107,7 +125,7 @@ fn rust_elige_with_cape_has_no_unsupported_error() {
 }
 
 #[test]
-fn rust_mixed_cape_forms_have_no_unsupported_error() {
+fn rust_mixed_catch_forms_have_no_unsupported_error() {
     let (program, _) =
         parse_program("functio f() → vacuum { si verum { tacet } elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
@@ -120,7 +138,7 @@ fn rust_mixed_cape_forms_have_no_unsupported_error() {
 }
 
 #[test]
-fn rust_fient_declarations_pass_target_policy() {
+fn rust_async_generator_declarations_pass_target_policy() {
     let (program, _) = parse_program(
         r"functio stream() fient → numerus { cede 1 }
 
@@ -154,14 +172,14 @@ fn go_simple_function_has_no_unsupported_errors() {
 }
 
 #[test]
-fn go_fac_handles_properly() {
+fn go_do_handles_properly() {
     let (program, interner) = parse_program("functio f() → vacuum { fac { tacet } cape err { tacet } }\n");
     let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
     assert!(errors.is_empty(), "fac/cape should not produce Go errors");
 }
 
 #[test]
-fn go_fient_declaration_fails_closed_until_async_cursor_backend_lands() {
+fn go_async_generator_declaration_fails_closed_until_async_cursor_backend_lands() {
     let (program, interner) = parse_program("functio stream() fient → numerus { cede 1 }\n");
     let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
     assert!(
@@ -176,7 +194,7 @@ fn go_fient_declaration_fails_closed_until_async_cursor_backend_lands() {
 /// declaration surface — class methods and interface methods reject with the
 /// same `go_target_async_stream_unsupported` diagnostic as free functions.
 #[test]
-fn go_fient_class_and_interface_methods_fail_closed() {
+fn go_async_generator_class_and_interface_methods_fail_closed() {
     let (program, interner) = parse_program(
         "genus Genus {\n  functio stream() fient → numerus { cede 1 }\n}\nimplendum Virtus {\n  functio stream() fient → numerus\n}\n",
     );
@@ -192,7 +210,7 @@ fn go_fient_class_and_interface_methods_fail_closed() {
 }
 
 #[test]
-fn rust_incipit_only_has_no_unsupported_errors() {
+fn rust_main_only_has_no_unsupported_errors() {
     let (program, _) = parse_program("incipit { tacet }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(errors.is_empty(), "bare incipit should have no Rust unsupported errors");
@@ -206,7 +224,7 @@ fn rust_unsupported_errors_are_empty_on_empty_entry_program() {
 }
 
 #[test]
-fn rust_multiple_cape_constructs_are_not_reported() {
+fn rust_multiple_catch_constructs_are_not_reported() {
     let (program, _) = parse_program("functio f() → vacuum { elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     let cape_count = errors
@@ -217,7 +235,7 @@ fn rust_multiple_cape_constructs_are_not_reported() {
 }
 
 #[test]
-fn rust_target_cape_unsupported_has_no_remaining_sites() {
+fn rust_target_catch_unsupported_has_no_remaining_sites() {
     let source = include_str!("target_policy.rs");
     let count = source.matches("rust_target_cape_unsupported").count();
     assert_eq!(

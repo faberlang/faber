@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/entropy/entropy-routes ok
-
 +++ faber
 # Route-level entropy conformance, including OS-byte and UUID lanes.
 
@@ -23,3 +20,6 @@ main {
     assert id.length() ≡ 36
     print "norma/entropy/entropy-routes ok"
 }
+
++++ text stdout
+norma/entropy/entropy-routes ok

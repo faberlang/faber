@@ -9,11 +9,6 @@ syntax = "<textus> ↦ bool [⊥ <default>]"
 related = ["↦", "⊥", "bool"]
 locale = "en"
 
-+++ text stdout
-true
-false
-false
-
 +++ faber
 # =============================================================================
 # bool-text — text into `bool` is an exact word match
@@ -37,3 +32,8 @@ main {
     print "false" ↦ bool
     print "salve" ↦ bool ⊥ false
 }
+
++++ text stdout
+true
+false
+false

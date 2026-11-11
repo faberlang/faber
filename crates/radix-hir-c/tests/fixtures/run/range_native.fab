@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+# Dynamic native counters preserve direction, written steps, inclusive ends, and
+# terminal overflow behavior at both signed boundaries.
+main {
+    mut int low ← 2
+    mut int high ← 6
+    for range low ‥ high let i {
+        print i
+    }
+    for range high ‥ low let i {
+        print i
+    }
+    mut int step ← 2
+    for range low … high step step let i {
+        print i
+    }
+
+    mut int maximum ← 9223372036854775807
+    mut int near_maximum ← maximum - 1
+    for range near_maximum … maximum let i {
+        print i
+    }
+    for range near_maximum … maximum step step let i {
+        print i
+    }
+
+    mut int minimum ← 0 - 9223372036854775807 - 1
+    mut int near_minimum ← minimum + 1
+    for range near_minimum … minimum let i {
+        print i
+    }
+}

@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 fn add(int a, int b) → int {
     let int s ← a + b
 

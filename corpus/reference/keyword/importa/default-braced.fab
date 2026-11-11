@@ -10,9 +10,6 @@ aliases = ["import"]
 related = ["ex", "privata", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
-importa-braced
-
 +++ faber
 # =============================================================================
 # importa — Canonical braced import record with private binding inferred from the path
@@ -36,3 +33,6 @@ importa-braced
 import from "norma:text" text
 
 print "importa-braced"
+
++++ text stdout
+importa-braced

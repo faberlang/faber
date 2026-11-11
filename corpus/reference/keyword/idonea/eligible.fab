@@ -9,12 +9,6 @@ syntax = "do eligible <block> catch <name> <block> while <condition>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 
-+++ text stdout
-7
-caught
-5
-3
-
 +++ faber
 # Active permission belongs to execution of this body. Fault timing is regular
 # do timing; this exemplar teaches the host/control surface, not GPU placement.
@@ -43,3 +37,9 @@ main {
         print i
     } while i ≺ 3
 }
+
++++ text stdout
+7
+caught
+5
+3

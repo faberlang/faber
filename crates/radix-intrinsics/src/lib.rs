@@ -266,6 +266,13 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
     }
 }
 
+fn receiver_payload_id(mut type_id: TypeId, types: &TypeTable) -> TypeId {
+    while let Type::Alias(_, inner) | Type::Ref(_, inner) = types.get(type_id) {
+        type_id = *inner;
+    }
+    type_id
+}
+
 /// Map an arena-local receiver ID to families after peeling all aliases and access markers.
 ///
 /// Every traversed ID must belong to `types`, and the wrapper chain must terminate: cycles
@@ -277,11 +284,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
 /// Panics through [`TypeTable::get`] if a traversed ID is out of range.
 #[must_use]
 pub fn receivers_for_type_id(type_id: TypeId, types: &TypeTable) -> &'static [IntrinsicReceiver] {
-    let mut payload_id = type_id;
-    while let Type::Alias(_, inner) | Type::Ref(_, inner) = types.get(payload_id) {
-        payload_id = *inner;
-    }
-    receivers_for_type(types.get(payload_id))
+    receivers_for_type(types.get(receiver_payload_id(type_id, types)))
 }
 
 /// Find a method recipe for a resolved, access-marker-free semantic receiver type.
@@ -314,10 +317,9 @@ pub fn lookup_method_for_type(
 /// Find a method recipe using a receiver ID and its owning type arena.
 ///
 /// The normal input is an acyclic alias chain with at most one access marker. Family lookup
-/// peels all wrappers via [`receivers_for_type_id`]; the modular-word guard and bounded-cord
-/// fallback use [`TypeTable::peel_access_marker`], which removes at most one access marker.
-/// No inference variables are resolved. Lookup order, canonical-name requirements, and
-/// unchecked call properties are otherwise as in [`lookup_method_for_type`].
+/// and special-case checks peel all aliases and access markers. No inference variables are
+/// resolved. Lookup order, canonical-name requirements, and unchecked call properties are
+/// otherwise as in [`lookup_method_for_type`].
 ///
 /// # Panics
 ///
@@ -330,7 +332,7 @@ pub fn lookup_method_for_type_id(
     method: &str,
     arg_count: usize,
 ) -> Option<&'static MethodIntrinsic> {
-    let (_, payload_id) = types.peel_access_marker(receiver_type);
+    let payload_id = receiver_payload_id(receiver_type, types);
     if matches!(types.get(payload_id), Type::ModularWord(_)) && !is_modular_word_method(method) {
         return None;
     }
@@ -339,8 +341,7 @@ pub fn lookup_method_for_type_id(
             return Some(entry);
         }
     }
-    let payload = types.get(payload_id);
-    bounded_cord_appende(payload, method, arg_count)
+    bounded_cord_appende(types.get(payload_id), method, arg_count)
 }
 
 /// Reuse the list append recipe only for bounded text or ASCII with one value argument.

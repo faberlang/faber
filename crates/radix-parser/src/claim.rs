@@ -1,9 +1,10 @@
 //! Post-parse accounting for retained `#` line comments.
 //!
-//! Compares lexer `LineComment` tokens with trivia carried by the untyped
-//! `radix_syntax::Program`. The lexer owns line-start validation and comment
-//! payloads; `lib.rs`, `decl.rs`, and `stmt.rs` own attachment to syntax boundaries.
-//! This module neither attaches comments nor checks their contents or semantics.
+//! Compares lexer `LineComment` and `InlineLineComment` tokens with trivia carried by the
+//! untyped `radix_syntax::Program`. The lexer marks inline comments; `lib.rs`, `decl.rs`, and
+//! `stmt.rs` own attachment to syntax boundaries. Unclaimed inline comments become the named
+//! LEX007 placement refusal, while unclaimed line-start comments keep the existing placement
+//! diagnostic. This module neither attaches comments nor checks their contents or semantics.
 //!
 //! `Parser::parse_program` invokes `check` after parsing and recovery, before
 //! moving the interner into `ParseResult`. It skips this check when the parse
@@ -12,10 +13,10 @@
 //! use source byte offsets, not syntax node IDs or comment text.
 //!
 //! A temporary set records retained comment starts. Each raw comment token absent
-//! from that set adds a structured `CommentPlacementInvalid` error, including
-//! comments skipped during recovery. Existing errors remain; the tree, cursor,
-//! tokens, and interner are unchanged. No diagnostics are rendered and no files
-//! or processes are accessed. The caller returns these errors in `ParseResult`
+//! from that set adds one structured diagnostic: inline comments get LEX007, while
+//! unclaimed line-start comments get `CommentPlacementInvalid`. Existing errors
+//! remain; the tree, cursor, tokens, and interner are unchanged. No diagnostics are rendered,
+//! and no files or processes are accessed. The caller returns these errors in `ParseResult`
 //! for the driver to retain at the boundary with semantic analysis.
 //!
 //! An explicit carrier walk handles declaration and branch trivia; a companion
@@ -24,7 +25,8 @@
 //! requires reviewing both walks rather than relying on token navigation.
 
 use crate::{ParseError, ParseErrorKind, Parser};
-use radix_lexer::{Span, TokenKind};
+use radix_diagnostics::PhaseErrorKind;
+use radix_lexer::{LexErrorKind, Span, TokenKind};
 use radix_syntax::{
     BlockStmt, CapeClause, ClassDecl, ClassMemberKind, FuncDecl, IfBody, ProbandumDecl, Program,
     SecusClause, Stmt, StmtKind, Trivia,
@@ -59,22 +61,41 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
     let claimed = claimed_comment_spans(program);
     // Own the payloads before appending errors so token/interner borrows do not
     // overlap diagnostic accumulation, and diagnostics need no later symbol lookup.
-    let unclaimed: Vec<(Span, String)> = parser
+    let unclaimed: Vec<(Span, String, bool)> = parser
         .tokens
         .iter()
         .filter_map(|token| match token.kind {
             TokenKind::LineComment(text) if !claimed.contains(&token.span.start) => {
-                Some((token.span, parser.interner.resolve(text).to_owned()))
+                Some((token.span, parser.interner.resolve(text).to_owned(), false))
+            }
+            TokenKind::InlineLineComment(text) if !claimed.contains(&token.span.start) => {
+                Some((token.span, parser.interner.resolve(text).to_owned(), true))
             }
             _ => None,
         })
         .collect();
-    for (span, text) in unclaimed {
-        parser.errors.push(
-            ParseError::structured(ParseErrorKind::CommentPlacementInvalid, span)
-                .with_arg("issue", INVALID_COMMENT_PLACEMENT_ISSUE)
-                .with_arg("comment", text),
-        );
+    for (span, text, inline) in unclaimed {
+        if inline {
+            let mut error = ParseError::structured(ParseErrorKind::LexError, span)
+                .with_arg("issue", radix_lexer::INLINE_COMMENT_ISSUE)
+                .with_arg("comment", text);
+            error.error_kind = Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment));
+            // A rejected inline comment can make the parser lose later syntax
+            // (for example, a closing brace after `#`). Report the lexical
+            // cause before recovery errors so callers see the useful phase.
+            let first_non_lex = parser
+                .errors
+                .iter()
+                .take_while(|existing| matches!(existing.error_kind, Some(PhaseErrorKind::Lex(_))))
+                .count();
+            parser.errors.insert(first_non_lex, error);
+        } else {
+            parser.errors.push(
+                ParseError::structured(ParseErrorKind::CommentPlacementInvalid, span)
+                    .with_arg("issue", INVALID_COMMENT_PLACEMENT_ISSUE)
+                    .with_arg("comment", text),
+            );
+        }
     }
 }
 
@@ -138,15 +159,17 @@ impl Visitor for ExpressionBlockTrivia<'_> {
     /// Include statement-leading comments, then retain the default child traversal.
     fn visit_stmt(&mut self, stmt: &Stmt) {
         claim_trivia(&stmt.leading_trivia, self.claimed);
+        claim_comment(stmt.trailing_comment.as_ref(), self.claimed);
         walk_stmt(self, stmt);
     }
 
-    /// Include closing-boundary comments that the default block walker ignores.
+    /// Include opening- and closing-boundary comments that the default block walker ignores.
     ///
     /// Re-enter through `visit_stmt` so statements inside expression-owned blocks
     /// contribute leading trivia as well as any further nested blocks.
     fn visit_block(&mut self, block: &BlockStmt) {
         claim_trivia(&block.end_trivia, self.claimed);
+        claim_comment(block.opener_comment.as_ref(), self.claimed);
         for stmt in &block.statements {
             self.visit_stmt(stmt);
         }
@@ -160,6 +183,7 @@ impl Visitor for ExpressionBlockTrivia<'_> {
 /// review point for trivia ownership, including forms with no extra carriers.
 fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
     claim_trivia(&stmt.leading_trivia, claimed);
+    claim_comment(stmt.trailing_comment.as_ref(), claimed);
     match &stmt.kind {
         StmtKind::Func(func) => claim_func_decl(func, claimed),
         StmtKind::Class(class) => claim_class_members(class, claimed),
@@ -262,8 +286,10 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
 /// Field initializers are expressions and belong to the companion walk.
 fn claim_class_members(class: &ClassDecl, claimed: &mut HashSet<u32>) {
     claim_trivia(&class.end_trivia, claimed);
+    claim_comment(class.opener_comment.as_ref(), claimed);
     for member in &class.members {
         claim_trivia(&member.leading_trivia, claimed);
+        claim_comment(member.trailing_comment.as_ref(), claimed);
         if let ClassMemberKind::Method(func) = &member.kind {
             claim_func_decl(func, claimed);
         }
@@ -287,6 +313,7 @@ fn claim_func_decl(func: &FuncDecl, claimed: &mut HashSet<u32>) {
 /// statement to own those comments.
 fn claim_block(block: &BlockStmt, claimed: &mut HashSet<u32>) {
     claim_trivia(&block.end_trivia, claimed);
+    claim_comment(block.opener_comment.as_ref(), claimed);
     for stmt in &block.statements {
         claim_stmt(stmt, claimed);
     }
@@ -364,6 +391,12 @@ fn claim_probandum(probandum: &ProbandumDecl, claimed: &mut HashSet<u32>) {
     }
     for nested in &probandum.body.nested {
         claim_probandum(nested, claimed);
+    }
+}
+
+fn claim_comment(comment: Option<&radix_syntax::CommentLine>, claimed: &mut HashSet<u32>) {
+    if let Some(comment) = comment {
+        claimed.insert(comment.span.start);
     }
 }
 

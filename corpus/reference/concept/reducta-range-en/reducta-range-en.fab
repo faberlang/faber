@@ -1,0 +1,79 @@
++++ toml
+locale = "en"
+term = "reducta-range-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "reducta_identity", "range_expr"]
+canonical = false
+summary = "A written range as the reduction source: the term body folds once per value the range walks."
+syntax = "reduce via <op> from <a> ‥ <b> let <binder> { return <term> }"
+related = ["reduce", "range", "for"]
+
++++ faber
+# =============================================================================
+# reduce … from a ‥ b — a range as the reduction source
+# =============================================================================
+#
+# What this teaches:
+#   • a written range is a reduction source: the binder takes every value the
+#     range walks, exactly the values `for range a ‥ b let k` takes (half-open
+#     `‥`, inclusive `…`, and a range walks down when its end is below its
+#     start), and the term body's `return` folds into the result
+#   • the term body is required: a range supplies positions, not data, so the
+#     term builds the value from them (often by reading tensors at `k`)
+#   • sum, product, count, all, any, max and min are admitted; an empty range
+#     gives the operator's identity, and max and min are optional unless
+#     `coalesce` supplies one or constant bounds prove the range nonempty
+#
+# Worked values:
+#   for range 5 ‥ 1 sums 5 + 4 + 3 + 2 = 14, and so does the reduction
+#   1 … 4 sums to 10; the product of 1 … 5 is 120
+#   multiples of 3 in 0 ‥ 10: 0, 3, 6, 9, a count of 4
+#   (7k) % 5 over k in 0 ‥ 6 is 0, 2, 4, 1, 3, 0, so its max is 4
+#   10 − k over k in 0 ‥ 3 is 10, 9, 8, so its min is 8
+#   an empty range: max with coalesce 99 gives 99, sum gives 0
+#   0.5 k over k in 0 ‥ 4 sums to 3.0
+#
+# Common mistakes:
+#   • `at [i]` on a range — declined (reducta_range_source_apud): the binder
+#     is already the position
+#   • `per`, `thread`, argmax, argmin or first on a range — declined by name
+#   • no term body — declined (reducta_range_source_requires_body)
+#
+# See also: reducta-range-optional-en, reducta-range-kernel-en, reducta-ops-en,
+#           for range
+# =============================================================================
+
+main {
+    let int n ← 0
+    mut int walked ← 0
+    for range 5 ‥ 1 let k {
+        walked ← walked + k
+    }
+    print walked
+    print reduce via sum from 5 ‥ 1 let k { return k }
+    print reduce via sum from 1 … 4 let k { return k }
+    print reduce via product from 1 … 5 let k { return k }
+    print reduce via count from 0 ‥ 10 let k { return k % 3 ≡ 0 }
+    print reduce via all from 0 ‥ 4 let k { return k ≺ 4 }
+    print reduce via any from 0 ‥ 4 let k { return k ≻ 3 }
+    print reduce via max from 0 ‥ 6 let k { return (k * 7) % 5 }
+    print reduce via min from 0 ‥ 3 let k { return 10 - k }
+    print reduce via max from n ‥ n let k { return k } coalesce 99
+    print reduce via sum from n ‥ n let k { return k }
+    print reduce via sum from 0 ‥ 4 let k { return (k ↦ f64) * 0.5 }
+}
+
++++ text stdout
+14
+14
+10
+120
+4
+true
+false
+4
+8
+99
+0
+3.0

@@ -108,6 +108,11 @@ pub struct Stmt {
     pub annotations: Vec<Annotation>,
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Comments after this statement/declaration on its terminating source line.
+    ///
+    /// The parser fills this only for inline comments at a complete statement
+    /// or declaration boundary; comments elsewhere remain placement errors.
+    pub trailing_comment: Option<super::CommentLine>,
 }
 
 /// Top-level and block-level statement forms recognized by the parser.
@@ -219,7 +224,7 @@ pub struct VarDecl {
     pub compile_time: bool,
 }
 
-/// `const size NAME ← expr` runtime lift or `const size NAME = natural` static size.
+/// `let size NAME ← expr` runtime lift or `const size NAME = natural` static size.
 #[derive(Debug)]
 pub struct SizeDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
@@ -258,6 +263,8 @@ pub enum BindingPattern {
     Ident(Ident),
     /// Discard a binding slot, retaining the underscore span.
     Wildcard(Span),
+    /// Discard a positional name slot written as `?`.
+    NameHole(Span),
     /// Positional destructuring; `elements` preserves slot order and `is_rest` is optional.
     Array {
         /// Positional patterns in source order; empty for no explicit slots.
@@ -519,6 +526,8 @@ pub struct ClassDecl {
     /// check can claim it. Syntax does not manufacture a member for this
     /// boundary.
     pub end_trivia: Vec<Trivia>,
+    /// Inline comment immediately following the genus body's opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
 }
 
 /// Member wrapper preserving presentation and annotations independently of its payload.
@@ -532,6 +541,8 @@ pub struct ClassMember {
     pub kind: ClassMemberKind,
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Inline comment following this member's complete declaration, if any.
+    pub trailing_comment: Option<super::CommentLine>,
 }
 
 // WHY: `FuncDecl` carries `leading_trivia`; boxing would ripple through every match arm.
@@ -972,6 +983,9 @@ pub struct BlockStmt {
     /// not manufacture a `tacet` statement for this boundary.
     pub end_trivia: Vec<Trivia>,
 
+    /// Inline comment immediately following the block's opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
+
     /// Source byte span covering this construct.
     pub span: Span,
 }
@@ -1245,9 +1259,12 @@ pub struct CustodiClause {
 pub enum FacModifier {
     /// Plain `fac { … }`.
     None,
-    /// `fac omnia` (en `do all`): launches inside defer their faults to the
-    /// block's exit.
+    /// `fac omnia` (en `do all`): legacy spelling; launches inside defer their
+    /// faults to the block's exit.
     Omnia,
+    /// `fac gregatim` (en `do batch`): launches inside defer their faults to the
+    /// block's exit, retaining this distinct authored spelling.
+    Batch,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
     /// `fac idonea` (en `do eligible`): active device-eligibility permission.
@@ -1257,8 +1274,8 @@ pub enum FacModifier {
 /// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
 pub struct FacStmt {
-    /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`) or `idonea` (en `do eligible`).
+    /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
+    /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
@@ -1817,6 +1834,14 @@ pub enum Literal {
     BigInt(Symbol),
     /// Floating value stored only as the lexer's `f64` result.
     Float(f64),
+    /// A math constant glyph (`π`, `ℯ`) with its thirty-digit decimal text in the
+    /// interner; it lowers as a decimal literal, so each store rounds it once.
+    MathAtom {
+        /// The authored constant.
+        atom: radix_lexer::MathAtom,
+        /// [`radix_lexer::MathAtom::digits`], interned.
+        text: Symbol,
+    },
     /// Decimal literal retaining both the lexer's `f64` approximation (`value`)
     /// and exact cleaned digit text in the interner (`text`).
     FloatText {
@@ -2016,6 +2041,9 @@ pub enum UnOp {
     RadicalCbrt, // ∛ x
     /// Fourth root (`∜`).
     RadicalFourth, // ∜ x
+    /// A prefix math word (`sin x`), carrying the canonical method key it
+    /// lowers to; one of `radix_lexer::MATH_PREFIX_KEYS`.
+    MathWord(&'static str), // sin x
 }
 
 /// The value conditional `cond ✓ then ✗ else_`; the parser refuses nested value conditionals.

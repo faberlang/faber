@@ -9,13 +9,13 @@
 //! `static_member_retired` (the member constant is `const T X = e`). The
 //! module constant is `const T X = e` / la `fixum T X = e`.
 
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::StmtKind;
 
 /// English surface for the words these tests use: `static` is the pack's
-/// `generis` row, `const` the `fixum` row, `int` the `numerus` type.
+/// `generis` row, `const` the `fixum` row, `int` the `number` type.
 struct EnStaticPack;
 
 impl KeywordPack for EnStaticPack {
@@ -70,7 +70,7 @@ fn assert_retired(result: &ParseResult, keyword: &str, name: &str) {
 
 #[test]
 fn latin_top_level_static_is_retired() {
-    let result = parse_program("generis numerus LIMES = 4 * 1024");
+    let result = parse_program_la("generis numerus LIMES = 4 * 1024");
     assert_retired(&result, "generis", "LIMES");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
@@ -83,7 +83,7 @@ fn english_top_level_static_reports_the_pack_spelling() {
 
 #[test]
 fn annotated_static_is_retired() {
-    let result = parse_program("@ publica\ngeneris textus NOMEN = \"x\"");
+    let result = parse_program_la("@ publica\ngeneris textus NOMEN = \"x\"");
     assert_retired(&result, "generis", "NOMEN");
 }
 
@@ -91,7 +91,7 @@ fn annotated_static_is_retired() {
 fn retired_static_with_arrow_initializer_is_still_one_retirement_error() {
     // The retirement answer replaces the old per-shape errors: whatever the
     // old spelling got wrong, the user is told the declaration is gone.
-    let result = parse_program("generis numerus L ← 4");
+    let result = parse_program_la("generis numerus L ← 4");
     assert_retired(&result, "generis", "L");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
@@ -99,7 +99,7 @@ fn retired_static_with_arrow_initializer_is_still_one_retirement_error() {
 #[test]
 fn retired_static_inside_a_block_is_the_same_diagnostic() {
     let result =
-        parse_program("functio f() → numerus {\n    generis numerus L = 4\n    redde 1\n}");
+        parse_program_la("functio f() → numerus {\n    generis numerus L = 4\n    redde 1\n}");
     assert_retired(&result, "generis", "L");
     assert!(
         !result
@@ -113,7 +113,7 @@ fn retired_static_inside_a_block_is_the_same_diagnostic() {
 
 #[test]
 fn recovery_resumes_after_the_retired_declaration() {
-    let result = parse_program(
+    let result = parse_program_la(
         "generis numerus A = 1\nfixum numerus B = 2\nfunctio f() → vacuum { tacet }\nfixum numerus C = 3",
     );
     assert_retired(&result, "generis", "A");
@@ -124,7 +124,7 @@ fn recovery_resumes_after_the_retired_declaration() {
 
 #[test]
 fn generis_before_a_non_type_stays_an_identifier() {
-    let result = parse_program("generis ← 1");
+    let result = parse_program_la("generis ← 1");
     assert!(
         !result
             .errors
@@ -137,7 +137,7 @@ fn generis_before_a_non_type_stays_an_identifier() {
 
 #[test]
 fn module_constant_is_the_replacement() {
-    let _ = parse_ok("fixum numerus LIMES = 4 * 1024");
+    let _ = parse_ok_la("fixum numerus LIMES = 4 * 1024");
     let result = parse_en("const int LIMES = 4096");
     assert!(result.success(), "{:?}", result.errors);
 }
@@ -145,7 +145,7 @@ fn module_constant_is_the_replacement() {
 #[test]
 fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
     let result =
-        parse_program("genus Capsa {\n    generis numerus MAXIMUM = 8\n    varia numerus n\n}");
+        parse_program_la("genus Capsa {\n    generis numerus MAXIMUM = 8\n    varia numerus n\n}");
     assert!(
         result
             .errors
@@ -162,5 +162,5 @@ fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
         "{:?}",
         result.errors
     );
-    let _ = parse_ok("genus Capsa {\n    fixum numerus MAXIMUM = 8\n    varia numerus n\n}");
+    let _ = parse_ok_la("genus Capsa {\n    fixum numerus MAXIMUM = 8\n    varia numerus n\n}");
 }

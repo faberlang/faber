@@ -45,6 +45,7 @@ et = "و"
 ex = "من"
 exitus = "مخرج"
 fac = "افعل"
+gregatim = "gregatim" # Canonical interim rendering; this locale has no pack row yet.
 factum = "حاصل_الضرب"
 false = "false"
 falsum = "خطأ"

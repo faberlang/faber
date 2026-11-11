@@ -10,14 +10,6 @@ syntax = "const <type> <name> = comptime { … return <value> }"
 related = ["fixum", "insere", "redde"]
 locale = "en"
 
-+++ text stdout
-385
-[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
-========
-5
--3
-770
-
 +++ faber
 # =============================================================================
 # praefixum — Computes a module constant's value at build time.
@@ -111,3 +103,11 @@ main {
     print ORIGO.y
     print DUPLEX
 }
+
++++ text stdout
+385
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+========
+5
+-3
+770

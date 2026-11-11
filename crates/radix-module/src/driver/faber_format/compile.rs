@@ -42,7 +42,10 @@ use radix_hir::{
     HirExpression, HirExpressionKind, HirItem, HirItemKind, HirOwnerRef, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
     HirTypeSlot,
 };
+use radix_lexer::{Interner, TokenKind, lex, lex_with_locale_pack};
+use radix_parser::parse;
 use radix_syntax::TypeFormLevel;
+use radix_syntax::{BlockStmt, CommentLine, Stmt, StmtKind, Visitor, walk_stmt};
 use radix_types::{AppliedArg, BitsWidth, Primitive, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -136,6 +139,10 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
         }
     };
 
+    // Inline comments are parser-owned source trivia. Reattach them to the corresponding
+    // canonical syntax boundaries after HIR emission, whose semantic nodes intentionally do
+    // not carry same-line comments.
+
     // Reconcile finalized HIR witnesses before the emitter indexes authored
     // forms. This keeps direct re-emission on the same artifact contract as
     // the FHIR writer without changing the semantic analysis pass.
@@ -160,6 +167,11 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             .resolver
             .generated_companion_spellings(&analysis.interner),
     );
+    by_def.extend(
+        analysis
+            .radix_lanes
+            .generated_companion_spellings(&analysis.interner),
+    );
     by_def.extend(imported_contract_spellings(
         &analysis.hir,
         &analysis.resolver,
@@ -174,7 +186,16 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             &crate::codegen::faber::LocaleKeywordBridge(surface),
         ) {
         Ok(output) => {
-            let output = FaberOutput { code: output.code };
+            let code = match preserve_inline_comments(&session, emit_pack, name, source, &output.code) {
+                Ok(code) => code,
+                Err(message) => {
+                    analysis
+                        .diagnostics
+                        .push(Diagnostic::codegen_error(&message));
+                    return FaberReemitResult { output: None, diagnostics: analysis.diagnostics };
+                }
+            };
+            let output = FaberOutput { code };
             // Structure comes after revalidation so the emitted text is known to
             // parse; it stays out of `revalidate_emitted_output`, which compares
             // analyzed facts and not statement structure.
@@ -194,6 +215,214 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
                 .diagnostics
                 .push(Diagnostic::codegen_error(&err.message).with_args(err.args));
             FaberReemitResult { output: None, diagnostics: analysis.diagnostics }
+        }
+    }
+}
+
+/// One syntactic boundary that can carry an accepted end-of-line comment.
+#[derive(Clone, Copy)]
+enum InlineCommentSlot {
+    Statement(usize),
+    BlockOpener(usize),
+    ClassOpener(usize),
+    ClassMember(usize),
+}
+
+/// A source comment and the syntax boundary that owns it.
+struct InlineCommentAttachment {
+    slot: InlineCommentSlot,
+    text: String,
+}
+
+/// Ordered syntax positions used to carry parser-owned comments through HIR re-emission.
+#[derive(Default)]
+struct InlineCommentInventory {
+    statement_ends: Vec<u32>,
+    block_openers: Vec<Option<u32>>,
+    class_openers: Vec<Option<u32>>,
+    class_members: Vec<u32>,
+    comments: Vec<InlineCommentAttachment>,
+    depth_exceeded: bool,
+}
+
+/// Reattach comments at the corresponding emitted syntax boundary.
+///
+/// Faber HIR intentionally omits inline-comment syntax. The source and emitted
+/// parses retain stable source-order slots for statements, block openers, class
+/// openers, and class members; matching those slots lets canonical emission
+/// change whitespace without moving a comment to another line or owner.
+fn preserve_inline_comments(
+    session: &Session,
+    emit_pack: &LocalePack,
+    name: &str,
+    source: &str,
+    emitted: &str,
+) -> Result<String, String> {
+    let peeled =
+        peel_raw_source(name, source).map_err(|_| "could not peel source for comment preservation".to_owned())?;
+    let source_pack = session.config.locale_pack.as_ref();
+    let lexed = match source_pack {
+        Some(pack) => lex_with_locale_pack(peeled.body, pack),
+        None => lex(peeled.body),
+    };
+    if !lexed
+        .tokens
+        .iter()
+        .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
+    {
+        return Ok(emitted.to_owned());
+    }
+    let source_inventory = parse_inline_comment_inventory(peeled.body, source_pack)?;
+    let emitted_inventory = parse_inline_comment_inventory(emitted, Some(emit_pack))?;
+    if source_inventory.statement_ends.len() != emitted_inventory.statement_ends.len()
+        || source_inventory.block_openers.len() != emitted_inventory.block_openers.len()
+        || source_inventory.class_openers.len() != emitted_inventory.class_openers.len()
+        || source_inventory.class_members.len() != emitted_inventory.class_members.len()
+    {
+        return Err("formatted syntax boundaries do not match the source comment owners".to_owned());
+    }
+
+    let mut insertions = Vec::with_capacity(source_inventory.comments.len());
+    for comment in source_inventory.comments {
+        let offset = match comment.slot {
+            InlineCommentSlot::Statement(index) => source_inventory
+                .statement_ends
+                .get(index)
+                .and_then(|_| emitted_inventory.statement_ends.get(index))
+                .copied(),
+            InlineCommentSlot::BlockOpener(index) => source_inventory
+                .block_openers
+                .get(index)
+                .and_then(|_| emitted_inventory.block_openers.get(index))
+                .copied()
+                .flatten(),
+            InlineCommentSlot::ClassOpener(index) => source_inventory
+                .class_openers
+                .get(index)
+                .and_then(|_| emitted_inventory.class_openers.get(index))
+                .copied()
+                .flatten(),
+            InlineCommentSlot::ClassMember(index) => source_inventory
+                .class_members
+                .get(index)
+                .and_then(|_| emitted_inventory.class_members.get(index))
+                .copied(),
+        }
+        .ok_or_else(|| "could not match an inline comment to its formatted syntax boundary".to_owned())?;
+        insertions.push((offset as usize, format!(" #{}", comment.text)));
+    }
+    insertions.sort_by_key(|insertion| std::cmp::Reverse(insertion.0));
+    let mut preserved = emitted.to_owned();
+    for (offset, text) in insertions {
+        if offset > preserved.len() || !preserved.is_char_boundary(offset) {
+            return Err("formatted comment boundary was not a UTF-8 source position".to_owned());
+        }
+        preserved.insert_str(offset, &text);
+    }
+    Ok(preserved)
+}
+
+/// Parse one source body and inventory every comment-bearing syntax position.
+fn parse_inline_comment_inventory(source: &str, pack: Option<&LocalePack>) -> Result<InlineCommentInventory, String> {
+    let lexed = match pack {
+        Some(pack) => lex_with_locale_pack(source, pack),
+        None => lex(source),
+    };
+    let braces: Vec<u32> = lexed
+        .tokens
+        .iter()
+        .filter_map(|token| (token.kind == TokenKind::LBrace).then_some(token.span.start))
+        .collect();
+    let parsed = parse(lexed);
+    if !parsed.success() {
+        return Err("could not parse source while preserving inline comments".to_owned());
+    }
+    let Some(program) = parsed.program.as_ref() else {
+        return Err("successful parse has no program".to_owned());
+    };
+    let mut inventory = InlineCommentInventory::default();
+    {
+        let mut visitor =
+            InlineCommentCollector { inventory: &mut inventory, braces: &braces, interner: &parsed.interner };
+        for stmt in &program.statements {
+            visitor.visit_stmt(stmt);
+        }
+    }
+    if inventory.depth_exceeded {
+        return Err("inline-comment syntax traversal exceeded its depth limit".to_owned());
+    }
+    Ok(inventory)
+}
+
+/// Visitor that inventories statement, opener, and member comment slots.
+struct InlineCommentCollector<'a> {
+    inventory: &'a mut InlineCommentInventory,
+    braces: &'a [u32],
+    interner: &'a Interner,
+}
+
+impl InlineCommentCollector<'_> {
+    fn comment(&self, slot: InlineCommentSlot, comment: &CommentLine) -> InlineCommentAttachment {
+        InlineCommentAttachment { slot, text: self.interner.resolve(comment.text).to_owned() }
+    }
+
+    fn opener_after(&self, start: u32, end: u32) -> Option<u32> {
+        self.braces
+            .iter()
+            .copied()
+            .find(|position| *position >= start && *position < end)
+            .map(|position| position + 1)
+    }
+}
+
+impl Visitor for InlineCommentCollector<'_> {
+    fn on_depth_exceeded(&mut self, _exceeded: radix_syntax::DepthExceeded) {
+        self.inventory.depth_exceeded = true;
+    }
+
+    fn visit_stmt(&mut self, stmt: &Stmt) {
+        let index = self.inventory.statement_ends.len();
+        self.inventory.statement_ends.push(stmt.span.end);
+        if let Some(comment) = &stmt.trailing_comment {
+            self.inventory
+                .comments
+                .push(self.comment(InlineCommentSlot::Statement(index), comment));
+        }
+        if let StmtKind::Class(class) = &stmt.kind {
+            let index = self.inventory.class_openers.len();
+            self.inventory
+                .class_openers
+                .push(self.opener_after(stmt.span.start, stmt.span.end));
+            if let Some(comment) = &class.opener_comment {
+                self.inventory
+                    .comments
+                    .push(self.comment(InlineCommentSlot::ClassOpener(index), comment));
+            }
+            for member in &class.members {
+                let index = self.inventory.class_members.len();
+                self.inventory.class_members.push(member.span.end);
+                if let Some(comment) = &member.trailing_comment {
+                    self.inventory
+                        .comments
+                        .push(self.comment(InlineCommentSlot::ClassMember(index), comment));
+                }
+            }
+        }
+        walk_stmt(self, stmt);
+    }
+
+    fn visit_block(&mut self, block: &BlockStmt) {
+        let index = self.inventory.block_openers.len();
+        self.inventory
+            .block_openers
+            .push(self.opener_after(block.span.start, block.span.end));
+        if let Some(comment) = &block.opener_comment {
+            self.inventory
+                .comments
+                .push(self.comment(InlineCommentSlot::BlockOpener(index), comment));
+        }
+        for stmt in &block.statements {
+            self.visit_stmt(stmt);
         }
     }
 }

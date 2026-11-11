@@ -288,8 +288,8 @@ fn remove_previously_owned_python_files(
 /// existing candidate whose canonical target is under canonical `root`. Returns `None` on
 /// any failed check or canonicalization, including dangling symlinks. The returned deletion
 /// path preserves a final symlink so cleanup unlinks the name rather than its target.
-/// The parent is canonicalized separately for directory cleanup; only the candidate target
-/// receives the root-prefix check in this function. These checks apply to stale deletions,
+/// The parent is canonicalized separately for directory cleanup; both the candidate target
+/// and parent must remain under `root`. These checks apply to stale deletions,
 /// not to module writes or the ownership record's own path.
 fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(PathBuf, PathBuf)> {
     if file.is_empty() || !file.ends_with(".py") || file.contains('\\') {
@@ -305,6 +305,7 @@ fn confined_owned_file(root: &Path, output_dir: &Path, file: &str) -> Option<(Pa
     let canonical = fs::canonicalize(&path).ok()?;
     canonical.strip_prefix(root).ok()?;
     let parent = fs::canonicalize(path.parent()?).ok()?;
+    parent.strip_prefix(root).ok()?;
     Some((path, parent))
 }
 

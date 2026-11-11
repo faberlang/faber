@@ -9,11 +9,6 @@ syntax = "for from <lista> at [i] let <element> { }"
 related = ["apud", "itera", "ex", "lista"]
 locale = "en"
 
-+++ text stdout
-0 mon
-1 tue
-2 wed
-
 +++ faber
 # =============================================================================
 # apud lista — `at [i]` enumerates a list: position and element together.
@@ -44,3 +39,8 @@ main {
         print i, day
     }
 }
+
++++ text stdout
+0 mon
+1 tue
+2 wed

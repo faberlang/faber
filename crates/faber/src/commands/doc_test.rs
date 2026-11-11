@@ -65,7 +65,7 @@ fn statement_comments_inside_bodies_are_never_extracted() {
 }
 
 #[test]
-fn genus_members_render_under_their_type_unless_privata() {
+fn class_members_render_under_their_type_unless_private() {
     let file = doc_for(
         "# A point.\n@ publica\ngenus Punctum {\n    # Horizontal.\n    sit numerus x\n    @ privata\n    sit numerus secretum\n    @ interna\n    sit numerus intra\n\n    # Length from origin.\n    functio longitudo() → numerus {\n        redde ego.x\n    }\n}\n",
     );

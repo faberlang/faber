@@ -16,12 +16,12 @@ use crate::{
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
-/// f32 (`fractus<f32>`) — the fixture's scalar surface.
+/// f32 (`float<f32>`) — the fixture's scalar surface.
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
 }
 
-/// f16 (`fractus<f16>`) — a host value that widens into f32 in ordinary MIR
+/// f16 (`float<f16>`) — a host value that widens into f32 in ordinary MIR
 /// but carries the wrong element type at the typed boundary.
 fn f16(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16))
@@ -189,6 +189,42 @@ fn boundary_abi_accepts_exact_scalar_call() {
     assert!(calls[0].region.is_minimal());
 
     validate_boundary_abi(&program, &calls, &context).expect("the exact scalar call is valid");
+}
+
+/// A compiler-injected lane is a launch builtin, not a user argument at the host boundary.
+#[test]
+fn boundary_abi_ignores_the_implicit_lane_parameter() {
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let mut kernel_function = kernel(1, vec![param(10, f32_ty)], f32_ty);
+    kernel_function.params.push(MirParam {
+        local: MirLocalId(11),
+        name: None,
+        ty: u32_ty,
+        mode: MirParamMode::Lane,
+        span: Span::default(),
+    });
+    let program = MirProgram {
+        functions: vec![
+            kernel_function,
+            host_with_calls(
+                2,
+                vec![param(20, f32_ty)],
+                vec![local(30, f32_ty)],
+                vec![call_stmt(
+                    1,
+                    Some(30),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
+                )],
+                f32_ty,
+            ),
+        ],
+    };
+    let context = MirValidationContext::new(&types);
+    let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
+    validate_boundary_abi(&program, &calls, &context)
+        .expect("the launch supplies the implicit lane value");
 }
 
 /// Wrong type: an f16 value crosses a boundary that declares f32. General MIR
@@ -454,7 +490,7 @@ fn boundary_abi_version_is_carried() {
         .expect("empty partition derives");
     assert!(!partition.has_device());
     assert_eq!(partition.call_abi_version, HOST_CALL_ABI_VERSION);
-    assert!(partition.boundary_calls.is_empty());
+    assert_eq!(partition.boundary_calls.len(), 0);
 }
 
 // ── NGAB1-U4: batch compatible call shapes ────────────────────────────────

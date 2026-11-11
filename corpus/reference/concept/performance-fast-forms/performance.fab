@@ -8,6 +8,28 @@ syntax = "for range | for from … at [i] thread lane"
 related = ["itera", "thread", "kernel", "lista"]
 locale = "en"
 
++++ faber
+# Performance reference companion: a lane-wise tensor map.
+
+@ public
+kernel double_values(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
+    for from source at [i] thread lane let value {
+        output[[i]] ← value * 2.0
+    }
+}
+
+main {
+    mut tensor<f32, [16]> source ← tf32[16] {}
+    mut tensor<f32, [16]> output ← tf32[16] {}
+    for range 0 ‥ 16 let i {
+        source[[i]] ← i ↦ f32
+    }
+    double_values(source, mut output)
+    for range 0 ‥ 16 let i {
+        print output[[i]]
+    }
+}
+
 +++ text stdout
 0.0
 2.0
@@ -25,25 +47,3 @@ locale = "en"
 26.0
 28.0
 30.0
-
-+++ faber
-# Performance reference companion: a lane-wise tensor map.
-
-@ public
-kernel double_values(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
-    for from source at [i] thread lane let value {
-        output[[i]] ← value * 2.0
-    }
-}
-
-main {
-    mut tensor<f32, [16]> source ← tf32[16] {}
-    mut tensor<f32, [16]> output ← tf32[16] {}
-    for range 0 ‥ 16 let i {
-        source[[i]] ← (i ↦ f32)
-    }
-    double_values(source, mut output)
-    for range 0 ‥ 16 let i {
-        print output[[i]]
-    }
-}

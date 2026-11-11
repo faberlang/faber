@@ -1070,6 +1070,7 @@ fn collection_kernel_plan_carries_no_communication_variant() {
         match plan {
             CollectionKernelPlan::Elementwise => true,
             CollectionKernelPlan::TiledMatMul(_) => true,
+            CollectionKernelPlan::SharedInputGemv(_) => true,
             CollectionKernelPlan::TreeReduction(_) => true,
             CollectionKernelPlan::Transpose(_) => true,
             CollectionKernelPlan::AxisReduction(_) => true,

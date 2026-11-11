@@ -2,30 +2,13 @@
 term = "modulus<u32>"
 explains = ["modulus<u32>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "type_head"]
 category = "arithmetic"
 canonical = true
 summary = "Unsigned 32-bit modular-word arithmetic and bit-pattern edges."
 syntax = "modulus<u32>"
 related = ["numerus", "¬", "⇐", "⇒"]
 locale = "en"
-
-+++ text stdout
-0
-4294967295
-4294967294
-4294967295
-4294967295
-0
-0
-true
-0
-4294967295
-1
-1
-0
-0
-0
 
 +++ faber
 # =============================================================================
@@ -84,3 +67,20 @@ main {
     let list<wrapping<u32>> words ← [one, max]
     print words.get(1) coalesce 0 ∷ wrapping<u32>
 }
+
++++ text stdout
+0
+4294967295
+4294967294
+4294967295
+4294967295
+0
+0
+true
+0
+4294967295
+1
+1
+0
+0
+0

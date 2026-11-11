@@ -9,9 +9,6 @@ syntax = "s[i]"
 related = ["textus", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # textus — an out-of-range scalar index kills the run
@@ -41,3 +38,6 @@ main {
     print "before"
     print s[i]
 }
+
++++ text stdout
+before

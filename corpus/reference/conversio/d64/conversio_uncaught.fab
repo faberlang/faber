@@ -11,12 +11,6 @@ locale = "en"
 exit = 65
 no_expected = "traps-by-design"
 
-+++ text stdout
-before
-
-+++ text stderr
-error: textus to numerus conversion out of range
-
 +++ faber
 # =============================================================================
 # d64 — integer ↦ d64 traps outside an error channel
@@ -42,3 +36,9 @@ main {
     let d64 value ← 92233720369 ↦ d64
     print value
 }
+
++++ text stdout
+before
+
++++ text stderr
+error: textus to numerus conversion out of range

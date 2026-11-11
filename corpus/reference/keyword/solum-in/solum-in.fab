@@ -12,7 +12,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # solum_in — Restricts a test to a named environment or target.
@@ -43,3 +42,5 @@ check_only = true
 test "ci only" only_in "ci" {
     assert true
 }
+
++++ text stdout

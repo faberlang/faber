@@ -9,20 +9,6 @@ syntax = "<collection>[<index>] | <collection>.get(<index>) | <collection>.at(<i
 related = ["get", "at", "⊥", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-20
-é
-20
-none
-é
-none
-20
-0
-é
-?
-list at reported
-text at reported
-
 +++ faber
 # =============================================================================
 # Three reads of one element — bracket, get, at
@@ -81,3 +67,17 @@ main {
         print "text at reported"
     }
 }
+
++++ text stdout
+20
+é
+20
+none
+é
+none
+20
+0
+é
+?
+list at reported
+text at reported

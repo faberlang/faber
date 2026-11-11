@@ -11,8 +11,9 @@
 //! with zero/negative values aborting in generated code. The default stride is one. The first
 //! axis is outermost, so ordinary C break/continue target the innermost axis, not the entire nest.
 //!
-//! General counters use exact `faber_i128` runtime arithmetic. A conservative constant-bound proof
-//! permits `int64_t` arithmetic only when the post-body step also stays in range. Each visible
+//! Counters use exact `faber_i128` arithmetic unless their bounds and step prove a native walk.
+//! Constant bounds retain a direct step only when the post-body update stays in range; other
+//! fully narrow inputs use a checked update that suppresses terminal overflow. Each visible
 //! binder is an `int64_t` value refreshed at the top of its iteration, separately from the counter;
 //! changing a mutable binder does not change the walk. Entry locals and IDs must already agree
 //! with the name catalog. On success indentation and loop depth are restored; binder entries
@@ -55,6 +56,8 @@ struct Axis {
     end: String,
     /// Runtime direction flag, or an empty string when `narrow` fixes direction at emit time.
     up: String,
+    /// Runtime completion flag for a checked walk, empty when `narrow` makes it needless.
+    done: String,
     /// The stride magnitude: a variable for a written step, `1` otherwise.
     step: String,
     /// Include the far bound when true; otherwise stop before it in either direction.
@@ -63,16 +66,19 @@ struct Axis {
     /// visible binder. This does not prove the post-body update fits; `narrow` carries that
     /// stronger proof. It is safe to cast only inside the loop body, after the condition.
     fits: bool,
+    /// Every bound and the stride have `int64_t` read forms. A checked native update suppresses
+    /// terminal overflow; axes without this complete proof retain the exact counter.
+    native: bool,
     /// Compile-time proof of an `int64_t` walk, including its final post-body step.
-    /// `Some(true)` means ascending, `Some(false)` descending, and `None` requires exact
-    /// arithmetic with runtime direction selection; it does not mean the axis is invalid.
+    /// `Some(true)` means ascending, `Some(false)` descending, and `None` requires runtime
+    /// direction selection; it does not mean the axis is invalid.
     narrow: Option<bool>,
 }
 
 impl Axis {
     /// Form an opening C `for` header using only this axis's already-held inputs.
-    /// `narrow` permits ordinary signed arithmetic; without that proof the update uses checked
-    /// exact helpers and the nonempty runtime direction flag. The caller emits the body/brace.
+    /// `narrow` permits an ordinary signed update. `native` uses the checked 64-bit advance;
+    /// otherwise the update stays exact. The caller emits the body/brace.
     fn head(&self) -> String {
         let (below, above) = if self.inclusive {
             ("<=", ">=")
@@ -84,6 +90,7 @@ impl Axis {
             start,
             end,
             up,
+            done,
             step,
             ..
         } = self;
@@ -98,8 +105,16 @@ impl Axis {
                 "for (int64_t {counter} = (int64_t){start}; {counter} {test} (int64_t){end}; {counter} {stride}) {{"
             );
         }
+        let done = done.as_str();
+        if self.native {
+            return format!(
+                "for (int64_t {counter} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {}, &{done})) {{",
+                u8::from(self.inclusive),
+            );
+        }
         format!(
-            "for (faber_i128 {counter} = {start}; {up} ? {counter} {below} {end} : {counter} {above} {end}; {counter} = {up} ? faber_add({counter}, {step}) : faber_sub({counter}, {step})) {{"
+            "for (faber_i128 {counter} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
+            u8::from(self.inclusive),
         )
     }
 }
@@ -251,7 +266,7 @@ impl Emitter<'_> {
         let end_name = format!("faber_e{n}");
         let start = self.range_bound(out, start, &start_name)?;
         let end = self.range_bound(out, end, &end_name)?;
-        let (step_text, stride) = match step {
+        let (step_text, stride, step_fits) = match step {
             Some(step) => {
                 let step_name = format!("faber_s{n}");
                 let bound = self.range_bound(out, step, &step_name)?;
@@ -259,12 +274,16 @@ impl Emitter<'_> {
                 self.line(
                     out,
                     &format!(
-                        "if (!({step_name} > 0)) {{ faber_abort(\"range step must be positive\"); }}"
+                        "if (!({step_name} > 0)) {{ {abort}; }}",
+                        abort = crate::trap::c_abort_lit(
+                            "range step must be positive",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        ),
                     ),
                 );
-                (step_name, bound.constant)
+                (step_name, bound.constant, bound.fits)
             }
-            None => ("1".to_owned(), Some(1)),
+            None => ("1".to_owned(), Some(1), true),
         };
         let narrow = bounded_walk(
             start.constant,
@@ -272,7 +291,11 @@ impl Emitter<'_> {
             stride,
             matches!(kind, HirRangeKind::Inclusive),
         );
-        // The direction flag exists for the exact walk, which learns it at run
+        let native = narrow.is_none() && start.fits && end.fits && step_fits;
+        if native {
+            self.support.need(Helper::RangeAdvanceI64);
+        }
+        // The direction flag exists for a checked walk, which learns it at run
         // time; a bounded walk settled it at emit time.
         let up = if narrow.is_some() {
             String::new()
@@ -284,14 +307,23 @@ impl Emitter<'_> {
             );
             up
         };
+        let done = if narrow.is_none() {
+            let done = format!("faber_done{n}");
+            self.line(out, &format!("bool {done} = false;"));
+            done
+        } else {
+            String::new()
+        };
         Ok(Axis {
             counter: format!("faber_r{n}"),
             start: start_name,
             end: end_name,
             up,
+            done,
             step: step_text,
             inclusive: matches!(kind, HirRangeKind::Inclusive),
             fits: start.fits && end.fits,
+            native,
             narrow,
         })
     }
@@ -338,8 +370,8 @@ impl Emitter<'_> {
         let raw = self.names.resolve_symbol(name);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         self.support.need_ints();
-        let value = if axis.narrow.is_some() {
-            // A bounded walk's counter is an `int64_t` already.
+        let value = if axis.narrow.is_some() || axis.native {
+            // Both native counter forms already hold the visible integer directly.
             axis.counter.clone()
         } else if axis.fits {
             // Between two i64 bounds, every value admitted by the loop condition fits the binder,

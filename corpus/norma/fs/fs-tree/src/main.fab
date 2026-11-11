@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-fs-tree-ok
-
 +++ faber
 # fs leaf tree routes: create_dir, touch, copy, rename, set_mode, list_dir,
 # delete, and remove_tree on a populated directory.
@@ -40,3 +37,6 @@ main {
     assert fs.exists(root) ≢ true
     print "fs-tree-ok"
 }
+
++++ text stdout
+fs-tree-ok

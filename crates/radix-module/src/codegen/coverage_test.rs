@@ -166,10 +166,39 @@ fn rust_accepts_matrix() {
 }
 
 #[test]
-fn rust_rejects_f16_with_stable_slug() {
+fn rust_accepts_atomic_types() {
     let hir = empty_program();
     let mut types = TypeTable::default();
-    let _ = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    types.atomic(elem);
+    let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
+    assert!(
+        result.is_capable(),
+        "Rust target must accept supported atomic types, got {:?}",
+        result.gaps()
+    );
+}
+
+#[test]
+fn rust_accepts_bare_half_float_carriers() {
+    let hir = empty_program();
+    let mut types = TypeTable::default();
+    types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
+    assert!(
+        result.is_capable(),
+        "Rust must accept bare half floats through exact f32 carriers, got {:?}",
+        result.gaps()
+    );
+}
+
+#[test]
+fn rust_rejects_half_float_policy_cells() {
+    let hir = empty_program();
+    let mut types = TypeTable::default();
+    types.intern(Type::PolicyFloat(radix_types::FloatPolicy::Trapping, NumericWidth::F16));
+    types.intern(Type::PolicyFloat(radix_types::FloatPolicy::Saturating, NumericWidth::BF16));
     let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
     assert!(!result.is_capable());
     let slugs: Vec<_> = result
@@ -177,14 +206,12 @@ fn rust_rejects_f16_with_stable_slug() {
         .iter()
         .map(radix_mir::CapabilityGap::slug)
         .collect();
-    assert!(
-        slugs.contains(&"rust_target_fractus_f16_unsupported"),
-        "expected f16 gap slug, got {slugs:?}"
-    );
+    assert!(slugs.contains(&"rust_target_fractus_f16_unsupported"));
+    assert!(slugs.contains(&"rust_target_fractus_bf16_unsupported"));
 }
 
 #[test]
-fn go_rejects_ad_with_stable_slug() {
+fn go_rejects_call_with_stable_slug() {
     let mut interner = Interner::new();
     let name = interner.intern("main");
     let route = interner.intern("runtime:test");

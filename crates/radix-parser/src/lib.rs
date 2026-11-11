@@ -147,6 +147,8 @@ pub struct Parser {
     options: ParseOptions,
     /// Whether undeclared source spellings may claim canonical registry keywords.
     keyword_surface: KeywordSurfaceMode,
+    /// English-only migration hints; other packs keep undeclared words as ordinary names.
+    wrong_locale_keyword_hints: bool,
     /// Authored keyword spelling to canonical Latin identity.
     reader_keyword_latin_keys: HashMap<String, String>,
     /// Canonical keyword identity to preferred diagnostic spelling.
@@ -157,6 +159,11 @@ pub struct Parser {
     reader_type_surfaces: HashMap<String, String>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
+    /// Reader spelling to canonical key of each math prefix word (`sin x`).
+    ///
+    /// Registry-direct Latin by default; [`parse_with_options`] installs the
+    /// lexer's pack spellings. Consulted only in a unary operand slot.
+    reader_math_prefix_keys: HashMap<String, &'static str>,
     /// Source spellings found after type-declaration introducers in the token pre-scan.
     ///
     /// `casu` type-name lookahead is order-independent, including declarations later in the
@@ -185,7 +192,7 @@ pub struct Parser {
     /// Whether postfix `↦` participates in the current expression precedence tier.
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
-    conversio_postfix_enabled: bool,
+    conversion_postfix_enabled: bool,
     /// Expression-context depth at which loop-head `and` is a source separator.
     /// Parenthesized expressions enter a deeper context and keep logical `and`.
     itera_source_and_barred_at: Option<u32>,
@@ -309,8 +316,10 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         reader_keyword_surfaces,
         reader_type_latin_keys,
         reader_type_surfaces,
+        reader_math_prefix_keys,
         has_latin_fallback,
         keyword_surface,
+        reader_pack_id,
         interner,
         ..
     } = lex_result;
@@ -333,6 +342,8 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         keyword_surface,
         has_latin_fallback,
     );
+    parser.wrong_locale_keyword_hints = reader_pack_id.as_deref() == Some("en");
+    parser.reader_math_prefix_keys = reader_math_prefix_keys;
     parser.parse_program()
 }
 
@@ -450,17 +461,22 @@ impl Parser {
             transpose_marker_glyph_method,
             options,
             keyword_surface,
+            wrong_locale_keyword_hints: false,
             reader_keyword_latin_keys,
             reader_keyword_surfaces,
             reader_type_latin_keys,
             reader_type_surfaces,
             has_latin_fallback,
+            reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
+                .iter()
+                .map(|key| ((*key).to_owned(), *key))
+                .collect(),
             declared_type_names: HashSet::new(),
             imported_type_names: HashSet::new(),
             nesting_depth: 0,
             folded_operators: 0,
             expression_contexts: 0,
-            conversio_postfix_enabled: true,
+            conversion_postfix_enabled: true,
             itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
@@ -1215,7 +1231,10 @@ impl Parser {
     pub(crate) fn parse_leading_trivia(&mut self) -> Vec<Trivia> {
         let mut trivia = Vec::new();
 
-        while self.peek_raw().kind.is_trivia() {
+        while matches!(
+            self.peek_raw().kind,
+            TokenKind::LineComment(_) | TokenKind::Newline
+        ) {
             match self.advance_raw().kind {
                 TokenKind::LineComment(text) => {
                     let span = self.previous_span();
@@ -1230,6 +1249,19 @@ impl Parser {
         }
 
         trivia
+    }
+
+    /// Consume an inline comment only at a caller-verified legal boundary.
+    ///
+    /// Inline tokens remain trivia for ordinary grammar lookahead, but they
+    /// are deliberately excluded from leading-trivia collection. If no
+    /// boundary helper consumes one, `claim` reports it as LEX007.
+    pub(crate) fn parse_inline_comment(&mut self) -> Option<CommentLine> {
+        let TokenKind::InlineLineComment(text) = self.peek_raw().kind else {
+            return None;
+        };
+        let span = self.advance_raw().span;
+        Some(CommentLine { text, span })
     }
 
     /// Collect trivia immediately before a structural end boundary.
@@ -1255,6 +1287,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -1501,6 +1534,31 @@ impl Parser {
         }
     }
 
+    /// Hint at the English spelling when a Latin registry word occupies a keyword slot.
+    ///
+    /// This helper is called only by grammar branches that already require a keyword, so it
+    /// does not reserve Latin-looking identifiers in expression or name positions.
+    fn wrong_locale_keyword_error(&self) -> Option<ParseError> {
+        if !self.wrong_locale_keyword_hints {
+            return None;
+        }
+        let TokenKind::Ident(symbol) = self.peek().kind else {
+            return None;
+        };
+        let source = self.interner.resolve(symbol);
+        if self.reader_keyword_latin_keys.contains_key(source) {
+            return None;
+        }
+        lookup_keyword_spec(source)?;
+        let expected = self.reader_keyword_surfaces.get(source)?;
+        Some(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
+                .with_arg("issue", "wrong_locale_keyword")
+                .with_arg("keyword", source)
+                .with_arg("expected", expected.clone()),
+        )
+    }
+
     /// Require the current word to be the given keyword identity.
     ///
     /// The diagnostic names the stable `expected_keyword` issue; the expected
@@ -1515,6 +1573,9 @@ impl Parser {
             self.advance();
             Ok(())
         } else {
+            if let Some(error) = self.wrong_locale_keyword_error() {
+                return Err(error);
+            }
             let keyword =
                 spelling.map_or_else(|| "keyword".to_owned(), |latin| self.keyword_surface(latin));
             Err(
@@ -1538,6 +1599,8 @@ impl Parser {
         if self.check_keyword_ident(identity) {
             self.advance();
             Ok(())
+        } else if let Some(error) = self.wrong_locale_keyword_error() {
+            Err(error)
         } else {
             Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())
@@ -1964,6 +2027,10 @@ impl Parser {
 pub mod test_support;
 
 #[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
+
+#[cfg(test)]
 #[path = "comment_preservation_test.rs"]
 mod comment_preservation_test;
 
@@ -1974,6 +2041,10 @@ mod fac_omnia_test;
 #[cfg(test)]
 #[path = "line_start_comment_test.rs"]
 mod line_start_comment_test;
+
+#[cfg(test)]
+#[path = "inline_comment_test.rs"]
+mod inline_comment_test;
 
 #[cfg(test)]
 #[path = "enum_union_trivia_test.rs"]
@@ -2091,6 +2162,9 @@ mod regex_literal_test;
 mod rounding_glyph_test;
 
 #[cfg(test)]
+#[path = "math_word_test.rs"]
+mod math_word_test;
+#[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;
 
@@ -2135,8 +2209,8 @@ mod comma_law_test;
 mod comma_law_matrix_test;
 
 #[cfg(test)]
-#[path = "summa_disambiguation_test.rs"]
-mod summa_disambiguation_test;
+#[path = "sum_disambiguation_test.rs"]
+mod sum_disambiguation_test;
 
 #[cfg(test)]
 #[path = "reducta_test.rs"]
@@ -2181,8 +2255,8 @@ mod membership_retired_test;
 mod union_commune_test;
 
 #[cfg(test)]
-#[path = "union_conversio_test.rs"]
-mod union_conversio_test;
+#[path = "union_conversion_test.rs"]
+mod union_conversion_test;
 
 #[cfg(test)]
 #[path = "ad_annotation_test.rs"]
@@ -2254,3 +2328,7 @@ mod emitted_issue_rows_test;
 #[cfg(test)]
 #[path = "range_argument_test.rs"]
 mod range_argument_test;
+
+#[cfg(test)]
+#[path = "conversio_binary_operator_test.rs"]
+mod conversio_binary_operator_test;

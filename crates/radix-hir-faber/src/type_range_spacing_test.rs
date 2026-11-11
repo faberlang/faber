@@ -36,8 +36,8 @@ impl KeywordSurface for LaSurface {
     }
 }
 
-/// English reader surface: built-in vocabulary projects (`lista` → `list`,
-/// `numerus` → `int`); the size lift is `size`.
+/// English reader surface: built-in vocabulary projects (`list` → `list`,
+/// `number` → `int`); the size lift is `size`.
 struct EnSurface;
 
 impl KeywordSurface for EnSurface {

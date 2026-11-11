@@ -9,7 +9,6 @@ syntax = "tempus.sleep(ms) | tacebit tempus.sleep_async(ms)"
 related = ["ad", "tempus", "futura", "sermo"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # async tempus dormiet — async tempus.sleep_async and sync tempus.sleep share
@@ -40,3 +39,5 @@ async_main {
     await tempus.sleep_async(0)
     assert true
 }
+
++++ text stdout

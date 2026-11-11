@@ -67,6 +67,7 @@ fn runner_stdout(entry: &Path) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn two_file_package_binary_output_matches_the_runner() {
     if host_c_compiler().is_none() {
         return; // no host C compiler: the build refuses by name instead
@@ -115,6 +116,7 @@ fn two_file_package_binary_output_matches_the_runner() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn same_width_list_conversion_evaluates_a_call_source_once() {
     if host_c_compiler().is_none() {
         return;
@@ -206,6 +208,7 @@ fn a_const_data_member_import_stays_a_named_refusal() {
 /// the export's. The built binary must match the package-MIR runner — the
 /// import call runs the imported body, the private call the local one.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn a_private_function_sharing_an_imported_name_runs_the_imported_body() {
     if host_c_compiler().is_none() {
         return; // no host C compiler: the build refuses by name instead
@@ -278,6 +281,37 @@ fn a_denied_warning_refuses_the_c_package_build() {
     );
 }
 
+#[test]
+fn output_directory_c_failures_fill_every_locale_template_field() {
+    let pack = radix::module::locale::LocalePack::from_toml_str(include_str!(
+        "../../../../locale/en/pack.toml"
+    ))
+    .expect("English locale pack");
+    for (issue, step) in [
+        ("c_compile_failed", "compiling"),
+        ("c_link_failed", "linking"),
+    ] {
+        let diagnostic = super::compiler_output_directory_error(
+            Path::new("target/faber/c/out"),
+            Path::new("/usr/bin/cc"),
+            step,
+            issue,
+            &std::io::Error::other("permission denied"),
+        );
+        let rendered = radix::module::diagnostics::render_plain_with_pack(&diagnostic, &pack)
+            .unwrap_or_else(|error| panic!("{issue} must render: {error}"));
+        assert!(rendered.contains(step), "{rendered}");
+        assert!(rendered.contains("/usr/bin/cc"), "{rendered}");
+        assert!(rendered.contains("permission denied"), "{rendered}");
+        assert!(
+            !["{step}", "{compiler}", "{detail}"]
+                .iter()
+                .any(|hole| rendered.contains(hole)),
+            "{issue} retained a template field: {rendered}"
+        );
+    }
+}
+
 /// A PATH without a C compiler fails by name before any file is written.
 #[test]
 fn a_path_without_a_c_compiler_refuses_by_name() {
@@ -297,6 +331,7 @@ fn a_path_without_a_c_compiler_refuses_by_name() {
 /// A successful compile step's warnings are returned, not discarded: the C
 /// compiler's stderr reaches the user.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn a_successful_compile_step_returns_its_warnings() {
     let Some(compiler) = host_c_compiler() else {
         return; // no host C compiler: nothing to capture warnings from

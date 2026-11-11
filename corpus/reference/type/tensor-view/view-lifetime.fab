@@ -8,11 +8,6 @@ summary = "Borrowed tensor views end at their last use; materialized tensors own
 related = ["tensor", "materialize"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0]
-[1.0, 2.0]
-[9.0, 2.0, 3.0, 4.0]
-
 +++ faber
 main {
     mut tf32[2, 2] base ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
@@ -24,3 +19,8 @@ main {
     print owned.flatten()
     print base.flatten()
 }
+
++++ text stdout
+[1.0, 2.0]
+[1.0, 2.0]
+[9.0, 2.0, 3.0, 4.0]

@@ -91,7 +91,7 @@ fn expect_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a SemanticErr
     err
 }
 
-fn expect_decline_causa<'a>(errors: &'a [SemanticError], causa: &str) -> &'a SemanticError {
+fn expect_decline_reason<'a>(errors: &'a [SemanticError], causa: &str) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
@@ -377,7 +377,7 @@ functio cube_sum(tensor<f32, [2, 2, 2]> x) → f32 {
 }
 
 #[test]
-fn apud_product_over_budget_declines_whole_with_causa() {
+fn coordinate_product_over_budget_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -387,7 +387,7 @@ functio too_wide(tensor<f32, [9, 8]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
         has_itera(hir),
@@ -490,7 +490,7 @@ functio too_wide(tensor<f32, [65]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "budget");
+    expect_decline_reason(&errors, "budget");
 }
 
 #[test]
@@ -510,7 +510,7 @@ functio two_loops(tensor<f32, [40]> a, tensor<f32, [40]> b) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
         has_itera(hir),
@@ -659,7 +659,7 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
 }
 
 #[test]
-fn budget_exceeding_n_declines_with_causa() {
+fn budget_exceeding_n_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -672,12 +672,12 @@ functio too_wide(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "budget");
+    expect_decline_reason(&errors, "budget");
     expect_issue(&errors, "itera_loop");
 }
 
 #[test]
-fn impure_effect_body_declines_with_causa() {
+fn impure_effect_body_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -689,11 +689,11 @@ functio dirty() → numerus {
 }
 "#,
     );
-    expect_decline_causa(&errors, "impure");
+    expect_decline_reason(&errors, "impure");
 }
 
 #[test]
-fn unsupported_return_declines_with_causa() {
+fn unsupported_return_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -706,7 +706,7 @@ functio early(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "unsupported_control");
+    expect_decline_reason(&errors, "unsupported_control");
 }
 
 #[test]
@@ -723,7 +723,7 @@ functio runtime_n(numerus n, tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 #[test]
@@ -808,7 +808,7 @@ functio pair_sum(tensor<f32, [4]> a, tensor<f32, [4]> b) → f32 {
 }
 
 #[test]
-fn in_region_fill_mask_declines_with_causa() {
+fn in_region_fill_mask_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -823,11 +823,11 @@ functio fill_mask(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "in_region_mask");
+    expect_decline_reason(&errors, "in_region_mask");
 }
 
 #[test]
-fn in_region_scalar_comparison_declines_with_causa() {
+fn in_region_scalar_comparison_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -844,11 +844,11 @@ functio cmp_mask(tensor<f32, [4]> x, numerus len) → f32 ⇥ textus {
 }
 "#,
     );
-    expect_decline_causa(&errors, "in_region_mask");
+    expect_decline_reason(&errors, "in_region_mask");
 }
 
 #[test]
-fn nan_unsafe_unclamped_div_declines_with_causa() {
+fn nan_unsafe_unclamped_div_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -862,11 +862,11 @@ functio unsafe_div(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn nan_unsafe_div_under_verte_declines_with_causa() {
+fn nan_unsafe_div_under_ascription_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -880,11 +880,11 @@ functio unsafe_div_verte(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn nan_unsafe_div_under_conversio_declines_with_causa() {
+fn nan_unsafe_div_under_conversion_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -898,11 +898,11 @@ functio unsafe_div_conversio(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 
 }
 "#,
     );
-    expect_decline_causa(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn unmasked_reduction_exit_declines_with_causa() {
+fn unmasked_reduction_exit_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -916,7 +916,7 @@ functio unmasked_exit(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&errors, "unmasked_exit");
+    expect_decline_reason(&errors, "unmasked_exit");
 }
 
 #[test]
@@ -979,7 +979,7 @@ functio bounded_chain() → vacuum ⇥ textus {
 }
 
 #[test]
-fn bounded_lista_ex_non_full_value_declines_not_concrete() {
+fn bounded_list_from_non_full_value_declines_not_concrete() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -990,7 +990,7 @@ functio bounded_partial() → vacuum ⇥ textus {
 }
 "#,
     );
-    expect_decline_causa(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 #[test]
@@ -1023,7 +1023,7 @@ functio bounded_sum_8() → vacuum {
 }
 
 #[test]
-fn bounded_lista_ex_over_budget_declines_whole_with_causa() {
+fn bounded_list_from_over_budget_declines_whole_with_reason() {
     let elements = (0..65)
         .map(|index| format!("{index}.0"))
         .collect::<Vec<_>>()
@@ -1038,7 +1038,7 @@ functio too_wide() → vacuum {{
 "#
     );
     let result = analyze(&source);
-    expect_decline_causa(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
         has_itera(hir),
@@ -1057,7 +1057,7 @@ functio unbounded() → vacuum {
 }
 "#,
     );
-    expect_decline_causa(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 // --- AEU-7: scalar bounded buffer forms (`octeti<N>` / `ascii<N>` / `textus<N>`)
@@ -1106,7 +1106,7 @@ fn is_littera(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
 }
 
 #[test]
-fn octeti_ex_full_literal_admits_guard_free_lanes() {
+fn bytes_from_full_literal_admits_guard_free_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1231,12 +1231,12 @@ functio runtime(textus<magnitudo 8> xs) → vacuum {
     itera ex xs sit c { }
 }"#,
     ] {
-        expect_decline_causa(&air_errors(source), "not_concrete");
+        expect_decline_reason(&air_errors(source), "not_concrete");
     }
 }
 
 #[test]
-fn textus_ex_over_budget_declines_whole_with_causa() {
+fn text_from_over_budget_declines_whole_with_reason() {
     let literal = "a".repeat(65);
     let source = format!(
         r#"
@@ -1248,7 +1248,7 @@ functio too_wide() → vacuum {{
 "#
     );
     let result = analyze(&source);
-    expect_decline_causa(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
         has_itera(hir),
@@ -1663,7 +1663,7 @@ functio nested_apud(tensor<f32, [2, 3]> x, tensor<f32, [4]> y) → f32 ⇥ textu
 }
 
 #[test]
-fn nested_product_over_budget_declines_whole_with_causa() {
+fn nested_product_over_budget_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1678,7 +1678,7 @@ functio too_deep(tensor<f32, [8]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1689,7 +1689,7 @@ functio too_deep(tensor<f32, [8]> x) → f32 {
 }
 
 #[test]
-fn nested_not_concrete_inner_declines_whole_with_causa() {
+fn nested_not_concrete_inner_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1704,7 +1704,7 @@ functio runtime_inner(tensor<f32, [2, 3]> x, numerus n) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&air_errors_from(&result), "not_concrete");
+    expect_decline_reason(&air_errors_from(&result), "not_concrete");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1732,7 +1732,7 @@ functio conditioned(tensor<f32, [2, 3]> x) → f32 {
 }
 "#,
     );
-    expect_decline_causa(&air_errors_from(&result), "unsupported_control");
+    expect_decline_reason(&air_errors_from(&result), "unsupported_control");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1842,7 +1842,7 @@ functio host_nested(tensor<f32, [2, 3]> x) → vacuum {
 
 #[test]
 fn apud_route_a_bounded_lista_nest_admits_product_lanes() {
-    // `apud` x the sibling Route A (full-literal bounded lista, AEU-3 live):
+    // `apud` x the sibling Route A (full-literal bounded list, AEU-3 live):
     // the nest admits with the product lane count like any other unit pair.
     let result = analyze(
         r#"
@@ -1880,7 +1880,7 @@ functio nested_lista(tensor<f32, [4]> x) → f32 {
 }
 
 #[test]
-fn nested_range_clauses_are_refused_before_air_unroll() {
+fn nested_range_clauses_reach_air_unroll() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1894,17 +1894,17 @@ functio grid(numerus m, numerus n) → numerus {
 "#,
     );
     assert!(
-        result
+        !result
             .diagnostics
             .iter()
             .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
+        "nested clauses must reach AIR unroll: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
-fn nested_range_clauses_are_refused_off_air_too() {
+fn nested_range_clauses_reach_off_air_checks() {
     let result = analyze(
         r"
 functio grid(numerus m, numerus n) → vacuum {
@@ -1913,11 +1913,11 @@ functio grid(numerus m, numerus n) → vacuum {
 ",
     );
     assert!(
-        result
+        !result
             .diagnostics
             .iter()
             .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
+        "nested clauses must reach ordinary checking: {:?}",
         result.diagnostics
     );
 }

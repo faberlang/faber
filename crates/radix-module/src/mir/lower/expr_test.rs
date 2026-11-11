@@ -39,7 +39,7 @@ fn static_field_read_of_an_instance_field_through_the_type_is_a_compile_error() 
 }
 
 #[test]
-fn static_field_read_through_an_imported_genus_inlines_the_interface_initializer() {
+fn static_field_read_through_an_imported_class_inlines_the_interface_initializer() {
     use crate::driver::{AnalyzeRequest, ModuleImportContract};
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,

@@ -9,18 +9,6 @@ syntax = "a ≡ b | a ≢ b | a ≺ b | a ≻ b | a ≤ b | a ≥ b"
 related = ["bits", "u8"]
 locale = "la"
 
-+++ text stdout
-verum
-falsum
-verum
-falsum
-verum
-verum
-verum
-verum
-verum
-falsum
-
 +++ faber
 # =============================================================================
 # bits — Equality and unsigned ordering
@@ -59,3 +47,15 @@ incipit {
     nota big ≻ small
     nota big ≡ small
 }
+
++++ text stdout
+verum
+falsum
+verum
+falsum
+verum
+verum
+verum
+verum
+verum
+falsum

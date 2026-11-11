@@ -9,9 +9,6 @@ syntax = "@ public const <type> <name> = <expression>"
 related = ["importa", "fixum", "publica"]
 locale = "en"
 
-+++ text stdout
-5
-
 +++ faber
 # =============================================================================
 # importa — Sibling module exporting a compile-time constant
@@ -39,3 +36,6 @@ const int BASE = 5
 main {
     print BASE
 }
+
++++ text stdout
+5

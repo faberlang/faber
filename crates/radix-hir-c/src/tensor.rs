@@ -10,7 +10,7 @@ use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, TensorElem, Ty};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind};
+use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicMirKind;
 use radix_types::{IndexExpr, MirCollectionOp, Type, TypeId};
 use std::fmt::Write as _;
@@ -160,10 +160,14 @@ impl Emitter<'_> {
             )
         };
         let text = format!(
-            "(__extension__ ({{ {prelude}if ({guard}) faber_trap(\"tensor crea invalid shape\"); \
+            "(__extension__ ({{ {prelude}if ({guard}) {trap}; \
              faber_tensor_{}_filled_shape({}, {shape}, {fill}); }}))",
             elem.marker(),
-            dimensions.len()
+            dimensions.len(),
+            trap = crate::trap::c_trap_lit(
+                "tensor crea invalid shape",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            ),
         );
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
@@ -226,8 +230,124 @@ impl Emitter<'_> {
                 }
                 self.tensor_method_set(tensor, &args[0].expr, &args[1].expr, elem)
             }
+            IntrinsicMirKind::Collection(MirCollectionOp::Sum) if args.is_empty() => {
+                if elem != TensorElem::Float {
+                    return Err(unsupported("tensor sum outside binary64 elements"));
+                }
+                self.support.need(Helper::TensorSum(elem.family()));
+                let release = u8::from(is_fresh_tensor(receiver));
+                Ok(Operand::new(
+                    format!("faber_tensor_f64_sum({}, {release}u)", tensor.text),
+                    Value::Float,
+                )
+                .with_effect(tensor.effect))
+            }
             _ => Err(unsupported("tensor method outside the C carrier subset")),
         }
+    }
+
+    /// Lower `+ - ⊙ ⊘` between tensors, `· ` matrix product, and a scalar lifted over a
+    /// tensor with `+ - * /`. Only float element families are admitted: their element math
+    /// is plain IEEE with no per-element check, while an integer element would need the
+    /// store-time range rule applied to every cell. Each result is a fresh tensor; an
+    /// operand that is itself the fresh result of tensor arithmetic is released by the
+    /// operation that consumes it, so a chained expression keeps no intermediate alive.
+    ///
+    /// # Errors
+    /// Rejects non-float elements, a scalar that is not the tensor's element family, and
+    /// operators outside the subset above.
+    pub(crate) fn tensor_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        l: Operand,
+        r: Operand,
+    ) -> Result<Operand, CodegenError> {
+        let effect = l.effect || r.effect;
+        let float_family =
+            |elem: TensorElem| matches!(elem, TensorElem::Float | TensorElem::Float32);
+        let (elem, call, release) = match (l.value, r.value) {
+            (Value::Tensor(a), Value::Tensor(b)) if a == b => {
+                if !float_family(a) {
+                    return Err(unsupported("tensor arithmetic outside float elements"));
+                }
+                let name = match op {
+                    HirBinOp::Add => "add",
+                    HirBinOp::Sub => "sub",
+                    HirBinOp::Hadamard => "mul",
+                    HirBinOp::HadamardDiv => "div",
+                    HirBinOp::Dot => {
+                        // TARGET: the C carrier's matrix product is rank-two by
+                        // rank-two only; the runner also computes batched and
+                        // vector-argument products, so those shapes are refused
+                        // here by name rather than trapping at run.
+                        let rank_of = |expr: &HirExpression| {
+                            expr.ty.and_then(|ty| tensor_shape_rank(self.types, ty))
+                        };
+                        if rank_of(left) != Some(2) || rank_of(right) != Some(2) {
+                            return Err(unsupported(
+                                "tensor matrix product outside the C rank-two subset",
+                            ));
+                        }
+                        "matmul"
+                    }
+                    _ => return Err(unsupported("tensor operator")),
+                };
+                let release =
+                    u8::from(is_fresh_tensor(left)) | (u8::from(is_fresh_tensor(right)) << 1);
+                (a, format!("faber_tensor_{}_{name}", a.marker()), release)
+            }
+            (Value::Tensor(a), scalar) | (scalar, Value::Tensor(a)) => {
+                let tensor_on_left = matches!(l.value, Value::Tensor(_));
+                if !float_family(a) {
+                    return Err(unsupported("tensor arithmetic outside float elements"));
+                }
+                let expected = if a == TensorElem::Float {
+                    Value::Float
+                } else {
+                    Value::Float32
+                };
+                if scalar != expected {
+                    return Err(unsupported(
+                        "tensor lift of a scalar outside the element family",
+                    ));
+                }
+                let name = match (op, tensor_on_left) {
+                    (HirBinOp::Add, _) => "add",
+                    (HirBinOp::Mul, _) => "mul",
+                    (HirBinOp::Sub, true) => "sub",
+                    (HirBinOp::Sub, false) => "rsub",
+                    (HirBinOp::Div | HirBinOp::TrueDiv, true) => "div",
+                    (HirBinOp::Div | HirBinOp::TrueDiv, false) => "rdiv",
+                    _ => return Err(unsupported("tensor operator")),
+                };
+                let tensor_expr = if tensor_on_left { left } else { right };
+                let release = u8::from(is_fresh_tensor(tensor_expr));
+                (
+                    a,
+                    format!("faber_tensor_{}_lift_{name}", a.marker()),
+                    release,
+                )
+            }
+            _ => return Err(unsupported("tensor operator between mismatched operands")),
+        };
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support.need(Helper::TensorArith(elem.family()));
+        let mut operands = [l, r];
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        // The lift helper takes the tensor first and the scalar second in both orders.
+        let (first, second) = if matches!(l.value, Value::Tensor(_))
+            && !matches!(r.value, Value::Tensor(_))
+            || matches!(l.value, Value::Tensor(_)) && matches!(r.value, Value::Tensor(_))
+        {
+            (l.text, r.text)
+        } else {
+            (r.text, l.text)
+        };
+        let text = wrap(&prelude, &format!("{call}({first}, {second}, {release}u)"));
+        Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
     /// Lower tensor bracket read. This form traps, as the runner's index operator does.
@@ -472,4 +592,24 @@ pub(crate) fn tensor_shape_id(
             _ => return None,
         }
     }
+}
+
+/// Whether an expression yields a tensor nobody else holds: the direct result of tensor
+/// arithmetic, which allocates its own storage. A path, call or field read may alias a
+/// stored tensor, so those are never released by the operation that reads them.
+fn is_fresh_tensor(expr: &HirExpression) -> bool {
+    matches!(
+        &expr.kind,
+        HirExpressionKind::Binary(
+            HirBinOp::Add
+                | HirBinOp::Sub
+                | HirBinOp::Mul
+                | HirBinOp::Div
+                | HirBinOp::TrueDiv
+                | HirBinOp::Hadamard
+                | HirBinOp::HadamardDiv
+                | HirBinOp::Dot,
+            ..
+        )
+    )
 }

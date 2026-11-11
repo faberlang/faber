@@ -37,7 +37,7 @@ main {
 "#;
 
 #[test]
-fn kernel_function_called_from_incipit_is_refused_by_runner() {
+fn kernel_function_called_from_main_is_refused_by_runner() {
     let mut host = BufferHost::default();
     let error = run_source(
         &Session::new(Config::default().with_target(Target::HirRust)),
@@ -56,7 +56,7 @@ fn kernel_function_called_from_incipit_is_refused_by_runner() {
 }
 
 #[test]
-fn kernel_function_called_from_incipit_runs_on_the_cpu_route() {
+fn kernel_function_called_from_main_runs_on_the_cpu_route() {
     let mut host = BufferHost::default();
     let session = Session::new(
         Config::default()

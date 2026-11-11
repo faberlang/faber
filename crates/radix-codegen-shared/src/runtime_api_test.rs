@@ -734,7 +734,7 @@ fn the_ts_order_and_dup_rows_spell_as_namespace_members() {
 }
 
 #[test]
-fn the_go_sermo_rows_spell_as_the_flat_rt_names() {
+fn the_go_conversation_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&SERMO_SERMO, "rt.SermoSermo"),
         (&SERMO_MEUS, "rt.SermoMeus"),
@@ -1068,6 +1068,7 @@ fn the_rust_trap_rows_spell_as_faber_trap_functions_and_the_crate_root_trap_type
             ("faber::Trap".to_owned(), RuntimeKind::Type),
             ("faber::trap::fail".to_owned(), RuntimeKind::Fn),
             ("faber::trap::abort".to_owned(), RuntimeKind::Fn),
+            ("faber::trap::abort_result".to_owned(), RuntimeKind::Fn),
             ("faber::trap::exit_on_trap".to_owned(), RuntimeKind::Fn),
             ("faber::trap::raise".to_owned(), RuntimeKind::Fn),
             ("faber::trap::some".to_owned(), RuntimeKind::Fn),
@@ -1151,7 +1152,7 @@ fn modulus_rows_cover_every_ring_operation_and_width_for_typescript() {
 }
 
 #[test]
-fn typescript_json_valor_variant_tuple_atomic_rows_are_registered_and_reserved() {
+fn typescript_json_value_variant_tuple_atomic_rows_are_registered_and_reserved() {
     for (row, expected) in [
         (&JSON_VALUE, "json.Value"),
         (&JSON_PARSE, "json.parse"),

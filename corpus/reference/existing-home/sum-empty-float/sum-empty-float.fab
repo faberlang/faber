@@ -9,13 +9,6 @@ syntax = "<lista<float>>.sum()"
 related = ["prima", "ultima", "lista"]
 locale = "en"
 
-+++ text stdout
-0.0
-0.0
-true
-4.0
-0.0
-
 +++ faber
 fn sum_return() → float {
     let list<float> none_yet ← empty
@@ -69,3 +62,10 @@ main {
     print f.sum()
     print sum_return()
 }
+
++++ text stdout
+0.0
+0.0
+true
+4.0
+0.0

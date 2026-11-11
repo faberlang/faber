@@ -1,63 +1,21 @@
 +++ toml
 term = "itera"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Range product declines: source/binder arity, extent/binder shadowing, and a mixed range/plain series fail closed."
-syntax = "for range <a>‥<b>, range <c>‥<d> let <i>, <j> { }"
+summary = "Each nested range clause needs its own comma-separated binder group."
+syntax = "for range <a>‥<b>, range <c>‥<d> let <i>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_range_source_binder_arity_mismatch", "SEM010:itera_range_extent_binder_shadowing", "SEM010:itera_range_mixed_source"]
+diagnostics = ["SEM008:itera_binder_clause_shape_mismatch"]
 
 [case.expect]
 check_only = true
 
 +++ faber
-
-# =============================================================================
-# range product decline — arity, shadowing, and mixed-source laws.
-# =============================================================================
-#
-# Decline rows (reject reason in each comment):
-#   1. arity — 2 ranges carry 1 binder: SEM010
-#      itera_range_source_binder_arity_mismatch (one binder per range;
-#      never a partial bind, never a silent first-range-only walk)
-#   2. shadowing — a binder spelling that also names an extent reference:
-#      SEM010 itera_range_extent_binder_shadowing (ranges lower outside the
-#      binder scope, so the shared spelling would name two different
-#      bindings)
-#   3. mixed source — `0‥m, n` joins a range with a plain value: SEM010
-#      itera_range_mixed_source (every member must be a range expression;
-#      the product is never a zip fallback and never borrows the
-#      single-range `ab` issue)
-#
-# Common mistakes:
-#   • expecting the walk to bind what it can and skip the rest — every
-#     product law here declines the whole statement
-#
-# See also: ex, apud
-# =============================================================================
-
-# range product reject cases — expected compile failure
-#
-# WHY: documents the source/binder arity law, the extent/binder shadowing
-# law, and the every-member-is-a-range law for the Cartesian series.
-
 fn counts(int m, int n) → void {
     for range 0‥m, range 0‥n let i {
-        print i
-    }
-}
-
-fn shadows(int k) → void {
-    for range 0‥k, range 1‥2 let k, j {
-        print k
-    }
-}
-
-fn mixes(int m, int n) → void {
-    for range 0‥m, range n let i, j {
         print i
     }
 }

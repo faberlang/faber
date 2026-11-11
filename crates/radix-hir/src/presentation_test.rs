@@ -231,7 +231,7 @@ fn visitor_does_not_count_structural_ends_as_statements() {
 
 /// Explicit source `tacet` remains a statement; structural ends are not.
 #[test]
-fn explicit_tacet_is_the_only_hir_no_op_statement() {
+fn latin_tacet_is_the_only_hir_no_op_statement() {
     // A block whose only boundary content is its end has no statements: the
     // end is carried structurally, not as a synthetic no-op statement.
     let end_only = HirBlock {

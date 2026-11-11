@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/clock/clock-routes ok
-
 +++ faber
 # Direct route conformance for tempus:*; each value-bearing route is opened
 # through the same leaf boundary used by generated Go programs.
@@ -20,3 +17,6 @@ main {
     let void _ ← call 'tempus:dormiet' (5) ↦ void
     print "norma/clock/clock-routes ok"
 }
+
++++ text stdout
+norma/clock/clock-routes ok

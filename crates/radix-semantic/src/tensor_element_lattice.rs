@@ -4,7 +4,7 @@
 //! pairs rather than aliases. It is deliberately a fixture subset, not an enumeration of every
 //! numeric element recognized by the compiler. Pairs are directed: source and destination roles
 //! are not interchangeable. Acceptance comes from
-//! `numeric_width::tensor_element_conversio_allowed`; this file is not a second conversion policy.
+//! `numeric_width::tensor_element_conversion_allowed`; this file is not a second conversion policy.
 //! Fixture labels and source/type spellings feed conversion tests, while type IDs are interned
 //! into a caller-owned table as needed. No input HIR or shape-obligation table is required;
 //! this catalog only classifies element pairs, never tensor shape compatibility.
@@ -29,7 +29,7 @@ use super::{NumericWidth, Primitive, TypeId, TypeTable};
 pub struct TensorElementSpec {
     /// Stable fixture key, distinguishing numeric family and non-default width.
     pub label: &'static str,
-    /// Faber element spelling inserted verbatim by `conversio_source`.
+    /// Faber element spelling inserted verbatim by `conversion_source`.
     pub faber: &'static str,
     /// Rust scalar spelling for consumers comparing expected element representations.
     /// This is fixture data, not a request to a Rust type resolver or backend.
@@ -140,7 +140,7 @@ pub fn element_type_id(types: &mut TypeTable, spec: &TensorElementSpec) -> TypeI
 /// Source and destination are ordered even when both directions happen to be allowed; do not
 /// use this as an assignability test or a value-range proof. The spec's public string fields
 /// have no effect on this query.
-pub fn conversio_allowed(
+pub fn conversion_allowed(
     types: &mut TypeTable,
     from: &TensorElementSpec,
     to: &TensorElementSpec,
@@ -173,7 +173,7 @@ pub fn needs_convert_elements(
 /// to the destination element. Strings are inserted verbatim without parsing or compiling, even
 /// for pairs the policy rejects. Reader-locale selection belongs to the test caller.
 #[must_use]
-pub fn conversio_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
+pub fn conversion_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
     format!(
         "incipit {{\n  sit tensor<{}, []> a ← vacua\n  sit _ b ← a ↦ tensor<{}, []>\n}}",
         from.faber, to.faber
@@ -194,10 +194,12 @@ pub fn lattice_pair_counts(types: &mut TypeTable) -> (usize, usize, usize) {
     // Keep both directions and identities: an unordered-pair count would hide asymmetric
     // conversion rules, while excluding identities would change the admission denominator.
     for from in SPECS {
+        let from_id = element_type_id(types, from);
         for to in SPECS {
-            if conversio_allowed(types, from, to) {
+            let to_id = element_type_id(types, to);
+            if numeric_width::tensor_element_conversio_allowed(types, from_id, to_id) {
                 allowed += 1;
-                if needs_convert_elements(types, from, to) {
+                if !types.equals(from_id, to_id) {
                     emits_convert += 1;
                 }
             } else {

@@ -105,7 +105,8 @@ impl MirKernelReflection {
         })
     }
 
-    /// Enrich existing fault slots with constant throw messages and the decimal fault message.
+    /// Enrich existing fault slots with constant throw messages, checked run-time site messages
+    /// and kinds, and the decimal fault message.
     ///
     /// Call after [`Self::from_signature`] with the same function and context used for the
     /// signature. Recounts tensor and vector indexes, grid-reduction helper tensors and grouped-key
@@ -136,24 +137,28 @@ impl MirKernelReflection {
             + super::unproven_vector_indexes(function, validation).len()
             + super::grid_reduce_helper_tensors(function, validation).len()
             + super::grid_reduce_node(function)
-                .and_then(|(filum, _)| filum.group.as_ref())
+                .and_then(|(thread, _)| thread.group.as_ref())
                 .map_or(0, |group| group.keys.len());
         let throws = super::throw_sites(function, &validation.types).unwrap_or_default();
+        let checked = super::checked_sites(function, &validation.types);
         let d64 = usize::from(super::d64_fault_site(function, validation));
         // Do not relabel slots unless the body agrees with the signature's record allocation.
         // A mismatch cannot identify the throw suffix safely; keep the existing descriptions
         // rather than attach a recoverable message to an unrelated fatal slot.
-        if indexes + throws.len() + d64 != self.fault_sites.len() {
+        if indexes + throws.len() + checked.len() + d64 != self.fault_sites.len() {
             return;
         }
+        let interner = validation.interner.as_interner();
         for (site, throw) in self.fault_sites[indexes..].iter_mut().zip(&throws) {
             site.kind = MirFaultKind::Recoverable;
-            site.text = validation
-                .interner
-                .as_interner()
-                .map_or_else(String::new, |interner| {
-                    interner.resolve(throw.text).to_owned()
-                });
+            site.text = interner.map_or_else(String::new, |interner| {
+                interner.resolve(throw.text).to_owned()
+            });
+        }
+        let first_checked = indexes + throws.len();
+        for (site, check) in self.fault_sites[first_checked..].iter_mut().zip(&checked) {
+            site.kind = check.fault_kind();
+            site.text = super::checked_site_text(function, *check, &validation.types, interner);
         }
         if d64 == 1
             && let Some(site) = self.fault_sites.last_mut()

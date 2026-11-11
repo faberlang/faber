@@ -10,9 +10,6 @@ aliases = ["Bits hint"]
 related = ["↦", "fractus", "list<b8>"]
 locale = "la"
 
-+++ text stdout
-1.0
-
 +++ faber
 # =============================================================================
 # Bits — retired hint; the bit pattern is a bN value.
@@ -60,3 +57,6 @@ incipit {
     sit u32 n ← 1065353216
     nota in_f32(n)
 }
+
++++ text stdout
+1.0

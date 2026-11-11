@@ -12,7 +12,7 @@
 //! bodyless function, so a pack or emit-site drift fails here.
 //! Issue rows are out of scope: their arg lists vary per issue.
 
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_semantic::locale::LocalePack;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -74,6 +74,64 @@ fn load_pack(locale: &str) -> LocalePack {
         .join(locale)
         .join("pack.toml");
     LocalePack::from_toml_path(path).expect("validated reference pack")
+}
+
+#[test]
+fn codegen_refusal_without_an_issue_row_keeps_the_backend_message() {
+    let pack = radix_semantic::locale::latin_locale_pack();
+    let diagnostic = Diagnostic::codegen_error("clif target declines: stepped cursor stream")
+        .with_arg("issue", "clif-subset");
+    assert_eq!(diagnostic.phase, DiagnosticPhase::Codegen);
+
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("backend refusal text renders")
+        .expect("the CODEGEN001 envelope exists");
+    assert!(rendered.message.contains("stepped cursor stream"));
+    assert!(!rendered.message.contains("locale pack missing row"));
+}
+
+#[test]
+fn latin_pack_includes_translated_range_reduction_issues() {
+    const ISSUES: &[&str] = &[
+        "reducta_range_source_apud",
+        "reducta_range_source_grouped",
+        "reducta_range_source_filum",
+        "reducta_range_source_positional",
+        "reducta_range_source_requires_body",
+    ];
+
+    let english = load_pack("en");
+    let latin = load_pack("la");
+    for issue in ISSUES {
+        let english_issue = english.diagnostics["SEM010"]
+            .issues
+            .get(*issue)
+            .unwrap_or_else(|| panic!("en.SEM010.{issue} must be present"));
+        let latin_issue = latin.diagnostics["SEM010"]
+            .issues
+            .get(*issue)
+            .unwrap_or_else(|| panic!("la.SEM010.{issue} must be present"));
+
+        assert_ne!(
+            latin_issue.message, english_issue.message,
+            "la.SEM010.{issue} should have Latin message text"
+        );
+        assert_ne!(
+            latin_issue.help, english_issue.help,
+            "la.SEM010.{issue} should have Latin help text"
+        );
+        assert_eq!(
+            required_placeholders(&latin_issue.message),
+            required_placeholders(&english_issue.message),
+            "la.SEM010.{issue} message placeholders must match en"
+        );
+        assert_eq!(
+            latin_issue.help.as_deref().map(required_placeholders),
+            english_issue.help.as_deref().map(required_placeholders),
+            "la.SEM010.{issue} help placeholders must match en"
+        );
+    }
 }
 
 /// Required `{name}` placeholders of one template string.

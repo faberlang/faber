@@ -28,12 +28,48 @@ fn literals_and_text_conversions_emit_regex_carriers() {
 }
 
 #[test]
-fn matching_remains_a_named_refusal() {
-    assert_eq!(
-        rejected_construct(
-            "regex_operation.fab",
+fn failable_text_regex_conversion_uses_the_active_catch_channel() {
+    let code = program(
+        "regex_conversion_channel.fab",
+        &inline(
+            r#"fn verdict(string pattern) → string {
+    do {
+        pattern ↦ regex
+        return "accepted"
+    }
+    catch err {
+        return err
+    }
+}
+main {
+    print verdict("a(?=b)")
+}"#,
+        ),
+    );
+    assert!(
+        code.contains("faber_regex_from_text(faber_a, p_pattern)"),
+        "{code}"
+    );
+    assert!(code.contains("->error != NULL"), "{code}");
+    assert!(code.contains("faber_regex_value"), "{code}");
+    assert!(code.contains("faber_c"), "{code}");
+    assert!(code.contains("goto faber_c"), "{code}");
+}
+
+#[test]
+fn regex_operations_requiring_a_matcher_are_refused_by_name() {
+    let construct =
+        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
+    for (name, source) in [
+        (
+            "regex_matching.fab",
             "main { let bool matched ← regex /a/.matches(\"a\") }",
         ),
-        "regex matching operation"
-    );
+        (
+            "regex_split.fab",
+            "main { let list<string> pieces ← regex /,/.split(\"a,b\") }",
+        ),
+    ] {
+        assert_eq!(rejected_construct(name, source), construct);
+    }
 }

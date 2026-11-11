@@ -134,6 +134,20 @@ pub(super) fn execute(
                 continue;
             }
         };
+        if let Some((status, reason)) = super::judge_reject_tokens(case, &emitted) {
+            rows[index] = Some(row(
+                case,
+                status,
+                "emit",
+                reason,
+                Some(&argv),
+                emitted.status.code(),
+                emit_ms,
+                0.0,
+                case_started,
+            ));
+            continue;
+        }
         if case.target.phase.as_deref() == Some("emit") {
             // Pinned at the emit phase: judged from the emit alone, and never
             // becomes a member — the formatting and lint bars do not apply to
@@ -349,7 +363,6 @@ pub(super) fn execute(
                                     .push((level.to_owned(), rendered.to_owned()));
                             }
                         }
-                        Some("build-finished") => {}
                         _ => {}
                     }
                 }

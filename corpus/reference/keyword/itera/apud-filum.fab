@@ -9,11 +9,6 @@ syntax = "for from t at [i] thread f let cell { }"
 related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
-+++ text stdout
-0 1.0
-1 2.0
-2 3.0
-
 +++ faber
 # =============================================================================
 # apud filum — the `thread f` lane-binder clause after the coordinate clause.
@@ -31,9 +26,9 @@ locale = "en"
 # Common mistakes:
 #   • using the lane name inside the body — it is not a runtime binding; the
 #     coordinates from `at` are the loop-visible values
-#   • combining `thread` with the lockstep series (`from a, b`) or the
-#     range-product series — the clause admits on the single-source loop
-#     only and declines on both series forms
+#   • combining `thread` with a lockstep clause (`from a and b`) or a
+#     comma-nested head (`range a‥b, range c‥d`) — the clause admits on the
+#     single-source loop only and declines on both multi-source forms
 #
 # See also: apud, itera, ex, filum, thread
 # =============================================================================
@@ -51,8 +46,17 @@ locale = "en"
 #   plain loop's output.
 
 main {
-    let list<f32> xs ← [1.0, 2.0, 3.0]
+    let tensor<f32, [3]> xs ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    mut tensor<f32, [3]> output ← tensor<f32, [3]> {}
     for from xs at [i] thread f let v {
+        output[i] ← v
+    }
+    for from output at [i] let v {
         print i, v
     }
 }
+
++++ text stdout
+0 1.0
+1 2.0
+2 3.0

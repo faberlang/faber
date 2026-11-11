@@ -11,25 +11,6 @@ aliases = ["continue"]
 related = ["rumpe", "dum"]
 locale = "en"
 
-+++ text stdout
-1
-3
-5
-7
-9
-exterior←0, interior←1
-exterior←0, interior←2
-exterior←0, interior←4
-exterior←0, interior←5
-exterior←1, interior←1
-exterior←1, interior←2
-exterior←1, interior←4
-exterior←1, interior←5
-exterior←2, interior←1
-exterior←2, interior←2
-exterior←2, interior←4
-exterior←2, interior←5
-
 +++ faber
 # =============================================================================
 # perge — Continues with the next loop iteration.
@@ -80,3 +61,22 @@ main {
         exterior ← exterior + 1
     }
 }
+
++++ text stdout
+1
+3
+5
+7
+9
+exterior←0, interior←1
+exterior←0, interior←2
+exterior←0, interior←4
+exterior←0, interior←5
+exterior←1, interior←1
+exterior←1, interior←2
+exterior←1, interior←4
+exterior←1, interior←5
+exterior←2, interior←1
+exterior←2, interior←2
+exterior←2, interior←4
+exterior←2, interior←5

@@ -204,6 +204,65 @@ fn format_relative_root_reaches_the_owning_manifest() {
     );
 }
 
+#[test]
+fn refused_emit_does_not_materialize_embedded_runtime_but_convert_does() {
+    let work = TempDir::new("faber-libhome-cache", "admission");
+    let cache = work.join("cold-cache");
+    let source = work.join("main.fab");
+    write(
+        &source,
+        r#"+++
+locale = "en"
++++
+import from "norma:console" const print
+
+main {
+    print("hello")
+}
+"#,
+    );
+
+    let refused = faber()
+        .args(["emit", "--target", "clif-jit"])
+        .arg(&source)
+        .env("XDG_CACHE_HOME", &cache)
+        .current_dir(&*work)
+        .output()
+        .expect("run refused emit");
+    assert!(!refused.status.success(), "clif-jit emit must be refused");
+    assert!(
+        !cache.exists()
+            || fs::read_dir(&cache)
+                .expect("cache listing")
+                .next()
+                .is_none(),
+        "input admission refusal must not materialize the embedded table: {}",
+        cache.display()
+    );
+
+    let converted = faber()
+        .args(["convert", "--to", "la", "--stdout"])
+        .arg(&source)
+        .env("XDG_CACHE_HOME", &cache)
+        .current_dir(&*work)
+        .output()
+        .expect("run library-using conversion");
+    assert!(
+        converted.status.success(),
+        "conversion should resolve norma imports: {}",
+        String::from_utf8_lossy(&converted.stderr)
+    );
+    let runtime_root = fs::read_dir(cache.join("faber"))
+        .expect("runtime cache directory")
+        .map(|entry| entry.expect("cache entry").path())
+        .find(|path| path.join(".faber-runtime-complete").is_file())
+        .expect("completed embedded runtime tree");
+    assert!(
+        runtime_root.join("lib/norma/src/console.fab").is_file(),
+        "the command needing Norma must find the embedded library"
+    );
+}
+
 /// `faber verify` resolves its input's `[paths] library_home`. This case is
 /// the process-level guard on the dispatch wiring: unlike `format`, the
 /// verify handler never re-resolves the home itself, so removing the

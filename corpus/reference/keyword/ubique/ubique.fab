@@ -10,7 +10,6 @@ syntax = "ubique"
 related = ["optio", "operandus"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # ubique — Marks an option or operand as global.
@@ -42,3 +41,5 @@ locale = "en"
 @ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Global verbose flag", global = true }
 main args args {
 }
+
++++ text stdout

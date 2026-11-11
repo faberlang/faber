@@ -96,7 +96,7 @@ fn run_gt19_la(name: &str, source: &str) -> Vec<String> {
     }
 }
 
-fn parse_fractus_list(line: &str) -> Vec<f64> {
+fn parse_float_list(line: &str) -> Vec<f64> {
     let inner = line.trim().trim_start_matches('[').trim_end_matches(']');
     inner
         .split(',')
@@ -280,10 +280,10 @@ fn gt19_rope_backward_runs_on_runner_path() {
             .expect("rope loss should be numeric");
         gt19_check_close("rope loss", &[loss], &[expected_loss]);
         let expected_dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
-        gt19_check_close("rope grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
+        gt19_check_close("rope grad_x", &parse_float_list(&stdout[1]), &expected_dx);
         // The table is caller-owned, non-differentiated data, not a trainable
         // angle tensor. Its explicit companion slot remains exactly zero.
-        assert_eq!(parse_fractus_list(&stdout[2]), vec![0.0; 24]);
+        assert_eq!(parse_float_list(&stdout[2]), vec![0.0; 24]);
     }
 }
 
@@ -345,8 +345,8 @@ incipit {
         gt19_check_close("softmax loss", &[loss], &[expected_loss]);
         let dx: Vec<f64> = expected_dx.iter().map(|dx| seed * dx).collect();
         let dw: Vec<f64> = expected_dw.iter().map(|dw| seed * dw).collect();
-        gt19_check_close("softmax grad_x", &parse_fractus_list(&stdout[1]), &dx);
-        gt19_check_close("softmax grad_weights", &parse_fractus_list(&stdout[2]), &dw);
+        gt19_check_close("softmax grad_x", &parse_float_list(&stdout[1]), &dx);
+        gt19_check_close("softmax grad_weights", &parse_float_list(&stdout[2]), &dw);
     }
 }
 
@@ -405,8 +405,8 @@ incipit {
         .parse::<f64>()
         .expect("causal-mask loss should be numeric");
     gt19_check_close("causal-mask loss", &[loss], &[expected_loss]);
-    let grad_scores = parse_fractus_list(&stdout[1]);
-    let grad_mask = parse_fractus_list(&stdout[2]);
+    let grad_scores = parse_float_list(&stdout[1]);
+    let grad_mask = parse_float_list(&stdout[2]);
     gt19_check_close("causal-mask grad_scores", &grad_scores, &expected_dx);
     gt19_check_close("causal-mask grad_mask", &grad_mask, &expected_dmask);
     for index in [1, 2, 5] {
@@ -438,8 +438,8 @@ incipit {
 
     let stdout = run_gt19_la("gt19_rms_norm_backward.fab", source);
     assert_eq!(stdout.len(), 2, "both gradients should be printed");
-    let grad_x = parse_fractus_list(&stdout[0]);
-    let grad_gamma = parse_fractus_list(&stdout[1]);
+    let grad_x = parse_float_list(&stdout[0]);
+    let grad_gamma = parse_float_list(&stdout[1]);
     let (_, expected_dx, expected_dgamma) = gt19_rms_norm_mean_backward_reference(2, 8);
     gt19_check_close("grad_x", &grad_x, &expected_dx);
     gt19_check_close("grad_gamma", &grad_gamma, &expected_dgamma);
@@ -476,8 +476,8 @@ incipit {
         .parse::<f64>()
         .expect("loss should render as a number");
     assert!((loss - 7.0).abs() < 1e-6, "mean product should be 7.0, got {loss}");
-    let grad_a = parse_fractus_list(&stdout[1]);
-    let grad_b = parse_fractus_list(&stdout[2]);
+    let grad_a = parse_float_list(&stdout[1]);
+    let grad_b = parse_float_list(&stdout[2]);
     assert_eq!(grad_a.len(), 2);
     assert_eq!(grad_b.len(), 2);
     for (observed, expected) in grad_a.iter().zip([0.5, 1.5]) {
@@ -546,8 +546,8 @@ incipit {
         .parse::<f64>()
         .expect("reshape/transpose loss should be numeric");
     gt19_check_close("reshape/transpose loss", &[loss], &[expected_loss]);
-    gt19_check_close("reshape/transpose grad_x", &parse_fractus_list(&stdout[1]), &expected_dx);
-    gt19_check_close("reshape/transpose grad_weights", &parse_fractus_list(&stdout[2]), &expected_dw);
+    gt19_check_close("reshape/transpose grad_x", &parse_float_list(&stdout[1]), &expected_dx);
+    gt19_check_close("reshape/transpose grad_weights", &parse_float_list(&stdout[2]), &expected_dw);
 }
 
 // ── Batched matmul: the source-runner value receipt ───────────────────────
@@ -673,9 +673,9 @@ incipit {
 
     let stdout = run_gt19_la("gt19_batched_matmul_backward.fab", source);
     assert_eq!(stdout.len(), 3, "forward and both operand gradients should print");
-    let forward = parse_fractus_list(&stdout[0]);
-    let grad_a = parse_fractus_list(&stdout[1]);
-    let grad_b = parse_fractus_list(&stdout[2]);
+    let forward = parse_float_list(&stdout[0]);
+    let grad_a = parse_float_list(&stdout[1]);
+    let grad_b = parse_float_list(&stdout[2]);
     let (expected_forward, expected_grad_a, expected_grad_b) = gt19_batched_matmul_backward_reference();
     gt19_check_close("batched matmul forward", &forward, &expected_forward);
     gt19_check_close("batched matmul grad_a", &grad_a, &expected_grad_a);
@@ -707,8 +707,8 @@ incipit {
 
     let stdout = run_gt19_la("gt19_tied_use_backward.fab", source);
     assert_eq!(stdout.len(), 2, "both the connected and disconnected slots should be printed");
-    let grad_x = parse_fractus_list(&stdout[0]);
-    let grad_disconnected = parse_fractus_list(&stdout[1]);
+    let grad_x = parse_float_list(&stdout[0]);
+    let grad_disconnected = parse_float_list(&stdout[1]);
     // For mean(x * x), each of the two use-sites contributes x / 2. Their
     // sum is x; the unused second input remains an explicit zero slot.
     gt19_check_close("tied grad_x", &grad_x, &[2.0, 4.0]);

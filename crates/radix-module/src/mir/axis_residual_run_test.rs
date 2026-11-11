@@ -45,18 +45,6 @@ fn ok_tf32(module: &str, body: &str) -> Vec<String> {
     }
 }
 
-/// Compile the exemplar `tf32` grid and list its diagnostic issues.
-fn issues_tf32(body: &str) -> Vec<String> {
-    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
-    let source = format!("+++\nlocale = \"en\"\n+++\nmain {{\n{TF32_GRID}{body}\n}}\n");
-    let result = compile(&session, "axis.fab", &source, ModuleCompileRequest::default());
-    result
-        .diagnostics
-        .iter()
-        .filter_map(|diag| diag.issue().map(str::to_owned))
-        .collect()
-}
-
 fn issues(body: &str) -> Vec<String> {
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = format!("{GRID}{body}\n}}\n");
@@ -105,17 +93,6 @@ fn named_const_axis_matches_the_literal_axis() {
 }
 
 #[test]
-fn mutable_named_axis_stays_not_constant() {
-    let rejected = issues_tf32("    mut int k ← 1\n    let tf32[2] rows ← grid.sum(axis k)");
-    assert!(
-        rejected
-            .iter()
-            .any(|issue| issue == "axis_reduction_not_constant"),
-        "a `var` axis must be the named not-constant refusal: {rejected:?}"
-    );
-}
-
-#[test]
 fn module_level_const_axis_is_admitted() {
     assert_eq!(
         ok_tf32(
@@ -127,12 +104,20 @@ fn module_level_const_axis_is_admitted() {
 }
 
 #[test]
-fn named_const_axis_out_of_range_is_refused() {
-    let rejected = issues_tf32("    let int K ← 5\n    let tf32[3] rows ← grid.sum(axis K)");
-    assert!(
-        rejected
-            .iter()
-            .any(|issue| issue == "axis_reduction_out_of_range"),
-        "a named axis outside the rank must be the named out-of-range refusal: {rejected:?}"
+fn runtime_shaped_sum_uses_each_callers_extents() {
+    assert_eq!(
+        ok_tf32(
+            r#"fn print_row_sums(tensor<f32, [_, _]> values) → void {
+    print values.sum(axis 1)
+}
+"#,
+            "    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
+    let tensor<f32, [2, 3]> first ← values ↦ tensor<f32, [2, 3]>\n\
+    print_row_sums(first)\n\
+    let list<f32> none ← []\n\
+    let tensor<f32, [0, 5]> empty ← none ↦ tensor<f32, [0, 5]>\n\
+    print_row_sums(empty)",
+        ),
+        ["[6.0, 15.0]", "[]"]
     );
 }

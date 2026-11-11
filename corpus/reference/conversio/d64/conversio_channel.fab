@@ -9,10 +9,6 @@ syntax = "n ↦ d64"
 related = ["↦", "⇥", "int", "d64"]
 locale = "en"
 
-+++ text stdout
-5
-caught
-
 +++ faber
 # =============================================================================
 # d64 — integer ↦ d64 takes the error channel
@@ -60,3 +56,7 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+5
+caught

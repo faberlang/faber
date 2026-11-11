@@ -47,7 +47,7 @@ fn rejects_with(source: &str, config: PassConfig, expected: &str) {
 #[derive(Default)]
 struct Survivors {
     texts: Vec<String>,
-    octeti: bool,
+    bytes: bool,
     unfolded: bool,
 }
 
@@ -62,7 +62,7 @@ impl HirVisitor for Scan<'_> {
             HirExpressionKind::Literal(HirLiteral::String(sym)) => {
                 self.out.texts.push(self.interner.resolve(*sym).to_owned());
             }
-            HirExpressionKind::Literal(HirLiteral::Octeti(_)) => self.out.octeti = true,
+            HirExpressionKind::Literal(HirLiteral::Octeti(_)) => self.out.bytes = true,
             HirExpressionKind::Insere(_) => self.out.unfolded = true,
             _ => {}
         }
@@ -101,13 +101,13 @@ fn block_level_constant_embed_folds() {
 }
 
 #[test]
-fn block_level_octeti_embed_folds_to_raw_bytes() {
+fn block_level_bytes_embed_folds_to_raw_bytes() {
     let config = config_with("b.bin", InsereSource::Bytes(vec![0x01, 0xff]));
     let found = survivors(
         "functio f() → lista<b8> {\n    fixum lista<b8> b = insere \"b.bin\"\n    redde b\n}\n",
         config,
     );
-    assert!(found.octeti && !found.unfolded);
+    assert!(found.bytes && !found.unfolded);
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn every_field_modifier_default_embed_folds() {
 }
 
 #[test]
-fn embed_inside_a_praefixum_body_takes_the_slot_type() {
+fn embed_inside_a_prefix_body_takes_the_slot_type() {
     let found = survivors(
         "fixum textus S = praefixum {\n    redde insere \"n.txt\"\n}\n",
         text_config(),
@@ -164,7 +164,7 @@ fn embed_outside_a_constant_initializer_is_rejected() {
 }
 
 #[test]
-fn praefixum_default_of_an_instance_field_is_checked_for_purity() {
+fn prefix_default_of_an_instance_field_is_checked_for_purity() {
     // The one initializer surface includes `praefixum` for `fixum`/`varia`
     // fields, so its body answers to the same purity rule as a static's.
     let fixture = analyze_source_with_config_la(

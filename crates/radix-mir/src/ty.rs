@@ -159,10 +159,10 @@ pub fn option_chain_base_ty(ty: MirType, types: &TypeTable) -> MirType {
 ///
 /// Function constants yield the referenced function's return type, not a callable signature.
 /// Other constants map to semantic primitive types, except unsigned and big-integer values
-/// which prefer an already-interned `numerus<u64>` or `numerus<inf>` respectively and fall
-/// back to bare `numerus` when absent. Signed integers use bare `numerus` even if a sized row
+/// which prefer an already-interned `number<u64>` or `number<inf>` respectively and fall
+/// back to bare `number` when absent. Signed integers use bare `number` even if a sized row
 /// is available. `Unit` and `Nil` remain distinct (`vacuum` and `nihil`). `ShapeSize` is
-/// classified as `fractus` like a float. Use `constant_ty_with_index` to avoid rebuilding the
+/// classified as `float` like a float. Use `constant_ty_with_index` to avoid rebuilding the
 /// index for repeated queries.
 ///
 /// # Errors
@@ -196,7 +196,7 @@ pub fn constant_ty_with_index(
 ) -> Result<MirType, MirTypeError> {
     let primitive = match constant {
         MirConstant::Int(_) => Primitive::Numerus,
-        MirConstant::UInt(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::U64)),
+        MirConstant::UInt(_) => return Ok(sized_number_or_fallback(types, NumericWidth::U64)),
         MirConstant::Bool(_) => Primitive::Bivalens,
         MirConstant::Unit => Primitive::Vacuum,
         MirConstant::String(_) => Primitive::Textus,
@@ -215,14 +215,14 @@ pub fn constant_ty_with_index(
         MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
         // An exact bignum constant is the unbounded integer; the sized type
         // is interned whenever an `inf` is declared.
-        MirConstant::Magnus(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::Inf)),
+        MirConstant::Magnus(_) => return Ok(sized_number_or_fallback(types, NumericWidth::Inf)),
     };
     Ok(MirType::semantic(types.primitive(primitive)))
 }
 
-/// The interned `numerus<width>` row, or the unsized `numerus` row when that
+/// The interned `number<width>` row, or the unsized `number` row when that
 /// width is not declared.
-fn sized_numerus_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
+fn sized_number_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
     types
         .find_sized_numeric(Primitive::Numerus, width)
         .map_or_else(
@@ -280,9 +280,9 @@ pub fn tuple_index_projection(
         }
     };
 
-    let idx = match index {
-        MirOperand::Constant(MirConstant::Int(n)) => usize::try_from(*n).ok(),
-        MirOperand::Constant(MirConstant::UInt(n)) => usize::try_from(*n).ok(),
+    let (idx, value) = match index {
+        MirOperand::Constant(MirConstant::Int(n)) => (usize::try_from(*n).ok(), n.to_string()),
+        MirOperand::Constant(MirConstant::UInt(n)) => (usize::try_from(*n).ok(), n.to_string()),
         _ => {
             return Err(MirTypeError {
                 message: "tuple subscript requires compile-time constant index".to_owned(),
@@ -291,11 +291,6 @@ pub fn tuple_index_projection(
         }
     };
     let Some(idx) = idx.filter(|idx| *idx < elements.len()) else {
-        let value = match index {
-            MirOperand::Constant(MirConstant::Int(n)) => n.to_string(),
-            MirOperand::Constant(MirConstant::UInt(n)) => n.to_string(),
-            _ => unreachable!("nonconstant tuple index returned above"),
-        };
         return Err(MirTypeError {
             message: format!(
                 "tuple index {value} out of bounds for arity {}",
@@ -310,11 +305,11 @@ pub fn tuple_index_projection(
 /// Return the semantic element/result type for a supported dynamic index projection.
 ///
 /// Arrays, tensors, and vectors yield their element type; maps and ledgers yield their value
-/// type. Unbounded text yields text. Byte sequences require an interned `numerus<u8>`;
+/// type. Unbounded text yields text. Byte sequences require an interned `number<u8>`;
 /// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`. Tuple
-/// element reads use [`tuple_index_projection`]. Aliases are followed, but index operand types,
-/// bounds, and runtime encodings are not checked. Every successful result is semantic-only,
-/// even when `base_ty` has a layout hint.
+/// element reads use [`tuple_index_projection`]. Aliases and access-marker wrappers are followed,
+/// but index operand types, bounds, and runtime encodings are not checked. Every successful result
+/// is semantic-only, even when `base_ty` has a layout hint.
 ///
 /// # Errors
 /// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base,
@@ -355,7 +350,9 @@ pub fn index_projection_result_ty(
         Type::Tuple(_) => Err(MirTypeError::unsupported(
             "tuple index projection (use tuple_index_projection for tuple element reads)",
         )),
-        Type::Alias(_, target) => index_projection_result_ty(MirType::semantic(*target), types),
+        Type::Alias(_, target) | Type::Ref(_, target) => {
+            index_projection_result_ty(MirType::semantic(*target), types)
+        }
         _ => Err(MirTypeError::unsupported("index projection base")),
     }
 }

@@ -208,8 +208,7 @@ fn sleep(args: &[Arg], is_cancelled: &dyn Fn() -> bool) -> Result<Reply, LeafErr
     if ms == 0 {
         return Ok(Reply::Unit);
     }
-    // All supported durations are nonnegative; a monotonic deadline ignores wall-clock changes.
-    // Deadline addition remains unchecked, so an unrepresentable host Instant can panic.
+    // A monotonic deadline ignores wall-clock changes; addition may panic if Instant overflows.
     let deadline = Instant::now() + Duration::from_millis(ms.unsigned_abs());
     while Instant::now() < deadline {
         if is_cancelled() {

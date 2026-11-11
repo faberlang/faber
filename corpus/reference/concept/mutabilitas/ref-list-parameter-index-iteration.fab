@@ -8,12 +8,6 @@ syntax = "fn inspect(ref list<int> values, int i); values[i]; for from values le
 related = ["ref", "lista", "itera"]
 locale = "en"
 
-+++ text stdout
-8
-5
-8
-13
-
 +++ faber
 # A borrowed list parameter supports both checked indexing and iteration.
 
@@ -28,3 +22,9 @@ main {
     let list<int> numbers ← [5, 8, 13]
     inspect(ref numbers, 1)
 }
+
++++ text stdout
+8
+5
+8
+13

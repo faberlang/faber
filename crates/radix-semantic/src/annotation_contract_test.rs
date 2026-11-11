@@ -75,7 +75,7 @@ fn analyze_ok(source: &str) -> crate::SemanticResult {
 }
 
 #[test]
-fn local_annotatio_marks_genus_as_contract() {
+fn local_annotation_marks_record_as_contract() {
     let source = r#"
 @ annotatio { target = functio }
 genus Meta {
@@ -120,7 +120,7 @@ functio apply() → vacuum {
 }
 
 #[test]
-fn bare_annotatio_defaults_to_functio_target() {
+fn bare_annotation_defaults_to_function_target() {
     let source = r#"
 @ annotatio
 genus Tag {
@@ -142,7 +142,7 @@ functio f() → vacuum {
 }
 
 #[test]
-fn rejects_annotatio_on_function() {
+fn rejects_annotation_on_function() {
     expect_issue(
         r"
 @ annotatio
@@ -154,7 +154,7 @@ functio bad() → vacuum {
 }
 
 #[test]
-fn rejects_duplicate_annotatio_marker() {
+fn rejects_duplicate_annotation_marker() {
     expect_issue(
         r"
 @ annotatio
@@ -180,7 +180,7 @@ functio f() → vacuum {
 }
 
 #[test]
-fn rejects_non_contract_genus_as_annotation() {
+fn rejects_non_contract_record_as_annotation() {
     expect_issue(
         r#"
 genus Plain {
@@ -264,7 +264,7 @@ functio f() → vacuum {
 }
 
 #[test]
-fn rejects_contract_on_genus_attachment() {
+fn rejects_contract_on_record_attachment() {
     expect_issue(
         r#"
 @ annotatio
@@ -394,7 +394,7 @@ functio apply() → vacuum {
 }
 
 #[test]
-fn commune_field_uniqueness_diagnostics_keep_issue_args() {
+fn shared_field_uniqueness_diagnostics_keep_issue_args() {
     expect_definition_issues(
         r"discretio Eventum {
     @ commune

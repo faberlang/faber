@@ -819,7 +819,7 @@ fn crea(
     b.construct_vector(fields, vector)
 }
 
-/// Numeric zero for the element's literal category: `0.0` for bare/sized `fractus`, `0` otherwise.
+/// Numeric zero for the element's literal category: `0.0` for bare/sized `float`, `0` otherwise.
 ///
 /// Follows aliases in `types`; the caller must provide a valid same-table `element` with an
 /// acyclic alias chain. This returns an untyped [`MirConstant`], not a typed assignment or

@@ -38,7 +38,7 @@ use std::collections::HashSet;
 
 /// Heads whose arguments are capacities spelled in the type surface itself.
 ///
-/// `lista`, `queue`, `stack`, `textus`, and `ascii` carry their bound in the
+/// `list`, `queue`, `stack`, `text`, and `ascii` carry their bound in the
 /// type, so their applied arguments keep the explicit `Type` shape. Generic heads
 /// (`Box<T>`, user genera) use the kinded split instead: their parameter kinds
 /// are only known from declaration metadata.
@@ -49,32 +49,6 @@ fn is_bounded_capacity_head(name: &str) -> bool {
 // TYPE PARSING
 
 impl Parser {
-    /// Try to parse a type expression without requiring one.
-    ///
-    /// This helper is intentionally conservative: it only enters type parsing on
-    /// tokens that can begin canonical type syntax. Callers that know they are in
-    /// type position should call `parse_type` and receive a diagnostic instead.
-    /// `Ok(None)` leaves input untouched. Once a candidate start is recognized, errors
-    /// propagate with consumption intact; this is not a transactional lookahead parser.
-    #[allow(dead_code)]
-    pub(super) fn try_parse_type(&mut self) -> Result<Option<TypeExpr>, ParseError> {
-        if self.check_keyword_ident(TokenKind::De)
-            || self.check_keyword_ident(TokenKind::Varia)
-            || self.check_keyword_ident(TokenKind::Own)
-            || self.check_keyword_ident(TokenKind::Copy)
-            || self.check_keyword_ident(TokenKind::Iuncta)
-            || self.check_keyword_ident(TokenKind::Modulus)
-            || matches!(self.peek().kind, TokenKind::Underscore(_))
-            || matches!(self.peek().kind, TokenKind::Ident(_))
-            || self.check(&TokenKind::LParen)
-            || self.check(&TokenKind::Cup)
-        {
-            Ok(Some(self.parse_type()?))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Parse a required type expression.
     ///
     /// The precedence skeleton is union of intersections of mode-prefixed atoms.
@@ -284,7 +258,7 @@ impl Parser {
             let (name, path, name_str, authored_word) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
-                self.parse_lista_width_sugar(&name, width)?
+                self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
             {
@@ -460,7 +434,7 @@ impl Parser {
                         .with_arg("issue", issue),
                 );
             }
-            let shape = self.parse_figura()?;
+            let shape = self.parse_shape()?;
             self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
             if name_str == "tensor" {
                 Ok(TypeExprKind::Tensor(elem, shape))
@@ -508,7 +482,7 @@ impl Parser {
         loop {
             let param =
                 if path.len() == 1 && name_str == "lista" && self.looks_like_sized_range_arg() {
-                    // A count range after the `size` marker: `lista<T, magnitudo 1…8>`.
+                    // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
                     self.advance();
                     let mut range = self.parse_range_arg()?;
                     range.sized = true;
@@ -527,7 +501,7 @@ impl Parser {
                 } else if path.len() == 1 && name_str == "ratio" {
                     GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
                 } else if path.len() == 1 && is_bounded_capacity_head(name_str) {
-                    // lista/queue/stack/textus/ascii spell their capacity in
+                    // list/queue/stack/text/ascii spell their capacity in
                     // the type surface itself, so their arguments keep
                     // the explicit `Type` shape (NATURAL interns as a
                     // named type) rather than the kinded split.
@@ -689,11 +663,11 @@ impl Parser {
         Ok(FuncTypeExpr { params, ret, err })
     }
 
-    /// Expand an already-consumed list-width head into `lista` with one bare-width element.
+    /// Expand an already-consumed list-width head into `list` with one bare-width element.
     ///
     /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
     /// capacity. Interned synthetic names and the element span use the original head's span.
-    fn parse_lista_width_sugar(
+    fn parse_list_width_sugar(
         &mut self,
         name: &Ident,
         width: &str,
@@ -721,7 +695,7 @@ impl Parser {
         self.reject_type_sugar_angle_bracket("tensor")?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
-            self.parse_figura()?
+            self.parse_shape()?
         } else {
             FiguraExpr::Infer
         };
@@ -739,7 +713,7 @@ impl Parser {
         self.reject_type_sugar_angle_bracket("vector")?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
-            self.parse_figura()?
+            self.parse_shape()?
         } else {
             FiguraExpr::Infer
         };
@@ -760,7 +734,7 @@ impl Parser {
             return Err(self.invalid_type_error("matrix_sugar_missing_shape"));
         }
         let elem = self.width_element_type_expr(width, name.span);
-        let shape = self.parse_figura()?;
+        let shape = self.parse_shape()?;
         Ok(TypeExprKind::Matrix(Box::new(elem), shape))
     }
 
@@ -775,18 +749,18 @@ impl Parser {
         self.reject_type_sugar_angle_bracket("sparsa")?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
-            self.parse_figura()?
+            self.parse_shape()?
         } else {
             FiguraExpr::Infer
         };
         Ok(TypeExprKind::Sparsa(Box::new(elem), shape))
     }
 
-    /// Reject the retired wrapped numeric spelling `numerus<W>` / `fractus<W>`.
+    /// Reject the retired wrapped numeric spelling `number<W>` / `float<W>`.
     ///
     /// A width marker is its own type (`i32`, `f32`, `d64`, `inf`); the wrapped
-    /// form, the marker holes (`numerus<_>`) and the wrong-family forms
-    /// (`numerus<f32>`) are all retired. The policy words (`saturatus<W>`,
+    /// form, the marker holes (`number<_>`) and the wrong-family forms
+    /// (`number<f32>`) are all retired. The policy words (`saturatus<W>`,
     /// `modulus<W>`, `exactus<W>`) keep their argument and never reach here.
     ///
     /// Once the complete wrapper parses, its migration diagnostic is accumulated rather
@@ -1098,7 +1072,7 @@ impl Parser {
     /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
     ///
     /// A minus is legal on literals and infinity, never before a name. Affine name bounds
-    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// take one size name plus or minus one natural literal (for example, `A - 1`); this
     /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
     /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
     /// was consumed.
@@ -1170,13 +1144,13 @@ impl Parser {
                 self.peek_at(1).kind,
                 TokenKind::Plus | TokenKind::Minus | TokenKind::Slash
             ) {
-                return Ok(GenericArgExpr::Size(self.parse_figura()?));
+                return Ok(GenericArgExpr::Size(self.parse_shape()?));
             }
             self.advance();
             return Ok(GenericArgExpr::Size(FiguraExpr::Literal(value)));
         }
         if self.check(&TokenKind::LBracket) {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if matches!(self.peek().kind, TokenKind::Ident(_))
             && matches!(
@@ -1184,10 +1158,10 @@ impl Parser {
                 TokenKind::Plus | TokenKind::Minus | TokenKind::Slash
             )
         {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if self.check_keyword_ident(TokenKind::Magnitudo) {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
@@ -1207,7 +1181,7 @@ impl Parser {
                 self.peek_at(1).kind,
                 TokenKind::Plus | TokenKind::Minus | TokenKind::Slash
             ) {
-                return Ok(GenericArgExpr::Size(self.parse_figura()?));
+                return Ok(GenericArgExpr::Size(self.parse_shape()?));
             }
             let span = self.current_span();
             self.advance();
@@ -1221,7 +1195,7 @@ impl Parser {
             }));
         }
         if self.check(&TokenKind::LBracket) {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if matches!(self.peek().kind, TokenKind::Ident(_))
             && matches!(
@@ -1229,10 +1203,10 @@ impl Parser {
                 TokenKind::Plus | TokenKind::Minus | TokenKind::Slash
             )
         {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if self.check_keyword_ident(TokenKind::Magnitudo) {
-            return Ok(GenericArgExpr::Size(self.parse_figura()?));
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
@@ -1250,11 +1224,11 @@ impl Parser {
     /// Returns structured errors for invalid atoms, nonliteral arithmetic operands,
     /// missing delimiters, or exhausted nested depth. Does not check positive extents,
     /// rank, arithmetic overflow, or division by zero; the syntax is not a checked shape.
-    pub(super) fn parse_figura(&mut self) -> Result<FiguraExpr, ParseError> {
+    pub(super) fn parse_shape(&mut self) -> Result<FiguraExpr, ParseError> {
         if self.eat_keyword_ident(TokenKind::Magnitudo) {
             // Spelled lift: `size <primary>` (la `magnitudo <primary>`) in an
             // extent position; the value is checked at that store.
-            let extent = self.parse_figura_lift_extent()?;
+            let extent = self.parse_shape_lift_extent()?;
             return Ok(FiguraExpr::Lift(Box::new(extent)));
         }
 
@@ -1264,22 +1238,22 @@ impl Parser {
         }
 
         if self.check(&TokenKind::LBracket) {
-            return Ok(FiguraExpr::Tuple(self.parse_figura_dimensions()?));
+            return Ok(FiguraExpr::Tuple(self.parse_shape_dimensions()?));
         }
 
-        self.parse_figura_additive()
+        self.parse_shape_additive()
     }
 
     /// Parse the bracketed dimension list `[ figura (, figura)* ]` (empty
     /// allowed); the caller has checked the opening `[`.
-    fn parse_figura_dimensions(&mut self) -> Result<Vec<FiguraExpr>, ParseError> {
+    fn parse_shape_dimensions(&mut self) -> Result<Vec<FiguraExpr>, ParseError> {
         self.advance();
         let mut dims = Vec::new();
         if !self.check(&TokenKind::RBracket) {
             loop {
                 let span = self.current_span();
                 dims.push(self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
-                    parser.parse_figura()
+                    parser.parse_shape()
                 })?);
                 if !self.consume_item_separator(&TokenKind::RBracket, "figura_dimensions")? {
                     break;
@@ -1294,8 +1268,8 @@ impl Parser {
     ///
     /// Right operands must be literal natural constants, not arbitrary shape expressions;
     /// the AST records operations without computing them or checking underflow.
-    fn parse_figura_additive(&mut self) -> Result<FiguraExpr, ParseError> {
-        let mut value = self.parse_figura_product()?;
+    fn parse_shape_additive(&mut self) -> Result<FiguraExpr, ParseError> {
+        let mut value = self.parse_shape_product()?;
         loop {
             let add = if self.eat(&TokenKind::Plus) {
                 Some(true)
@@ -1307,7 +1281,7 @@ impl Parser {
             let Some(add) = add else {
                 break;
             };
-            let amount = self.parse_figura_natural_operand()?;
+            let amount = self.parse_shape_natural_operand()?;
             value = if add {
                 FiguraExpr::Add(Box::new(value), amount)
             } else {
@@ -1321,10 +1295,10 @@ impl Parser {
     ///
     /// Only literal natural divisors are accepted. Zero is retained for later validation,
     /// not diagnosed or divided by during parsing.
-    fn parse_figura_product(&mut self) -> Result<FiguraExpr, ParseError> {
-        let mut value = self.parse_figura_atom()?;
+    fn parse_shape_product(&mut self) -> Result<FiguraExpr, ParseError> {
+        let mut value = self.parse_shape_atom()?;
         while self.eat(&TokenKind::Slash) {
-            let divisor = self.parse_figura_natural_operand()?;
+            let divisor = self.parse_shape_natural_operand()?;
             value = FiguraExpr::Divide(Box::new(value), divisor);
         }
         Ok(value)
@@ -1334,9 +1308,9 @@ impl Parser {
     /// (optionally negated), a name, a parenthesized figura term, or a
     /// bracketed shape. A negative payload retains its magnitude and the integer
     /// token's span for later diagnostics rather than computing a negative size here.
-    fn parse_figura_lift_extent(&mut self) -> Result<LiftExtent, ParseError> {
+    fn parse_shape_lift_extent(&mut self) -> Result<LiftExtent, ParseError> {
         if self.check(&TokenKind::LBracket) {
-            return Ok(LiftExtent::Shape(self.parse_figura_dimensions()?));
+            return Ok(LiftExtent::Shape(self.parse_shape_dimensions()?));
         }
         if self.eat(&TokenKind::Minus) {
             let TokenKind::Integer(value) = self.peek().kind else {
@@ -1353,7 +1327,7 @@ impl Parser {
         if self.eat(&TokenKind::LParen) {
             let span = self.current_span();
             let term = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
-                parser.parse_figura()
+                parser.parse_shape()
             })?;
             self.expect_issue(&TokenKind::RParen, "shape_parenthesis_end")?;
             return Ok(LiftExtent::Paren(Box::new(term)));
@@ -1363,13 +1337,13 @@ impl Parser {
 
     /// Parse a natural, a name, or a parenthesized shape term beneath arithmetic.
     ///
-    /// Parentheses re-enter `parse_figura` under the shared depth guard. Bare `_` and bracket
+    /// Parentheses re-enter `parse_shape` under the shared depth guard. Bare `_` and bracket
     /// shapes are handled by that outer entry; they are not arithmetic atoms here.
-    fn parse_figura_atom(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_shape_atom(&mut self) -> Result<FiguraExpr, ParseError> {
         if self.eat(&TokenKind::LParen) {
             let span = self.current_span();
             let value = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
-                parser.parse_figura()
+                parser.parse_shape()
             })?;
             self.expect_issue(&TokenKind::RParen, "shape_parenthesis_end")?;
             return Ok(value);
@@ -1387,7 +1361,7 @@ impl Parser {
     ///
     /// Zero is syntactically valid. A non-integer returns the natural-constant issue without
     /// consumption, keeping evaluation and divisor validity separate from grammar.
-    fn parse_figura_natural_operand(&mut self) -> Result<u64, ParseError> {
+    fn parse_shape_natural_operand(&mut self) -> Result<u64, ParseError> {
         if let TokenKind::Integer(value) = self.peek().kind {
             self.advance();
             return Ok(value);

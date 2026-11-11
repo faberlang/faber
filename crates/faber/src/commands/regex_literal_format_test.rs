@@ -32,6 +32,7 @@ fn format_idempotent(name: &str, source: &str) -> String {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_la_regex_literal_is_idempotent() {
     let output = format_idempotent("faber-regex-literal-la.fab", LA_SOURCE);
     assert!(

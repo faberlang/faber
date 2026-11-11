@@ -19,7 +19,7 @@
 
 use std::collections::VecDeque;
 
-use crate::{NumericWidth, Primitive, Type, TypeId, TypeTable};
+use crate::{NumericWidth, Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local};
 use radix_hir::{HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLocal, HirModule};
@@ -32,7 +32,8 @@ use radix_types::{CapabilityGap, Lowerability};
 /// all MIR targets are outside it. Variants may be classified without their emitter compiled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HirCoverageTarget {
-    /// Rust policy: arena-wide rejection of half-precision float and atomic types.
+    /// Rust policy: arena-wide rejection of half-width policy-float cells; bare
+    /// f16/bf16 use f32 carriers.
     Rust,
     /// TypeScript policy: currently no checks, so always classified as capable.
     TypeScript,
@@ -147,10 +148,13 @@ pub fn classify_hir_coverage(
 // Rust classifier
 // ---------------------------------------------------------------------------
 
-/// Report every half-precision float or atomic entry in the supplied type arena.
+/// Report every half-width policy-float entry in the supplied type arena.
 ///
-/// This policy intentionally ignores HIR reachability: even unused interned entries contribute
-/// gaps. It is a local coverage rule, not a proof that all other Rust emission checks will pass.
+/// Bare f16/bf16 values use exact f32 carriers. Policy cells retain a narrower
+/// store boundary that the Rust target cannot represent. This policy
+/// intentionally ignores HIR reachability: even unused interned entries
+/// contribute gaps. It is a local coverage rule, not a proof that all other
+/// Rust emission checks will pass.
 fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
     let mut gaps = Vec::new();
     // Arena entries have no source-use span here. Keep one gap per matching entry instead of
@@ -162,22 +166,16 @@ fn classify_rust(_hir: &HirModule, types: &TypeTable) -> Lowerability {
         )]
         let ty = TypeId(index as u32);
         match types.get(ty) {
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => {
+            Type::PolicyFloat(_, NumericWidth::F16) => {
                 gaps.push(CapabilityGap::TargetPolicyRejection {
-                    shape: "f16".to_owned(),
+                    shape: "trapping<f16> / saturating<f16>".to_owned(),
                     slug: "rust_target_fractus_f16_unsupported",
                 });
             }
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+            Type::PolicyFloat(_, NumericWidth::BF16) => {
                 gaps.push(CapabilityGap::TargetPolicyRejection {
-                    shape: "bf16".to_owned(),
+                    shape: "trapping<bf16> / saturating<bf16>".to_owned(),
                     slug: "rust_target_fractus_bf16_unsupported",
-                });
-            }
-            Type::Atomic(_) => {
-                gaps.push(CapabilityGap::TargetPolicyRejection {
-                    shape: "atomic type".to_owned(),
-                    slug: "rust_target_atomic_unsupported",
                 });
             }
             _ => {}

@@ -396,3 +396,53 @@ fn a_write_through_a_projection_is_not_written_at_most_once() {
     assert!(!written_at_most_once(&f, &local_place(1)));
     assert!(!written_at_most_once(&f, &element));
 }
+
+#[test]
+fn tensor_fill_posture_follows_exhaustive_result_reads() {
+    let fill = crate::MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(0))),
+            call: crate::MirRuntimeCall {
+                intrinsic: crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                args: vec![],
+                return_ty: ty(),
+            },
+        },
+        span: Span::default(),
+    };
+    let dropped = function(vec![fill.clone()], MirTerminatorKind::Return(None));
+    let block = &dropped.blocks[0];
+    assert!(tensor_fill_result_is_dropped(
+        &block.statements[0],
+        block,
+        0
+    ));
+
+    let bound = function(
+        vec![
+            fill.clone(),
+            assign(
+                MirPlace::local(MirLocalId(0)),
+                MirValueKind::Option(crate::MirOptionOp::Some(MirOperand::Temp(MirTempId(0)))),
+            ),
+        ],
+        MirTerminatorKind::Return(None),
+    );
+    let block = &bound.blocks[0];
+    assert!(!tensor_fill_result_is_dropped(
+        &block.statements[0],
+        block,
+        0
+    ));
+
+    let returned = function(
+        vec![fill],
+        MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+    );
+    let block = &returned.blocks[0];
+    assert!(!tensor_fill_result_is_dropped(
+        &block.statements[0],
+        block,
+        0
+    ));
+}

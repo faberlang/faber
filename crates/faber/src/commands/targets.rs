@@ -16,90 +16,16 @@
 //! omitting a target. Rendering is pure; the command entry prints to stdout or reports a mapping
 //! error to stderr and exits with the software-error status.
 
-use crate::cli::FaberCliTarget;
 use clap::ValueEnum;
 use faber_cli::package::DeviceChoice;
+#[cfg(test)]
+use faber_cli::target_catalog::FaberTargetRowSpec;
+use faber_cli::target_catalog::{compiled_features, faber_target_row_specs};
 use radix::module::codegen::Target;
 use radix::services::{
     TargetCapabilities, TargetCommandSurface, target_capabilities_for_surface, target_leaves_label,
 };
 use std::collections::BTreeSet;
-
-/// A CLI-derived emit target and the product feature that controls its availability.
-struct FaberTargetRowSpec {
-    /// Shared backend identity; compatibility spellings can share this value.
-    target: Target,
-    /// Canonical target spelling, except for the explicit `wasm` compatibility row.
-    name: String,
-    /// Faber Cargo feature required for `available=yes`.
-    feature: &'static str,
-}
-
-/// Derive report rows from the emit grammar, preserving variant order.
-///
-/// Hidden execution spellings have no emit row. `wasm` and `wasm-text` deliberately share a
-/// target and feature; other clap aliases do not receive separate rows.
-///
-/// The target's `Display` implementation supplies row names, not clap's primary-name metadata;
-/// CLI and neutral spellings must stay aligned. `row_set_equals_cli_selectable_variant_set` checks
-/// that agreement independently of this builder. Discovery is driven by the emit grammar rather
-/// than `Target::ALL`, so a target with no product spelling is not advertised by accident.
-///
-/// # Errors
-///
-/// Returns a mapping error if any included target has neither a required feature nor a product
-/// override. No partial row list is returned; this does not check whether the feature is enabled.
-fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
-    let mut rows = Vec::new();
-    for variant in FaberCliTarget::value_variants() {
-        if matches!(
-            variant,
-            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
-        ) {
-            // Execution engines are not additional emit products. A plain run can try JIT and
-            // fall back to interpretation before execution; neither deserves a separate emit row.
-            continue;
-        }
-        let target = variant.to_radix();
-        rows.push(FaberTargetRowSpec {
-            target,
-            name: target.to_string(),
-            feature: faber_row_feature(target)?,
-        });
-        if matches!(variant, FaberCliTarget::MirWasm) {
-            rows.push(FaberTargetRowSpec {
-                target,
-                name: "wasm".to_string(),
-                feature: faber_row_feature(target)?,
-            });
-        }
-    }
-    Ok(rows)
-}
-
-/// Resolve the Faber feature for a reportable target, or reject an unmapped target.
-///
-/// Most names forward `Target::required_feature` unchanged. Both FMIR package-image targets
-/// instead require Faber's `mir-fmir` feature even though their neutral target identity is ungated.
-/// Refusing any other `None` mapping makes new CLI targets require an explicit reporting policy.
-/// The returned name must also be represented in `compiled_features`; this lookup does not verify
-/// that a Cargo feature or a corresponding `cfg!` arm actually exists.
-///
-/// # Errors
-///
-/// Returns a descriptive string for an ungated target without an explicit product override.
-fn faber_row_feature(target: Target) -> Result<&'static str, String> {
-    match target {
-        Target::MirFmir | Target::MirFmirBinary => Ok("mir-fmir"),
-        other => other.required_feature().ok_or_else(|| {
-            format!(
-                "CLI target {other} has no faber feature mapping: every \
-                 `faber targets` row must name a faber feature (extend \
-                 faber_row_feature's overrides)"
-            )
-        }),
-    }
-}
 
 /// Non-target support rows as `(name, required Faber feature, explanatory note)`.
 ///
@@ -128,16 +54,18 @@ fn faber_run_reaches(target: Target) -> bool {
     DeviceChoice::value_variants()
         .iter()
         .any(|choice| choice.run_target_spelling() == Some(name.as_str()))
-        || run_target_names().contains(&name)
+        || run_target_reaches(&name)
 }
 
-/// Primary `faber run --target` spellings in grammar order; clap aliases are not expanded.
-fn run_target_names() -> Vec<String> {
+/// Whether `faber run --target` accepts a primary spelling; clap aliases are not expanded.
+fn run_target_reaches(name: &str) -> bool {
     crate::cli::RunTarget::value_variants()
         .iter()
-        .filter_map(|target| target.to_possible_value())
-        .map(|value| value.get_name().to_owned())
-        .collect()
+        .any(|target| {
+            target
+                .to_possible_value()
+                .is_some_and(|value| value.get_name() == name)
+        })
 }
 
 /// One report row after product routing and feature policy have been applied.
@@ -258,87 +186,6 @@ fn faber_surface_capabilities(
         },
         _ => capabilities,
     }
-}
-
-/// Collect the report-relevant Faber Cargo features enabled in this binary.
-///
-/// Each feature returned by the row mapping needs a corresponding `cfg!` arm here, so enabled
-/// product features are not confused with neutral target availability. Missing arms silently
-/// report their rows unavailable; `every_row_feature_is_compiled_in_the_default_test_build`
-/// checks the expected default surface. The set is recomputed, not cached or read from the user's
-/// environment, and an empty set is valid for a build without these features. No host probes occur.
-fn compiled_features() -> BTreeSet<&'static str> {
-    let mut compiled = BTreeSet::new();
-    if cfg!(feature = "hir-rust") {
-        compiled.insert("hir-rust");
-    }
-    if cfg!(feature = "hir-fhir") {
-        compiled.insert("hir-fhir");
-    }
-    if cfg!(feature = "mir-fmir") {
-        compiled.insert("mir-fmir");
-    }
-    if cfg!(feature = "hir-faber") {
-        compiled.insert("hir-faber");
-    }
-    if cfg!(feature = "hir-go") {
-        compiled.insert("hir-go");
-    }
-    if cfg!(feature = "hir-python") {
-        compiled.insert("hir-python");
-    }
-    if cfg!(feature = "hir-haskell") {
-        compiled.insert("hir-haskell");
-    }
-    if cfg!(feature = "hir-pascal") {
-        compiled.insert("hir-pascal");
-    }
-    if cfg!(feature = "hir-cobol") {
-        compiled.insert("hir-cobol");
-    }
-    if cfg!(feature = "hir-fortran") {
-        compiled.insert("hir-fortran");
-    }
-    if cfg!(feature = "hir-odin") {
-        compiled.insert("hir-odin");
-    }
-    if cfg!(feature = "hir-c") {
-        compiled.insert("hir-c");
-    }
-    if cfg!(feature = "hir-swift") {
-        compiled.insert("hir-swift");
-    }
-    if cfg!(feature = "mir-wasm") {
-        compiled.insert("mir-wasm");
-    }
-    if cfg!(feature = "mir-llvm") {
-        compiled.insert("mir-llvm");
-    }
-    if cfg!(feature = "mir-evm") {
-        compiled.insert("mir-evm");
-    }
-    if cfg!(feature = "mir-clif") {
-        compiled.insert("mir-clif");
-    }
-    if cfg!(feature = "mir-metal") {
-        compiled.insert("mir-metal");
-    }
-    if cfg!(feature = "mir-wgsl") {
-        compiled.insert("mir-wgsl");
-    }
-    if cfg!(feature = "mir-sexp") {
-        compiled.insert("mir-sexp");
-    }
-    if cfg!(feature = "mir-basic") {
-        compiled.insert("mir-basic");
-    }
-    if cfg!(feature = "hir-ts") {
-        compiled.insert("hir-ts");
-    }
-    if cfg!(feature = "device-runtime") {
-        compiled.insert("device-runtime");
-    }
-    compiled
 }
 
 /// Return this binary's full target table, with newline-separated rows and no final newline.

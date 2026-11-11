@@ -101,6 +101,37 @@ fn conversion_recovery_effect_is_sequenced_with_its_sibling() {
 }
 
 #[test]
+fn a_char_to_integer_parses_a_digit_instead_of_reading_its_code_point() {
+    let code = emitted(
+        "fn parse(char value) → int {\n    return value ↦ int ⊥ (-1)\n}\nmain {\n    print parse('7')\n    print parse('x')\n}",
+    );
+    assert!(code.contains(" < UINT32_C(48)"), "{code}");
+    assert!(code.contains(" > UINT32_C(57)"), "{code}");
+    assert!(code.contains("? ((int64_t)"), "{code}");
+}
+
+#[test]
+fn a_char_digit_failure_uses_the_character_conversion_reason() {
+    let code = emitted(
+        "fn parse(char value) → int ⇥ string {\n    return value ↦ int\n}\nmain {\n    do {\n        print parse('x')\n    } catch err {\n        print err\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_conv_reason(FABER_CONV_CHAR_INT,"),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_char_code_hint_keeps_the_unicode_scalar_value() {
+    let code = emitted(
+        "fn code(char glyph) → u32 {\n    return glyph ↦ u32 via Code\n}\nmain {\n    print code('A')\n}",
+    );
+    assert!(code.contains("p_glyph"), "{code}");
+    assert!(code.contains("return p_glyph;"), "{code}");
+    assert!(!code.contains("faber_try_int(p_glyph"), "{code}");
+}
+
+#[test]
 fn a_radix_hint_reads_digits_of_that_radix() {
     let code = emitted("main {\n    print \"ff\" ↦ i32 via Hex\n}");
     assert!(code.contains("faber_try_text_int(\"ff\", 16,"), "{code}");
@@ -171,7 +202,7 @@ fn a_decimal_store_in_a_failable_function_takes_the_channel() {
 
 /// Inside a `cape` frame the failure forwards to the frame's own channel,
 /// so the handler runs. (The frame carries a failable call so the catch
-/// binding resolves; a bare conversio alone leaves it `ignotum`, which the
+/// binding resolves; a bare conversion alone leaves it `ignotum`, which the
 /// C target refuses by name.)
 #[test]
 fn a_decimal_store_in_a_handler_forwards_to_the_local_channel() {
@@ -194,7 +225,7 @@ fn a_decimal_store_without_a_frame_traps() {
         "main {\n    let d64 top ← 92233720368.54775807\n    let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n    print seen\n}",
     );
     assert!(
-        code.contains("faber_trap(\"textus to numerus conversion out of range\")"),
+        code.contains("faber_trap_class(\"textus to numerus conversion out of range\", 65)"),
         "{code}"
     );
 }
@@ -229,6 +260,34 @@ fn decimal_store_recovery_effect_is_sequenced_with_its_sibling() {
         code.contains("faber_dec faber_t2 = l_other; f_combine(faber_t1, faber_t2);"),
         "the call consumes the ordered temporaries:\n{code}"
     );
+}
+
+#[test]
+fn a_failable_integer_narrowing_uses_the_error_channel() {
+    let code = emitted(
+        "fn narrow(int n) → u8 ⇥ string {\n    return n ↦ u8\n}\nmain {\n    do {\n        let u8 value ← narrow(300)\n        print value\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+    );
+    assert!(
+        code.contains(
+            "*faber_e = (faber_chan){true, (const void *)(faber_conv_reason(FABER_CONV_INT_INT,"
+        ),
+        "the conversion failure leaves through the function's declared error channel:\n{code}"
+    );
+    assert!(
+        code.contains("faber_conv_reason(FABER_CONV_INT_INT,"),
+        "the local catch also receives the conversion payload:\n{code}"
+    );
+}
+
+#[test]
+fn a_float_to_decimal_recovery_checks_the_decimal_store() {
+    let code =
+        emitted("main {\n    let d64 recovered ← 1e19 ↦ d64 ⊥ (-1.0)\n    print recovered\n}");
+    assert!(
+        code.contains("faber_dec_try_store(faber_dec_parse("),
+        "the parsed value must be range-checked before selection:\n{code}"
+    );
+    assert!(code.contains("? faber_dec_of(faber_v"), "{code}");
 }
 
 /// An integer `↦ d64` stores too: the scaled carrier is range-checked,

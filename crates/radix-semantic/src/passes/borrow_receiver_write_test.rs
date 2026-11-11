@@ -59,35 +59,35 @@ fn assert_alias_write_rejected(body: &str) {
 }
 
 #[test]
-fn alias_of_de_list_rejects_detrahe() {
+fn alias_of_reference_list_rejects_remove() {
     assert_alias_write_rejected(
         "functio f(de lista<numerus> xs) → vacuum { sit lista<numerus> ys ← xs\n ys.detrahe() }",
     );
 }
 
 #[test]
-fn alias_of_de_list_rejects_decapita() {
+fn alias_of_reference_list_rejects_pop() {
     assert_alias_write_rejected(
         "functio f(de lista<numerus> xs) → vacuum { sit lista<numerus> ys ← xs\n ys.decapita() }",
     );
 }
 
 #[test]
-fn alias_of_de_tabula_rejects_bool_returning_dele() {
+fn alias_of_reference_map_rejects_bool_returning_delete() {
     assert_alias_write_rejected(
         "functio f(de tabula<textus, numerus> m) → vacuum { sit tabula<textus, numerus> n ← m\n n.dele(\"k\") }",
     );
 }
 
 #[test]
-fn alias_of_de_list_vacuum_mutator_still_rejected() {
+fn alias_of_reference_list_unit_mutator_still_rejected() {
     assert_alias_write_rejected(
         "functio f(de lista<numerus> xs) → vacuum { sit lista<numerus> ys ← xs\n ys.appende(1) }",
     );
 }
 
 #[test]
-fn alias_of_de_list_read_methods_stay_legal() {
+fn alias_of_reference_list_read_methods_stay_legal() {
     let found = analyze(
         "functio f(de lista<numerus> xs) → numerus { sit lista<numerus> ys ← xs\n redde ys.longitudo() }",
     );
@@ -95,21 +95,21 @@ fn alias_of_de_list_read_methods_stay_legal() {
 }
 
 #[test]
-fn in_param_only_detrahe_does_not_suggest_ref() {
+fn in_param_only_remove_does_not_suggest_ref() {
     let found = analyze("functio f(varia lista<numerus> xs) → vacuum { xs.detrahe() }");
     assert!(found.errors.is_empty(), "{:?}", found.errors);
     assert_eq!(found.unused_mut_params, 0, "pop-only `in` param is a write");
 }
 
 #[test]
-fn in_param_only_decapita_does_not_suggest_ref() {
+fn in_param_only_pop_does_not_suggest_ref() {
     let found = analyze("functio f(varia lista<numerus> xs) → vacuum { xs.decapita() }");
     assert!(found.errors.is_empty(), "{:?}", found.errors);
     assert_eq!(found.unused_mut_params, 0, "pop-only `in` param is a write");
 }
 
 #[test]
-fn in_param_only_dele_does_not_suggest_ref() {
+fn in_param_only_delete_does_not_suggest_ref() {
     let found = analyze("functio f(varia tabula<textus, numerus> m) → vacuum { m.dele(\"k\") }");
     assert!(found.errors.is_empty(), "{:?}", found.errors);
     assert_eq!(

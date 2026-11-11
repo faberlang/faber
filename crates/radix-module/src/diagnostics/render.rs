@@ -261,7 +261,7 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
 
     let text = diagnostic_display_text(diag, pack)?;
     let safe_text = SanitizedDiagnosticText::from_display_text(text.as_ref());
-    let mut output = expanded_header(severity, &label, diag.phase, file, &span, None);
+    let mut output = expanded_header(severity, &label, diag.phase, file, &span);
 
     if let Some(line) = &diag.source_line {
         write!(output, "\nsource: {}", bidi_isolate_code(&sanitize_snippet_text(line))).ok();
@@ -360,19 +360,21 @@ impl SanitizedDiagnosticText {
 /// Choose localized prose or compact output without mutating diagnostic identity.
 ///
 /// `None` means omit both message and help. Missing placeholder values become a visible note
-/// on base prose; malformed template syntax propagates as an error. The `PKG001` special case
-/// prevents catch-all package prose from overriding structured issue identities.
+/// on base prose; malformed template syntax propagates as an error. The `PKG001` catch-all and
+/// uncatalogued `CODEGEN001` backend envelope use pack text only for a matching issue row.
 fn diagnostic_display_text(
     diag: &Diagnostic,
     pack: Option<&LocalePack>,
 ) -> Result<Option<DiagnosticDisplayText>, DiagnosticTemplateRenderError> {
-    // PKG001 is the package-layer catch-all code: most of its issues carry no
-    // pack row (see the compact-header note below), and the `PKG001` base row
-    // exists only to hold issue rows. A PKG001 diagnostic is rendered from the
-    // pack only when its own issue row exists; every other PKG001 diagnostic
-    // keeps the pack-less behavior, so the base row never replaces an
-    // issue-less message and never adds a "missing row" note to a rowless issue.
-    let pack = pack.filter(|pack| diag.code != Some("PKG001") || pack_has_pkg001_issue_row(pack, diag));
+    // For CODEGEN001, this backend-envelope row carries useful prose in `diag.message`. Let
+    // matching issue rows localize known cases, but do not replace uncatalogued backend details
+    // with the generic base row plus a missing-row note.
+    let pack = pack.filter(|pack| {
+        (diag.code != Some("PKG001") || pack_has_issue_row(pack, "PKG001", diag))
+            && !(diag.code == Some("CODEGEN001")
+                && diag.phase == DiagnosticPhase::Codegen
+                && !pack_has_issue_row(pack, "CODEGEN001", diag))
+    });
     if let Some(pack) = pack {
         match pack.render_diagnostic_text(diag) {
             Ok(Some(rendered)) => {
@@ -415,11 +417,11 @@ fn diagnostic_display_text(
     Ok(None)
 }
 
-/// True when `pack` carries a `PKG001` issue row for the diagnostic's issue.
-fn pack_has_pkg001_issue_row(pack: &LocalePack, diag: &Diagnostic) -> bool {
+/// True when `pack` carries an issue-specific row for `code` and `diag`.
+fn pack_has_issue_row(pack: &LocalePack, code: &str, diag: &Diagnostic) -> bool {
     diag.issue().is_some_and(|issue| {
         pack.diagnostics
-            .get("PKG001")
+            .get(code)
             .is_some_and(|template| template.issues.contains_key(issue))
     })
 }
@@ -484,20 +486,8 @@ fn plain_header(severity: &str, label: Option<&str>, location: &str, message: Op
 }
 
 /// Build the developer header with explicit ownership fields, not inferred source locations.
-fn expanded_header(
-    severity: &str,
-    label: &str,
-    phase: impl std::fmt::Display,
-    file: &str,
-    span: &str,
-    message: Option<&str>,
-) -> String {
-    match message {
-        Some(message) => {
-            format!("{severity}[{label}] {phase} {file}: {message}\nphase: {phase}\nfile: {file}\nspan: {span}")
-        }
-        None => format!("{severity}[{label}] {phase} {file}\nphase: {phase}\nfile: {file}\nspan: {span}"),
-    }
+fn expanded_header(severity: &str, label: &str, phase: impl std::fmt::Display, file: &str, span: &str) -> String {
+    format!("{severity}[{label}] {phase} {file}\nphase: {phase}\nfile: {file}\nspan: {span}")
 }
 
 /// Isolate an already-sanitized plain/expanded snippet so its direction cannot affect the header.

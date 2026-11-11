@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, inline, program, rejected, rejected_construct};
 
 #[test]
 fn failable_function_carries_the_channel() {
@@ -43,6 +43,27 @@ fn an_uncalled_function_is_marked_unused() {
         code.contains("static __attribute__((unused)) int64_t f_idle(void) {\n"),
         "{code}"
     );
+}
+
+#[test]
+fn unreferenced_async_and_promissum_declarations_do_not_block_an_executable() {
+    let code = emitted(
+        "fn pass_failable(promise<int ⇥ string> pending) → promise<int ⇥ string> {\n    return pending\n}\nfn compute() async → int {\n    return 7\n}\nmain {\n    print \"promissum typus notus\"\n}",
+    );
+    assert!(code.contains("promissum typus notus"), "{code}");
+    assert!(!code.contains("f_pass_failable"), "{code}");
+    assert!(!code.contains("f_compute"), "{code}");
+}
+
+#[test]
+fn a_referenced_async_function_still_has_a_named_c_refusal() {
+    let construct = rejected_construct(
+        "async_call.fab",
+        &crate::test_support::inline(
+            "fn compute() async → int {\n    return 7\n}\nmain {\n    let promise<int> result ← compute()\n}",
+        ),
+    );
+    assert_eq!(construct, "async or generator function");
 }
 
 #[test]
@@ -115,6 +136,34 @@ fn an_uncalled_generic_function_is_skipped() {
 }
 
 #[test]
+fn an_explicit_generic_identity_call_is_monomorphized_for_c() {
+    let code = program(
+        "case.fab",
+        &inline(
+            "fn id<T>(T value) → T {\n    return value\n}\nmain {\n    print id<string>(\"creata\")\n}",
+        ),
+    );
+    assert!(code.contains("static const char *f_id_generic_"), "{code}");
+    assert!(code.contains("return p_value;"), "{code}");
+    assert!(code.contains("f_id_generic_"), "{code}");
+}
+
+#[test]
+fn an_explicit_generic_non_identity_call_is_refused_by_name() {
+    let construct = rejected(
+        "fn first<T>(T x, T y) → T {\n    return x\n}\nmain {\n    print first<string>(\"a\", \"b\")\n}",
+    );
+    assert_eq!(construct, "generic or propagating call");
+}
+
+#[test]
+fn an_identity_generic_with_a_declared_default_keeps_the_generic_refusal() {
+    let construct =
+        rejected("fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id<int>(42)\n}");
+    assert_eq!(construct, "generic or propagating call");
+}
+
+#[test]
 fn a_schema_declaration_has_no_runtime_effect() {
     // `faber run` declares the heading and runs the entry block; the schema
     // itself is compile-time only, and a use of its type is rejected where it
@@ -172,16 +221,15 @@ fn export_annotations_are_ignored_in_standalone_emission() {
 }
 
 #[test]
-fn a_named_function_value_is_a_c_function_pointer() {
+fn a_named_function_value_is_a_function_value_over_a_thunk() {
     let code = emitted(
         "fn twice(int n) → int {\n    return n * 2\n}\nfn apply((int) → int f, int n) → int {\n    return f(n)\n}\nmain {\n    let (int) → int g ← twice\n    print g(21)\n    print apply(twice, 5)\n}",
     );
-    assert!(code.contains("int64_t (*p_f)(int64_t)"), "{code}");
-    assert!(
-        code.contains("int64_t (*l_g)(int64_t) = f_twice;"),
-        "{code}"
-    );
-    assert!(code.contains("p_f(p_n)"), "{code}");
+    // A function value is the code and its environment; the named function is reached through
+    // a thunk that takes and ignores the environment.
+    assert!(code.contains("faber_fn p_f"), "{code}");
+    assert!(code.contains("f_thunk_f_twice"), "{code}");
+    assert!(code.contains("p_f.env, p_n)"), "{code}");
 }
 
 #[test]

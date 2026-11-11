@@ -9,13 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-anch-dollar-trailing-nl: n
-anch-A: y
-anch-A-multi: n
-anch-z: y
-anch-z-trailing-nl: n
-
 +++ faber
 # =============================================================================
 # anchors — regex conformance cell
@@ -62,3 +55,10 @@ main {
     print "anch-z: " + hits("a\\z", "a")
     print "anch-z-trailing-nl: " + hits("a\\z", "a\n")
 }
+
++++ text stdout
+anch-dollar-trailing-nl: n
+anch-A: y
+anch-A-multi: n
+anch-z: y
+anch-z-trailing-nl: n

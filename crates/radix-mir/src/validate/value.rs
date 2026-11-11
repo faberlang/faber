@@ -233,7 +233,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Require a direct tensor operand and a bare or sized `numerus` result.
+    /// Require a direct tensor operand and a bare or sized `number` result.
     ///
     /// When `static_tensor_rank` can recover the rank, `axis` must be below it. An inferred
     /// or unspecified shape leaves that bound unchecked. No extent is evaluated, and these
@@ -248,7 +248,7 @@ impl Validator<'_, '_> {
     ) {
         let tensor_ty = self.validate_operand(scope, tensor, span);
         // Permit the sized result used by device lowering as well as the host's bare
-        // `numerus`; this test does not restrict which integer width a target supports.
+        // `number`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
@@ -728,8 +728,24 @@ impl Validator<'_, '_> {
                 if index == 0 && self.receiver_is_instance_of_self(expected.ty, arg_ty) {
                     continue;
                 }
+                // An access-marked semantic parameter accepts a place carrying its payload:
+                // the access mode is an ABI property, not an extra stored value wrapper. Keep
+                // the wrapper when the operand is itself a reference value, preserving the
+                // by-reference value case; only synthesize the payload witness for place args.
+                let types = self.context.types.as_table();
+                let (expected_marker, expected_payload) =
+                    types.peel_access_marker(expected.ty.semantic_id());
+                let (actual_marker, _) = types.peel_access_marker(arg_ty.semantic_id());
+                let expected_ty = if expected_marker.is_some()
+                    && actual_marker.is_none()
+                    && matches!(arg, MirOperand::Place(_))
+                {
+                    MirType::semantic(expected_payload)
+                } else {
+                    expected.ty
+                };
                 self.bind_generic_type_witness(
-                    expected.ty,
+                    expected_ty,
                     arg_ty,
                     generic_bindings,
                     shape_bindings,
@@ -737,12 +753,12 @@ impl Validator<'_, '_> {
                     call_argument_mismatch(
                         self.context.types.as_table(),
                         index,
-                        expected.ty,
+                        expected_ty,
                         arg_ty,
                     ),
                 );
                 if let Some(expected_ty) = self.instantiate_generic_type(
-                    expected.ty,
+                    expected_ty,
                     generic_bindings,
                     shape_bindings,
                     span,
@@ -809,9 +825,13 @@ impl Validator<'_, '_> {
         if crate::generic::type_contains_param(types, expected.semantic_id()) {
             return false;
         }
+        // A list of tensors is matched through its element type: the list's own first element
+        // carries the extents a formal `FunctionParameterElementAxis` names.
+        let (expected_carrier, actual_carrier, listed) =
+            peel_list_pair(types, expected.semantic_id(), actual.semantic_id());
         let (Some((expected_element, expected_dims)), Some((actual_element, actual_dims))) = (
-            tensor_type_dims(types, expected.semantic_id()),
-            tensor_type_dims(types, actual.semantic_id()),
+            tensor_type_dims(types, expected_carrier),
+            tensor_type_dims(types, actual_carrier),
         ) else {
             return false;
         };
@@ -826,30 +846,35 @@ impl Validator<'_, '_> {
             if types.index_equals(*expected_dim, *actual_dim) {
                 continue;
             }
-            match types.get_index(*expected_dim) {
+            let (parameter, formal_axis, element) = match types.get_index(*expected_dim) {
                 IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
                     parameter,
                     axis: formal_axis,
-                }) => {
-                    if *parameter == argument && *formal_axis as usize == axis {
-                        wildcard = true;
-                        continue;
-                    }
-                    let Some(carrier) = args
-                        .get(*parameter as usize)
-                        .and_then(|operand| direct_operand_type(scope, operand))
-                        .and_then(|ty| tensor_type_dims(types, ty.semantic_id()))
-                        .and_then(|(_, dims)| dims.get(*formal_axis as usize).copied())
-                    else {
-                        return false;
-                    };
-                    if !types.index_equals(carrier, *actual_dim) {
-                        return false;
-                    }
-                    wildcard = true;
-                }
+                }) => (*parameter, *formal_axis, false),
+                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis {
+                    parameter,
+                    axis: formal_axis,
+                }) => (*parameter, *formal_axis, true),
                 _ => return false,
+            };
+            // The formal names this argument's own axis only when both are the same kind of
+            // carrier: a list's element axis for a list argument, a tensor axis for a tensor.
+            if parameter == argument && formal_axis as usize == axis && element == listed {
+                wildcard = true;
+                continue;
             }
+            let Some(carrier) = args
+                .get(parameter as usize)
+                .and_then(|operand| direct_operand_type(scope, operand))
+                .and_then(|ty| carrier_dims(types, ty.semantic_id(), element))
+                .and_then(|dims| dims.get(formal_axis as usize).copied())
+            else {
+                return false;
+            };
+            if !types.index_equals(carrier, *actual_dim) {
+                return false;
+            }
+            wildcard = true;
         }
         wildcard
     }
@@ -1291,6 +1316,40 @@ fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> O
     }
 }
 
+/// Peel aliases and access markers off `expected` and `actual`. When both are lists, return their
+/// element types and `true`; otherwise return the peeled types and `false`.
+fn peel_list_pair(types: &TypeTable, expected: TypeId, actual: TypeId) -> (TypeId, TypeId, bool) {
+    let peel = |mut ty: TypeId| {
+        while let Type::Alias(_, inner) | Type::Ref(_, inner) = types.get(ty) {
+            ty = *inner;
+        }
+        ty
+    };
+    let (expected, actual) = (peel(expected), peel(actual));
+    match (types.get(expected), types.get(actual)) {
+        (Type::Array(expected_element), Type::Array(actual_element)) => {
+            (*expected_element, *actual_element, true)
+        }
+        _ => (expected, actual, false),
+    }
+}
+
+/// The per-axis dimensions of the tensor a carrier operand's type names: the tensor itself, or
+/// with `element` the tensor held by a list.
+fn carrier_dims(types: &TypeTable, ty: TypeId, element: bool) -> Option<Vec<IndexId>> {
+    let mut ty = ty;
+    while let Type::Alias(_, inner) | Type::Ref(_, inner) = types.get(ty) {
+        ty = *inner;
+    }
+    if element {
+        let Type::Array(inner) = types.get(ty) else {
+            return None;
+        };
+        ty = *inner;
+    }
+    tensor_type_dims(types, ty).map(|(_, dims)| dims)
+}
+
 /// Peel aliases and access markers to a tensor type and split it into its
 /// element and per-axis dimension indexes: a tuple shape contributes one
 /// index per axis (an empty tuple is rank zero), any other shape is rank one. The element
@@ -1332,7 +1391,7 @@ fn call_argument_mismatch(
 }
 
 /// Spell a semantic type for a diagnostic, in Faber-facing vocabulary
-/// (`lista<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
+/// (`list<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
 /// deeply nested types render as `_` rather than unbounded prose; type
 /// parameters render as `T`. Anything without a Faber spelling falls back to
 /// the debug form.
@@ -1361,7 +1420,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,
-        // `b8`), not the wrapped `numerus<W>` form.
+        // `b8`), not the wrapped `number<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),

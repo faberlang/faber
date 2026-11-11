@@ -9,14 +9,6 @@ syntax = "Type { fields } | <lista-expression> ∷ lista<T> | { \"key\": value }
 related = ["verte", "genus", "lista", "tabula"]
 locale = "en"
 
-+++ text stdout
-Livia
-Roma
-0
-3
-2
-10
-
 +++ faber
 # =============================================================================
 # ∷ — Aggregate construction into struct, lista, and tabula targets.
@@ -66,3 +58,11 @@ main {
     print numeri.get(1) coalesce 0
     print puncta.get("alpha") coalesce 0
 }
+
++++ text stdout
+Livia
+Roma
+0
+3
+2
+10

@@ -9,9 +9,6 @@ syntax = "while true { … return e }"
 related = ["dum", "redde", "rumpe"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # dum — `while true` with a return inside.
@@ -38,3 +35,6 @@ fn f() → int {
 main {
     print f()
 }
+
++++ text stdout
+3

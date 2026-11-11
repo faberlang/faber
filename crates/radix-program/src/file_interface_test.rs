@@ -255,7 +255,7 @@ fn extract_callable_contracts_marks_bodyless_functions() {
 }
 
 #[test]
-fn extract_callable_contracts_records_nucleum_fragment_role() {
+fn extract_callable_contracts_records_kernel_fragment_role() {
     let analysis = analyze(
         r"
 @ publica
@@ -525,7 +525,7 @@ genus Nexus {
 }
 "#;
 
-fn nondum_genus_interface() -> radix_module::file_interface::FileInterface {
+fn nondum_type_interface() -> radix_module::file_interface::FileInterface {
     let analysis = analyze(NONDUM_GENUS_PRODUCER);
     extract_file_interface_with_identity(&analysis, &["Nexus".to_owned()], "model.fab", None)
         .expect("extract interface")
@@ -533,7 +533,7 @@ fn nondum_genus_interface() -> radix_module::file_interface::FileInterface {
 
 #[test]
 fn extract_file_interface_carries_nondum_method_gates() {
-    let interface = nondum_genus_interface();
+    let interface = nondum_type_interface();
     let Some(FileExportKind::Struct(strukt)) =
         interface.exports.get("Nexus").map(|export| &export.kind)
     else {
@@ -582,7 +582,7 @@ fn imported_nondum_method_is_refused_through_the_extracted_interface() {
                 contract: ModuleImportContract {
                     file_interfaces: BTreeMap::from([(
                         "model".to_owned(),
-                        nondum_genus_interface(),
+                        nondum_type_interface(),
                     )]),
                     ..ModuleImportContract::default()
                 },

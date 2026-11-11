@@ -10,9 +10,6 @@ syntax = "functio <name>(...) iacit → <type> [⇥ <error-type>]"
 related = ["iace", "cape", "⇥", "errata", "immutata"]
 locale = "en"
 
-+++ text stdout
-iacit modifier declared
-
 +++ faber
 # =============================================================================
 # iacit — Marks a function as able to throw along a recoverable channel.
@@ -46,3 +43,6 @@ interface Canens {
 main {
     print "iacit modifier declared"
 }
+
++++ text stdout
+iacit modifier declared

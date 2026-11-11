@@ -1,5 +1,4 @@
-//! Nested-range package paths retain the stage-1 named refusal until nested
-//! lowering is implemented in its later part.
+//! Nested-range package paths exercise lowering, linking, and execution across imports.
 
 use super::*;
 use crate::mir::{run_package_mir, with_interpreted_lowered_package_mir};
@@ -38,43 +37,33 @@ kind = "bin"
     src.join("main.fab")
 }
 
-fn assert_nested_clause_refusal(diagnostics: &[radix_module::Diagnostic]) {
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
-        "expected the named nested-clause refusal, got {diagnostics:?}"
-    );
-}
-
 #[test]
-fn package_link_keeps_nested_range_clause_refusal_named() {
+fn package_link_lowers_nested_range_clauses() {
     let dir = crate::test_support::test_temp_dir("nary-range-link");
     let entry = write_range_product_package(dir.as_ref(), "nary-range-link");
     let config = Config::default();
 
-    let diagnostics = with_interpreted_lowered_package_mir(
+    with_interpreted_lowered_package_mir(
         &config,
         &entry,
         &crate::test_support::test_mir_seams(),
         |_| (),
     )
-    .expect_err("nested range clause must remain refused before package MIR linking");
-    assert_nested_clause_refusal(&diagnostics);
+    .unwrap_or_else(|diagnostics| panic!("nested range clauses must link: {diagnostics:?}"));
 }
 
 #[test]
-fn package_run_keeps_nested_range_clause_refusal_named() {
+fn package_run_executes_nested_range_clauses() {
     let dir = crate::test_support::test_temp_dir("nary-range-run");
     let entry = write_range_product_package(dir.as_ref(), "nary-range-run");
     let config = Config::default();
     let mut host = BufferHost::default();
-    let diagnostics = run_package_mir(
+    run_package_mir(
         &config,
         &entry,
         &crate::test_support::test_mir_seams(),
         &mut host,
     )
-    .expect_err("nested range clause must remain refused before execution");
-    assert_nested_clause_refusal(&diagnostics);
+    .unwrap_or_else(|diagnostics| panic!("nested range clauses must run: {diagnostics:?}"));
+    assert_eq!(host.stdout_lines, ["0", "1", "2", "10", "11", "12"]);
 }

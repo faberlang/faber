@@ -9,9 +9,6 @@ syntax = "fn add_at(mut list<f32> values, int index) → f32 { return values[ind
 related = ["mut-list-param-index", "reads-three-ways", "index-oob-trap"]
 locale = "en"
 
-+++ text stdout
-2.5
-
 +++ faber
 # A mutable f32 list parameter read inside arithmetic.
 #
@@ -28,3 +25,6 @@ main {
     mut int index ← 1
     print add_at(mut samples, index)
 }
+
++++ text stdout
+2.5

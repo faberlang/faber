@@ -158,7 +158,9 @@ impl FunctionBuilder<'_> {
     /// The reserved synthetic ID must fit `u32`; unchecked ID addition can panic
     /// in overflow-checked builds when the range is exhausted.
     pub(super) fn lower_function_value(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
-        if !self.context.function_params.contains_key(&def_id) {
+        if !self.context.function_params.contains_key(&def_id)
+            && !self.context.imported_function_params.contains_key(&def_id)
+        {
             return None;
         }
         let value_ty = expr.ty?;
@@ -260,7 +262,9 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Build a one-parameter, non-failable collection callback callee.
+    /// Build a one-parameter, non-failable collection callback callee. Closure
+    /// expressions are lifted into synthetic functions; callable values are
+    /// evaluated and retained as dynamic callees for the generated loop.
     ///
     /// `expected_return` supplies the return type only when the closure has no
     /// explicit return annotation. Captures produce `MirCallee::Closure`; an empty
@@ -269,9 +273,9 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// Returns `None` and records errors for non-closure syntax, a declared alternate
-    /// exit, wrong arity, or nested-body failure. Type compatibility is validated
-    /// later; supplying `expected_return` is not a local signature check.
+    /// Returns `None` and records errors for a missing or unsupported callback
+    /// type, alternate exits, wrong arity, or nested closure-body failure. Type
+    /// compatibility is validated later; `expected_return` is a fallback only.
     ///
     /// # Panics
     ///
@@ -288,13 +292,14 @@ impl FunctionBuilder<'_> {
     /// Build a two-parameter, non-failable reducer callee.
     ///
     /// Uses the same capture and error policy as `lower_closure_function`, but
-    /// requires accumulator and element parameters in that order. The supplied
-    /// return type is a fallback, not a coercion of an explicit annotation.
+    /// requires accumulator and element parameters in that order. Callable values
+    /// are passed through as dynamic callees. The supplied return type remains a
+    /// fallback for an unannotated closure, not a coercion of an explicit annotation.
     ///
     /// # Errors
     ///
-    /// Returns `None` for non-closure syntax, alternate exits, wrong arity, or nested
-    /// lowering errors, with diagnostics retained in the parent builder.
+    /// Returns `None` for unsupported callback types, alternate exits, wrong arity,
+    /// or nested lowering errors, with diagnostics retained in the parent builder.
     ///
     /// # Panics
     ///
@@ -308,7 +313,7 @@ impl FunctionBuilder<'_> {
         self.lower_collection_closure_function(closure, expected_return, 2)
     }
 
-    /// Check collection-specific syntax and arity before constructing a callback.
+    /// Check callback form and arity before constructing a callee.
     ///
     /// The loop has no alternate-exit edge for a failable callback, so rejecting
     /// `err_ty` here avoids silently discarding an error. This helper constructs
@@ -321,11 +326,45 @@ impl FunctionBuilder<'_> {
         expected_params: usize,
     ) -> Option<MirCallee> {
         let HirExpressionKind::Clausura(params, ret_ty, err_ty, body) = &closure.kind else {
-            self.errors.push(MirError::unsupported(
-                closure.span,
-                "collection callback must be a closure expression",
-            ));
-            return None;
+            let Some(mut callback_ty) = closure.ty else {
+                self.errors
+                    .push(MirError::missing_type(closure.span, "collection callback"));
+                return None;
+            };
+            while let Type::Alias(_, inner) | Type::Ref(_, inner) = self.types.get(callback_ty) {
+                callback_ty = *inner;
+            }
+            let Type::Func(signature) = self.types.get(callback_ty) else {
+                self.errors.push(MirError::unsupported(
+                    closure.span,
+                    "collection callback must have a callable type",
+                ));
+                return None;
+            };
+            if signature.params.len() != expected_params {
+                self.errors.push(MirError::unsupported(
+                    closure.span,
+                    "collection callback arity does not match intrinsic",
+                ));
+                return None;
+            }
+            if signature.err.is_some() {
+                self.errors
+                    .push(MirError::unsupported(closure.span, FAILABLE_CALLBACK_MESSAGE));
+                return None;
+            }
+            if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
+                self.errors.push(MirError::unsupported(
+                    closure.span,
+                    "async, generator, or generic collection callbacks are unsupported",
+                ));
+                return None;
+            }
+            let callback = self.lower_expr_value(closure)?;
+            return Some(
+                self.closure_callee_for_operand(&callback)
+                    .map_or_else(|| MirCallee::Value(callback.clone()), MirCallee::Closure),
+            );
         };
         if err_ty.is_some() {
             self.errors

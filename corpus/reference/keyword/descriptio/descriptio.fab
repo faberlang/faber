@@ -10,7 +10,6 @@ syntax = "@ descriptio <string>"
 related = ["versio"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # descriptio — Attaches a description string to CLI metadata.
@@ -42,3 +41,5 @@ locale = "en"
 @ description "Short CLI description"
 main args args {
 }
+
++++ text stdout

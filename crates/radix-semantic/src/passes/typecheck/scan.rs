@@ -87,7 +87,7 @@ pub(super) fn check_scan_expr(
     coordinates: &[(radix_hir::DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     group_domain: &mut Option<HirScanGroupDomain>,
-    filum: (radix_hir::DefId, Symbol),
+    thread: (radix_hir::DefId, Symbol),
     binding: (radix_hir::DefId, Symbol),
     body: &mut HirBlock,
     span: radix_lexer::Span,
@@ -164,7 +164,7 @@ pub(super) fn check_scan_expr(
     let coordinate_ty = if checker.current_nucleum_entry {
         checker.width_type(NumericWidth::I32)
     } else {
-        checker.numerus_type()
+        checker.number_type()
     };
     // The coordinate list type is interned here because lowering reads it
     // from the read-only type table, not from the source form.
@@ -173,10 +173,9 @@ pub(super) fn check_scan_expr(
         checker.insert_binding(*id, coordinate_ty);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
-    checker.insert_binding(filum.0, coordinate_ty);
-    let mut grouped = false;
+    checker.insert_binding(thread.0, coordinate_ty);
+    let grouped = group.is_some();
     if let Some(group) = group {
-        grouped = true;
         let checked_group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(checked_group_ty);
         let keys = scan_group_components(checker, group, group_ty, span);
@@ -233,7 +232,7 @@ pub(super) fn check_scan_expr(
     checker.current_return = previous_return;
     checker.inferred_return = previous_inferred;
     checker.allow_inferred_return = previous_allow;
-    super::reduction::check_reducta_body_laws(checker, coordinates, Some(filum), binding, body);
+    super::reduction::check_reducta_body_laws(checker, coordinates, Some(thread), binding, body);
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
 
@@ -263,7 +262,7 @@ pub(super) fn check_scan_expr(
         // integer even though its term is a predicate.
         HirReductionOp::Count => coordinate_ty,
         HirReductionOp::All | HirReductionOp::Any => boolean,
-        HirReductionOp::Sum | HirReductionOp::Product => checker.summa_result_type(term_ty),
+        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
         HirReductionOp::Max | HirReductionOp::Min => term_ty,
         // Already refused by name above; the error type keeps the match
         // exhaustive without inventing a positional result shape.

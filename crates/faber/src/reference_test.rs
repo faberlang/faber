@@ -35,6 +35,16 @@ fn files_without_explains_contribute_no_terms() {
 }
 
 #[test]
+fn repeated_contributing_source_path_is_rejected() {
+    let first = exemplum("ping", "explains = [\"ping\"]\n");
+    let second = exemplum("pong", "explains = [\"pong\"]\n");
+    let err =
+        ReferencePack::from_sources(&[("same.fab", &first), ("same.fab", &second)], LEGACY_NONE)
+            .expect_err("repeated path label");
+    assert!(err.message.contains("duplicate source path label"));
+}
+
+#[test]
 fn a_term_explained_by_two_files_is_rejected() {
     let first = exemplum("ping", "explains = [\"ping\"]\n");
     let second = exemplum("other", "explains = [\"ping\"]\n");
@@ -61,10 +71,11 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // 205 explained terms (including `⇜`, the four ranged store policy terms,
-    // the list size range, and the reference move's retermed `nulla` declaring
-    // itself) plus 14 legacy redirects (`generis` is retired).
-    assert_eq!(registry.entries().len(), 219);
+    // 206 explained terms plus 14 legacy redirects (`generis` is retired).
+    // Pinned in the private workspace only: the public export strips private exempla.
+    if crate::explain_test::private_workspace() {
+        assert_eq!(registry.entries().len(), 220);
+    }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
 }
@@ -129,7 +140,7 @@ fn audit_finding_topics_resolve_with_current_behavior() {
 }
 
 #[test]
-fn parse_exempla_entry_for_functio_keyword() {
+fn parse_reference_example_for_latin_function_keyword() {
     let source = include_str!("../../../corpus/reference/keyword/functio/functio.fab");
     let entry = entry_from_exempla("reference/keyword/functio/functio.fab", source, "functio")
         .expect("parse entry");
@@ -138,7 +149,7 @@ fn parse_exempla_entry_for_functio_keyword() {
 }
 
 #[test]
-fn parse_exempla_entry_for_equivalence_operator() {
+fn parse_reference_example_for_equivalence_operator() {
     let source = include_str!("../../../corpus/reference/operator-group/eq-eq/comparatio.fab");
     let entry = entry_from_exempla("reference/operator-group/eq-eq/comparatio.fab", source, "≡")
         .expect("parse entry");
@@ -147,7 +158,7 @@ fn parse_exempla_entry_for_equivalence_operator() {
 }
 
 #[test]
-fn parse_exempla_entry_for_manifest_concept() {
+fn parse_reference_example_for_manifest_concept() {
     let source = include_str!("../../../corpus/reference/concept/manifest/manifest.fab");
     let entry = entry_from_exempla(
         "reference/concept/manifest/manifest.fab",
@@ -160,7 +171,7 @@ fn parse_exempla_entry_for_manifest_concept() {
 }
 
 #[test]
-fn render_plain_includes_short_contract_for_functio() {
+fn render_plain_includes_short_contract_for_latin_function_keyword() {
     let registry = Registry::load().expect("embedded registry");
     let lookup = registry.lookup("functio").expect("functio");
     let rendered = render_plain(&lookup);
@@ -186,7 +197,7 @@ fn legacy_redirect_resolves_to_canonical_term() {
 }
 
 #[test]
-fn nihil_entry_states_type_value_rule() {
+fn latin_none_entry_states_type_value_rule() {
     let registry = Registry::load().expect("embedded registry");
     let nihil = render_plain(&registry.lookup("nihil").expect("nihil resolves"));
     assert!(nihil.contains("is none"), "names the none-type check");

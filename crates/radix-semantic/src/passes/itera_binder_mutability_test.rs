@@ -40,7 +40,7 @@ fn assert_flag(source: &str, node: &'static str, mutable: bool) {
 }
 
 #[test]
-fn itera_carries_binder_mutability() {
+fn iteration_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
@@ -53,7 +53,7 @@ fn itera_carries_binder_mutability() {
 }
 
 #[test]
-fn itera_lockstep_carries_binder_mutability() {
+fn iteration_lockstep_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
@@ -67,15 +67,39 @@ fn itera_lockstep_carries_binder_mutability() {
 }
 
 #[test]
-fn itera_nested_range_clause_is_named_until_nested_lowering_is_added() {
-    crate::test_support::assert_rejects_with_issue_la(
+fn itera_nested_range_clauses_make_every_binder_mutable() {
+    let unit = crate::test_support::analyze_ok(
         r"
 functio f() {
-    itera ab 0‥2, ab 0‥3 varia i, j { nota i }
+    itera ab 0‥2, ab 0‥3 varia i, j { nota i, j }
 }
 ",
-        "itera_nested_clause_unsupported",
     );
+    let body = unit
+        .hir
+        .as_ref()
+        .expect("hir")
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => function.body.as_ref(),
+            _ => None,
+        })
+        .expect("function body");
+    let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
+        panic!("expected outer loop expression");
+    };
+    let HirExpressionKind::Itera { mutable, body, .. } = &outer.kind else {
+        panic!("expected outer Itera, got {:?}", outer.kind);
+    };
+    assert!(*mutable);
+    let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
+        panic!("expected inner loop expression");
+    };
+    let HirExpressionKind::Itera { mutable, .. } = &inner.kind else {
+        panic!("expected inner Itera, got {:?}", inner.kind);
+    };
+    assert!(*mutable);
 }
 
 #[test]

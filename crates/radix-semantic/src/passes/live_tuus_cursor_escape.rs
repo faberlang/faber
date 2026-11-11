@@ -31,7 +31,7 @@ const ISSUE_RETURN: &str = "live_tuus_cursor_return";
 const ISSUE_STRUCT: &str = "live_tuus_cursor_struct";
 const ISSUE_REASSIGN: &str = "live_tuus_cursor_reassign";
 const ISSUE_COPY: &str = "live_tuus_cursor_copy";
-const ISSUE_CONVERSIO: &str = "live_tuus_cursor_conversio";
+const ISSUE_CONVERSION: &str = "live_tuus_cursor_conversio";
 const ISSUE_DIRECT_INITIALIZER: &str = "live_tuus_cursor_direct_initializer";
 const ISSUE_VALUE: &str = "live_tuus_cursor_value";
 
@@ -177,7 +177,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
             EscapeContext::Return => ISSUE_RETURN,
             EscapeContext::StructField => ISSUE_STRUCT,
-            EscapeContext::Conversio => ISSUE_CONVERSIO,
+            EscapeContext::Conversio => ISSUE_CONVERSION,
             _ => ISSUE_DIRECT_INITIALIZER,
         }
     }
@@ -188,7 +188,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
             EscapeContext::Return => ISSUE_RETURN,
             EscapeContext::StructField | EscapeContext::AggregateElement => ISSUE_STRUCT,
-            EscapeContext::Conversio => ISSUE_CONVERSIO,
+            EscapeContext::Conversio => ISSUE_CONVERSION,
             EscapeContext::AssignTarget => ISSUE_REASSIGN,
             _ => ISSUE_VALUE,
         }

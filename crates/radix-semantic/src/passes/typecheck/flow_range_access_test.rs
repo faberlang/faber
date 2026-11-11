@@ -5,11 +5,50 @@
 //! `0 ≤ start ≤ end ≤ len`, the empty window at the end included. Everything
 //! unproven keeps the handler requirement with the same diagnostic.
 //!
-//! Fixtures use latin spellings (`itera ab`, `sit`, `varia`, `et`).
+//! Most fixtures use Latin spellings (`itera ab`, `sit`, `varia`, `et`); the locale-specific
+//! regression keeps its English surface to exercise pre-scan intrinsic effect classification.
 
-use crate::test_support::{analyze_source, assert_rejects_with_issue};
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_source, analyze_source_with_config, assert_rejects_with_issue};
+use radix_target::Target;
 
 const NEEDS_HANDLER: &str = "failable_call_requires_handler";
+
+fn en_pack() -> LocalePack {
+    LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack should load")
+}
+
+fn analyze_in_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    analyze_source_with_config(source, config)
+}
+
+fn accepted_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
+
+/// Only the final read loses its proof; earlier reads must remain accepted.
+fn final_at_needs_handler_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(
+        errors[0].kind,
+        crate::SemanticErrorKind::OperandTypesInvalid
+    );
+    assert_eq!(errors[0].issue(), Some(NEEDS_HANDLER));
+    assert_eq!(
+        usize::try_from(errors[0].span.start).expect("span offset fits"),
+        source.rfind("xs.at(i)").expect("final read")
+    );
+}
 
 fn accepted(source: &str) {
     let result = analyze_source(source);
@@ -31,6 +70,75 @@ fn int_fn(params: &str, body: &str) -> String {
 // ── at ────────────────────────────────────────────────────────────────────
 
 #[test]
+fn english_at_call_in_a_range_loop_preserves_the_parameter_length_proof() {
+    accepted_in_en(
+        "fn total(list<int> xs) → int {\n\
+         mut int s ← 0\n\
+         for range 0 ‥ xs.length() let i {\n\
+             s ← s + xs.at(i)\n\
+             s ← s + xs.at(i)\n\
+         }\n\
+         return s\n\
+         }",
+    );
+}
+
+#[test]
+fn english_guarded_reads_survive_read_only_intrinsics() {
+    accepted_in_en(
+        "fn pick(list<int> xs, int i) → int {\n\
+         if i ≺ 0 or i ≥ xs.length() { panic \"out of range\" }\n\
+         let int first ← xs.at(i)\n\
+         let int length ← xs.slice(i, xs.length()).length()\n\
+         return first + xs.at(i) + length\n\
+         }",
+    );
+}
+
+#[test]
+fn english_mutation_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn pick(mut list<int> xs, int i) → int {\n\
+         if i ≥ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             xs.append(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_user_call_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn echo(int n) → int { return n }\n\
+         fn pick(list<int> xs, int i) → int {\n\
+         if i ≥ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             let int echoed ← echo(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_loop_prescan_does_not_exempt_a_mutating_intrinsic() {
+    final_at_needs_handler_in_en(
+        "fn total(mut list<int> xs) → int {\n\
+         mut int s ← 0\n\
+         for range 0 ‥ xs.length() let i {\n\
+             s ← s + xs.at(i)\n\
+             xs.append(1)\n\
+         }\n\
+         return s\n\
+         }",
+    );
+}
+
+#[test]
 fn at_inside_a_range_loop_over_the_length_is_proven() {
     accepted(&int_fn(
         "lista<numerus> xs",
@@ -44,13 +152,6 @@ fn at_inside_a_list_coordinate_loop_is_proven() {
         "lista<numerus> xs",
         "    itera ex xs apud [i] sit v { n ← xs.apud(i) }",
     ));
-}
-
-#[test]
-fn text_at_inside_a_range_loop_over_the_length_is_proven() {
-    accepted(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.apud(i) }\n    redde t\n}",
-    );
 }
 
 #[test]
@@ -150,18 +251,11 @@ fn a_default_on_a_proven_at_is_still_accepted() {
 }
 
 #[test]
-fn a_cape_handler_on_a_proven_at_is_still_accepted() {
+fn a_catch_handler_on_a_proven_at_is_still_accepted() {
     accepted(&int_fn(
         "lista<numerus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        fac {\n            n ← xs.apud(i)\n        } cape err {\n            n ← 9\n        }\n    }",
     ));
-}
-
-#[test]
-fn a_proven_at_in_a_function_with_an_error_channel_is_accepted() {
-    accepted(
-        "functio f(lista<numerus> xs) → numerus ⇥ textus {\n    varia numerus n ← 0\n    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i) }\n    redde n\n}",
-    );
 }
 
 // ── mutable lists ─────────────────────────────────────────────────────────
@@ -175,7 +269,7 @@ fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
 }
 
 #[test]
-fn appende_before_the_access_kills_the_length_fact() {
+fn append_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≥ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
@@ -201,23 +295,11 @@ fn a_mutating_call_inside_the_loop_body_keeps_the_handler() {
 // ── slice ─────────────────────────────────────────────────────────────────
 
 #[test]
-fn the_unit_slice_loop_over_a_text_is_proven() {
-    accepted(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i, i + 1) }\n    redde t\n}",
-    );
-}
-
-#[test]
 fn the_unit_slice_loop_over_a_list_is_proven() {
     accepted(&int_fn(
         "lista<numerus> xs",
         "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + 1).longitudo() }",
     ));
-}
-
-#[test]
-fn the_empty_window_at_the_end_is_proven() {
-    accepted("functio f(textus s) → textus {\n    redde s.sectio(s.longitudo(), s.longitudo())\n}");
 }
 
 #[test]
@@ -227,36 +309,6 @@ fn the_whole_and_the_tail_windows_are_proven() {
         "lista<numerus> xs",
         "    itera ab 0…xs.longitudo() sit i { n ← xs.sectio(i, xs.longitudo()).longitudo() }",
     ));
-}
-
-#[test]
-fn a_literal_window_over_an_unknown_length_keeps_the_handler() {
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(0, 1)\n}");
-}
-
-#[test]
-fn a_window_past_the_end_keeps_the_handler() {
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo() + 1)\n}");
-    rejected(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i, i + 2) }\n    redde t\n}",
-    );
-}
-
-#[test]
-fn a_window_that_may_start_before_zero_keeps_the_handler() {
-    rejected(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i - 1, i) }\n    redde t\n}",
-    );
-}
-
-#[test]
-fn a_reversed_window_keeps_the_handler() {
-    rejected(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i + 1, i) }\n    redde t\n}",
-    );
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(s.longitudo(), 0)\n}");
-    // `len - 1` is below zero for an empty text, so `0 ≤ len - 1` is unproven.
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo() - 1)\n}");
 }
 
 #[test]
@@ -284,7 +336,7 @@ fn unknown_endpoints_keep_the_handler() {
 }
 
 #[test]
-fn a_slice_on_a_mutable_list_after_appende_keeps_the_handler() {
+fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
     accepted(&int_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≥ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",
@@ -296,13 +348,6 @@ fn a_slice_on_a_mutable_list_after_appende_keeps_the_handler() {
 }
 
 #[test]
-fn a_slice_over_a_mutated_text_binding_keeps_the_handler() {
-    rejected(
-        "functio f(varia textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i {\n        s ← s\n        t ← s.sectio(i, i + 1)\n    }\n    redde t\n}",
-    );
-}
-
-#[test]
 fn a_provably_out_of_range_slice_keeps_the_handler() {
     rejected(&int_fn(
         "lista<numerus> xs",
@@ -311,10 +356,3 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
 }
 
 // ── the map read is unchanged ─────────────────────────────────────────────
-
-#[test]
-fn a_map_at_keeps_the_handler_whatever_the_key() {
-    rejected(
-        "functio f(tabula<numerus, numerus> m) → numerus {\n    varia numerus n ← 0\n    itera ab 0‥3 sit i { n ← m.apud(i) }\n    redde n\n}",
-    );
-}

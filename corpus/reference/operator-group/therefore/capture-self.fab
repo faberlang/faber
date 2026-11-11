@@ -8,8 +8,6 @@ syntax = "<signature> ∴ do { … }"
 related = ["∴", "clausura", "ego", "capture-field-write"]
 locale = "en"
 
-+++ base64 stdout sha256:6e21289058e85ccf3155d18a22f7e0a1cd942acc19a2cf7ccde27a38f0f2be0c
-Mgo0CjE0CjE0CisrKwo=
 +++ faber
 # =============================================================================
 # ∴ — A closure created in a method captures `self` and writes its fields; the caller sees the change.
@@ -54,3 +52,6 @@ main {
     print c.n
     print c.log
 }
+
++++ base64 stdout sha256:6e21289058e85ccf3155d18a22f7e0a1cd942acc19a2cf7ccde27a38f0f2be0c
+Mgo0CjE0CjE0CisrKwo=

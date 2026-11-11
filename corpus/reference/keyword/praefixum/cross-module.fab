@@ -9,10 +9,6 @@ syntax = "const <type> <name> = comptime { … return <namespace>.<CONST> + <exp
 related = ["praefixum", "importa"]
 locale = "en"
 
-+++ text stdout
-6
-7
-
 +++ faber
 # =============================================================================
 # praefixum — cross-module comptime initializers
@@ -53,3 +49,7 @@ main {
     print A
     print B
 }
+
++++ text stdout
+6
+7

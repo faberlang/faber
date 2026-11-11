@@ -11,14 +11,6 @@ aliases = ["let", "mutable"]
 related = ["fixum", "←", "↑"]
 locale = "en"
 
-+++ text stdout
-0
-1
-11
-Salve, Mundus!
-30
-Vale
-
 +++ faber
 # =============================================================================
 # varia — Declares a mutable binding.
@@ -72,3 +64,11 @@ main {
     nuntius ← "Vale"
     print nuntius
 }
+
++++ text stdout
+0
+1
+11
+Salve, Mundus!
+30
+Vale

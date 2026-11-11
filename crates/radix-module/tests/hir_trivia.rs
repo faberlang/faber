@@ -165,7 +165,7 @@ fn comment_before_top_level_item_attaches_to_item_owner() {
 }
 
 #[test]
-fn comment_before_genus_field_attaches_to_member_owner() {
+fn comment_before_class_field_attaches_to_member_owner() {
     let source = "genus Persona {\n  # before field\n  varia textus nomen\n}\n";
     let (lowered, errors, interner) = lower_source(source);
     assert!(errors.is_empty(), "lower failed: {errors:?}");
@@ -190,7 +190,7 @@ fn comment_before_genus_field_attaches_to_member_owner() {
 }
 
 #[test]
-fn comment_before_genus_method_attaches_to_member_owner() {
+fn comment_before_class_method_attaches_to_member_owner() {
     let source = "genus Persona {\n  # before method\n  functio saluta() → vacuum { }\n}\n";
     let (lowered, errors, interner) = lower_source(source);
     assert!(errors.is_empty(), "lower failed: {errors:?}");
@@ -215,7 +215,7 @@ fn comment_before_genus_method_attaches_to_member_owner() {
 }
 
 #[test]
-fn comment_before_implendum_method_attaches_to_member_owner() {
+fn comment_before_interface_method_attaches_to_member_owner() {
     let source = "implendum Forma {\n  # before method\n  functio ping() → vacuum\n}\n";
     let (lowered, errors, interner) = lower_source(source);
     assert!(errors.is_empty(), "lower failed: {errors:?}");
@@ -354,7 +354,7 @@ fn synthesized_entry_block_carries_no_structural_end() {
 // =============================================================================
 
 #[test]
-fn comment_before_genus_close_attaches_as_class_end_trivia() {
+fn comment_before_class_close_attaches_as_class_end_trivia() {
     // MT-U2 (parser 0976d628a): a full-line comment before a genus's closing
     // `}` is a legal attachment point — the parser retains it as
     // `ClassDecl.end_trivia` (mirroring `BlockStmt::end_trivia`), so the

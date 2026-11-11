@@ -42,7 +42,7 @@ type ExpectedListShape = (TypeId, Option<radix_types::IndexId>, Option<TypeId>);
 pub(super) const ISSUE_RANGED_LIST_LENGTH_OUT_OF_RANGE: &str = "ranged_list_length_out_of_range";
 
 /// Diagnostic issue for a spread operand that is not a dynamic, bounded, or ranged list.
-const ISSUE_ARRAY_SPREAD_REQUIRES_LISTA: &str = "array_spread_requires_lista";
+const ISSUE_ARRAY_SPREAD_REQUIRES_LIST: &str = "array_spread_requires_lista";
 /// Diagnostic issue for a shape-inference element used in an ordinary array literal.
 pub(super) const ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT: &str =
     "tensor_shape_hole_requires_shape_argument";
@@ -824,7 +824,7 @@ impl TypeChecker<'_> {
             };
             let ty = if spread {
                 // Exact-bound literals intern as `BoundedArray`; spreading
-                // one extracts its element just like an unbounded lista
+                // one extracts its element just like an unbounded list
                 // (mirrors `check_verte_array_target`).
                 let spread_element =
                     if let Type::Array(inner) = self.types.get(self.resolve_inferred_type(ty)) {
@@ -835,7 +835,7 @@ impl TypeChecker<'_> {
                     {
                         *element
                     } else {
-                        self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LISTA, expr.span);
+                        self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
                         self.error_type
                     };
                 // Promote an assignable copied element to the expected element type before

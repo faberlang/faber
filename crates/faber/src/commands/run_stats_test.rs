@@ -147,6 +147,28 @@ fn framed_artifact(stdout: &[u8]) -> (Vec<u8>, RunStatsArtifact) {
 }
 
 #[test]
+fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
+    let artifact = fixture_artifact().with_engine(
+        "runner",
+        Some("clif-jit declined: @ cli entry".to_owned()),
+        Some(super::run_stats::KernelEngineMetadata {
+            engine: "cpu".to_owned(),
+            workers: 4,
+            partitions: 2,
+        }),
+    );
+    let encoded = run_stats::encode(&artifact).expect("encode engine metadata");
+    let value: Value = serde_json::from_str(&encoded).expect("engine metadata JSON");
+    assert_eq!(value["host_engine"], "runner");
+    assert_eq!(value["decline_reason"], "clif-jit declined: @ cli entry");
+    assert_eq!(value["kernel_engine"], "cpu");
+    assert_eq!(value["workers"], 4);
+    assert_eq!(value["partitions"], 2);
+    let decoded: RunStatsArtifact = serde_json::from_str(&encoded).expect("round trip");
+    assert_eq!(decoded, artifact);
+}
+
+#[test]
 fn civil_date_converts_negative_zero_and_positive_day_counts() {
     let cases = [
         (-719_893, (-1, 1, 1)),
@@ -252,6 +274,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         uploaded_bytes: 64,
         downloaded_bytes: 32,
         runtime: run_stats::DeviceRuntimeMetadata {
+            cpu_launch_count: 0,
+            gpu_launch_count: 4,
             launch_count: 4,
             command_submit_count: 5,
             blocking_wait_count: 6,
@@ -301,6 +325,18 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["host_fresh_output_bytes"], 96);
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
+    assert_eq!(value["device"]["runtime"]["cpu_launch_count"], 0);
+    assert_eq!(value["device"]["runtime"]["gpu_launch_count"], 4);
+    assert_eq!(value["device"]["runtime"]["launch_count"], 4);
+    assert_eq!(
+        value["device"]["runtime"]["cpu_launch_count"]
+            .as_u64()
+            .unwrap()
+            + value["device"]["runtime"]["gpu_launch_count"]
+                .as_u64()
+                .unwrap(),
+        value["device"]["runtime"]["launch_count"].as_u64().unwrap()
+    );
     assert_eq!(value["device"]["runtime"]["buffer_alloc_count"], 3);
     assert_eq!(value["device"]["runtime"]["buffer_release_count"], 1);
     assert_eq!(value["device"]["runtime"]["buffer_pool_hits"], 9);
@@ -324,6 +360,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     runtime.remove("buffer_pool_hits");
     runtime.remove("buffer_pool_buffers");
     runtime.remove("buffer_pool_bytes");
+    runtime.remove("cpu_launch_count");
+    runtime.remove("gpu_launch_count");
     value["device"]["runtime"]
         .as_object_mut()
         .expect("runtime object")
@@ -430,6 +468,7 @@ fn package_metadata_uses_manifest_name_and_relative_entry() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
     let (_dir, package) = write_package("success", "main { print 42 }\n");
     let plain = run_faber(&package, &[]);
@@ -477,6 +516,7 @@ fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
     let (_dir, package) = write_package(
         "runtime-error",
@@ -502,6 +542,7 @@ fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn pre_execution_and_single_source_failures_emit_no_artifact() {
     let (_compile_dir, compile_package) =
         write_package("compile-error", "main { print missing }\n");
@@ -558,6 +599,7 @@ fn pre_execution_and_single_source_failures_emit_no_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
     let (_dir, package) = write_package("consumer", CONSUMER_FIXTURE);
     let plain = run_faber(&package, &[]);
@@ -644,6 +686,7 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn device_refusal_is_observed_before_launch_with_no_artifact() {
     const DEVICE_REFUSALS: [&str; 2] = ["E_DEVICE_NONE_ADMITTED", "E_DEVICE_UNAVAILABLE"];
 
@@ -943,6 +986,8 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         uploaded_bytes: 4,
         downloaded_bytes: 4,
         runtime: run_stats::DeviceRuntimeMetadata {
+            cpu_launch_count: 1,
+            gpu_launch_count: 0,
             launch_count: 1,
             command_submit_count: 1,
             blocking_wait_count: 1,
@@ -1011,6 +1056,8 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
         ..SpanStats::default()
     };
     let runtime = |span| run_stats::DeviceRuntimeMetadata {
+        cpu_launch_count: 0,
+        gpu_launch_count: 4,
         launch_count: 4,
         command_submit_count: 1,
         blocking_wait_count: 1,

@@ -9,9 +9,6 @@ syntax = "let string print ← \"print\"; print print"
 related = ["nota", "fixum"]
 locale = "en"
 
-+++ text stdout
-print
-
 +++ faber
 # =============================================================================
 # keyword-as-ident — binding named `print`
@@ -43,3 +40,6 @@ main {
     let string print ← "print"
     print print
 }
+
++++ text stdout
+print

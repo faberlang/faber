@@ -3,6 +3,15 @@ use crate::test_support::analyze_source_for_target_la;
 use radix_target::Target;
 
 #[test]
+fn concrete_tuple_accepts_reused_literal_dimension_handles() {
+    let mut types = TypeTable::default();
+    let dimension = types.intern_index(IndexExpr::Literal(8));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dimension, dimension]));
+
+    assert!(concrete_index(shape, &types, &mut FxHashSet::default()));
+}
+
+#[test]
 fn concrete_shape_call_gets_a_pre_air_instance() {
     let fixture = analyze_source_for_target_la(
         r#"
@@ -48,7 +57,7 @@ incipit {
         instance
             .body
             .as_ref()
-            .is_some_and(|body| !contains_itera(body)),
+            .is_some_and(|body| !contains_iteration(body)),
         "instance was unrolled"
     );
 }
@@ -150,7 +159,7 @@ incipit {
                 function
                     .body
                     .as_ref()
-                    .is_some_and(|body| contains_itera(body))
+                    .is_some_and(|body| contains_iteration(body))
             })
             .count(),
         1,
@@ -215,7 +224,7 @@ incipit {
     );
 }
 
-fn contains_itera(block: &radix_hir::HirBlock) -> bool {
+fn contains_iteration(block: &radix_hir::HirBlock) -> bool {
     struct Find(bool);
     impl HirVisitor for Find {
         fn visit_expr(&mut self, expr: &HirExpression) {

@@ -174,6 +174,65 @@ fn decode_checks_cli_argument_defaults() {
 }
 
 #[test]
+fn decode_accepts_host_path_to_declared_backward_companion() {
+    use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
+    let mut artifact = stub_artifact();
+    artifact.radix_lanes.push(RadixLaneEntryWire {
+        def_id: DefId(0),
+        lane: RadixLaneWire::Air,
+        backward: Some(RadixBackwardWire {
+            companion_name: Symbol(0),
+            companion_def_id: DefId(radix_types::COMPANION_DEF_ID_FLAG),
+            selected_params: None,
+        }),
+    });
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        Vec::new(),
+        Some(Box::new(HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(DefId(radix_types::COMPANION_DEF_ID_FLAG)),
+            ty: None,
+            span: Span::default(),
+        })),
+        Span::default(),
+    ));
+
+    let bytes = encode(&artifact).expect("declared companion path must encode");
+    let decoded = decode(&bytes).expect("declared companion path must decode");
+    let reemitted = encode(&decoded).expect("decoded companion path must re-emit");
+    decode(&reemitted).expect("re-emitted companion path must decode");
+}
+
+#[test]
+fn decode_rejects_host_path_to_undeclared_backward_companion() {
+    let mut artifact = stub_artifact();
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        Vec::new(),
+        Some(Box::new(HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(DefId(radix_types::COMPANION_DEF_ID_FLAG)),
+            ty: None,
+            span: Span::default(),
+        })),
+        Span::default(),
+    ));
+
+    let err = decode(&encode(&artifact).expect("encode artifact"))
+        .expect_err("undeclared companion path must fail validation");
+    assert!(
+        matches!(
+            err,
+            crate::error::HirArtifactError::DanglingIndex {
+                kind: "DefId",
+                index: radix_types::COMPANION_DEF_ID_FLAG,
+                ..
+            }
+        ),
+        "unexpected rejection: {err:?}"
+    );
+}
+
+#[test]
 fn decode_accepts_synthesized_backward_companion_identity() {
     use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
     let mut artifact = stub_artifact();
@@ -512,8 +571,7 @@ fn authored_type_artifact() -> crate::artifact::HirArtifact {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: Span::default(),
             },
@@ -528,8 +586,7 @@ fn authored_type_artifact() -> crate::artifact::HirArtifact {
                     is_await: false,
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: radix_hir::HirLocalSize::None,
                 }),
                 span: Span::default(),
             },
@@ -638,8 +695,7 @@ fn zero_arg_array_artifact(element: Type) -> crate::artifact::HirArtifact {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -735,8 +791,7 @@ fn imported_alias_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -866,8 +921,7 @@ fn bounded_octeti_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -996,8 +1050,7 @@ fn generic_alias_named_form_artifact(child: Type) -> crate::artifact::HirArtifac
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -1115,8 +1168,7 @@ fn transparent_tensor_record_alias_artifact(witness_width: u64) -> crate::artifa
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -1213,8 +1265,7 @@ fn generic_alias_type_artifact(element: Type) -> crate::artifact::HirArtifact {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -1570,11 +1621,19 @@ fn unresolved_authored_type_id_fails_closed() {
 }
 
 #[test]
-fn hole_at_non_hole_type_slot_fails_closed() {
+fn inferred_parameter_hole_type_slot_loads() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::Infer;
+    crate::decode(&crate::encode(&artifact).expect("encode"))
+        .expect("an inferred parameter with a finalized witness must load");
+}
+
+#[test]
+fn hole_at_non_hole_type_slot_fails_closed() {
+    let mut artifact = authored_type_artifact();
+    artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::UnionHole;
     let err = crate::decode(&crate::encode(&artifact).expect("encode"))
-        .expect_err("parameter hole must fail closed");
+        .expect_err("union hole on a parameter must fail closed");
     assert!(matches!(
         err,
         crate::error::HirArtifactError::InvalidPresentation {
@@ -1604,7 +1663,7 @@ fn hole_at_non_hole_type_slot_fails_closed() {
 #[test]
 fn closure_parameter_hole_type_slot_loads() {
     let mut artifact = stub_artifact();
-    let mut types = TypeTable::new();
+    let types = TypeTable::new();
     let ty = types.primitive(Primitive::Numerus);
     artifact.types = types.snapshot();
     let param_def = DefId(USER_DEF_ID_BASE + 2);
@@ -1740,7 +1799,7 @@ fn call_shape_relation_marked_function_boundary_fails_closed() {
 
 /// Type-param validation is shared by every HIR owner that declares them; a
 /// generic constraint naming an out-of-arena `TypeId` fails closed through
-/// the shared DanglingIndex path.
+/// the shared `DanglingIndex` path.
 #[test]
 fn dangling_type_param_constraint_fails_closed() {
     let mut artifact = stub_artifact();
@@ -1777,7 +1836,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
     use radix_types::{FuncSig, GenericParamDescriptor, GenericParamSort, TypeParamConstraint};
 
     let mut artifact = stub_artifact();
-    let mut types = TypeTable::new();
+    let types = TypeTable::new();
     let ret = types.primitive(Primitive::Numerus);
     artifact.types = types.snapshot();
     artifact.resolver = ResolverSnapshot {
@@ -1837,7 +1896,7 @@ fn function_export_valid_generic_param_name_loads() {
     use radix_types::{FuncSig, GenericParamDescriptor, GenericParamSort, TypeParamConstraint};
 
     let mut artifact = stub_artifact();
-    let mut types = TypeTable::new();
+    let types = TypeTable::new();
     let ret = types.primitive(Primitive::Numerus);
     artifact.types = types.snapshot();
     artifact.resolver = ResolverSnapshot {
@@ -1894,7 +1953,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         let mut types = TypeTable::new();
         let target = types.intern(Type::Primitive(Primitive::Numerus));
         artifact.types = types.snapshot();
-        let conversio = HirExpression {
+        let conversion_expr = HirExpression {
             id: HirId(1),
             kind: HirExpressionKind::Conversio {
                 source: Box::new(lit(2, 0)),
@@ -1910,7 +1969,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         stub_function(&mut artifact).body = Some(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Expr(conversio),
+                kind: HirStatementKind::Expr(conversion_expr),
                 span: Span::default(),
             }],
             None,
@@ -2181,8 +2240,7 @@ fn conversation_artifact(
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: radix_hir::HirLocalSize::None,
             }),
             span: Span::default(),
         }],
@@ -2236,9 +2294,9 @@ fn typed_child(ty: TypeId) -> radix_hir::HirTypeFormArg {
 
 /// Load one conversation artifact, surfacing the loader error.
 fn load_conversation(
-    artifact: crate::artifact::HirArtifact,
+    artifact: &crate::artifact::HirArtifact,
 ) -> Result<(), crate::error::HirArtifactError> {
-    decode(&encode(&artifact).expect("encode conversation artifact")).map(|_| ())
+    decode(&encode(artifact).expect("encode conversation artifact")).map(|_| ())
 }
 
 #[test]
@@ -2254,7 +2312,7 @@ fn conversation_typed_form_pairs_the_bare_carrier() {
             vec![typed_child(opener), typed_child(reply)],
         )
     });
-    load_conversation(artifact).expect("a typed conversation form must validate");
+    load_conversation(&artifact).expect("a typed conversation form must validate");
 }
 
 #[test]
@@ -2264,7 +2322,7 @@ fn conversation_bare_form_pairs_the_bare_carrier() {
     let artifact = conversation_artifact(Some(CONVERSATION), |_| {
         (Type::Struct(CONVERSATION), Vec::new())
     });
-    load_conversation(artifact).expect("a bare conversation form must validate");
+    load_conversation(&artifact).expect("a bare conversation form must validate");
 }
 
 #[test]
@@ -2275,7 +2333,7 @@ fn conversation_form_with_wrong_arity_fails_closed() {
             (Type::Struct(CONVERSATION), vec![typed_child(int); arity])
         });
         let err =
-            load_conversation(artifact).expect_err("a wrong conversation arity must fail closed");
+            load_conversation(&artifact).expect_err("a wrong conversation arity must fail closed");
         assert!(
             matches!(
                 err,
@@ -2299,8 +2357,8 @@ fn conversation_form_with_non_type_child_fails_closed() {
             vec![typed_child(int), radix_hir::HirTypeFormArg::Size(size)],
         )
     });
-    let err =
-        load_conversation(artifact).expect_err("a non-type conversation argument must fail closed");
+    let err = load_conversation(&artifact)
+        .expect_err("a non-type conversation argument must fail closed");
     assert!(
         matches!(
             err,
@@ -2323,7 +2381,7 @@ fn conversation_form_with_dangling_child_fails_closed() {
         )
     });
     let err =
-        load_conversation(artifact).expect_err("a dangling conversation child must fail closed");
+        load_conversation(&artifact).expect_err("a dangling conversation child must fail closed");
     assert!(
         matches!(
             err,
@@ -2346,7 +2404,7 @@ fn conversation_form_under_another_constructor_fails_closed() {
                 vec![typed_child(int), typed_child(int)],
             )
         });
-        let err = load_conversation(artifact)
+        let err = load_conversation(&artifact)
             .expect_err("an unrecorded conversation constructor must fail closed");
         assert!(
             matches!(
@@ -2372,7 +2430,7 @@ fn conversation_form_with_a_non_carrier_witness_fails_closed() {
             vec![typed_child(int), typed_child(int)],
         )
     });
-    let err = load_conversation(artifact)
+    let err = load_conversation(&artifact)
         .expect_err("a non-carrier conversation witness must fail closed");
     assert!(
         matches!(
@@ -2393,7 +2451,7 @@ fn conversation_metadata_without_a_carrier_fails_closed() {
     let artifact = conversation_artifact(Some(CARRIERLESS), |_| {
         (Type::Struct(CONVERSATION), Vec::new())
     });
-    let err = load_conversation(artifact)
+    let err = load_conversation(&artifact)
         .expect_err("carrierless conversation metadata must fail closed");
     assert!(
         matches!(
@@ -2415,7 +2473,7 @@ fn conversation_metadata_with_a_dangling_definition_fails_closed() {
         (Type::Struct(CONVERSATION), Vec::new())
     });
     let err =
-        load_conversation(artifact).expect_err("dangling conversation metadata must fail closed");
+        load_conversation(&artifact).expect_err("dangling conversation metadata must fail closed");
     assert!(
         matches!(
             err,
@@ -2442,7 +2500,7 @@ fn unrelated_named_type_with_extra_arguments_fails_closed() {
         path: vec![Symbol(2)],
     };
     let err =
-        load_conversation(artifact).expect_err("extra arguments on a named type must fail closed");
+        load_conversation(&artifact).expect_err("extra arguments on a named type must fail closed");
     assert!(
         matches!(
             err,
@@ -2543,7 +2601,7 @@ fn imported_device_contract_integrity_rejects_duplicates_dangling_and_empty_bodi
 
 /// A required interface signature is a definition site on the wire: the
 /// eligibility report carries one row per interface method keyed by that
-/// method's def_id. The def registry must know the id, or the report row is
+/// method's `def_id`. The def registry must know the id, or the report row is
 /// falsely rejected as a dangling reference (the live pipeline hit this as a
 /// `LOAD ERROR: dangling DefId` on any module declaring an implendum).
 #[test]
@@ -2623,11 +2681,9 @@ fn ordinary_eligibility_contract_survives_fhir_without_authored_device_role() {
         decoded.resolver.file_interfaces,
         artifact.resolver.file_interfaces
     );
-    assert!(
-        decoded.resolver.file_interfaces[0]
-            .1
-            .device_contracts
-            .is_empty()
+    assert_eq!(
+        decoded.resolver.file_interfaces[0].1.device_contracts,
+        Vec::new()
     );
 }
 
@@ -2644,7 +2700,7 @@ fn ordinary_eligibility_contract_rejects_malformed_members_bodies_and_signatures
             2 => interface.exports.clear(),
             3 => {
                 interface.eligibility_contracts[0].1.body =
-                    crate::artifact::DeviceBodyChannelWire::Missing
+                    crate::artifact::DeviceBodyChannelWire::Missing;
             }
             4 => {
                 interface.eligibility_contracts[0].1.body =

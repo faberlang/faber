@@ -2256,7 +2256,10 @@ fn transplant_data_member(
             .konst
             .statica
             .as_ref()
-            .map(|_| radix_module::hir::HirStatic { authored: None }),
+            .map(|statica| radix_module::hir::HirStatic {
+                authored: None,
+                size_decl: statica.size_decl,
+            }),
     };
     Ok(HirItem {
         annotations: Vec::new(),

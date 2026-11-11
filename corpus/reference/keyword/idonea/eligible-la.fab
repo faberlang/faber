@@ -9,10 +9,6 @@ syntax = "fac idonea <block> cape <name> <block> dum <condition>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "la"
 
-+++ text stdout
-7
-2
-
 +++ faber
 # Latin uses the same contextual canonical identity.
 incipit {
@@ -26,3 +22,7 @@ incipit {
     } dum i ≺ 2
     nota i
 }
+
++++ text stdout
+7
+2

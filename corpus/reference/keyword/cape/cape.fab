@@ -11,9 +11,6 @@ aliases = ["catch"]
 related = ["fac", "iace", "⇥"]
 locale = "en"
 
-+++ text stdout
-attempt 1
-
 +++ faber
 # =============================================================================
 # cape — Starts a catch block.
@@ -56,3 +53,6 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+attempt 1

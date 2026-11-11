@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 functio gradus(numerus x) → numerus {
     si x ≻ 0 ergo redde x
     sin x ≡ 0 ergo redde 0

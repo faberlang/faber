@@ -52,7 +52,7 @@ fn display_helpers_match_runtime_text() {
 }
 
 #[test]
-fn instans_rfc3339_round_trips_at_each_precision() {
+fn instant_rfc3339_round_trips_at_each_precision() {
     let wire = "1979-05-27T07:32:00Z";
     for (praecisio, expected) in [
         (InstansPraecisio::Secunda, "1979-05-27T07:32:00Z"),
@@ -66,13 +66,13 @@ fn instans_rfc3339_round_trips_at_each_precision() {
 }
 
 #[test]
-fn instans_from_rfc3339_rejects_malformed() {
+fn instant_from_rfc3339_rejects_malformed() {
     assert!(Instans::from_rfc3339("not a date", InstansPraecisio::Secunda).is_none());
     assert!(Instans::from_rfc3339("1979-05-27", InstansPraecisio::Secunda).is_none());
 }
 
 #[test]
-fn instans_epoch_integer_interprets_precision_units() {
+fn instant_epoch_integer_interprets_precision_units() {
     // One second at second-precision.
     let s = Instans::from_epoch_integer(1, InstansPraecisio::Secunda);
     assert_eq!(s.to_rfc3339(), "1970-01-01T00:00:01Z");
@@ -82,7 +82,7 @@ fn instans_epoch_integer_interprets_precision_units() {
 }
 
 #[test]
-fn instans_ad_praecisionem_truncates_when_narrowing() {
+fn instant_precision_conversion_truncates_when_narrowing() {
     let fine =
         Instans::from_rfc3339("1979-05-27T07:32:00.987654321Z", InstansPraecisio::Nanosecunda).expect("nanos parse");
     let coarse = fine.ad_praecisionem(InstansPraecisio::Secunda);
@@ -110,7 +110,7 @@ fn frame_status_terminal_and_content_classification_matches_runtime() {
 }
 
 #[test]
-fn instans_compares_at_coarser_precision() {
+fn instant_compares_at_coarser_precision() {
     let a = Instans::from_rfc3339("1979-05-27T07:32:00.5Z", InstansPraecisio::Millisecunda).unwrap();
     let b = Instans::from_rfc3339("1979-05-27T07:32:00Z", InstansPraecisio::Secunda).unwrap();
     // At second precision the half-second vanishes: equal.
@@ -134,7 +134,7 @@ fn tensor_dim_non_negative_rejects_large_negative() {
 }
 
 #[test]
-fn display_fractus_whole_number_shows_decimal() {
+fn display_float_whole_number_shows_decimal() {
     assert_eq!(display_fractus(0.0_f64), "0.0");
     assert_eq!(display_fractus(-3.0_f64), "-3.0");
 }

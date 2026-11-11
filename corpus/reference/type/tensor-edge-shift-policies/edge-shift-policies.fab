@@ -8,14 +8,6 @@ summary = "Negative, zero, large and rank-2 shifts resolve edges under clamp, co
 related = ["tensor", "edge", "shift"]
 locale = "en"
 
-+++ text stdout
-[1.0, 1.0, 2.0, 3.0]
-[9.0, 9.0, 1.0, 2.0]
-[2.0, 3.0, 4.0, 1.0]
-[1.0, 2.0, 3.0, 4.0]
-[3.0, 4.0, 1.0, 2.0]
-[2.0, 0.0, 4.0, 0.0]
-
 +++ faber
 main {
     let tf32[4] base ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
@@ -34,3 +26,11 @@ main {
     print grid_wrapped.flatten()
     print grid_filled.flatten()
 }
+
++++ text stdout
+[1.0, 1.0, 2.0, 3.0]
+[9.0, 9.0, 1.0, 2.0]
+[2.0, 3.0, 4.0, 1.0]
+[1.0, 2.0, 3.0, 4.0]
+[3.0, 4.0, 1.0, 2.0]
+[2.0, 0.0, 4.0, 0.0]

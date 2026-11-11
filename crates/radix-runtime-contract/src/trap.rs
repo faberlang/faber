@@ -67,6 +67,12 @@ pub fn trap_line(text: &str) -> String {
 /// byte-identical across routes. The strings are the whole visible surface —
 /// no route may reword, re-case, or append to one.
 pub mod text {
+    /// A successful non-null assertion was made on `nihil`.
+    pub const UNWRAP_OF_NIHIL: &str = "unwrap of nihil";
+
+    /// A failed assertion without a custom message.
+    pub const ASSERTION_FAILED: &str = "assertion failed";
+
     /// An exact intermediate or a checked operation left its range.
     pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
 
@@ -275,7 +281,7 @@ pub fn fault_code_kind(code: &str) -> Option<TrapKind> {
 #[must_use]
 pub fn abort_exit_class(reason: &str) -> u8 {
     let kind = reason
-        .split_once(' ')
+        .split_once(char::is_whitespace)
         .and_then(|(code, _)| fault_code_kind(code))
         .unwrap_or(TrapKind::ProgramLogic);
     exit_class(kind)

@@ -9,12 +9,6 @@ syntax = "dum <condition> <block>"
 related = ["dum", "functio"]
 locale = "en"
 
-+++ text stdout
-5! ← 120
-10! ← 3628800
-potentia post 100: 128
-potentia post 1000: 1024
-
 +++ faber
 # =============================================================================
 # dum — While loops inside function bodies.
@@ -65,3 +59,9 @@ main {
     print "potentia post 100: §"(potentia(100))
     print "potentia post 1000: §"(potentia(1000))
 }
+
++++ text stdout
+5! ← 120
+10! ← 3628800
+potentia post 100: 128
+potentia post 1000: 1024

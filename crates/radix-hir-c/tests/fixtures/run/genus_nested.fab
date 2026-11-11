@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Genera that hold a list, a boolean and another genus; display recurses,
 # a method builds text in the arena, and a genus passed to a function is the
@@ -11,7 +12,7 @@ class Tag {
 
 class Item {
     mut int id = 0
-    mut Tag tag = { label = "default" }
+    mut Tag tag = _ { label = "default" }
     mut list<int> counts = empty
 
     fn describe() → string {
@@ -19,14 +20,14 @@ class Item {
     }
 }
 
-fn heat(mut Item item) {
+fn heat(mut Item item) → void {
     item.tag.hot ← true
     item.counts.append(item.id * 10)
 }
 
 main {
-    mut Item a ← { id = 1, tag = { label = "x\ty", hot = false } }
-    mut Item b ← { id = 2 }
+    mut Item a ← _ { id = 1, tag = _ { label = "x\ty", hot = false } }
+    mut Item b ← _ { id = 2 }
     heat(mut a)
     heat(mut a)
     print a

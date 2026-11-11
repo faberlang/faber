@@ -2,7 +2,7 @@
 //!
 //! These proofs require Racket and are explicit so ordinary CLI tests do not
 //! silently skip the runtime assertions on hosts without that toolchain.
-//! Run them with `cargo test -p faber --test corpus_sexp_traps_test -- --ignored`.
+//! Run them with `cargo test -p faber --test integration corpus_sexp_traps_test:: -- --ignored`.
 
 #![cfg(feature = "mir-sexp")]
 

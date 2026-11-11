@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-clock-ok
-
 +++ faber
 # Clock conformance through the direct tempus route boundary.
 
@@ -14,3 +11,6 @@ main {
     assert after ≥ before
     print "clock-ok"
 }
+
++++ text stdout
+clock-ok

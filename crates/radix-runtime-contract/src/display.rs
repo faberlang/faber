@@ -58,7 +58,7 @@ impl FractusDisplay for f64 {
     }
 }
 
-/// Render a `fractus` with the Faber display contract: a zero fraction
+/// Render a `float` with the Faber display contract: a zero fraction
 /// prints through [`FractusDisplay::display_whole`], anything else (fractions,
 /// infinities, NaN) prints through the native `to_string`.
 pub fn display_fractus<T: FractusDisplay>(value: T) -> String {
@@ -77,7 +77,7 @@ pub fn display_bivalens(value: bool, tokens: &DisplayTokens) -> &str {
     if value { &tokens.true_ } else { &tokens.false_ }
 }
 
-/// Pass through a `textus` payload. The identity is deliberate: it keeps the
+/// Pass through a `text` payload. The identity is deliberate: it keeps the
 /// runner's display dispatch shaped like the runtime display contract, which
 /// has a hook for every scalar kind, even where no transformation is needed.
 #[must_use]

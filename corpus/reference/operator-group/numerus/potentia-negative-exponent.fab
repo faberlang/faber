@@ -9,11 +9,6 @@ syntax = "<numerus>.power(<numerus>)"
 related = ["numerus", "fractus", "wrapping"]
 locale = "en"
 
-+++ text stdout
-1024
-1
-0.5
-
 +++ faber
 # =============================================================================
 # numerus — An integer power never has a negative exponent.
@@ -57,3 +52,8 @@ main {
     print 2.power(minus())
     print 99
 }
+
++++ text stdout
+1024
+1
+0.5

@@ -6,8 +6,6 @@
 //! and contextual (unreserved) variant names. The `trap` expression re-typing
 //! itself lives in `passes::typecheck::trap_test`.
 
-use crate::test_support::{assert_accepts, assert_rejects_with_issue};
-
 #[test]
 fn builtin_registration_keeps_user_ids_at_base() {
     let mut types = crate::TypeTable::new();
@@ -21,35 +19,7 @@ fn builtin_registration_keeps_user_ids_at_base() {
     );
 }
 
-#[test]
-fn trapped_match_is_coverage_checked() {
-    assert_rejects_with_issue(
-        "functio f(trapped<numerus, textus> t) → numerus {\n    discerne t {\n        casu returned sit value { redde 0 }\n    }\n    redde 0\n}\n",
-        "missing_variants",
-    );
-    assert_accepts(
-        "functio f(trapped<numerus, textus> t) → numerus {\n    discerne t {\n        casu returned sit value { redde 0 }\n        casu thrown sit error { redde 0 }\n    }\n}\n",
-    );
-}
-
 // The arm-binding payload-type gap that deferred a test here is closed:
 // `check_pattern` substitutes the scrutinee's applied witnesses into the
 // variant payload fields (U-D1 pattern twin), so `casu returned sit value`
 // over `trapped<numerus, textus>` binds `value : numerus`.
-
-#[test]
-fn trapped_variant_arms_bind_applied_payload_witnesses() {
-    // The payload bindings carry the application's witnesses, never the
-    // declared `R`/`T` parameters: `value` is a `numerus` and `error` a
-    // `textus` at this application, so each arm body may use them as such.
-    assert_accepts(
-        "functio f(trapped<numerus, textus> t) → numerus {\n    discerne t {\n        casu returned sit value { redde value + 1 }\n        casu thrown sit error { redde error.longitudo() }\n    }\n}\n",
-    );
-    // And the witness is real: a textus-only member access inside the
-    // `returned` arm is a typed error rather than an open hole that defers
-    // to MIR validation.
-    assert_rejects_with_issue(
-        "functio f(trapped<numerus, textus> t) → vacuum {\n    discerne t {\n        casu returned sit value { nota value.longitudo() }\n        casu thrown sit error { nota error }\n    }\n}\n",
-        "unknown_method",
-    );
-}

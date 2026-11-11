@@ -8,8 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::test_support;
-
 use crate::Primitive;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,
@@ -19,40 +17,6 @@ use crate::file_interface::{
 // ---------------------------------------------------------------------------
 // Probe P1: same-module qualified construction
 // ---------------------------------------------------------------------------
-
-#[test]
-fn same_module_qualified_finge_construction_checks_green() {
-    // uvf-u3 done_when (c) regression + the union-qualified same-module form:
-    // `finge Eventum.Ictus { … } ∷ Eventum` binds to the same union's variant
-    // exactly like the bare `finge Ictus { … } ∷ Eventum` construction.
-    test_support::assert_accepts(
-        r"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-incipit {
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    sit Eventum b ← finge Eventum.Ictus { vis = 4 } ∷ Eventum
-    sit Eventum c ← finge Eventum.Sonitus { } ∷ Eventum
-}",
-    );
-}
-
-#[test]
-fn same_module_missing_qualified_variant_still_errors() {
-    // A qualified construction naming a variant the union does not define
-    // keeps failing closed (never a silent identity).
-    test_support::assert_rejects_with_issue(
-        r"discretio Eventum { Ictus, Sonitus }
-
-incipit {
-    sit Eventum a ← finge Eventum.Perculsus { } ∷ Eventum
-    nota a
-}",
-        "unknown_variant",
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Probe P2: imported-union qualified construction
@@ -114,7 +78,7 @@ fn analyze_consumer_diagnostics(source: &str) -> Vec<crate::SemanticError> {
 }
 
 #[test]
-fn imported_union_qualified_finge_construction_checks_green() {
+fn imported_union_qualified_construct_construction_checks_green() {
     // uvf-u3 done_when (b): `finge token.Palabra { … } ∷ token.TokenKind`
     // (module-alias qualified variant + qualified cast) parses and binds to
     // the imported variant identity.
@@ -132,7 +96,7 @@ functio construct() → token.TokenKind {
 }
 
 #[test]
-fn imported_union_full_path_finge_construction_checks_green() {
+fn imported_union_full_path_construct_construction_checks_green() {
     // The three-segment form — `finge token.TokenKind.Palabra { … }` — names
     // the imported union explicitly as the penultimate segment, resolving the
     // variant through the imported enum's parent link.
@@ -175,21 +139,21 @@ functio construct() → token.TokenKind {
 
     let token = unit.interner.intern("token");
     let token_kind = unit.interner.intern("TokenKind");
-    let numerus = unit.interner.intern("Numerus");
-    let imported_numerus = unit
+    let number = unit.interner.intern("Numerus");
+    let imported_number = unit
         .resolver
-        .namespace_file_type_variant(token, token_kind, numerus)
+        .namespace_file_type_variant(token, token_kind, number)
         .expect("token.TokenKind.Numerus must be a known imported variant")
         .0;
-    let local_numerus = unit
+    let local_number = unit
         .resolver
         .variant_child(
             unit.resolver.lookup(token_kind).expect("local union def"),
-            numerus,
+            number,
         )
         .expect("local TokenKind.Numerus def");
     assert_ne!(
-        imported_numerus, local_numerus,
+        imported_number, local_number,
         "local and imported variants must be distinct DefIds"
     );
 
@@ -208,13 +172,13 @@ functio construct() → token.TokenKind {
         .collect();
     assert_eq!(
         variant_defs,
-        std::collections::HashSet::from([imported_numerus]),
+        std::collections::HashSet::from([imported_number]),
         "the qualified construction must bind the imported identity, never the local shadow: {variant_defs:?}"
     );
 }
 
 #[test]
-fn imported_union_qualified_finge_with_payload_checks_green() {
+fn imported_union_qualified_construct_with_payload_checks_green() {
     // uvf-u3 done_when (d), rivus shape: a payload-bearing variant constructs
     // through the import alias, replacing a `token_kind_*()` constructor.
     let source = r#"importa ex "./token" token

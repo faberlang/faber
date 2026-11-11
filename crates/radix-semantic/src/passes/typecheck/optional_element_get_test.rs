@@ -15,7 +15,7 @@ use crate::test_support::{analyze_ok_la, analyze_source_la, entry_local_tys};
 const ISSUE: &str = "optional_into_plain_cell";
 
 /// The second `incipit` local must be a single-level optional of `numerus`.
-fn assert_single_level_numerus_optional(source: &str, local: usize) {
+fn assert_single_level_integer_optional(source: &str, local: usize) {
     let unit = analyze_ok_la(source);
     let tys = entry_local_tys(&unit);
     let ty = tys[local];
@@ -41,7 +41,7 @@ fn assert_single_level_numerus_optional(source: &str, local: usize) {
 
 #[test]
 fn list_get_over_optional_element_is_one_optional() {
-    assert_single_level_numerus_optional(
+    assert_single_level_integer_optional(
         r"incipit {
     sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
     sit _ found ← xs.accipe(0)
@@ -53,7 +53,7 @@ fn list_get_over_optional_element_is_one_optional() {
 
 #[test]
 fn map_get_over_optional_value_is_one_optional() {
-    assert_single_level_numerus_optional(
+    assert_single_level_integer_optional(
         r#"incipit {
     sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
     sit _ found ← m.accipe("a")
@@ -82,7 +82,7 @@ fn list_get_over_optional_element_into_plain_cell_is_rejected_once() {
 
 #[test]
 fn list_get_over_plain_element_stays_one_optional() {
-    assert_single_level_numerus_optional(
+    assert_single_level_integer_optional(
         r"incipit {
     sit lista<numerus> xs ← [1, 2, 3]
     sit _ found ← xs.accipe(0)

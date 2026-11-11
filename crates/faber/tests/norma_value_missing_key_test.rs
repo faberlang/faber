@@ -39,7 +39,7 @@ fn run_probe(label: &str, source: &str) -> (String, String, bool) {
     fs::write(&probe, source).expect("write probe");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .arg("run")
+        .args(["run", "--device", "reference"])
         .arg(probe.to_str().expect("utf8 probe path"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -9,12 +9,6 @@ syntax = "integratio — multi-feature happy path"
 related = ["genus", "clausa", "?.", "itera"]
 locale = "en"
 
-+++ text stdout
-Aelia :: Fortuna :: veteranus
-Brutus :: nulla navis :: novus
-Claudia :: Aurora :: peritus
-[7, 13, 19]
-
 +++ faber
 # =============================================================================
 # integratio — Dense syntax tour: genus, closures, ranges, and optional chaining
@@ -78,3 +72,9 @@ main {
     let list<int> magni ← gradus.filter(int g ∴ g ≥ 6).map(int g ∴ g + 1)
     print magni
 }
+
++++ text stdout
+Aelia :: Fortuna :: veteranus
+Brutus :: nulla navis :: novus
+Claudia :: Aurora :: peritus
+[7, 13, 19]

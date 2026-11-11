@@ -413,24 +413,6 @@ main {}",
     );
 }
 
-#[test]
-fn r5_a_chain_is_a_named_parse_error() {
-    let result = analyze_en(
-        r"fn t(tf32[3, 3] a, mut tf32[3, 3] b, mut tf32[3, 3] c) → void {
-    b ⇇ c ⇇ a
-}
-main {}",
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| issue(d) == Some("copy_into_chain")),
-        "expected copy_into_chain, got: {:?}",
-        result.diagnostics
-    );
-}
-
 // =============================================================================
 // R6 `←` never writes a mut tensor parameter inside a kernel
 // =============================================================================

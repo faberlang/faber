@@ -14,9 +14,6 @@ related = ["futura", "promissum", "figendum", "tacebit"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-42
-
 +++ faber
 # =============================================================================
 # fiet — Asynchronous finite callable posture
@@ -47,3 +44,6 @@ incipiet {
     figendum _ responsum ← responde()
     nota responsum
 }
+
++++ text stdout
+42

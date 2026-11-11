@@ -9,11 +9,6 @@ syntax = "[[...], [...]] ↦ <tensor-type-with-literal-Figura>"
 related = ["↦", "lista", "tensor", "Figura"]
 locale = "en"
 
-+++ text stdout
-[3, 3]
-9
-9
-
 +++ faber
 # =============================================================================
 # ↦ — Rectangular nested lista literal to tensor conversio.
@@ -42,3 +37,8 @@ main {
     print grid.length()
     print flat.length()
 }
+
++++ text stdout
+[3, 3]
+9
+9

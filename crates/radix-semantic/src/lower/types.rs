@@ -1071,15 +1071,15 @@ impl Lowerer<'_> {
             return Some(ty);
         }
 
-        // The dynamic SQL-row carrier is a text-keyed map with valor cells.
+        // The dynamic SQL-row carrier is a text-keyed map with value cells.
         if name_str == "series" {
             if !params.is_empty() {
                 self.error("series_params");
                 return Some(self.types.intern(Type::Error));
             }
-            let textus = self.types.primitive(Primitive::Textus);
-            let valor = self.types.primitive(Primitive::Valor);
-            return Some(self.types.map(textus, valor));
+            let text = self.types.primitive(Primitive::Textus);
+            let value = self.types.primitive(Primitive::Valor);
+            return Some(self.types.map(text, value));
         }
 
         if name_str == "intervallum" {
@@ -1333,7 +1333,7 @@ impl Lowerer<'_> {
     /// Width spellings and integer-policy wrappers use their separate named-type paths; this
     /// constructor otherwise accepts only a bare primitive and records an error on parameters.
     fn lower_primitive_type(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
-        // Textus/ascii capacities are index arguments, not types. Handle them before the
+        // text/ascii capacities are index arguments, not types. Handle them before the
         // type-only adapter so literal and symbolic capacities enter the shared index arena.
         if matches!(prim, Primitive::Ascii | Primitive::Textus) {
             return self.lower_bounded_primitive(prim, params);
@@ -1364,9 +1364,9 @@ impl Lowerer<'_> {
         self.types.primitive(prim)
     }
 
-    /// Lower bare or single-capacity ascii/textus, retaining holes or parameters as index terms.
+    /// Lower bare or single-capacity ascii/text, retaining holes or parameters as index terms.
     ///
-    /// The caller selects only `Ascii` or `Textus`. Ascii formatting hints are refused as
+    /// The caller selects only `Ascii` or `Text`. Ascii formatting hints are refused as
     /// capacities; wrong arity and failed index conversion recover with `Type::Error`.
     /// Capacity solving and store checks are later responsibilities.
     fn lower_bounded_primitive(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
@@ -1500,7 +1500,7 @@ impl Lowerer<'_> {
 
     /// Check collection arity and lower type arguments, except for index-bearing sequence forms.
     ///
-    /// Lista, queue, and stack must be dispatched first because their capacity/range slots are
+    /// list, queue, and stack must be dispatched first because their capacity/range slots are
     /// index syntax that a type-only adapter would reject. Other collections use their declared
     /// `CollectionKind` arity and constructor; invalid arity yields an error type.
     fn lower_collection_type(
@@ -1509,7 +1509,7 @@ impl Lowerer<'_> {
         params: &[GenericArgExpr],
     ) -> TypeId {
         if collection == CollectionKind::Lista {
-            return self.lower_lista_type(params);
+            return self.lower_list_type(params);
         }
         if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
             return self.lower_queue_stack_type(collection, params);
@@ -1529,7 +1529,7 @@ impl Lowerer<'_> {
     ///
     /// Element errors remain in the carrier; a failed capacity index or wrong arity returns an
     /// error type. The shared range helper reports only its first issue through this boundary.
-    fn lower_lista_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+    fn lower_list_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         match params {
             [elem] => {
                 let elem = self.lower_generic_type_arg(elem);
@@ -1926,6 +1926,8 @@ impl Lowerer<'_> {
                             |parameter| radix_types::RuntimeExtentId::ScalarParameter { parameter },
                         );
                         Ok(self.types.intern_index(IndexExpr::Runtime(source)))
+                    } else if let Some(value) = self.module_static_sizes.get(&ident.name).copied() {
+                        Ok(self.types.intern_index(IndexExpr::Literal(value)))
                     } else {
                         crate::lower_figura_expr(figura, self.resolver, self.types)
                     }

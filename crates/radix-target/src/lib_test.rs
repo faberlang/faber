@@ -171,6 +171,19 @@ fn device_targets_are_the_three_device_backends() {
     }
 }
 
+/// Checked implicit integer-store guards are lowered by Metal; other device targets refuse them.
+#[test]
+fn checked_implicit_store_lowering_is_metal_only() {
+    for target in Target::DEVICE_TARGETS {
+        let expected = matches!(target, Target::MirMetal);
+        assert_eq!(
+            target.lowers_checked_implicit_store(),
+            expected,
+            "checked implicit-store lowering for {target}"
+        );
+    }
+}
+
 /// Wide (64-bit integer, `d64`) kernel values are a Metal capability; WGSL and
 /// AMD refuse them by name until their emitters emulate 64-bit lanes.
 #[test]
@@ -214,8 +227,8 @@ fn merged_consumer_package_compile_is_metal_text_only() {
 }
 
 /// The package-MIR artifact routes are exactly the runner artifact family:
-/// scena on its own route, the two fmir image spellings sharing the
-/// fmir-text route, and no other target preparing an artifact.
+/// `scena` on its own route, the two `fmir` image spellings sharing the
+/// `fmir-text` route, and no other target preparing an artifact.
 #[test]
 fn package_mir_artifact_routes_are_the_runner_artifact_family() {
     for target in Target::ALL {
@@ -252,11 +265,12 @@ fn output_mode_variants_are_distinct() {
     assert_ne!(OutputMode::Application, OutputMode::Library);
 }
 
-/// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, wasm
-/// text, and the CLIF object emitter: the driver gate refuses every other target by name with
+/// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, Swift,
+/// C, wasm text, the CLIF object emitter, and the s-expression text emitter:
+/// the driver gate refuses every other target by name with
 /// `cli_codegen_rust_only`.
 #[test]
-fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
+fn lowers_cli_entry_is_exactly_rust_ts_py_go_swift_c_wasm_clif_sexp() {
     let capable: Vec<Target> = Target::ALL
         .iter()
         .copied()
@@ -268,9 +282,12 @@ fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
             Target::HirRust,
             Target::HirTypeScript,
             Target::HirGo,
+            Target::HirSwift,
             Target::HirPython,
+            Target::HirC,
             Target::MirWasm,
-            Target::MirClif
+            Target::MirClif,
+            Target::MirSexp
         ]
     );
 }
@@ -331,5 +348,5 @@ fn evm_is_an_opt_in_emit_only_target() {
     assert!(!Target::MirEvm.is_source_language());
     assert!(!Target::MirEvm.lowers_cli_entry());
     assert!(!Target::MirEvm.is_device_target());
-    assert!(Target::MirEvm.supported_leaves().is_empty());
+    assert_eq!(Target::MirEvm.supported_leaves(), &[]);
 }

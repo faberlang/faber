@@ -10,11 +10,6 @@ aliases = ["interface access parameter"]
 related = ["implendum", "genus", "implet"]
 locale = "en"
 
-+++ text stdout
-3
-20
-3
-
 +++ faber
 # =============================================================================
 # implendum — A `mut` or `ref` interface parameter
@@ -75,3 +70,8 @@ main {
     print s.get()
     print peek(ref c)
 }
+
++++ text stdout
+3
+20
+3

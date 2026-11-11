@@ -9,21 +9,6 @@ syntax = "\"a\\tb\" | \"\\u{41}\" | «a\\»b»"
 related = ["string", "guillemet", "block-string"]
 locale = "en"
 
-+++ text stdout
-a	b
-a
-b
-q"q
-back\slash
-uA😀é
-cr[]x
-3
-a»b
-a\b
-a"b'c
-A
-	.
-
 +++ faber
 main {
     print "a\tb"
@@ -39,3 +24,18 @@ main {
     print «a"b'c»
     print "\u{41}\n\t."
 }
+
++++ text stdout
+a	b
+a
+b
+q"q
+back\slash
+uA😀é
+cr[]x
+3
+a»b
+a\b
+a"b'c
+A
+	.

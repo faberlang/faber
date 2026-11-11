@@ -27,7 +27,8 @@
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
-    MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize, workgroup_count_for_dispatch,
+    MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize, RUNTIME_SHAPED_ELEMENT_COUNT,
+    workgroup_count_for_dispatch,
 };
 use crate::kernel_plan::{
     CollectionKernelPlan, MatMulDims, RowOpDims, RowReductionFacts, matmul_class_for_extents,
@@ -116,6 +117,9 @@ pub const GEOMETRY_PLAN_NOT_COVERED: &str = "geometry_plan_not_covered";
 /// Context usually carries `reason`; index-width refusals can also report `elements` and `max`.
 /// This includes zero-workgroup refusals from the common dispatch-to-grid conversion.
 pub const GEOMETRY_SHAPE_NOT_COVERED: &str = "geometry_shape_not_covered";
+/// The first-stage grouped scan lane count exceeds the 32-bit addressable lane limit.
+/// Arguments are `elements`, `buckets`, `lanes`, and `limit`.
+pub const GEOMETRY_SCAN_LANE_COUNT_LIMIT: &str = "geometry_scan_lane_count_limit";
 
 impl GeometryError {
     /// Keep error identity separate from rendered context; no localization or reporting occurs.
@@ -167,9 +171,11 @@ pub fn geometry_for_call(
         // is one thread per output row element, so its launch is the output
         // element count from the call-site shape too. The plan's own `T`/`D`
         // facts may be runtime and are not read here.
-        CollectionKernelPlan::Elementwise | CollectionKernelPlan::Gather(_) => {
+        CollectionKernelPlan::Elementwise => {
+            validate_elementwise_call_shapes(unit, shapes)?;
             generic_1d(unit, output_count(unit, &counts)?)
         }
+        CollectionKernelPlan::Gather(_) => generic_1d(unit, output_count(unit, &counts)?),
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
         }
@@ -246,7 +252,7 @@ pub fn geometry_for_call(
                 ));
             }
             if let Some(workgroup) = nested_workgroup {
-                // Nested `filum` reduce: one workgroup per outer-coordinate element, whose lanes
+                // Nested `thread` reduce: one workgroup per outer-coordinate element, whose lanes
                 // stride the inner extent in chunks of the width. The dispatch is the thread
                 // count, so the shared ceil rule lands on exactly one workgroup per coordinate;
                 // unlike the generic policy there is no tail to guard, because every coordinate
@@ -280,6 +286,52 @@ pub fn geometry_for_call(
             MirKernelDispatchSize { x: 1, y: 1, z: 1 },
             MirWorkgroupSize { x: 1, y: 1, z: 1 },
         ),
+        CollectionKernelPlan::SharedInputGemv(plan) => {
+            if !plan.is_valid() {
+                return Err(GeometryError::new(
+                    GEOMETRY_SHAPE_NOT_COVERED,
+                    vec![("reason", "invalid shared-input GEMV plan".to_owned())],
+                ));
+            }
+            let check = |binding: u32, expected: &[u64]| {
+                let position = unit
+                    .resources
+                    .iter()
+                    .position(|r| r.binding.binding == binding);
+                if position
+                    .and_then(|i| shapes.get(i))
+                    .is_some_and(|s| s == expected)
+                {
+                    Ok(())
+                } else {
+                    Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![
+                            ("binding", binding.to_string()),
+                            ("expected", format!("{expected:?}")),
+                        ],
+                    ))
+                }
+            };
+            check(plan.input, &[plan.width])?;
+            for p in &plan.products {
+                check(p.weight, &[p.rows, plan.width])?;
+                check(p.output, &[p.rows])?;
+            }
+            Ok(CallGeometry {
+                grid: [
+                    1,
+                    u32::try_from(
+                        plan.tiles().ok_or_else(|| {
+                            GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new())
+                        })?,
+                    )
+                    .map_err(|_| GeometryError::new(GEOMETRY_EXTENT_OVERFLOW, Vec::new()))?,
+                    1,
+                ],
+                block: [8, 8, 1],
+            })
+        }
         CollectionKernelPlan::TiledMatMul(matmul) => tiled_matmul(matmul, shapes),
         CollectionKernelPlan::Transpose(transpose) => {
             let input = first_input(unit, &counts)?;
@@ -473,6 +525,70 @@ fn rms_normalization_geometry(
     )
 }
 
+/// Check the call-time relation for runtime-shaped elementwise operands before deriving a launch.
+///
+/// Runtime-shaped buffers carry their actual dimensions through the extent ABI, while their
+/// declared shapes are intentionally absent from `KernelUnit`. Equal shapes and scalar/[1]
+/// broadcasts are admitted, as is the single rank extension `[D] -> [B,D]` when the actual
+/// trailing widths agree. Static elementwise plans were already checked against their declared
+/// shapes and are left alone here. Scalar results have no elementwise output domain to compare.
+fn validate_elementwise_call_shapes(
+    unit: &KernelUnit,
+    shapes: &[Vec<u64>],
+) -> Result<(), GeometryError> {
+    if !unit
+        .resources
+        .iter()
+        .any(|resource| resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT)
+    {
+        return Ok(());
+    }
+    let Some(output_index) = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access != MirKernelResourceAccess::Read)
+    else {
+        // A scalar/tuple result may have no device tensor output slot. In that case there is no
+        // output shape law to check; output_count below still selects the launch domain where one
+        // is required.
+        return Ok(());
+    };
+    let output = shapes.get(output_index).ok_or_else(|| {
+        GeometryError::new(
+            GEOMETRY_SHAPE_COUNT,
+            vec![("resource", output_index.to_string())],
+        )
+    })?;
+    if output.is_empty() {
+        return Ok(());
+    }
+    let mismatch = || {
+        GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "elementwise runtime operand shape does not match the output or admitted broadcast relation".to_owned(),
+            )],
+        )
+    };
+    for (index, resource) in unit.resources.iter().enumerate() {
+        if resource.access != MirKernelResourceAccess::Read {
+            continue;
+        }
+        let input = shapes.get(index).ok_or_else(|| {
+            GeometryError::new(GEOMETRY_SHAPE_COUNT, vec![("resource", index.to_string())])
+        })?;
+        if input == output || input.is_empty() || input.as_slice() == [1] {
+            continue;
+        }
+        if output.len() == input.len() + 1 && input == &output[1..] {
+            continue;
+        }
+        return Err(mismatch());
+    }
+    Ok(())
+}
+
 /// Checked per-resource products for the single-launch path; no resource may be empty.
 /// Rank is checked only when the resource carries a declared shape.
 fn element_counts(unit: &KernelUnit, shapes: &[Vec<u64>]) -> Result<Vec<u64>, GeometryError> {
@@ -539,8 +655,9 @@ fn element_counts_allowing_empty(
 /// Propagates delegated shape/plan errors. Reduction additionally refuses an absent/wrong-rank
 /// source, more than `i32::MAX` source elements, zero workgroup/group count, overflowing group
 /// counts or stage extents, inconsistent grouped output shapes, and grids that do not fit `u32`.
-/// Scan stage grid overflow returns [`GEOMETRY_EXTENT_OVERFLOW`]. No target limits or actual
-/// scratch allocations are checked; the caller supplies a valid admitted plan.
+/// Scan stage grid overflow returns [`GEOMETRY_EXTENT_OVERFLOW`], and a planned first-stage lane
+/// count above the 32-bit addressable range returns [`GEOMETRY_SCAN_LANE_COUNT_LIMIT`]. No target
+/// limits or actual scratch allocations are checked; the caller supplies a valid admitted plan.
 pub fn launch_stages_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -824,7 +941,7 @@ pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
 ) -> Result<crate::kernel_plan::MatMulPlan, GeometryError> {
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     let k1_refusal = || {
         GeometryError::new(
             GEOMETRY_SHAPE_NOT_COVERED,
@@ -855,6 +972,24 @@ pub fn matmul_launch_plan(
         plan.dims = MatMulDims::Runtime { class };
     }
     Ok(plan)
+}
+
+/// The call-site shapes a matmul's operand law reads: the bound resource shapes, except that a
+/// resident transposed right operand (`MatMulPlan::right_transposed`) is bound as its physical
+/// `[N, K]` source and reads here as the logical `[K, N]` view. Other plans and ranks pass through.
+#[must_use]
+pub fn matmul_operand_shapes<'a>(
+    matmul: &crate::kernel_plan::MatMulPlan,
+    shapes: &'a [Vec<u64>],
+) -> std::borrow::Cow<'a, [Vec<u64>]> {
+    match shapes.get(1) {
+        Some(right) if matmul.right_transposed && right.len() == 2 => {
+            let mut logical = shapes.to_vec();
+            logical[1] = vec![right[1], right[0]];
+            std::borrow::Cow::Owned(logical)
+        }
+        _ => std::borrow::Cow::Borrowed(shapes),
+    }
 }
 
 /// Body classes enumerated when preparing runtime-extent matmul entry points, `Tiled` first.
@@ -978,7 +1113,7 @@ fn tiled_matmul(
     shapes: &[Vec<u64>],
 ) -> Result<CallGeometry, GeometryError> {
     let plan = matmul_launch_plan(matmul, shapes)?;
-    let extents = matmul_extents(shapes)?;
+    let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     // A literal plan carries its batch facts; the call-site shapes must agree
     // with them (a run-time plan has no batch of its own to compare against).
     if matches!(plan.dims, MatMulDims::Literal { .. })
@@ -1094,6 +1229,7 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "Elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "TiledMatMul",
+        CollectionKernelPlan::SharedInputGemv(_) => "SharedInputGemv",
         CollectionKernelPlan::TreeReduction(_) => "TreeReduction",
         CollectionKernelPlan::Transpose(_) => "Transpose",
         CollectionKernelPlan::AxisReduction(_) => "AxisReduction",
@@ -1166,8 +1302,10 @@ pub struct ScanLayout {
 /// Returns [`GEOMETRY_SHAPE_NOT_COVERED`] with a `reason` for a non-scan plan, wrong resource-list
 /// length, absent/wrong-rank source, overflowing source count, too many source elements, an output
 /// shape unlike the source, zero workgroup/capacity/group count/element width, or scratch-byte
-/// overflow. It does not check target allocation limits or narrow stage grids; the latter belongs
-/// to [`launch_stages_for_call`].
+/// overflow. A first-stage lane count above the 32-bit addressable range returns
+/// [`GEOMETRY_SCAN_LANE_COUNT_LIMIT`] with `elements`, `buckets`, `lanes`, and `limit`. It does not
+/// check target allocation limits or narrow stage grids; the latter belongs to
+/// [`launch_stages_for_call`].
 pub fn scan_layout_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -1217,15 +1355,31 @@ pub fn scan_layout_for_call(
     }
     // All stage emitters must use the same row limit: the prefix pass launches `blocks * groups`
     // workgroups, so reducing rows keeps its lane indices within the shared 32-bit grid domain.
+    let groups = u64::from(*group_count);
     let blocks = elements.div_ceil(u64::from(*workgroup)).min(u64::from(
         crate::kernel_plan::grouped_partial_rows(*blocks_cap, *workgroup, u64::from(*group_count)),
     ));
+    // Every stage emitter uses the same row limit. A single grouped row can still exceed the
+    // addressable lane range when the group count itself is large; refuse that planned launch
+    // here, before scratch allocation or launch submission.
+    let first_stage_lanes = u128::from(blocks) * u128::from(groups) * u128::from(*workgroup);
+    let lane_limit = u128::from(u32::MAX);
+    if first_stage_lanes > lane_limit {
+        return Err(GeometryError::new(
+            GEOMETRY_SCAN_LANE_COUNT_LIMIT,
+            vec![
+                ("elements", elements.to_string()),
+                ("buckets", groups.to_string()),
+                ("lanes", first_stage_lanes.to_string()),
+                ("limit", lane_limit.to_string()),
+            ],
+        ));
+    }
     let chunk_elements = if blocks == 0 {
         0
     } else {
         elements.div_ceil(blocks)
     };
-    let groups = u64::from(*group_count);
     let prefix_bytes = blocks
         .checked_mul(chunk_elements)
         .and_then(|n| n.checked_mul(u64::from(*element_bytes)))

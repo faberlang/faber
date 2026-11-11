@@ -1,16 +1,17 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Recursion, call order, booleans through the locale display tokens, module
 # constants, and a function without a result.
 const int LIMIT = 10
+
 const string GREETING = "hi"
+
 const bool LOUD = true
 
 fn fib(int n) → int {
-    if n ≺ 2 {
-        return n
-    }
+    if n ≺ 2 then return n
     return fib(n - 1) + fib(n - 2)
 }
 
@@ -23,10 +24,11 @@ fn is_even(int n) → bool {
     return n % 2 ≡ 0
 }
 
-fn shout(string s, bool loud) {
+fn shout(string s, bool loud) → void {
     if loud {
         print s, "!"
-    } else {
+    }
+    else {
         print s
     }
 }

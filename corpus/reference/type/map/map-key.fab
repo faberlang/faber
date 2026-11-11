@@ -8,19 +8,6 @@ syntax = "map<Color, int> | set<Color> | map<Shape, int>"
 related = ["enum", "ordo", "map", "set", "discretio"]
 locale = "en"
 
-+++ text stdout
-11
-3
-none
-2
-2
-true
-false
-2
-13
-9
-none
-
 +++ faber
 # =============================================================================
 # map — An enum member is a map key and a set member, and a union variant is a map key.
@@ -82,3 +69,16 @@ main {
     print area[variant Square { side = 3 }]
     print area.get(variant Circle { r = 3 })
 }
+
++++ text stdout
+11
+3
+none
+2
+2
+true
+false
+2
+13
+9
+none

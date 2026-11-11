@@ -9,7 +9,7 @@ use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 use crate::test_support::test_session;
 
-fn addita_source() -> String {
+fn added_source() -> String {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/kernel/cuda/addita-proof.fab");
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
@@ -33,12 +33,12 @@ fn llvm_text(result: crate::CompileResult, label: &str) -> String {
 }
 
 #[test]
-fn llvm_text_default_addita_stays_host_partition_stub() {
+fn llvm_text_default_added_stays_host_partition_stub() {
     let code = llvm_text(
         compile(
             &test_session(Target::MirLlvm),
             "addita.fab",
-            &addita_source(),
+            &added_source(),
             ModuleCompileRequest::default(),
         ),
         "default llvm-text",
@@ -98,9 +98,9 @@ fn llvm_host_grouped_scan_callers_retain_named_entry_metadata() {
 }
 
 #[test]
-fn llvm_text_nvvm_flag_emits_addita_device_module() {
+fn llvm_text_nvvm_flag_emits_added_device_module() {
     let code = llvm_text(
-        compile(&nvvm_session(), "addita.fab", &addita_source(), ModuleCompileRequest::default()),
+        compile(&nvvm_session(), "addita.fab", &added_source(), ModuleCompileRequest::default()),
         "nvvm llvm-text",
     );
     assert!(code.contains("@nucleum device-entry"), "missing @nucleum device-entry:\n{code}");

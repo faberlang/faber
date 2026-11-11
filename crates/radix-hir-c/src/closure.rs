@@ -1,4 +1,4 @@
-//! Non-capturing anonymous closures lowered to file-scope C functions.
+//! Anonymous closures lowered to file-scope C functions and `faber_fn` function values.
 //!
 //! `expr.rs` supplies an analyzed `Clausura` expression, parameters, optional authored return type,
 //! and body. Definition IDs, type IDs, and symbols must belong to the emitter's module, type table,
@@ -6,7 +6,7 @@
 //! check uses that table to distinguish callable declarations from enclosing bindings. The function
 //! type and parameter/body metadata must agree; this module checks representability, not typing.
 //!
-//! Accepted closures produce a function-pointer `Operand` and an owned `PendingClosure` record.
+//! Accepted closures produce a `faber_fn` `Operand` and an owned `PendingClosure` record.
 //! C has no standard nested functions, so `lib.rs` flushes these records after ordinary bodies and
 //! entry emission, before assembling prototypes, definitions, and runtime support. Each accepted
 //! occurrence gets a fresh name; closure bodies may discover further closures during the flush.
@@ -15,9 +15,14 @@
 //! allocation decision, so a pointer's declarator, generated definition, and indirect calls must
 //! use the same arena setting.
 //!
-//! No environment object is emitted. References outside the parameters and locals recognized by
-//! the capture walk, except collected named functions, cause a structured unsupported error.
-//! Missing types and unsupported parameter, result, or body forms also return `CodegenError`.
+//! A function value is a `faber_fn`: the code pointer and an environment pointer. Its code always
+//! takes the hidden arena (when enabled), then the environment, then the source parameters.
+//! A closure that reads enclosing immutable bindings copies them, at creation, into an
+//! arena-allocated environment struct; its body starts by copying them back into locals of the same
+//! names, so the body is emitted exactly as if it had declared them. A closure over a mutable binding
+//! or a reference parameter is refused by name, since copying would diverge from a shared cell.
+//! A named function used as a value goes through a thunk that takes and ignores the environment.
+//! Missing types and unsupported parameter, result, or body forms return `CodegenError`.
 //! A successful queue operation establishes a representable signature and passes the reference
 //! test; it does not establish that the body can be emitted. Invalid arena IDs can panic in type
 //! lookups, and alias chains must terminate. These routines mutate emitter tables and support
@@ -60,6 +65,24 @@ pub(crate) struct PendingClosure {
     pub(crate) ret: Option<Ty>,
     /// Original block or expression body, emitted only when the work list is flushed.
     pub(crate) body: HirExpression,
+    /// Enclosing bindings the body reads, copied into the environment when the closure is created.
+    pub(crate) captures: Vec<Capture>,
+    /// Whether this is a function value (hidden environment parameter) rather than a helper
+    /// called directly by the emitter, such as a keyed-sort selector.
+    pub(crate) value_abi: bool,
+}
+
+/// One enclosing binding a closure copies into its environment.
+#[derive(Clone)]
+pub(crate) struct Capture {
+    /// The binding's identity, so the body's reads resolve to the copy.
+    pub(crate) def_id: DefId,
+    /// The enclosing function's C name for the binding, read when the closure is created.
+    pub(crate) name: String,
+    /// Storage class of the binding.
+    pub(crate) ty: Ty,
+    /// Folded value of an immutable integer, kept so the body folds as the enclosing code does.
+    pub(crate) constant: Option<i128>,
 }
 
 impl Emitter<'_> {
@@ -92,9 +115,7 @@ impl Emitter<'_> {
         let Ty::Func(id) = classify(self.types, ty)? else {
             return Err(unsupported("closure of another class"));
         };
-        if self.captures(params, body) {
-            return Err(unsupported("capturing closure"));
-        }
+        let captures = self.closure_captures(params, body)?;
         let (param_types, pointee) = self.closure_params(params)?;
         // The result is the closure's own `→ T`, or the function type's result
         // when the compact form left it out (`int x ∴ x * 2`).
@@ -108,15 +129,178 @@ impl Emitter<'_> {
         let raw = format!("closure_{}", self.closure_seq);
         self.closure_seq += 1;
         let name = self.items_scope.claim(&format!("f_{raw}"));
+        let code = format!("(void (*)(void)){name}");
+        let text = if captures.is_empty() {
+            format!("((faber_fn){{{code}, NULL}})")
+        } else {
+            self.support.need(crate::helpers::Helper::Arena);
+            let env = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            let mut fields = String::new();
+            for (index, capture) in captures.iter().enumerate() {
+                fields.push_str(&format!("{env}->c{index} = {}; ", capture.name));
+            }
+            format!(
+                "(__extension__ ({{ struct {name}_env *{env} = faber_alloc(faber_a, sizeof *{env}); {fields}((faber_fn){{{code}, {env}}}); }}))"
+            )
+        };
         self.closures.push(PendingClosure {
-            name: name.clone(),
+            name,
             params: params.to_vec(),
             param_types,
             pointee,
             ret,
             body: body.clone(),
+            captures,
+            value_abi: true,
         });
-        Ok(Operand::new(name, Value::Func(id)))
+        Ok(Operand::new(text, Value::Func(id)))
+    }
+
+    /// Spell a call through the function value `callee` of signature `id`.
+    ///
+    /// `callee` must be a side-effect-free C expression of type `faber_fn`, since it is read twice
+    /// (code and environment). The code pointer is cast back to the exact signature, with the
+    /// hidden arena and the environment ahead of `args`.
+    ///
+    /// # Errors
+    /// Rejects an ID that is not a function type or whose parameters or result cannot be spelled.
+    pub(crate) fn indirect_call(
+        &self,
+        id: u32,
+        callee: &str,
+        args: &[String],
+    ) -> Result<String, CodegenError> {
+        let code_type = self.func_code_type(id)?;
+        let mut slots = Vec::with_capacity(args.len() + 2);
+        if self.arena {
+            slots.push("faber_a".to_owned());
+        }
+        slots.push(format!("{callee}.env"));
+        slots.extend(args.iter().cloned());
+        Ok(format!(
+            "(({code_type}){callee}.code)({})",
+            slots.join(", ")
+        ))
+    }
+
+    /// Wrap a named function as a `faber_fn`, through a thunk that takes and drops the environment.
+    ///
+    /// Only plain by-value signatures are admitted: a scalar-cell, error-channel, receiver or CLI
+    /// parameter has hidden slots the uniform function-value signature cannot supply.
+    ///
+    /// # Errors
+    /// Returns a named rejection for those signatures.
+    pub(crate) fn function_thunk(&mut self, def_id: DefId) -> Result<String, CodegenError> {
+        if let Some(name) = self.thunk_names.get(&def_id) {
+            return Ok(format!("((faber_fn){{(void (*)(void)){name}, NULL}})"));
+        }
+        let Some(function) = self.functions.get(&def_id) else {
+            return Err(unsupported("function value over an unknown function"));
+        };
+        if function.pointee.iter().any(|&cell| cell)
+            || function.err.is_some()
+            || function.receiver.is_some()
+            || function.cli_param.is_some()
+        {
+            return Err(unsupported(
+                "function value over a function with a cell, channel, receiver or CLI parameter",
+            ));
+        }
+        let target = function.name.clone();
+        let params = function.params.clone();
+        let ret = function.ret;
+        let thunk = self.items_scope.claim(&format!("f_thunk_{target}"));
+        let mut slots = Vec::with_capacity(params.len() + 2);
+        let mut names = Vec::with_capacity(params.len());
+        let mut forward = Vec::with_capacity(params.len() + 1);
+        if self.arena {
+            slots.push("faber_arena *faber_a".to_owned());
+            forward.push("faber_a".to_owned());
+        }
+        slots.push("void *faber_env".to_owned());
+        for (index, class) in params.iter().enumerate() {
+            self.need_class(*class);
+            let name = format!("a{index}");
+            slots.push(self.declare(*class, &name, true)?);
+            forward.push(name.clone());
+            names.push(name);
+        }
+        let ret_text = match ret {
+            Some(class) => {
+                self.need_class(class);
+                self.c_type(class)?
+            }
+            None => "void".to_owned(),
+        };
+        let space = if ret_text.ends_with('*') { "" } else { " " };
+        let signature = format!("static {ret_text}{space}{thunk}({})", slots.join(", "));
+        let mut body = String::new();
+        if self.arena {
+            body.push_str("    (void)faber_a;\n");
+        }
+        body.push_str("    (void)faber_env;\n");
+        let call = format!("{target}({})", forward.join(", "));
+        if ret.is_some() {
+            body.push_str(&format!("    return {call};\n"));
+        } else {
+            body.push_str(&format!("    {call};\n"));
+        }
+        self.thunks.push((
+            format!("{signature};\n"),
+            format!("{signature} {{\n{body}}}\n"),
+        ));
+        self.thunk_names.insert(def_id, thunk.clone());
+        Ok(format!("((faber_fn){{(void (*)(void)){thunk}, NULL}})"))
+    }
+
+    /// Collect the enclosing bindings a closure body reads, in definition order.
+    ///
+    /// A reference that is neither a parameter or local of the body, nor a named function, and
+    /// that resolves to a binding of the enclosing code is a capture. Bindings the walk does not
+    /// see declared but that are not enclosing locals (loop variables inside the body, for
+    /// instance) resolve to nothing here and are left to the body's own emission.
+    ///
+    /// # Errors
+    /// Rejects a captured mutable binding or reference parameter by name.
+    fn closure_captures(
+        &self,
+        params: &[HirParam],
+        body: &HirExpression,
+    ) -> Result<Vec<Capture>, CodegenError> {
+        let mut free = FreeVars::default();
+        for param in params {
+            free.declared.insert(param.def_id);
+        }
+        free.visit_expr(body);
+        let mut defs: Vec<DefId> = free
+            .referenced
+            .iter()
+            .copied()
+            .filter(|def_id| {
+                !free.declared.contains(def_id) && !self.functions.contains_key(def_id)
+            })
+            .collect();
+        defs.sort_by_key(|def_id| def_id.0);
+        let mut captures = Vec::new();
+        for def_id in defs {
+            let Some(local) = self.locals.get(&def_id) else {
+                continue;
+            };
+            if self.mutable_defs.contains(&def_id) {
+                return Err(unsupported("closure capturing a mutable binding"));
+            }
+            if self.ref_params.contains(&def_id) {
+                return Err(unsupported("closure capturing a reference parameter"));
+            }
+            captures.push(Capture {
+                def_id,
+                name: local.name.clone(),
+                ty: local.ty,
+                constant: local.constant,
+            });
+        }
+        Ok(captures)
     }
 
     /// Classify parameters into parallel class and caller-cell-pointer vectors.
@@ -168,7 +352,9 @@ impl Emitter<'_> {
     /// introduced solely through the visitor's `visit_def` hook are not exempted. In particular,
     /// references to loop, pattern, and handler bindings can be reported as captures even when
     /// the bindings occur inside the body. `false` is not a general proof of body emitability.
-    fn captures(&self, params: &[HirParam], body: &HirExpression) -> bool {
+    /// Keyed-sort selectors are lowered as file-scope closure helpers too, so their synthesized
+    /// parameter and body must pass this same check before they are queued.
+    pub(crate) fn has_closure_capture(&self, params: &[HirParam], body: &HirExpression) -> bool {
         let mut free = FreeVars::default();
         for param in params {
             free.declared.insert(param.def_id);
@@ -202,6 +388,10 @@ impl Emitter<'_> {
             prototypes.push_str(&prototype);
             definitions.push_str(&definition);
         }
+        for (prototype, definition) in &self.thunks {
+            prototypes.push_str(prototype);
+            definitions.push_str(definition);
+        }
         Ok((prototypes, definitions))
     }
 
@@ -219,10 +409,13 @@ impl Emitter<'_> {
         self.loops = 0;
         self.current = None;
         self.returns = pending.ret.map_or(Returns::Void, Returns::Value);
-        let mut slots = Vec::with_capacity(pending.params.len() + 1);
-        let mut names = Vec::with_capacity(pending.params.len());
+        let mut slots = Vec::with_capacity(pending.params.len() + 2);
+        let mut names = Vec::with_capacity(pending.params.len() + pending.captures.len());
         if self.arena {
             slots.push("faber_arena *faber_a".to_owned());
+        }
+        if pending.value_abi {
+            slots.push("void *faber_env".to_owned());
         }
         for (index, (param, ty)) in pending.params.iter().zip(&pending.param_types).enumerate() {
             let Some(kind) = self.names.binding_kind(param.def_id) else {
@@ -247,10 +440,55 @@ impl Emitter<'_> {
                 },
             );
         }
+        // Each captured binding is copied out of the environment into a local of the enclosing
+        // code's own name, so the body below reads it exactly as the enclosing code did.
+        let mut env_struct = String::new();
+        let mut env_prelude = String::new();
+        if !pending.captures.is_empty() {
+            env_struct.push_str(&format!("struct {}_env {{\n", pending.name));
+            env_prelude.push_str(&format!(
+                "    struct {}_env *faber_e = faber_env;\n",
+                pending.name
+            ));
+        }
+        for (index, capture) in pending.captures.iter().enumerate() {
+            self.need_class(capture.ty);
+            let name = self.scope.claim(&capture.name);
+            env_struct.push_str(&format!(
+                "    {};\n",
+                self.declare(capture.ty, &format!("c{index}"), true)?
+            ));
+            env_prelude.push_str(&format!(
+                "    {} = faber_e->c{index};\n",
+                self.declare(capture.ty, &name, false)?
+            ));
+            names.push(name.clone());
+            self.locals.insert(
+                capture.def_id,
+                crate::Local {
+                    name,
+                    ty: capture.ty,
+                    constant: capture.constant,
+                },
+            );
+        }
+        if !pending.captures.is_empty() {
+            env_struct.push_str("};\n");
+        }
         let mut body = String::new();
         self.closure_body(&mut body, &pending.body, pending.ret)?;
+        let capture_names = names.split_off(pending.params.len());
+        for name in capture_names {
+            if !crate::mentions_name(&body, &name) {
+                env_prelude.push_str(&format!("    (void){name};\n"));
+            }
+        }
+        body.insert_str(0, &env_prelude);
         // Keep a uniform pointer ABI even for bodies that need no arena. Explicit discards also
         // keep unused parameters from becoming host-compiler warning-as-error failures.
+        if pending.value_abi && pending.captures.is_empty() {
+            body.insert_str(0, "    (void)faber_env;\n");
+        }
         if self.arena && !crate::mentions_arena(&body) {
             body.insert_str(0, "    (void)faber_a;\n");
         }
@@ -269,7 +507,10 @@ impl Emitter<'_> {
         } else {
             slots.join(", ")
         };
-        let prototype = format!("static {ret_text}{space}{}({params});\n", pending.name);
+        let prototype = format!(
+            "{env_struct}static {ret_text}{space}{}({params});\n",
+            pending.name
+        );
         let definition = format!(
             "static {ret_text}{space}{}({params}) {{\n{body}}}\n",
             pending.name
@@ -299,7 +540,13 @@ impl Emitter<'_> {
                 .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Redde(_)));
             if ret.is_some() && !ends_in_return {
                 self.support.need(crate::helpers::Helper::Trap);
-                out.push_str("    faber_trap(\"function ended without a return\");\n");
+                out.push_str(&format!(
+                    "    {};\n",
+                    crate::trap::c_trap_lit(
+                        "function ended without a return",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    )
+                ));
             }
             return Ok(());
         }

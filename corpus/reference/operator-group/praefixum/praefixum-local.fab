@@ -10,15 +10,6 @@ aliases = ["local comptime", "block-level comptime"]
 related = ["praefixum", "fixum", "insere"]
 locale = "en"
 
-+++ text stdout
-7
-30
-3
-32
-------
-[1, 4, 9, 16, 25]
-15
-
 +++ faber
 # =============================================================================
 # praefixum = — Computes a block-level constant at build time.
@@ -134,3 +125,12 @@ main {
     let Cista holder ← Cista { n = 5 }
     print holder.ter()
 }
+
++++ text stdout
+7
+30
+3
+32
+------
+[1, 4, 9, 16, 25]
+15

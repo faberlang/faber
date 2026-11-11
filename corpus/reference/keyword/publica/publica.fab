@@ -11,9 +11,6 @@ aliases = ["public"]
 related = ["privata", "importa"]
 locale = "en"
 
-+++ text stdout
-publica
-
 +++ faber
 # =============================================================================
 # publica — Marks an import as re-exported from the current module.
@@ -43,7 +40,7 @@ publica
 # EXPECTED OUTPUT:
 #   publica
 
-@ public { }
+@ public
 fn publicum() → string {
     return "publica"
 }
@@ -51,3 +48,6 @@ fn publicum() → string {
 main {
     print publicum()
 }
+
++++ text stdout
+publica

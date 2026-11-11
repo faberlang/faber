@@ -193,6 +193,25 @@ pub fn decompose_kernel_function_with_limit(
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
 ) -> Result<KernelDecomposition, PlanMappingError> {
+    decompose_kernel_function_with_options(function, validation, limit, false)
+}
+
+/// [`decompose_kernel_function_with_limit`], optionally folding resident transposes.
+///
+/// With `resident_transposes`, a resident transpose (`crate::resident_transpose`) joins its
+/// product's group, which then carries `MatMulPlan::right_transposed`: one launch that reads the
+/// source parameter out-major. Only a consumer with that out-major right read may ask for it;
+/// without it the transpose stays its own recipe and temporary, as every other consumer expects.
+///
+/// # Errors
+///
+/// As [`decompose_kernel_function_with_limit`].
+pub fn decompose_kernel_function_with_options(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    limit: StorageBufferLimitRecord,
+    resident_transposes: bool,
+) -> Result<KernelDecomposition, PlanMappingError> {
     // Ignore source inputs and current-group definitions: only reads from already closed
     // producers can require a new group boundary. Temps carry lineage for call/forward pairs.
     fn cross_reads(
@@ -268,7 +287,12 @@ pub fn decompose_kernel_function_with_limit(
     // identities, rather than overwriting a single apparent producer at every loop visit.
     if function.blocks.len() != 1 {
         let expanded = range::expand(function, validation)?;
-        let mut decomposition = decompose_kernel_function_with_limit(&expanded, validation, limit)?;
+        let mut decomposition = decompose_kernel_function_with_options(
+            &expanded,
+            validation,
+            limit,
+            resident_transposes,
+        )?;
         decomposition.expanded_source = Some(Box::new(expanded));
         return Ok(decomposition);
     }
@@ -312,10 +336,38 @@ pub fn decompose_kernel_function_with_limit(
     // still fuse into its first recipe. Elementwise statements with new producer reads open a
     // join unless the open group is already a join, in which case it absorbs the extra lineage.
     // Returned tuple assembly is handled separately because it defines the ABI output boundary.
+    // A resident transpose is its product's out-major right operand, not a recipe of its own:
+    // it opens the product's group the way the product would, and the product then joins it.
+    let residents = if resident_transposes {
+        crate::resident_transpose::resident_transposes(function, validation)
+    } else {
+        Vec::new()
+    };
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
         if let Some(op) = crate::collection_ops::statement_collection_op(statement) {
+            if residents
+                .iter()
+                .any(|resident| resident.is_view_statement(statement))
+            {
+                if current_has_recipe || !current_lineage.is_empty() {
+                    close_current(
+                        &mut slices,
+                        &mut current,
+                        &mut current_writes,
+                        &mut current_temp_defs,
+                        &mut current_lineage,
+                        &mut current_has_recipe,
+                        &mut lineage_of_local,
+                        &mut lineage_of_temp,
+                    );
+                }
+                current.push(index);
+                record_writes(statement, &mut current_writes, &mut current_temp_defs);
+                index += 1;
+                continue;
+            }
             if is_recipe_op(op) {
                 // A recipe op whose local result is never read is treated as dead — not
                 // part of the kernel semantics, and it must not force a recipe
@@ -411,9 +463,9 @@ pub fn decompose_kernel_function_with_limit(
     let slices = sink_constant_statements(function, block, slices);
     let slices = split_oversized_elementwise_body(function, block, slices, validation, limit)?;
 
-    // The explicit output parameter the final subchain stores into (fails
-    // closed when a store to an output parameter has no kernel to carry it).
-    let output_param = explicit_output_param(function, block, &slices)?;
+    // The explicit output parameter each subchain stores into (fails closed
+    // when a store to an output parameter has no kernel to carry it).
+    let output_params = explicit_output_params(function, block, &slices)?;
 
     // Build the subchains. `written` records each subchain's produced
     // locals so the data-flow edges can be derived. The subchains preserve
@@ -444,10 +496,8 @@ pub fn decompose_kernel_function_with_limit(
             None,
             validation.types.as_table(),
         );
-        let subchain_output_param = output_param.filter(|&output| {
-            is_last
-                && crate::read_analysis::terminator_return_local(&block.terminator.kind)
-                    != Some(output)
+        let subchain_output_param = output_params[position].filter(|&output| {
+            crate::read_analysis::terminator_return_local(&block.terminator.kind) != Some(output)
                 && !crate::device_program_plans::recipe_result_is_param(&initial_subchain, output)
         });
         let mut synthetic = initial_subchain;
@@ -545,6 +595,22 @@ pub fn decompose_kernel_function_with_limit(
     let mut later_inputs: BTreeSet<MirLocalId> = BTreeSet::new();
     for position in (0..subchains.len()).rev() {
         let written = &written_by[position];
+        // A subchain that stores an output parameter is that parameter's indexed-view kernel,
+        // with one output slot: it cannot also hand a later subchain another value it writes.
+        if let Some(output) = subchains[position].output_param
+            && let Some(shared) = written
+                .iter()
+                .find(|local| **local != output && later_inputs.contains(local))
+        {
+            return Err(PlanMappingError::mapping(format!(
+                "device function body stores to its output parameter local {} in subchain \
+                 {position} of {}, which also produces local {} for a later subchain; a subchain \
+                 kernel that stores an output parameter has no second output",
+                output.0,
+                subchains.len(),
+                shared.0
+            )));
+        }
         let mut outputs: Vec<MirLocalId> = Vec::new();
         if position + 1 == subchains.len() {
             if let Some(fields) = &return_tuple_fields {
@@ -1826,25 +1892,18 @@ fn sink_constant_statements(
     slices
 }
 
-/// Identify a stored mutable-reference parameter that only the final group may write.
+/// The explicit output parameter each group stores into, by group position.
 ///
-/// The indexed-view ABI must carry a fused tail's final store, rather than merely bind a dead
-/// recipe-result local. A direct return or recipe-forward shape may already bind the parameter;
-/// the caller decides whether an indexed-view override is needed after this check.
-///
-/// Only `MutRef` parameters are considered. No matching store yields `None`. Statement reads of
-/// the chosen parameter are refused because its boundary resource is write-only; returning that
-/// parameter through the terminator is not tested as a statement read.
-///
-/// # Errors
-///
-/// Returns [`PlanMappingError`] for a store before the final group, stores to two distinct
-/// mutable parameters, or a statement read of the stored parameter.
-fn explicit_output_param(
+/// Any group may store one `mut` output parameter: its kernel is the indexed-view kernel whose
+/// output is that parameter. Fails closed when a group stores two output parameters, when two
+/// groups store the same one, or when a statement reads a stored output parameter (a subchain
+/// output parameter is write-only).
+fn explicit_output_params(
     function: &MirFunction,
     block: &MirBlock,
     slices: &[Vec<usize>],
-) -> Result<Option<MirLocalId>, PlanMappingError> {
+) -> Result<Vec<Option<MirLocalId>>, PlanMappingError> {
+    let mut per_slice = vec![None; slices.len()];
     let outputs: BTreeSet<MirLocalId> = function
         .params
         .iter()
@@ -1852,11 +1911,10 @@ fn explicit_output_param(
         .map(|param| param.local)
         .collect();
     if outputs.is_empty() {
-        return Ok(None);
+        return Ok(per_slice);
     }
-    let mut stored: Option<MirLocalId> = None;
+    let mut stored_by: BTreeMap<MirLocalId, usize> = BTreeMap::new();
     for (position, indices) in slices.iter().enumerate() {
-        let is_last = position + 1 == slices.len();
         for &index in indices {
             let Some(destination) =
                 crate::read_analysis::statement_destination(&block.statements[index])
@@ -1864,37 +1922,42 @@ fn explicit_output_param(
             else {
                 continue;
             };
-            if !is_last {
+            let slot: &mut Option<MirLocalId> = &mut per_slice[position];
+            if slot.is_some_and(|earlier| earlier != destination) {
                 return Err(PlanMappingError::mapping(format!(
-                    "device function body stores to its output parameter local {} in subchain \
-                     {position} of {}; only the final subchain can store to an output parameter",
-                    destination.0,
+                    "device function body stores to more than one output parameter in subchain \
+                     {position} of {} and cannot decompose (a subchain kernel has one output \
+                     parameter)",
                     slices.len()
                 )));
             }
-            if stored.is_some_and(|earlier| earlier != destination) {
-                return Err(PlanMappingError::mapping(
-                    "device function body stores to more than one output parameter and cannot \
-                     decompose into subchain kernels (the final subchain has one output)",
-                ));
+            *slot = Some(destination);
+            if let Some(&earlier) = stored_by.get(&destination)
+                && earlier != position
+            {
+                return Err(PlanMappingError::mapping(format!(
+                    "device function body stores to its output parameter local {} in subchains \
+                     {earlier} and {position} and cannot decompose (each output parameter has \
+                     one producing subchain)",
+                    destination.0
+                )));
             }
-            stored = Some(destination);
+            stored_by.insert(destination, position);
         }
     }
-    let Some(output) = stored else {
-        return Ok(None);
-    };
-    let reads_output = slices.iter().flatten().any(|&index| {
-        crate::read_analysis::statement_reads_local(&block.statements[index], output)
-    });
-    if reads_output {
-        return Err(PlanMappingError::mapping(format!(
-            "device function body reads its output parameter local {} and cannot decompose into \
-             subchain kernels (a subchain output parameter is write-only)",
-            output.0
-        )));
+    for &output in stored_by.keys() {
+        let reads_output = slices.iter().flatten().any(|&index| {
+            crate::read_analysis::statement_reads_local(&block.statements[index], output)
+        });
+        if reads_output {
+            return Err(PlanMappingError::mapping(format!(
+                "device function body reads its output parameter local {} and cannot decompose \
+                 into subchain kernels (a subchain output parameter is write-only)",
+                output.0
+            )));
+        }
     }
-    Ok(Some(output))
+    Ok(per_slice)
 }
 
 /// Append the explicit output and trailing unread source parameters to a group's inputs.

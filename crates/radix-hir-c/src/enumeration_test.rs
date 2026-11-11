@@ -79,7 +79,7 @@ fn equality_of_payload_values_is_a_generated_function() {
 }
 
 #[test]
-fn ordo_conversions_use_the_route_discriminants() {
+fn latin_ordo_conversions_use_route_discriminants() {
     let code = emitted(&format!(
         "{COLOR}main {{\n    print Color.green ↦ int\n    let Color c ← 5 ↦ Color ⊥ Color.red\n    print c ↦ string\n}}"
     ));
@@ -109,13 +109,13 @@ fn a_union_with_shared_fields_is_rejected_by_name() {
 }
 
 #[test]
-fn a_genus_with_no_fields_shows_as_empty_braces() {
+fn a_class_with_no_fields_shows_as_empty_braces() {
     let code = emitted("class Marker {\n}\nmain {\n    let Marker m ← Marker {}\n    print m\n}");
     assert!(code.contains("return \"Marker {}\";"), "{code}");
 }
 
 #[test]
-fn a_statement_with_a_genus_argument_prints_one_line_each() {
+fn a_statement_with_a_class_argument_prints_one_line_each() {
     let code = emitted(
         "class Marker {\n}\nmain {\n    let Marker m ← Marker {}\n    let int n ← 1\n    print n, m\n}",
     );

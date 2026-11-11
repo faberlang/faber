@@ -169,7 +169,9 @@ impl Inner {
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
             Ty::Sized(_)
             | Ty::Saturating(_)
+            | Ty::Char
             | Ty::Opt(_)
+            | Ty::Record(_)
             | Ty::None
             | Ty::Decimal
             | Ty::Valor
@@ -248,6 +250,8 @@ pub(crate) enum Ty {
     Bool,
     /// `float` (binary64): C `double`.
     Float,
+    /// Unicode scalar value, represented by its 32-bit code point.
+    Char,
     /// `f32` (binary32): C `float`. Arithmetic and display round at the
     /// binary32 width; a literal is the front end's folded binary32 value.
     Float32,
@@ -267,6 +271,8 @@ pub(crate) enum Ty {
     /// Genus or enumeration pointer, keyed by its module-local declaration `DefId`.
     /// Ordinary bindings alias the arena object rather than copy its fields.
     Genus(DefId),
+    /// A by-value structural record identified by its table-local type ID.
+    Record(u32),
     /// A bare `none` value (the type is `none`): the only value is `null`, and
     /// it prints as the locale's none word. C carries a dummy `int` 0.
     None,
@@ -295,6 +301,8 @@ pub(crate) enum Elem {
     /// `f32`: the stored cell is a `float`, and its helpers are the f32 list
     /// family.
     Float32,
+    /// `d64` decimal cell and display family.
+    Decimal,
     /// `i8`…`u64` (`trapping<W>`): the stored cell is the plain C width and
     /// its helpers are the `i8`…`u64` list families. The element store rule
     /// is the sized store: a value outside the width traps (the runner's
@@ -303,12 +311,23 @@ pub(crate) enum Elem {
     /// `wrapping<W>`: the list stores the plain C width and its helpers are
     /// the `FABER_LIST_FAMILY`/`FABER_LIST_OPS` instantiations for that width.
     Modular(IntWidth),
+    /// `saturating<W>`: the list stores the plain C width and clamps at each store.
+    Saturating(IntWidth),
     /// Raw bits use a distinct `bN` family, separate from same-width words.
     Bits(BitsWidth),
     /// A nullable signed 64-bit integer stored in `faber_opt_i64`.
     OptionalInt,
     /// A concrete genus is stored as a pointer to its existing arena object.
     Genus(DefId),
+    /// A nested list cell stores a pointer to the inner list family
+    /// (`faber_list_<inner> *`); the outer family is a fresh instantiation of
+    /// the same template over that pointer. The scalar families live in the
+    /// runtime header, and a deeper nested family instantiates alongside this
+    /// one. The payload packs the inner family (`Elem::pack`), so the cell
+    /// fits the Copy storage classes (`Value`, `Helper`, `Inner`, `Ty`) that
+    /// ride on `Elem`; one nesting level spends one payload byte, so the
+    /// deepest instantiated carrier nests three lists over a base element.
+    Nested(u32),
 }
 
 impl PartialOrd for Elem {
@@ -331,16 +350,25 @@ impl Ord for Elem {
             Self::Bool => 2,
             Self::Float => 3,
             Self::Float32 => 4,
+            Self::Decimal => 11,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
-            Self::Bits(_) => 7,
-            Self::OptionalInt => 8,
-            Self::Genus(_) => 9,
+            Self::Saturating(_) => 7,
+            Self::Bits(_) => 8,
+            Self::OptionalInt => 9,
+            Self::Genus(_) => 10,
+            // A nested family sorts after every base family, and two nested
+            // families order by their packed payloads: the sort key must stay
+            // distinct from a base tag even when the payload is zero, or a
+            // `Nested` row would compare equal to the base family it nests
+            // and a helper set would deduplicate it away.
+            Self::Nested(packed) => Self::NESTED_BYTE.saturating_add(*packed),
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
                 (Self::Sized(left), Self::Sized(right))
-                | (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
+                | (Self::Modular(left), Self::Modular(right))
+                | (Self::Saturating(left), Self::Saturating(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
                 _ => Ordering::Equal,
@@ -359,11 +387,138 @@ impl Elem {
             Elem::Bool => Ty::Bool,
             Elem::Float => Ty::Float,
             Elem::Float32 => Ty::Float32,
+            Elem::Decimal => Ty::Decimal,
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
+            Elem::Saturating(width) => Ty::Saturating(width),
             Elem::Bits(width) => Ty::Bits(width),
             Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
+            // `pack` writes only the byte patterns `unpack` decodes, so every
+            // stored payload decodes; the fallback keeps this mapping total
+            // over a pattern no constructor writes.
+            Elem::Nested(packed) => Ty::List(Elem::unpack(packed).unwrap_or(Elem::Int)),
+        }
+    }
+
+    /// The byte each nesting level contributes to a packed `Nested` payload.
+    const NESTED_BYTE: u32 = 0xA0;
+
+    /// The low-byte family tag of the packed encoding.
+    fn tag(&self) -> u32 {
+        match self {
+            Self::Int => 0,
+            Self::Text => 1,
+            Self::Bool => 2,
+            Self::Float => 3,
+            Self::Float32 => 4,
+            Self::Decimal => 11,
+            Self::Sized(_) => 5,
+            Self::Modular(_) => 6,
+            Self::Saturating(_) => 7,
+            Self::Bits(_) => 8,
+            Self::OptionalInt => 9,
+            Self::Genus(_) => 10,
+            Self::Nested(_) => Self::NESTED_BYTE,
+        }
+    }
+
+    /// The payload bits above the tag byte.
+    fn payload(&self) -> u32 {
+        match self {
+            Self::Sized(width) | Self::Modular(width) | Self::Saturating(width) => {
+                u32::from(*width as u8)
+            }
+            Self::Bits(width) => u32::from(*width as u8),
+            Self::Genus(def_id) => def_id.0,
+            _ => 0,
+        }
+    }
+
+    /// Pack an element family into a nested cell's payload: the innermost
+    /// base tag in the low byte with its payload above it, one `NESTED_BYTE`
+    /// per nesting level above that. `None` when another nesting level has no
+    /// byte left or a payload does not fit under the nesting bytes — `classify`
+    /// turns that into a named rejection.
+    fn pack(self) -> Option<u32> {
+        match self {
+            Self::Nested(packed) => {
+                if packed >> 24 != 0 {
+                    return None;
+                }
+                Some((Self::NESTED_BYTE << 24) | packed)
+            }
+            base => {
+                let payload = base.payload();
+                if payload >> 24 != 0 {
+                    return None;
+                }
+                Some(base.tag() | (payload << 8))
+            }
+        }
+    }
+
+    /// Wrap a base (or already nested) family into one more nesting level,
+    /// as `classify` does when it reads a list of lists.
+    ///
+    /// # Errors
+    /// Rejects a family whose packed form has no nesting byte left, naming
+    /// the depth the C carrier instantiates.
+    pub(crate) fn nested(elem: Elem) -> Result<Elem, CodegenError> {
+        match elem.pack() {
+            Some(packed) => Ok(Elem::Nested(packed)),
+            None => Err(unsupported(
+                "nested list type deeper than the C carrier instantiates",
+            )),
+        }
+    }
+
+    /// Unpack a payload [`Elem::pack`] produced. `None` on a byte pattern no
+    /// constructor in this module writes.
+    pub(crate) fn unpack(raw: u32) -> Option<Elem> {
+        let (top, rest) = (raw >> 24, raw & 0x00FF_FFFF);
+        if top == Self::NESTED_BYTE {
+            return Some(Elem::Nested(rest));
+        }
+        let payload = rest >> 8;
+        let base = match rest & 0xFF {
+            0 => Elem::Int,
+            1 => Elem::Text,
+            2 => Elem::Bool,
+            3 => Elem::Float,
+            4 => Elem::Float32,
+            5 => Elem::Sized(Self::width_from(payload)?),
+            6 => Elem::Modular(Self::width_from(payload)?),
+            7 => Elem::Saturating(Self::width_from(payload)?),
+            8 => Elem::Bits(Self::bits_from(payload)?),
+            9 => Elem::OptionalInt,
+            10 => Elem::Genus(DefId(payload)),
+            11 => Elem::Decimal,
+            _ => return None,
+        };
+        Some(base)
+    }
+
+    fn width_from(raw: u32) -> Option<IntWidth> {
+        match raw {
+            0 => Some(IntWidth::I8),
+            1 => Some(IntWidth::I16),
+            2 => Some(IntWidth::I32),
+            3 => Some(IntWidth::U8),
+            4 => Some(IntWidth::U16),
+            5 => Some(IntWidth::U32),
+            6 => Some(IntWidth::U64),
+            _ => None,
+        }
+    }
+
+    fn bits_from(raw: u32) -> Option<BitsWidth> {
+        match raw {
+            0 => Some(BitsWidth::B8),
+            1 => Some(BitsWidth::B16),
+            2 => Some(BitsWidth::B32),
+            3 => Some(BitsWidth::B64),
+            _ => None,
         }
     }
 }
@@ -379,14 +534,19 @@ impl Ty {
     pub(crate) fn builtin_c_type(self) -> Option<&'static str> {
         match self {
             Ty::Int => Some("int64_t"),
+            Ty::Char => Some("uint32_t"),
             Ty::None => Some("int"),
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
-            Ty::Tensor(_) | Ty::Vector(..) => None,
-            Ty::Opt(Inner::Genus(_)) | Ty::Genus(_) | Ty::Func(_) | Ty::List(_) | Ty::Set(_) => {
-                None
-            }
+            Ty::Tensor(_)
+            | Ty::Vector(..)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Genus(_)
+            | Ty::Record(_)
+            | Ty::Func(_)
+            | Ty::List(_)
+            | Ty::Set(_) => None,
             Ty::Opt(inner) => inner
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
@@ -525,8 +685,10 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Ok(Ty::Int),
+        Type::Primitive(Primitive::Littera) => Ok(Ty::Char),
+        Type::Primitive(Primitive::Numerus | Primitive::Instans)
+        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+        | Type::SizedInstans(_) => Ok(Ty::Int),
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::D64 => Ok(Ty::Decimal),
             NumericWidth::I8 => Ok(Ty::Sized(IntWidth::I8)),
@@ -563,12 +725,20 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
+        Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("list of instants"))
+        }
         // A bounded list is a list whose value carries its capacity at run
-        // time (`fixed`), so it is the same class. A list with `valor` elements
-        // uses the tagged-tree carrier rather than a typed list family.
-        Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
+        // time (`fixed`), so it is the same class. A list with dynamic-value elements
+        // uses the tagged-tree carrier rather than a typed list family. An unbounded
+        // queue shares the list carrier: it is appended at the back and drained
+        // from the front, the same two operations a list already has.
+        Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
+                Ty::Char => Err(unsupported("list of characters")),
                 Ty::Valor => Ok(Ty::Valor),
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
@@ -577,15 +747,19 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
-                Ty::List(_) => Err(unsupported("nested list type")),
+                Ty::Decimal => Ok(Ty::List(Elem::Decimal)),
+                // A list of lists stores the inner family's pointer; the
+                // inner list keeps its own carrier (a bounded inner list is
+                // fixed, so its push traps at capacity).
+                Ty::List(elem) => Ok(Ty::List(Elem::nested(elem)?)),
                 Ty::Genus(def_id) => Ok(Ty::List(Elem::Genus(def_id))),
+                Ty::Record(_) => Err(unsupported("list of structural records")),
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
                 Ty::Sized(width) => Ok(Ty::List(Elem::Sized(width))),
-                Ty::Decimal => Err(unsupported("list of decimals")),
                 Ty::Modular(width) => Ok(Ty::List(Elem::Modular(width))),
+                Ty::Saturating(width) => Ok(Ty::List(Elem::Saturating(width))),
                 Ty::Bits(width) => Ok(Ty::List(Elem::Bits(width))),
-                Ty::Saturating(_) => Err(unsupported("list of saturating words")),
                 Ty::None => Err(unsupported("list of none")),
                 Ty::Set(_) => Err(unsupported("list of sets")),
                 Ty::Map(..) => Err(unsupported("list of maps")),
@@ -598,6 +772,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // `delete` by value), so only a scalar element class is carried.
         Type::Set(inner) => match classify(types, *inner)? {
             Ty::Int => Ok(Ty::Set(Elem::Int)),
+            Ty::Char => Err(unsupported("set of characters")),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
             Ty::Regex => Err(unsupported("set of regex values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
@@ -608,6 +783,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::List(_) => Err(unsupported("set of lists")),
             Ty::Set(_) => Err(unsupported("set of sets")),
             Ty::Genus(_) => Err(unsupported("set of genus")),
+            Ty::Record(_) => Err(unsupported("set of structural records")),
             Ty::Sized(_) => Err(unsupported("set of sized integers")),
             Ty::Saturating(_) => Err(unsupported("set of saturating words")),
             Ty::Opt(_) => Err(unsupported("set of optionals")),
@@ -656,6 +832,30 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
+        Type::Record(fields) => {
+            for field in fields.values() {
+                classify(types, *field)?;
+            }
+            Ok(Ty::Record(ty.0))
+        }
+        Type::Union(members) if members.len() == 2 => {
+            let none = members
+                .iter()
+                .copied()
+                .find(|member| matches!(types.get(*member), Type::Primitive(Primitive::Nihil)));
+            if let Some(none) = none
+                && let Some(value) = members.iter().copied().find(|member| *member != none)
+                && let Some(inner) = Inner::from_ty(classify(types, value)?)
+            {
+                return Ok(Ty::Opt(inner));
+            }
+            Err(unsupported("union type"))
+        }
+        Type::Option(inner)
+            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+        {
+            Err(unsupported("optional instant type"))
+        }
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
             Some(inner) => Ok(Ty::Opt(inner)),
             None => Err(unsupported("optional of a sized integer or an optional")),
@@ -765,9 +965,10 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
     match class {
         Ty::Genus(_) => true,
         Ty::Opt(inner) => mentions_genus(inner.ty()),
-        Ty::List(elem) | Ty::Set(elem) => matches!(elem, Elem::Genus(_)),
-        Ty::Map(key, value) => matches!(key, Elem::Genus(_)) || matches!(value, Elem::Genus(_)),
+        Ty::List(elem) | Ty::Set(elem) => elem_mentions_genus(elem),
+        Ty::Map(key, value) => elem_mentions_genus(key) || elem_mentions_genus(value),
         Ty::Int
+        | Ty::Char
         | Ty::Decimal
         | Ty::Sized(_)
         | Ty::Modular(_)
@@ -781,8 +982,20 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Float32
         | Ty::Tensor(_)
         | Ty::Vector(..)
+        | Ty::Record(_)
         | Ty::None
         | Ty::Func(_) => false,
+    }
+}
+
+/// Whether an element class names a genus anywhere in its payload: a nested
+/// list cell carries the inner family's pointer, so a genus beneath the
+/// nesting still names a struct this translation unit must declare.
+fn elem_mentions_genus(elem: Elem) -> bool {
+    match elem {
+        Elem::Genus(_) => true,
+        Elem::Nested(packed) => Elem::unpack(packed).is_some_and(elem_mentions_genus),
+        _ => false,
     }
 }
 
@@ -870,6 +1083,21 @@ impl TensorElem {
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
         }
+    }
+}
+
+/// Return the storage precision rank for an instant type: seconds through nanoseconds.
+///
+/// The stored instant carrier is an epoch nanosecond count; the rank controls parsing and
+/// coarser-precision comparisons. Type aliases are transparent by the shared type query.
+pub(crate) fn instans_precision(types: &TypeTable, ty: TypeId) -> Option<u8> {
+    use radix_types::InstansPrecisionRank;
+
+    match radix_types::effective_instans_precision(types, ty)? {
+        InstansPrecisionRank::Seconds => Some(0),
+        InstansPrecisionRank::Millis => Some(1),
+        InstansPrecisionRank::Micros => Some(2),
+        InstansPrecisionRank::Nanos => Some(3),
     }
 }
 

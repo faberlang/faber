@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+grammar = ["functio_decl"]
+term = "wrong-locale-functio"
+kind = "reject"
+category = "locale"
+summary = "A Latin function declaration keyword in an en file names the required en keyword."
+diagnostics = ["PARSE030:wrong_locale_keyword"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → int {
+    return 1
+}

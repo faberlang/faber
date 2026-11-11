@@ -74,8 +74,6 @@ impl Host for TrapHost<'_> {
     /// A returned scribe error is discarded so it cannot replace the abort's status. If the
     /// scribe itself panics, that foreign panic escapes instead; an abort trap is not yet raised.
     fn abort(&mut self, reason: &str) -> ! {
-        // Interception bypasses the inner abort method, including its reporting. Use the same
-        // stderr channel and text convention as StdioHost without invoking its process exit.
         self.inner
             .scribe(MirDiagnosticKind::Mone, &format!("abort: {reason}"))
             .ok();
@@ -97,8 +95,6 @@ impl Host for TrapHost<'_> {
         opener: &Value,
         span: radix::module::lexer::Span,
     ) -> Option<Result<Vec<Value>, Value>> {
-        // Shared dispatch must receive self so processus:exi calls our exit trap. Passing the
-        // inner host would allow StdioHost to terminate the process before the catcher sees it.
         serve_route(self, route, opener, span)
     }
 

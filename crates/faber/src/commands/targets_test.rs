@@ -251,10 +251,9 @@ fn rendered_table_contains_capability_rows_under_full_build() {
         "rust must declare every native effect leaf:\n{table}"
     );
     assert!(
-        table.lines().any(
-            |line| line.starts_with("clif ") && line.contains("leaves=fs,stdio,process,clock ")
-        ),
-        "clif must declare exactly the fs, stdio, process and clock leaves it lowers:\n{table}"
+        table.lines().any(|line| line.starts_with("clif ")
+            && line.contains("leaves=fs,stdio,process,clock,tcp,http,websocket ")),
+        "clif must declare exactly the fs, stdio, process, clock, tcp, http and websocket leaves it lowers:\n{table}"
     );
     // Capability truth under the default build: device-runtime is compiled,
     // so it reports its row.
@@ -319,7 +318,7 @@ fn run_column_matches_what_faber_run_dispatches() {
             .iter()
             .filter(|choice| choice.run_target_spelling() == Some(spec.name.as_str()))
             .collect();
-        if run_target_names().contains(&spec.name) {
+        if run_target_reaches(&spec.name) {
             let cli = Cli::try_parse_from(["faber", "run", "--target", &spec.name, "."])
                 .unwrap_or_else(|e| panic!("faber run rejects --target {}: {e}", spec.name));
             assert!(matches!(cli.command, Some(Command::Run(_))));
@@ -359,7 +358,7 @@ fn run_column_matches_what_faber_run_dispatches() {
         }
         assert_eq!(
             Cli::try_parse_from(["faber", "run", "--target", &spec.name, "."]).is_ok(),
-            run_target_names().contains(&spec.name),
+            run_target_reaches(&spec.name),
             "`faber run --target {}` is accepted exactly when the row claims a compiled run",
             spec.name
         );

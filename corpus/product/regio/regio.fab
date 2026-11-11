@@ -2,9 +2,6 @@
 [case]
 category = "package"
 
-+++ text stdout
-12
-
 +++ faber
 # `module` default import name (DECISIONS D7.7).
 #
@@ -17,3 +14,6 @@ import from "./planum" geometry
 main {
     print geometry.area(3, 4)
 }
+
++++ text stdout
+12

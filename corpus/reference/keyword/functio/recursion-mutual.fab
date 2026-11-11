@@ -9,14 +9,6 @@ syntax = "fn f() → T { … f(…) … }"
 related = ["redde", "ternarius"]
 locale = "en"
 
-+++ text stdout
-true
-true
-610
-9
-6
-4611686018427387904
-
 +++ faber
 # =============================================================================
 # functio — mutual, binary, and tail-shaped recursion
@@ -61,3 +53,11 @@ main {
     print gcd(48, 18)
     print pow(2, 62)
 }
+
++++ text stdout
+true
+true
+610
+9
+6
+4611686018427387904

@@ -689,8 +689,8 @@ fn scrutinee_has_null_constituent(ty: TypeId, types: &TypeTable) -> bool {
 ///
 /// Numeric and text-like kinds have distinct prefixes, so equal spellings of different kinds do
 /// not collide. This is spelling comparison, not numeric constant equivalence. Interned literals
-/// require `names`; unsupported kinds and alias-wrapped literals return `None`. Boolean and null
-/// patterns participate in coverage but do not receive duplicate keys here.
+/// require `names`; unsupported kinds return `None`. Boolean and null patterns participate in
+/// coverage but do not receive duplicate keys here.
 fn literal_pattern_value(
     pattern: &HirPattern,
     names: Option<&CoverageNames<'_>>,
@@ -699,6 +699,7 @@ fn literal_pattern_value(
     let (negated, literal) = match pattern {
         HirPattern::Literal(literal) => (false, literal),
         HirPattern::NegatedLiteral(literal) => (true, literal),
+        HirPattern::Alias(_, _, inner) => return literal_pattern_value(inner, names),
         _ => return None,
     };
     let sign = if negated { "-" } else { "" };

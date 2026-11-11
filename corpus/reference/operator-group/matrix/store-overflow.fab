@@ -9,9 +9,6 @@ syntax = "a · c"
 related = ["matrix", "numerus"]
 locale = "en"
 
-+++ text stdout
-[[0]]
-
 +++ faber
 # =============================================================================
 # matrix — Matrix matmul partials are exact; a finished cell that does not fit
@@ -52,3 +49,6 @@ main {
     let matrix<i8, [1, 1]> d ← a · c
     print d
 }
+
++++ text stdout
+[[0]]

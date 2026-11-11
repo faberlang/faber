@@ -9,13 +9,6 @@ syntax = "<expression> ↦ bivalens"
 related = ["↦", "bivalens"]
 locale = "en"
 
-+++ text stdout
-false
-true
-false
-true
-true
-
 +++ faber
 # =============================================================================
 # ↦ — Conversion to bivalens.
@@ -62,3 +55,10 @@ main {
     let bool habet ← ("123" ↦ int ⊥ 0) ↦ bool
     print habet
 }
+
++++ text stdout
+false
+true
+false
+true
+true

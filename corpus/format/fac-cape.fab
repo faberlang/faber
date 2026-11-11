@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 functio fallax() → numerus ⇥ textus {
     varia numerus v
     fac {

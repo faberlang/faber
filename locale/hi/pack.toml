@@ -101,6 +101,8 @@ axis = "अक्ष"
 lege = "पढ़ो"
 lineam = "पंक्ति"
 omnia = "सभी"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "बैच"
 machina = "उपकरण"
 idonea = "योग्य"
 scriptum = "लिखित"
@@ -354,12 +356,15 @@ message = "समाप्त न हुई C-style block comment; Faber line co
 help = "comments के आगे // या /* */ के बजाय # लगाएं"
 
 [diagnostics.LEX007]
-message = "inline comments स्वीकार नहीं हैं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment केवल उसी पंक्ति के अंत में हो सकता है जो पूरी statement समाप्त करे या block खोले"
+help = "# को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर कभी न रखें।"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments को पंक्ति की शुरुआत में होना चाहिए; इस comment को code के ऊपर ले जाएं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"
+help = "comment को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर न रखें।"
+[diagnostics.CODEGEN001]
+message = "source को फिर से emit नहीं किया जा सका"
+help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
 
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
@@ -595,7 +600,19 @@ help = "`{keyword} T {name} ← {marker} value` लिखें; बाद क�
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "रन-टाइम `{keyword}` घोषणा हटा दी गई है; `{name}` एक रन-टाइम नाम है"
-help = "`{sit} T {name} ← …` लिखें (प्रकार अनुमान के लिए `{sit} _ {name} ← …`); `{fixum}` कंपाइल-टाइम तथ्य बताता है और `=` के साथ आता है"
+help = "`{sit} T {name} ← …` लिखें (रन-टाइम आकार-साक्षी के लिए `{sit} {magnitudo} N ← value`); `{fixum}` और `{fixum} {magnitudo}` केवल कंपाइल-टाइम हैं और `=` लेते हैं; प्रतीक्षित initializer में `{sit}` लिखें, `{fixum}` नहीं"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` में केवल मान के साथ `←` रूप मान्य है; स्थिर `=` रूप `const size` है"
+help = "स्थिर आकार के लिए `const size {name} = <natural-number literal>` लिखें, या रन-टाइम साक्षी के लिए `let size {name} ← <value>` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` आकार-साक्षी घोषित नहीं करता"
+help = "रन-टाइम साक्षी के लिए `let size N ← value`, या स्थिर आकार के लिए `const size N = literal` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "रन-टाइम आकार-साक्षी के लिए `let size {name}` के बाद आरंभिक मान चाहिए"
+help = "रन-टाइम आयाम बाँधने के लिए `let size {name} ← value` लिखें"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` घोषणा में प्रकार का स्थान लिखना ज़रूरी है; `{name}` के लिए कोई प्रकार नहीं लिखा"
@@ -754,8 +771,8 @@ message = "'{fac}' लूप में '{cape}' को '{dum}' से पहल�
 help = "हैंडलर को शर्त से पहले लिखें: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "'{fac}' ब्लॉक एक ही संशोधक शब्द लेता है, '{omnia}' और '{machina}' साथ नहीं"
-help = "'{machina}' ब्लॉक के अंत में सभी दोष एक बार पहले ही सौंप देता है; '{omnia}' हटाएँ"
+message = "'{fac}' ब्लॉक में केवल एक संशोधक हो सकता है; '{gregatim}' और पुराना '{omnia}' उसी एक स्थान का उपयोग करते हैं"
+help = "केवल एक संशोधक रखें: '{gregatim}' बैच का मानक संशोधक है, और पुराना '{omnia}' उसी स्थान में अब भी स्वीकार है"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "अब अल्पविराम '{discerne}' के विषयों को अलग नहीं करता"
@@ -774,6 +791,10 @@ message = "शर्त गायब है"
 help = "एक शर्त अभिव्यक्ति जोड़ें"
 
 [diagnostics.PARSE022]
+message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
+help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
+
+[diagnostics.PARSE022.issues.block_absent]
 message = "'{block}' ब्लॉक या '{ergo}' बॉडी अपेक्षित है"
 help = "'{block}' जोड़ें या '{ergo}' से एकल कथन शुरू करें"
 
@@ -840,6 +861,10 @@ help = "संकेत को लक्ष्य के बाद via उपव
 [diagnostics.PARSE030.issues.expected_expression]
 message = "अभिव्यक्ति अपेक्षित है"
 help = "इस स्थान पर मान्य अभिव्यक्ति दें"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "कीवर्ड '{keyword}' इस पाठक सतह पर घोषित नहीं है"
+help = "इस फ़ाइल की पाठक भाषा के लिए '{expected}' लिखें"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad में ब्लॉक नहीं होना चाहिए"
@@ -1633,8 +1658,8 @@ message = "nucleum कर्नेल में f64 समर्थित नह
 help = "फ़्लोटिंग-पॉइंट कर्नेल मानों के लिए f32 का उपयोग करें"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "nucleum कर्नेल में चौड़ाई {width} का store trap कर सकता है"
-help = "सिद्ध करें कि store श्रेणी में है, या wrapping या saturating cell का उपयोग करें"
+message = "nucleum कर्नेल में चौड़ाई {width} का store समा नहीं सकता: इसका कोई भी मान फ़िट नहीं होता"
+help = "इस store का हर निष्पादन trap करेगा; मान बदलें, या अधिक चौड़े, wrapping या saturating cell में store करें"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "'{fac} {machina}' क्षेत्र में दूसरा '{fac} {machina}' नहीं हो सकता"
@@ -1927,6 +1952,10 @@ help = "अभिव्यक्ति के प्रकार को अप�
 [diagnostics.SEM010.issues.main_exit_requires_integer]
 message = "main निकास अभिव्यक्ति का प्रकार पूर्णांक होना चाहिए"
 help = "main निकास कोड के लिए पूर्णांक अभिव्यक्ति लिखें"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main निकास मान POSIX सीमा 0..255 में होना चाहिए'
+help = '0 से 255 तक का main निकास मान उपयोग करें'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "अज्ञात प्रकार का विदेशी मान ({found}) {expected} प्रकार के सेल में संग्रहीत नहीं किया जा सकता"
@@ -3874,9 +3903,19 @@ radix_cubica = "घनमूल"
 exponentia = "चरघातांकी"
 logarithmus = "प्राकृतिक_लघुगणक"
 logarithmus_decimalis = "दशमलव_लघुगणक"
-sinus = "ज्या"
-cosinus = "कोज्या"
-tangens = "स्पर्शज्या"
+sin = "ज्या"
+cos = "कोज्या"
+tan = "स्पर्शज्या"
+asin = "प्रतिलोम_ज्या"
+acos = "प्रतिलोम_कोज्या"
+atan = "प्रतिलोम_स्पर्शज्या"
+sinh = "अतिपरवलयिक_ज्या"
+cosh = "अतिपरवलयिक_कोज्या"
+tanh = "अतिपरवलयिक_स्पर्शज्या"
+asinh = "प्रतिलोम_अतिपरवलयिक_ज्या"
+acosh = "प्रतिलोम_अतिपरवलयिक_कोज्या"
+atanh = "प्रतिलोम_अतिपरवलयिक_स्पर्शज्या"
+atan2 = "चतुर्थांश_प्रतिलोम_स्पर्शज्या"
 activatio_relu = "रेलू_सक्रियण"
 crux_entropia = "क्रॉस_एंट्रॉपी"
 activatio_softmax = "सॉफ्टमैक्स"
@@ -4581,9 +4620,6 @@ help = "एक de स्रोत रखें; de को भीतर के �
 message = "पुनरावृत्ति बाइंडर समूह खंडों की संख्या से मेल नहीं खाते"
 help = "हर लूप खंड के लिए अल्पविराम से अलग बाइंडर समूह लिखें"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "नेस्टेड लूप खंड अभी समर्थित नहीं हैं"
-help = "अभी एक ही लूप खंड उपयोग करें"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "साथ चलने वाले स्रोतों की समान लंबाई सिद्ध नहीं की जा सकती"
@@ -4593,10 +4629,172 @@ help = "स्थिर रूप से समान लंबाई वाल�
 message = "मानचित्र और समुच्चय साथ चलने वाले स्रोतों के रूप में समर्थित नहीं हैं"
 help = "{et} से जुड़े सूची स्रोत उपयोग करें"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "साथ चलने वाला {ex} खंड श्रेणी और पुनरावृत्त स्रोतों को नहीं मिला सकता"
 help = "{ab} श्रेणी खंड उपयोग करें या {ex} के साथ केवल पुनरावृत्त स्रोत रखें"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "{ab} श्रेणी खंड {et} से स्रोत नहीं जोड़ सकता"
 help = "हर श्रेणी को अल्पविराम के बाद अलग खंड में लिखें"
+
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "पुनरावृत्ति बाइंडर पैटर्न समर्थित नहीं है"
+help = "हर रेंज या लॉकस्टेप स्रोत के लिए साधारण नाम लिखें; एकल-स्रोत लूप में विघटन समर्थित है"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "filum पुनरावृत्ति के लिए एक ही स्रोत चाहिए"
+help = "एकल-स्रोत लूप के साथ {filum} का उपयोग करें"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "लॉकस्टेप बाइंडर पैटर्न समर्थित नहीं है"
+help = "हर लॉकस्टेप स्रोत के लिए एक साधारण नाम बाँधें"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} के लिए अनुक्रमण योग्य पुनरावृत्ति स्रोत चाहिए"
+help = "निर्देशांक अनुक्रमण देने वाला स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "पुनरावृत्ति स्रोत पर चलना संभव नहीं है"
+help = "संग्रह, रेंज या अन्य पुनरावृत्ति योग्य स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "लॉकस्टेप में अधिकतम एक साझा निर्देशांक हो सकता है"
+help = "लॉकस्टेप चाल में {apud} के साथ अधिकतम एक साझा निर्देशांक रखें"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "लॉकस्टेप स्रोतों की लंबाइयाँ अलग हैं"
+help = "समान लंबाई वाले स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "लॉकस्टेप बाइंडरों की संख्या स्रोतों से मेल नहीं खाती"
+help = "हर लॉकस्टेप स्रोत के लिए एक नाम बाँधें"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "लॉकस्टेप स्रोत सूची नहीं है"
+help = "लॉकस्टेप पुनरावृत्ति में सूची स्रोत इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "रेंज सीमा का बाइंडर दूसरे बाइंडिंग को छिपाता है"
+help = "बाइंडर का नाम बदलें ताकि वह रेंज सीमा में प्रयुक्त नाम से न टकराए"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "रेंज पुनरावृत्ति में रेंज और गैर-रेंज स्रोत मिले हैं"
+help = "{ab} के बाद केवल रेंज इस्तेमाल करें, या सूची स्रोतों के लिए {ex} इस्तेमाल करें"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "रेंज बाइंडरों की संख्या स्रोतों से मेल नहीं खाती"
+help = "हर रेंज स्रोत के लिए एक नाम बाँधें"
+
+[diagnostics.ENGINE001]
+message = 'MIR इंटरप्रेटर पर चल रहा है (धीमा): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'MIR इंटरप्रेटर पर चलाने से इनकार (strict engine mode): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'कर्नेल `{kernel}` interpreted lane engine पर चलता है (धीमा): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'कर्नेल `{kernel}` को interpreted lane engine पर चलाने से इनकार (strict engine mode): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = '{adfirma} संदेश से पहले `{mori}` अपेक्षित था'
+
+help = '{adfirma} cond {mori} message लिखें'
+
+[diagnostics.LOCALE003]
+message = 'frontmatter में अज्ञात या अमान्य reader locale `{locale_id}`'
+
+help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'frontmatter locale `{locale_id}` मान्य locale identifier नहीं है; locale ids साधारण directory नाम होने चाहिए'
+
+help = 'configured reader-pack root के अंतर्गत locale pack के लिए path नहीं, एक directory नाम उपयोग करें।'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter locale `{locale_id}` घोषित करता है लेकिन कोई language-pack root configured नहीं है'
+
+help = 'reader-pack root configured करें, फिर उसके अंतर्गत एक locale directory चुनें।'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'frontmatter locale `{locale_id}` का resolve language-pack root के बाहर होता है'
+
+help = 'locale directory और उसके symlinks जाँचें; उसका pack configured reader-pack root के अंदर resolve होना चाहिए।'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'frontmatter में अज्ञात reader locale `{locale_id}`: {detail}'
+
+help = 'जाँचें कि locale directory में पढ़ने योग्य, मान्य `pack.toml` है।'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'frontmatter `locale` key एक string होनी चाहिए'
+
+help = '`locale` को उद्धरणों में string के रूप में लिखें, उदाहरण: `locale = "en"`।'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = 'इस source के लिए reader locale resolve नहीं हुआ'
+
+help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "फ़ाइल नहीं मिली"
+help = "जाँचें कि पथ मौजूद है और उस तक पहुँच संभव है।"
+
+[diagnostics.ERR002]
+message = "अनुमति अस्वीकृत"
+help = "आवश्यक अनुमतियाँ और पहुँच नीति जाँचें।"
+
+[diagnostics.ERR003]
+message = "पथ कोई निर्देशिका नहीं है"
+help = "इस क्रिया के लिए निर्देशिका पथ दें।"
+
+[diagnostics.ERR004]
+message = "पथ फ़ाइल नहीं, निर्देशिका है"
+help = "निर्देशिका के बजाय फ़ाइल पथ दें।"
+
+[diagnostics.ERR005]
+message = "अमान्य तर्क"
+help = "इस क्रिया द्वारा स्वीकार किया गया तर्क दें।"
+
+[diagnostics.ERR006]
+message = "आइटम पहले से मौजूद है"
+help = "नया नाम चुनें या प्रतिस्थापन की अनुमति दें।"
+
+[diagnostics.ERR007]
+message = "कार्य का समय समाप्त हुआ"
+help = "फिर प्रयास करें या समय-सीमा बढ़ाएँ।"
+
+[diagnostics.ERR008]
+message = "कनेक्शन अस्वीकृत"
+help = "जाँचें कि सेवा चल रही है और कनेक्शन स्वीकार कर रही है।"
+
+[diagnostics.ERR009]
+message = "कनेक्शन रीसेट हुआ"
+help = "फिर कनेक्ट करें; दूसरे छोर या नेटवर्क ने इसे बंद किया हो सकता है।"
+
+[diagnostics.ERR010]
+message = "पता पहले से उपयोग में है"
+help = "दूसरा पता चुनें या इस पते को मुक्त करें।"
+
+[diagnostics.ERR011]
+message = "इनपुट/आउटपुट क्रिया विफल हुई"
+help = "डिवाइस, स्ट्रीम या फ़ाइल सिस्टम जाँचें।"
+
+[diagnostics.ERR012]
+message = "संसाधन बंद है"
+help = "उपयोग से पहले संसाधन खोलें या बनाएँ।"
+
+[diagnostics.ERR013]
+message = "मान सेट नहीं है"
+help = "पढ़ने से पहले आवश्यक मान सेट करें।"
+
+[diagnostics.ERR014]
+message = "संसाधन उपलब्ध नहीं है"
+help = "जाँचें कि यह संसाधन इस सिस्टम पर उपलब्ध है।"
+
+[diagnostics.ERR015]
+message = "कार्य रद्द किया गया"
+help = "फिर प्रयास तभी करें जब दोहराना सुरक्षित हो।"

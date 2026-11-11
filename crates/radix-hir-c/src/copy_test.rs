@@ -22,7 +22,7 @@ fn a_copy_argument_deep_duplicates_before_the_call() {
 }
 
 #[test]
-fn a_copy_of_a_genus_generates_and_calls_its_clone() {
+fn a_copy_of_a_class_generates_and_calls_its_clone() {
     let code = emitted(
         "class Holder {\n    mut int n = 0\n    mut list<int> marks = []\n}\nmain {\n    let Holder a ← Holder { n = 1 }\n    mut Holder b ← copy a\n    print b.n\n}",
     );
@@ -50,6 +50,27 @@ fn a_clone_is_emitted_once_even_when_asked_twice() {
         1,
         "{code}"
     );
+}
+
+#[test]
+fn copying_a_list_of_classes_clones_each_element() {
+    let code = emitted(
+        "class P {\n    mut int x = 0\n}\nmain {\n    let list<P> ps ← [{ x = 1 }]\n    let list<P> duplicate ← copy ps\n    print duplicate.length()\n}",
+    );
+    assert!(code.contains("faber_list_g_P_new(faber_a"), "{code}");
+    assert!(code.contains("g_P_copy(faber_a, faber_t"), "{code}");
+}
+
+#[test]
+fn copying_a_list_of_enums_preserves_enum_values() {
+    let code = emitted(
+        "enum Color {\n    red,\n    blue\n}\nmain {\n    let list<Color> colors ← [Color.red]\n    let list<Color> duplicate ← copy colors\n    print duplicate[0] ≡ colors[0]\n}",
+    );
+    assert!(
+        code.contains("faber_list_g_Color_copy(faber_a, l_colors)"),
+        "{code}"
+    );
+    assert!(!code.contains("static g_Color *g_Color_copy("), "{code}");
 }
 
 #[test]

@@ -16,9 +16,9 @@ fn intern_cap(types: &mut TypeTable, n: u64) -> crate::IndexId {
 #[test]
 fn bounded_identity_distinct_from_bare_and_across_n() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let ascii = types.primitive(Primitive::Ascii);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let n8 = intern_cap(&mut types, 8);
     let n9 = intern_cap(&mut types, 9);
     let n64 = intern_cap(&mut types, 64);
@@ -28,8 +28,8 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
     let ascii9 = types.bounded_ascii(n9);
     let ascii64 = types.bounded_ascii(n64);
     let textus4 = types.bounded_textus(n4);
-    let lista8 = types.bounded_array(numerus, n8);
-    let lista = types.array(numerus);
+    let lista8 = types.bounded_array(number, n8);
+    let list = types.array(number);
 
     assert!(!types.equals(ascii8, ascii), "ascii<magnitudo 8> ≠ ascii");
     assert!(
@@ -37,12 +37,9 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
         "ascii<magnitudo 8> ≠ ascii<magnitudo 9>"
     );
     assert!(!types.equals(ascii, ascii64), "ascii ≠ ascii<magnitudo 64>");
+    assert!(!types.equals(textus4, text), "textus<magnitudo 4> ≠ textus");
     assert!(
-        !types.equals(textus4, textus),
-        "textus<magnitudo 4> ≠ textus"
-    );
-    assert!(
-        !types.equals(lista8, lista),
+        !types.equals(lista8, list),
         "lista<numerus, magnitudo 8> ≠ lista<numerus>"
     );
     assert!(
@@ -61,7 +58,7 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
     let n1 = intern_cap(&mut types, 1);
     let ascii1 = types.bounded_ascii(n1);
     assert!(types.is_assignable(ascii1, ascii), "ascii<size 1> → ascii");
-    assert!(matches!(types.get(lista), Type::Array(_)));
+    assert!(matches!(types.get(list), Type::Array(_)));
 }
 
 #[test]
@@ -153,7 +150,7 @@ fn resolve_interns_bounded_forms() {
 }
 
 #[test]
-fn magnitudo_n_specializes_bounded_ascii() {
+fn size_n_specializes_bounded_ascii() {
     let mut parsed = parse(lex("typus X<magnitudo N> = ascii<magnitudo N>"));
     assert!(
         parsed.errors.is_empty(),

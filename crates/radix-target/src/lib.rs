@@ -410,6 +410,16 @@ impl Target {
         matches!(self, Self::MirMetal | Self::MirWgsl)
     }
 
+    /// Whether kernel lowering checks an unproved implicit integer store on device.
+    ///
+    /// Metal emits a run-time range guard and records a device fault on failure. The other
+    /// device targets do not lower that guard and must refuse such a kernel. This capability
+    /// does not establish that a particular store is in range or that the target is available.
+    #[must_use]
+    pub fn lowers_checked_implicit_store(self) -> bool {
+        matches!(self, Self::MirMetal)
+    }
+
     /// Whether kernel admission permits wide integer lanes and the 128-bit `d64` carrier.
     ///
     /// True only for Metal. The semantic kernel-requirement pass uses this flag for exact 64-bit
@@ -577,15 +587,16 @@ impl Target {
             | Target::HirTypeScript
             | Target::HirPython
             | Target::MirWasm
-            | Target::MirClif => true,
-            Target::MirStepper
+            | Target::MirClif
+            | Target::MirSexp
             | Target::HirSwift
+            | Target::HirC => true,
+            Target::MirStepper
             | Target::HirHaskell
             | Target::HirPascal
             | Target::HirCobol
             | Target::HirFortran
             | Target::HirOdin
-            | Target::HirC
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirLlvm
@@ -593,12 +604,12 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
-            | Target::MirSexp
             | Target::MirEvm
             | Target::MirBasic
             | Target::MirScena
             | Target::MirFmir
             | Target::MirFmirBinary => false,
+            // These backends emit their own CLI argument/dispatch surface around module code.
         }
     }
 
@@ -629,10 +640,17 @@ impl Target {
                 Leaf::Clock,
                 Leaf::Entropy,
             ],
-            Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
-            Target::HirTypeScript
-            | Target::HirSwift
+            Target::MirWasm | Target::HirTypeScript => &[Leaf::Stdio],
+            Target::MirClif => &[
+                Leaf::Fs,
+                Leaf::Stdio,
+                Leaf::Process,
+                Leaf::Clock,
+                Leaf::Tcp,
+                Leaf::Http,
+                Leaf::Websocket,
+            ],
+            Target::HirSwift
             | Target::HirPython
             | Target::HirHaskell
             | Target::HirPascal

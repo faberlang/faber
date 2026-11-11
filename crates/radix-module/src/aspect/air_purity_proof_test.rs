@@ -47,14 +47,13 @@ fn local(id: u32, init: HirExpression) -> HirStatement {
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: radix_hir::HirLocalSize::None,
         }),
         span: Span::new(0, 1),
     }
 }
 
-fn redde(id: u32, value: HirExpression) -> HirStatement {
+fn return_statement(id: u32, value: HirExpression) -> HirStatement {
     HirStatement { id: HirId(id), kind: HirStatementKind::Redde(Some(value)), span: Span::new(0, 1) }
 }
 
@@ -83,7 +82,7 @@ fn scalar_let_call_body_is_admitted_with_its_structural_term() {
     // `let bound = 3; redde f(bound, 2)` — one let, one two-argument call.
     let function = function(vec![
         local(1, int_expr(2, 3)),
-        redde(3, call(4, path_expr(5, 700), vec![path_expr(6, 101), int_expr(7, 2)])),
+        return_statement(3, call(4, path_expr(5, 700), vec![path_expr(6, 101), int_expr(7, 2)])),
     ]);
 
     assert_eq!(
@@ -103,7 +102,7 @@ fn chained_lets_nest_right_around_the_value_term() {
     let function = function(vec![
         local(1, int_expr(2, 5)),
         local(3, path_expr(4, 101)),
-        redde(5, path_expr(6, 103)),
+        return_statement(5, path_expr(6, 103)),
     ]);
 
     assert_eq!(
@@ -141,7 +140,7 @@ fn awaiting_local_inside_an_admissible_body_is_a_named_gate_hole() {
     };
     slot.is_await = true;
 
-    let function = function(vec![awaiting, redde(3, int_expr(4, 1))]);
+    let function = function(vec![awaiting, return_statement(3, int_expr(4, 1))]);
 
     assert_eq!(
         gate_purity_finding(&function),
@@ -154,7 +153,7 @@ fn awaiting_local_inside_an_admissible_body_is_a_named_gate_hole() {
 fn silently_accepted_error_node_is_a_named_gate_hole() {
     // `air_purity` accepts `HirExpressionKind::Error` without a reject; the
     // model has no pure translation for it.
-    let function = function(vec![redde(1, expr(2, HirExpressionKind::Error))]);
+    let function = function(vec![return_statement(1, expr(2, HirExpressionKind::Error))]);
 
     assert_eq!(
         gate_purity_finding(&function),
@@ -183,7 +182,7 @@ fn gate_rejects_suppress_holes_the_gate_never_admits() {
     };
     slot.is_await = true;
 
-    let function = function(vec![mutable, awaiting, redde(5, int_expr(6, 1))]);
+    let function = function(vec![mutable, awaiting, return_statement(5, int_expr(6, 1))]);
 
     assert_eq!(gate_purity_finding(&function), GatePurityFinding::NoObligation);
 }
@@ -229,11 +228,11 @@ fn gate_rejected_shapes_carry_no_obligation() {
         ),
     );
     assert_eq!(
-        gate_purity_finding(&function(vec![redde(11, named_arg)])),
+        gate_purity_finding(&function(vec![return_statement(11, named_arg)])),
         GatePurityFinding::NoObligation
     );
 
-    let mut async_function = function(vec![redde(12, int_expr(13, 1))]);
+    let mut async_function = function(vec![return_statement(12, int_expr(13, 1))]);
     async_function.is_async = true;
     assert_eq!(gate_purity_finding(&async_function), GatePurityFinding::NoObligation);
 
@@ -248,7 +247,7 @@ fn gate_rejected_shapes_carry_no_obligation() {
     );
     spread_arg.id = HirId(14);
     assert_eq!(
-        gate_purity_finding(&function(vec![redde(17, spread_arg)])),
+        gate_purity_finding(&function(vec![return_statement(17, spread_arg)])),
         GatePurityFinding::NoObligation
     );
 }
@@ -263,19 +262,19 @@ fn outside_subset_shapes_carry_no_obligation() {
         HirExpressionKind::Binary(HirBinOp::Add, Box::new(int_expr(2, 1)), Box::new(int_expr(3, 2))),
     );
     assert_eq!(
-        gate_purity_finding(&function(vec![redde(4, binary)])),
+        gate_purity_finding(&function(vec![return_statement(4, binary)])),
         GatePurityFinding::NoObligation
     );
 
     let float = expr(5, HirExpressionKind::Literal(HirLiteral::Float(1.5)));
     assert_eq!(
-        gate_purity_finding(&function(vec![redde(6, float)])),
+        gate_purity_finding(&function(vec![return_statement(6, float)])),
         GatePurityFinding::NoObligation
     );
 
     let vacua = expr(7, HirExpressionKind::Vacua);
     assert_eq!(
-        gate_purity_finding(&function(vec![redde(8, vacua)])),
+        gate_purity_finding(&function(vec![return_statement(8, vacua)])),
         GatePurityFinding::NoObligation
     );
 
@@ -314,7 +313,7 @@ fn valueless_and_bodyless_functions_carry_no_obligation() {
 
 #[test]
 fn defaulted_parameter_and_device_flags_decline() {
-    let mut defaulted = function(vec![redde(1, int_expr(2, 1))]);
+    let mut defaulted = function(vec![return_statement(1, int_expr(2, 1))]);
     defaulted.params = vec![crate::hir::HirParam {
         def_id: DefId(50),
         name: crate::lexer::Symbol(51),
@@ -327,7 +326,7 @@ fn defaulted_parameter_and_device_flags_decline() {
     }];
     assert_eq!(gate_purity_finding(&defaulted), GatePurityFinding::NoObligation);
 
-    let mut kernel = function(vec![redde(4, int_expr(5, 1))]);
+    let mut kernel = function(vec![return_statement(4, int_expr(5, 1))]);
     kernel.is_kernel = true;
     assert_eq!(gate_purity_finding(&kernel), GatePurityFinding::NoObligation);
 }

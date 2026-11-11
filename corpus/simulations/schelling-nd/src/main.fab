@@ -1,0 +1,24 @@
+# CLI entry: arguments into the shared driver.
+#
+#   d       dimension (2..6)
+#   side    torus side per axis, C = side^d cells
+#   seed    RNG seed
+#   mode    0 = Moore, 1 = von Neumann, 2 = 2D square (radius operand)
+#   radius  Chebyshev radius for mode 2 (unused otherwise)
+#   num     threshold numerator (den = neighbourhood size); 0 = calibrate
+#           the initial unhappy share to ~15%
+#   cap     round cap
+
+import from "./sim" sim
+
+@ cli { name = "schelling" }
+@ operand { type = int, binding = d }
+@ operand { type = int, binding = side }
+@ operand { type = int, binding = seed }
+@ operand { type = int, binding = mode }
+@ operand { type = int, binding = radius }
+@ operand { type = int, binding = num }
+@ operand { type = int, binding = cap }
+main args args {
+    sim.run(args.d, args.side, args.mode, args.radius, args.num, args.seed, args.cap)
+}

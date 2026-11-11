@@ -149,7 +149,12 @@ entry = "main.fab"
     .expect("write manifest");
     fs::write(src.join("main.fab"), "main { print \"salve\" }\n").expect("write entry");
 
-    let (stdout, stderr, ok) = run_faber(&["run", package.to_str().expect("utf8 package path")]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "run",
+        "--device",
+        "reference",
+        package.to_str().expect("utf8 package path"),
+    ]);
     assert!(ok, "fhir run failed:\n{stderr}");
     assert_eq!(
         stdout, "salve\n",
@@ -185,7 +190,8 @@ fn portable_default_init_check_build_run_clean_room() {
         "clean-room build must produce the FHIR package artifact:\n{build_stdout}"
     );
 
-    let (run_stdout, stderr, ok) = run_faber_clean_room(&["run", package_str]);
+    let (run_stdout, stderr, ok) =
+        run_faber_clean_room(&["run", "--device", "reference", package_str]);
     assert!(ok, "clean-room run failed:\n{stderr}");
     assert_eq!(
         run_stdout, "Hello, world!\n",

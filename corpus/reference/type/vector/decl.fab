@@ -11,7 +11,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # vector — vector type declarations: long form and vf32 sugar.
@@ -36,3 +35,5 @@ fn takes(vector<f32, size 4> v, vf32[4] w) → int {
 fn declSmoke() → int {
     return 0
 }
+
++++ text stdout

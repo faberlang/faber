@@ -92,7 +92,8 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
     );
     assert!(floor > 0, "the seam must observe a preparation");
 
-    // The default route's JIT refuses the host half, so the interpreter takes the run over.
+    // The default route's JIT refuses the host half, and the documented ENGINE001 policy refuses
+    // the run before interpreter setup or program effects.
     let hook_runs = Cell::new(0);
     let before_interpreter = || hook_runs.set(hook_runs.get() + 1);
     let (outcome, prepared) = preparations(|| {
@@ -115,17 +116,18 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
             refuse_host,
         )
     });
-    assert!(
-        matches!(outcome, DeviceJitOutcome::Interpreted(Ok(()))),
-        "the refused host half runs to completion on the interpreter"
-    );
+    let DeviceJitOutcome::Interpreted(Err(diagnostics)) = outcome else {
+        panic!("the default route must return the ENGINE001 refusal");
+    };
+    assert_eq!(diagnostics[0].code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostics[0].issue(), Some("refused"));
     assert_eq!(
         prepared, floor,
-        "the package is prepared once, not once for the JIT attempt and again to interpret it"
+        "the package is prepared once before refusal, not prepared again by an interpreter retry"
     );
     assert_eq!(
         hook_runs.get(),
-        1,
-        "the interpreter's setup runs once, when it takes over"
+        0,
+        "interpreter setup must not run when ENGINE001 refuses the host decline"
     );
 }

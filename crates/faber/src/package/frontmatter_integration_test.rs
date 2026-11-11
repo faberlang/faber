@@ -519,7 +519,7 @@ main { print "comment-frontmatter" }
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_lib_package_without_entry_synthesizes_harness_for_proba() {
+fn compile_lib_package_without_entry_synthesizes_harness_for_test_files() {
     let dir = test_temp_dir("lib-no-entry-proba");
     let src = dir.path().join("src");
     fs::create_dir_all(&src).expect("src");

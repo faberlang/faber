@@ -9,19 +9,6 @@ syntax = "<expr>.<field> | <expr>[<index>] | <expr>?.<field>"
 related = ["?.", "lista", "tabula", "genus"]
 locale = "en"
 
-+++ text stdout
-10
-20
-1
-3
-1
-42
-inventum
-primus
-tertius
-100
-none
-
 +++ faber
 # =============================================================================
 # membrum — Dot, bracket, chained, and optional member access expressions.
@@ -124,3 +111,16 @@ main {
     let none void ← null
     print void?.absens
 }
+
++++ text stdout
+10
+20
+1
+3
+1
+42
+inventum
+primus
+tertius
+100
+none

@@ -1,3 +1,5 @@
+#![allow(clippy::needless_raw_string_hashes)]
+
 //! Reader-surface sealing for the braced import record's field names.
 //!
 //! The five field names (`ex`, `visibilitas`, `nomen`, `ut`, `omnia`) are
