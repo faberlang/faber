@@ -16,6 +16,7 @@
 //! what a `static` demands.
 
 mod arena;
+mod arena_region;
 pub use arena::Arena;
 mod dec;
 mod format_rt;

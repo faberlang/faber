@@ -35,6 +35,47 @@ fn compile_analyzed_matches_compile() {
     }
 }
 
+#[cfg(all(feature = "mir-wgsl", feature = "hir-fhir"))]
+#[test]
+fn fhir_round_trip_rebuilds_wgsl_source_stage_facts() {
+    use crate::codegen::Target;
+
+    const SOURCE: &str =
+        include_str!("../../../../corpus/behavior/resolve/stage-annotation-defines-stage-locals/main.fab");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirWgsl)
+            .with_dev_locale_root(),
+    );
+    let analysis = analyze_source(&session, "stage-annotation.fab", SOURCE, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("source analysis failed: {diagnostics:?}"));
+    let artifact = crate::hir::serialize::from_analyzed(&analysis, "stage-annotation", "stage-annotation.fab");
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize FHIR artifact");
+    let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load FHIR artifact");
+
+    let direct = compile_analyzed(&session, "stage-annotation.fab", SOURCE, analysis);
+    let from_artifact = compile_analyzed(&session, "stage-annotation.fab", "", loaded);
+    assert!(direct.output.is_none(), "this source lacks the WGSL vertex-layout contract");
+    assert!(from_artifact.output.is_none(), "the loaded source must retain the same refusal");
+
+    let diagnostic_keys = |result: &super::CompileResult| {
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_error())
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue().map(str::to_owned)))
+            .collect::<Vec<_>>()
+    };
+    let direct_keys = diagnostic_keys(&direct);
+    assert!(
+        direct_keys.iter().any(|(code, issue)| {
+            *code == Some("CODEGEN001") && issue.as_deref() == Some("mir_wgsl_vertex_source_layout_missing")
+        }),
+        "unexpected direct diagnostics: {direct_keys:?}"
+    );
+    assert_eq!(diagnostic_keys(&from_artifact), direct_keys);
+}
+
 #[cfg(any(feature = "mir-metal", feature = "mir-sexp"))]
 const DEVICE_HELPER_SOURCE: &str = r#"+++
 locale = "en"

@@ -6,6 +6,8 @@
 #include "faber.h"
 #include "faber_regex.h"
 
+#include <locale.h>
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -68,6 +70,7 @@ int main(int argc, char **argv) {
     faber_list_bool *flags;
     faber_list_b8 *bits;
     int64_t index;
+    (void)setlocale(LC_CTYPE, "C");
 
     if (argc == 2 && strcmp(argv[1], "--nul-char-text") == 0) {
         (void)faber_char_text(&arena, 0);
@@ -438,10 +441,17 @@ int main(int argc, char **argv) {
     {
         faber_regex *synthetic = faber_regex_literal(&arena, "(?:a)(?P<x>b)", "");
         faber_regex *scoped = faber_regex_literal(&arena, "(?i:a)(?<x>b)", "");
+        faber_regex *verbose_comment = faber_regex_literal(&arena, "(?x)#(?:ignored)\n(a)", "");
+        faber_regex *scoped_verbose_comment = faber_regex_literal(
+            &arena, "(?x:#(?:ignored)\n)(a)", "");
         faber_match *synthetic_match = faber_regex_find(
             &arena, synthetic, faber_text_make(&arena, "ab", 2, 2));
         faber_match *scoped_match = faber_regex_find(
             &arena, scoped, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *verbose_match = faber_regex_find(
+            &arena, verbose_comment, faber_text_make(&arena, "a", 1, 1));
+        faber_match *scoped_verbose_match = faber_regex_find(
+            &arena, scoped_verbose_comment, faber_text_make(&arena, "a", 1, 1));
         check_text("regex group after noncapturing group",
                    faber_match_group(&arena, synthetic_match, 1), "b");
         check_text("regex named group after noncapturing group",
@@ -450,6 +460,30 @@ int main(int argc, char **argv) {
                    faber_match_group(&arena, scoped_match, 1), "b");
         check_text("regex named group after scoped flags",
                    faber_match_named(&arena, scoped, scoped_match, "x"), "b");
+        if (verbose_match == NULL || verbose_match->group_count != 2) {
+            fprintf(stderr, "FAIL regex verbose comment contains no POSIX captures\n");
+            failures++;
+        } else {
+            faber_text verbose_capture = faber_match_group(&arena, verbose_match, 1);
+            if (verbose_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after verbose-mode comment", verbose_capture, "a");
+            }
+        }
+        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 3) {
+            fprintf(stderr, "FAIL regex scoped verbose comment capture slots\n");
+            failures++;
+        } else {
+            faber_text scoped_capture = faber_match_group(&arena, scoped_verbose_match, 1);
+            if (scoped_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after scoped verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after scoped verbose-mode comment", scoped_capture, "a");
+            }
+        }
     }
 
     /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
@@ -478,9 +512,13 @@ int main(int argc, char **argv) {
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=([0-9]+)?", "");
         faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *dot = faber_regex_literal(&arena, ".", "");
+        faber_text accented = faber_text_make(&arena, "\303\251", 2, 1);
+        regmatch_t partial_utf8[] = {{0, 1}};
         faber_list_match *matches = faber_regex_find_all(&arena, stars, "baaac");
         faber_list_match *named_matches = faber_regex_find_all(&arena, named, "a=1 b= c=3");
         faber_list_match *empty_matches = faber_regex_find_all(&arena, empty, "ab");
+        faber_list_match *unicode_matches = faber_regex_find_all(&arena, dot, accented);
         faber_list_text *pieces = faber_regex_split(&arena, stars, "baaac");
         faber_list_text *empty_pieces = faber_regex_split(&arena, empty, "ab");
         check_int("regex find_all empty-match count", matches->len, 3);
@@ -494,6 +532,17 @@ int main(int argc, char **argv) {
         check_text("regex find_all numeric capture",
                    faber_match_group(&arena, named_matches->items[0], 2), "1");
         check_int("regex find_all empty pattern count", empty_matches->len, 3);
+        check_int("regex find_all rejects partial UTF-8 spans",
+                  faber_regex_utf8_groups(accented, 2, 1, partial_utf8), 0);
+        check_int("regex find_all Unicode scalar count", unicode_matches->len, 1);
+        if (unicode_matches->len == 1) {
+            check_text("regex find_all Unicode scalar text",
+                       faber_match_text(&arena, unicode_matches->items[0]), "\303\251");
+            check_int("regex find_all Unicode scalar start",
+                      faber_match_start(unicode_matches->items[0]), 0);
+            check_int("regex find_all Unicode scalar end",
+                      faber_match_end(unicode_matches->items[0]), 1);
+        }
         check_int("regex split empty-match count", pieces->len, 4);
         check_text("regex split leading empty", pieces->items[0], "");
         check_text("regex split interior", pieces->items[1], "b");

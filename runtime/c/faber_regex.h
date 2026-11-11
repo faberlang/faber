@@ -1,6 +1,7 @@
 #ifndef FABER_REGEX_H
 #define FABER_REGEX_H
 
+#include <locale.h>
 #include <regex.h>
 
 /* Regex values retain the Faber pattern and flags, with the scanner lowering
@@ -728,6 +729,23 @@ static inline faber_regex *faber_regex_from_text(faber_arena *arena, const char 
     return value;
 }
 
+static inline void faber_regex_init_locale(void) {
+    static const char *const utf8_locales[] = {
+        "C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8", "UTF-8", NULL
+    };
+    const char *current = setlocale(LC_CTYPE, NULL);
+    size_t index;
+    if (current != NULL) {
+        for (index = 0; utf8_locales[index] != NULL; ++index) {
+            if (strcmp(current, utf8_locales[index]) == 0) return;
+        }
+    }
+    for (index = 0; utf8_locales[index] != NULL; ++index) {
+        if (setlocale(LC_CTYPE, utf8_locales[index]) != NULL) return;
+    }
+    faber_trap("UTF-8 locale unavailable");
+}
+
 /* POSIX ERE matching is the C engine for the scanner's portable subset. The
    match carrier is borrowed for the duration of a replacement callback. */
 typedef struct faber_match {
@@ -760,21 +778,47 @@ static inline int64_t faber_match_end(const faber_match *match) {
 
 /* Faber indexes only source captures; POSIX also numbers groups synthesized
    from noncapturing and scoped-flag groups by the scanner. */
-static inline size_t faber_regex_capture_slot(const faber_regex *regex,
+static inline size_t faber_regex_capture_slot(faber_arena *arena, const faber_regex *regex,
                                                size_t capture_index, const char *name) {
     const char *pattern = regex->pattern;
     size_t length = strlen(pattern), i = 0, captures = 0, slots = 0;
+    size_t depth = 0, stack_count = faber_collection_size_add(length, 1);
+    unsigned bits = 0;
+    unsigned *flag_stack = faber_alloc(
+        arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
     bool in_class = false;
+    for (i = 0; regex->flags[i] != '\0'; ++i) {
+        switch (regex->flags[i]) {
+        case 'i': bits |= FABER_REGEX_CASE_INSENSITIVE; break;
+        case 'm': bits |= FABER_REGEX_MULTILINE; break;
+        case 's': bits |= FABER_REGEX_DOTALL; break;
+        case 'x': bits |= FABER_REGEX_VERBOSE; break;
+        default: break; /* The scanner has already rejected unsupported flags. */
+        }
+    }
+    i = 0;
     while (i < length) {
         if (pattern[i] == '\\') {
             i += i + 1 < length ? 2 : 1;
             continue;
         }
+        if ((bits & FABER_REGEX_VERBOSE) != 0 && pattern[i] == '#') {
+            while (i < length && pattern[i] != '\n') ++i;
+            continue;
+        }
         if (pattern[i] == '[') { in_class = true; ++i; continue; }
         if (pattern[i] == ']' && in_class) { in_class = false; ++i; continue; }
-        if (in_class || pattern[i] != '(') { ++i; continue; }
+        if (in_class) { ++i; continue; }
+
+        if (pattern[i] == ')') {
+            if (depth != 0) bits = flag_stack[--depth];
+            ++i;
+            continue;
+        }
+        if (pattern[i] != '(') { ++i; continue; }
 
         if (i + 1 >= length || pattern[i + 1] != '?') {
+            flag_stack[depth++] = bits;
             ++captures;
             ++slots;
             if (name == NULL && captures == capture_index) return slots;
@@ -783,6 +827,7 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
         }
 
         if (i + 2 < length && pattern[i + 2] == ':') {
+            flag_stack[depth++] = bits;
             ++slots;
             i += 3;
             continue;
@@ -797,6 +842,7 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
             }
             if (name_start != 0) {
                 size_t end = name_start;
+                flag_stack[depth++] = bits;
                 ++captures;
                 ++slots;
                 while (end < length && pattern[end] != '>') ++end;
@@ -807,12 +853,37 @@ static inline size_t faber_regex_capture_slot(const faber_regex *regex,
                 continue;
             }
         }
-        /* Inline flags without a colon change the current scope but introduce
-           no POSIX group. Scoped flags lower to a POSIX capture. */
+        /* Inline flags without a colon change the current scope. Scoped flags
+           lower to a POSIX capture and restore the previous options at ')'. */
         {
             size_t end = i + 2;
-            while (end < length && pattern[end] != ')' && pattern[end] != ':') ++end;
-            if (end < length && pattern[end] == ':') ++slots;
+            unsigned local = bits;
+            bool negated = false;
+            while (end < length && pattern[end] != ')' && pattern[end] != ':') {
+                unsigned flag;
+                if (pattern[end] == '-') {
+                    negated = true;
+                    ++end;
+                    continue;
+                }
+                switch (pattern[end]) {
+                case 'i': flag = FABER_REGEX_CASE_INSENSITIVE; break;
+                case 'm': flag = FABER_REGEX_MULTILINE; break;
+                case 's': flag = FABER_REGEX_DOTALL; break;
+                case 'x': flag = FABER_REGEX_VERBOSE; break;
+                default: flag = 0; break;
+                }
+                if (negated) local &= ~flag;
+                else local |= flag;
+                ++end;
+            }
+            if (end < length && pattern[end] == ':') {
+                flag_stack[depth++] = bits;
+                bits = local;
+                ++slots;
+            } else {
+                bits = local;
+            }
             i = end < length ? end + 1 : length;
         }
     }
@@ -838,18 +909,19 @@ static inline faber_text faber_match_group(faber_arena *arena, const faber_match
     size_t slot;
     if (index < 0) return NULL;
     if (index == 0) return faber_match_posix_group(arena, match, 0);
-    slot = faber_regex_capture_slot(match->regex, (size_t)index, NULL);
+    slot = faber_regex_capture_slot(arena, match->regex, (size_t)index, NULL);
     if (slot == SIZE_MAX) return NULL;
     return faber_match_posix_group(arena, match, slot);
 }
 
-static inline size_t faber_regex_named_group(const faber_regex *regex, const char *name) {
-    return faber_regex_capture_slot(regex, 0, name);
+static inline size_t faber_regex_named_group(faber_arena *arena, const faber_regex *regex,
+                                              const char *name) {
+    return faber_regex_capture_slot(arena, regex, 0, name);
 }
 
 static inline faber_text faber_match_named(faber_arena *arena, const faber_regex *regex,
                                             const faber_match *match, const char *name) {
-    size_t slot = faber_regex_named_group(regex, name);
+    size_t slot = faber_regex_named_group(arena, regex, name);
     if (slot == SIZE_MAX) return NULL;
     return faber_match_posix_group(arena, match, slot);
 }
@@ -889,6 +961,7 @@ static inline regex_t faber_regex_compile(const faber_regex *value) {
     int flags = REG_EXTENDED;
     const char *pattern;
     int result;
+    faber_regex_init_locale();
     if (value == NULL) faber_trap("regex matcher received no regex");
     if (value->error != NULL || value->translated == NULL) faber_trap("regex syntax error");
     if ((value->options & FABER_REGEX_CASE_INSENSITIVE) != 0) flags |= REG_ICASE;
@@ -975,6 +1048,27 @@ static inline size_t faber_regex_next_codepoint(const char *text, size_t at, siz
     return width <= length - at ? at + width : length;
 }
 
+static inline bool faber_regex_utf8_boundary(const char *text, size_t at, size_t length) {
+    return at == 0 || at == length ||
+           (((unsigned char)text[at] & 0xc0u) != 0x80u);
+}
+
+static inline bool faber_regex_utf8_groups(const char *text, size_t length,
+                                            size_t group_count, const regmatch_t *groups) {
+    size_t index;
+    for (index = 0; index < group_count; ++index) {
+        regoff_t from = groups[index].rm_so;
+        regoff_t to = groups[index].rm_eo;
+        if (from < 0 && to < 0) continue;
+        if (from < 0 || to < from || (uintmax_t)to > (uintmax_t)length ||
+            !faber_regex_utf8_boundary(text, (size_t)from, length) ||
+            !faber_regex_utf8_boundary(text, (size_t)to, length)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Retain every non-overlapping match and its captures in arena-owned storage.
    Empty matches at the end of a preceding non-empty match are skipped. */
 static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
@@ -1005,6 +1099,11 @@ static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
             free(groups);
             regfree(&compiled);
             faber_trap("regex matcher returned an invalid span");
+        }
+        if (!faber_regex_utf8_groups(text, length, group_count, groups)) {
+            if (start == length) break;
+            search = faber_regex_next_codepoint(text, start, length);
+            continue;
         }
         if (start == end && start == previous_nonempty_end) {
             if (start == length) break;
