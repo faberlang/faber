@@ -27,7 +27,7 @@ use crate::Emitter;
 use crate::error::unsupported;
 use crate::expr::{AT_OUT_OF_RANGE, Narrow, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
-use crate::ty::{Elem, Inner, Ty, classify};
+use crate::ty::{Elem, Inner, IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirParam,
@@ -211,8 +211,34 @@ impl Emitter<'_> {
         elements: &[HirArrayElement],
     ) -> Result<Operand, CodegenError> {
         let elem = self.list_elem(expr)?;
+        self.list_literal_with_elem(expr, elements, elem, false)
+    }
+
+    /// Build a literal with the destination element representation supplied by an ascription.
+    /// The literal node can carry its inferred `int` element type even when the enclosing
+    /// ascription requires sized element stores.
+    pub(crate) fn list_literal_with_elem(
+        &mut self,
+        expr: &HirExpression,
+        elements: &[HirArrayElement],
+        elem: Elem,
+        force_growable: bool,
+    ) -> Result<Operand, CodegenError> {
         if elements.is_empty() {
-            return self.empty_list(expr);
+            self.support.need(Helper::List(elem, ListOp::New));
+            let text = if !force_growable && self.is_fixed(expr) {
+                let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
+                let Some(capacity) = capacity else {
+                    return Err(unsupported("bounded list with a capacity not known here"));
+                };
+                format!(
+                    "faber_list_{}_new_fixed(faber_a, {capacity})",
+                    self.elem_suffix(elem)?
+                )
+            } else {
+                format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?)
+            };
+            return Ok(self.list_operand(text, elem));
         }
         if elements
             .iter()
@@ -240,7 +266,7 @@ impl Emitter<'_> {
         // length: the spare cells hold typed zero and a later push may grow to
         // `N`. An inferred literal's capacity is its own length, and a list
         // with no capacity is the growable carrier.
-        let capacity = if self.is_fixed(expr) {
+        let capacity = if !force_growable && self.is_fixed(expr) {
             expr.ty.and_then(|ty| self.list_capacity(ty))
         } else {
             None
@@ -252,7 +278,7 @@ impl Emitter<'_> {
                 count = operands.len(),
                 t = self.elem_c_type(elem)?,
             ),
-            None if self.is_fixed(expr) => format!(
+            None if !force_growable && self.is_fixed(expr) => format!(
                 "faber_list_{n}_of_fixed(faber_a, {count}, ({t}[]){{{items}}})",
                 n = self.elem_suffix(elem)?,
                 count = operands.len(),
@@ -337,20 +363,20 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let operand = self.expr(value)?;
         let operand = match elem {
-            Elem::Int => self.fit(operand)?,
+            Elem::Int => self.store_value(operand, Ty::Int)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
             // the fit check, never a truncation.
-            Elem::Sized(width) => self.settle(operand, Ty::Sized(width))?,
+            Elem::Sized(width) => self.store_value(operand, Ty::Sized(width))?,
             // A modular word reduces modulo 2^W at the element store, exactly
             // as a scalar store does; a value that already carries the class
             // is left alone.
-            Elem::Modular(width) => self.settle(operand, Ty::Modular(width))?,
+            Elem::Modular(width) => self.store_value(operand, Ty::Modular(width))?,
             Elem::Saturating(width) => self.settle(operand, Ty::Saturating(width))?,
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
-            Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
+            Elem::OptionalInt => self.store_value(operand, Ty::Opt(Inner::Int))?,
             // Decimal cells are rounded to their stored scale-eight representation
             // at the element boundary, just like scalar `d64` stores.
             Elem::Decimal => self.store(
@@ -365,7 +391,7 @@ impl Emitter<'_> {
             )?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
-            Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,
+            Elem::Bits(width) => self.store_value(operand, Ty::Bits(width))?,
             _ => operand,
         };
         if operand.value != Value::from(elem.ty()) {
@@ -429,6 +455,11 @@ impl Emitter<'_> {
             list.text,
             position.text
         );
+        let call = if matches!(elem, Elem::Sized(width) if width != IntWidth::U64) {
+            format!("((int64_t){call})")
+        } else {
+            call
+        };
         let text = wrap(&prelude, &call);
         // A boolean element is a truth operand and carries its parentheses.
         let text = if elem == Elem::Bool {

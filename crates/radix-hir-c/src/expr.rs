@@ -678,10 +678,19 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
-        if let HirExpressionKind::Array(elements) = &source.kind
-            && let Ty::Vector(element, width) = class
-        {
-            return self.vector_literal(elements, element, width);
+        if let HirExpressionKind::Array(elements) = &source.kind {
+            if let Ty::Vector(element, width) = class {
+                return self.vector_literal(elements, element, width);
+            }
+            if let Ty::List(elem) = class {
+                let value = self.list_literal_with_elem(
+                    source,
+                    elements,
+                    elem,
+                    !self.is_bounded_type(target),
+                );
+                return value;
+            }
         }
         if Self::is_none_literal(source) {
             return self.none_of(class);
@@ -3290,6 +3299,20 @@ impl Emitter<'_> {
         operand.effect = value.effect;
         operand.stored = Some(class);
         operand
+    }
+
+    /// Apply the destination's store policy and verify the resulting read carrier.
+    /// Binding and aggregate writes share this gate so no place skips narrowing.
+    pub(crate) fn store_value(
+        &mut self,
+        value: Operand,
+        class: Ty,
+    ) -> Result<Operand, CodegenError> {
+        let value = self.settle(value, class)?;
+        if value.value != Value::from(class) {
+            return Err(unsupported("value stored without a store check"));
+        }
+        Ok(value)
     }
 
     /// Reconcile a value with a destination class when no explicit store node did so.
