@@ -1,4 +1,5 @@
 +++ toml
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "cast_expr", "conversio_expr", "expression", "literal", "nota_stmt"]
 term = "tensor"
 kind = "type"
 category = "tensor"
