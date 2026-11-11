@@ -1920,7 +1920,7 @@ fn rowop_runtime_extents_resolve_runtime_plans() {
 }
 
 #[test]
-fn rowop_runtime_batched_softmax_is_refused() {
+fn rowop_runtime_rank3_softmax_folds_leading_axes_into_rows() {
     let mut types = TypeTable::new();
     let mut function =
         runtime_transformer_function(&mut types, MirCollectionOp::TensorSoftmax, vec![]);
@@ -1946,15 +1946,25 @@ fn rowop_runtime_batched_softmax_is_refused() {
 
     let signature = runtime_transformer_signature();
     let validation = MirValidationContext::new(&types);
+    // The run-time body reads the last axis as the width and every axis for the
+    // element count, so the leading axes fold into rows: the plan is the run-time
+    // row softmax over the last axis, with no batched (mask) facts.
+    let plan = CollectionKernelPlan::from_transformer_op(
+        &signature,
+        &function,
+        &validation,
+        MirCollectionOp::TensorSoftmax,
+    )
+    .expect("a rank-3 run-time softmax over a raw operand resolves");
+    let CollectionKernelPlan::RowSoftmax(softmax) = &plan else {
+        panic!("expected the row-softmax recipe, got: {plan:?}");
+    };
     assert!(
-        CollectionKernelPlan::from_transformer_op(
-            &signature,
-            &function,
-            &validation,
-            MirCollectionOp::TensorSoftmax,
-        )
-        .is_none()
+        matches!(softmax.dims, RowOpDims::Runtime { .. }),
+        "{plan:?}"
     );
+    assert_eq!(softmax.axis, 2);
+    assert!(softmax.batched.is_none());
 }
 
 #[test]

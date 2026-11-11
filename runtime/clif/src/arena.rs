@@ -63,10 +63,10 @@ pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
 pub struct Arena {
     current: UnsafeCell<*mut Chunk>,
     drops: UnsafeCell<*mut DropNode>,
-    /// The tensor host the tensor ABI entries reach through the arena pointer,
-    /// created on first use. Tensors own heap storage rather than arena chunks
-    /// because their handles must survive collection, which the arena cannot do.
-    pub(crate) tensors: UnsafeCell<Option<Box<crate::tensor::TensorHost>>>,
+    /// Recyclable bump blocks for the collectible tensor host.
+    pub(crate) tensor_region: crate::arena_region::Region,
+    /// Lazily created in bump storage, with arena-registered drop glue.
+    pub(crate) tensors: UnsafeCell<*mut crate::tensor::TensorHost>,
     /// Test-only count of `alloc_raw` calls, so tests can bound how many
     /// fresh runs a sequence of operations allocates.
     #[cfg(test)]
@@ -88,7 +88,8 @@ impl Arena {
         Self {
             current: UnsafeCell::new(std::ptr::null_mut()),
             drops: UnsafeCell::new(std::ptr::null_mut()),
-            tensors: UnsafeCell::new(None),
+            tensor_region: crate::arena_region::Region::new(),
+            tensors: UnsafeCell::new(std::ptr::null_mut()),
             #[cfg(test)]
             allocations: Cell::new(0),
         }

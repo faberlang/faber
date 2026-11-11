@@ -969,6 +969,9 @@ impl Emitter<'_> {
         } else {
             out.push_str("int main(void) {\n");
         }
+        if self.support.uses_regex() {
+            out.push_str("    faber_regex_init_locale();\n");
+        }
         if self.arena {
             // The entry translation unit owns the arena passed through program call chains.
             // Its allocations remain live until process exit; no generated teardown runs here.

@@ -358,8 +358,8 @@ pub fn geometry_for_call(
 
 /// Derive causal-softmax geometry from the validated matrix dimensions and selected body.
 /// Literal plans admitted for row reduction use one 32-lane workgroup per row. Runtime plans and
-/// shapes that do not meet that admission retain the flat per-element body. The causal emitter's
-/// runtime path is always per-element, even if a stale signature carries the row workgroup.
+/// shapes that do not meet that admission retain the flat one-thread-per-element domain (the
+/// run-time emitter maps rows onto SIMD groups inside it). A run-time call may be rank 2-4.
 fn causal_softmax_geometry(
     unit: &KernelUnit,
     plan: &crate::kernel_plan::CausalMaskedSoftmaxPlan,
@@ -385,8 +385,16 @@ fn causal_softmax_geometry(
         .ok_or_else(|| uncovered("causal softmax has no output resource"))?;
     let input_shape = &shapes[input_index];
     let output_shape = &shapes[output_index];
+    // A literal plan is one rank-2 score matrix. A run-time plan may carry
+    // leading head axes (ranks 3-4), folded into rows by its flat body.
+    let runtime = matches!(plan.dims, RowOpDims::Runtime { .. });
     for (index, shape) in [(input_index, input_shape), (output_index, output_shape)] {
-        if shape.len() != 2 {
+        let admitted = if runtime {
+            (2..=4).contains(&shape.len())
+        } else {
+            shape.len() == 2
+        };
+        if !admitted {
             return Err(rank_mismatch(index, 2, shape.len()));
         }
     }

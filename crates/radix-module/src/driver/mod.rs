@@ -4021,6 +4021,19 @@ fn empty_presentation() -> HirPresentation {
     }
 }
 
+/// Rebuild the source-stage shader summaries and contract rows carried only by HIR.
+///
+/// FHIR intentionally omits this derived table. Recollecting it from the reconstructed HIR
+/// keeps backend emission independent of whether the analyzed unit came from source or an artifact.
+#[cfg(feature = "mir-core")]
+pub(crate) fn rebuild_graphics_source_facts(
+    analysis: &AnalyzedModule,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> GraphicsSourceFacts {
+    collect_graphics_source_facts(&analysis.hir, &analysis.types, &analysis.interner, name, diagnostics)
+}
+
 /// Collect stage summaries and identity-resolved contract rows, appending contract diagnostics.
 #[cfg(feature = "mir-core")]
 fn collect_graphics_source_facts(

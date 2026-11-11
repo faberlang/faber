@@ -118,6 +118,18 @@ fn run_faber(package: &Path, flags: &[&str]) -> Output {
 fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
+        // Host-only statistics fixtures intentionally exercise the reference route.
+        .args(["--device", "reference"])
+        .args(flags)
+        .arg(package)
+        .output()
+        .expect("run faber")
+}
+
+/// Keep fixture device selection untouched for checks of non-reference routes.
+fn run_faber_with_flags(package: &Path, flags: &[&str]) -> Output {
+    Command::new(faber_binary())
+        .arg("run")
         .args(flags)
         .arg(package)
         .output()
@@ -279,6 +291,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         uploads: 2,
         downloads: 1,
         uploaded_bytes: 64,
+        device_cleared_bytes: 0,
         downloaded_bytes: 32,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 0,
@@ -725,7 +738,7 @@ device = "metal"
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("refused.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let output = run_faber_with_route(&package, &["--stats", "--stats-file", stats_arg]);
+    let output = run_faber_with_flags(&package, &["--stats", "--stats-file", stats_arg]);
     assert!(
         !output.status.success(),
         "kernel-free device route + stats request must refuse: {:?}",
@@ -991,6 +1004,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         uploads: 1,
         downloads: 1,
         uploaded_bytes: 4,
+        device_cleared_bytes: 0,
         downloaded_bytes: 4,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 1,
