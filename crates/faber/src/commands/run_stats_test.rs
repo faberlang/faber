@@ -109,6 +109,13 @@ kind = "bin"
 }
 
 fn run_faber(package: &Path, flags: &[&str]) -> Output {
+    // Stats for kernel-free packages are interpreter-only; exercise that route by request.
+    let mut route_flags = vec!["--device", "reference"];
+    route_flags.extend_from_slice(flags);
+    run_faber_with_route(package, &route_flags)
+}
+
+fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
         .args(flags)
@@ -687,11 +694,13 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 #[cfg(feature = "device-runtime")]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
-fn device_refusal_is_observed_before_launch_with_no_artifact() {
-    const DEVICE_REFUSALS: [&str; 2] = ["E_DEVICE_NONE_ADMITTED", "E_DEVICE_UNAVAILABLE"];
+fn kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact() {
+    const REFUSAL_CODE: &str = "ENGINE001:refused";
+    const REFUSAL_DETAIL: &str = "--stats and --stats-file need the interpreter on this run route";
 
-    // Device-bearing fixture (manifest-declared selection): the seam receives
-    // the stats request and refuses before any device callback/launch.
+    // The manifest selects Metal, but this fixture has no kernel to dispatch. Run statistics for
+    // a kernel-free program require the interpreter, so the default route must refuse rather than
+    // silently fall back to it.
     let (dir, package) = write_package("device-refusal", "main { print 1 }\n");
     fs::write(
         dir.path().join("faber.toml"),
@@ -716,18 +725,16 @@ device = "metal"
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("refused.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let output = run_faber(&package, &["--stats", "--stats-file", stats_arg]);
+    let output = run_faber_with_route(&package, &["--stats", "--stats-file", stats_arg]);
     assert!(
         !output.status.success(),
-        "device route + stats request must refuse: {:?}",
+        "kernel-free device route + stats request must refuse: {:?}",
         output.status
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // The explicit device selection fails closed with a device-admission issue
-    // before launch, regardless of which admission/no-kernel refusal applies.
     assert!(
-        DEVICE_REFUSALS.iter().any(|code| stderr.contains(code)),
-        "a device selection with --stats must fail closed with one of {DEVICE_REFUSALS:?}: {stderr}"
+        stderr.contains(REFUSAL_CODE) && stderr.contains(REFUSAL_DETAIL),
+        "a kernel-free device selection with stats must fail closed with {REFUSAL_CODE} and its cause: {stderr}"
     );
     assert!(
         !output
