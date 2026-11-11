@@ -491,6 +491,42 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
 }
 
 #[test]
+fn route_selection_reads_amd_from_the_manifest_and_the_cli() {
+    let dir = temp_dir("device-amd-selection");
+    std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
+    write_manifest(&dir, Some("amd"));
+    let args = run_args(dir.to_path_buf(), None);
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("manifest amd"),
+        DeviceSelection::Amd
+    );
+    write_manifest(&dir, Some("cuda"));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Amd));
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("the CLI flag wins"),
+        DeviceSelection::Amd
+    );
+}
+
+#[test]
+fn run_partitions_on_amd_accept_one_and_refuse_more_by_name() {
+    let dir = temp_dir("partitions-amd-route");
+    std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
+    write_manifest(&dir, None);
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Amd));
+    args.partitions = Some(1);
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("one partition is the whole device"),
+        DeviceSelection::Amd
+    );
+    args.partitions = Some(2);
+    let err = resolve_route_selection(&args, &dir).expect_err("amd spanning is not built");
+    assert_eq!(err.issue(), Some("E_AMD_PARTITIONS"));
+    assert!(err.message.contains("--device amd"), "{}", err.message);
+    assert!(err.message.contains("--partitions 2"), "{}", err.message);
+}
+
+#[test]
 fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
     let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
         "faber",
@@ -1566,4 +1602,24 @@ mod default_engine_fallback_tests {
             None
         );
     }
+}
+
+#[test]
+fn amd_is_a_device_choice_on_the_command_line() {
+    use clap::Parser;
+    let cli = crate::cli::Cli::try_parse_from(["faber", "run", "--device", "amd", "."])
+        .expect("faber run accepts --device amd");
+    let Some(crate::cli::Command::Run(args)) = cli.command else {
+        panic!("not a run command");
+    };
+    assert_eq!(args.device, Some(DeviceChoice::Amd));
+    assert_eq!(DeviceChoice::Amd.spelling(), "amd");
+    assert_eq!(DeviceChoice::Amd.run_target_spelling(), Some("llvm-text"));
+    assert_eq!(
+        DeviceChoice::from_spelling(DeviceChoice::Amd.spelling()),
+        Some(DeviceChoice::Amd)
+    );
+    // `faber check --device amd` reaches the advice path too.
+    crate::cli::Cli::try_parse_from(["faber", "check", "--device", "amd", "."])
+        .expect("faber check accepts --device amd");
 }

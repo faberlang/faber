@@ -1285,6 +1285,20 @@ fn ensure_partitions_cpu_route(
     {
         return Ok(());
     }
+    // AMD spanning is not built: one partition is the whole device, and a larger count is
+    // refused by name rather than by the generic "valid only with" list.
+    if selection == DeviceSelection::Amd {
+        return match partitions {
+            Some(count) if count > 1 => Err(Box::new(
+                exit_status::usage_diagnostic_error(format!(
+                    "`--device amd` does not support `--partitions {count}`: spanning one logical device across several AMD GPUs is not built; use one partition"
+                ))
+                .with_arg("issue", "E_AMD_PARTITIONS")
+                .with_arg("device", "amd"),
+            )),
+            _ => Ok(()),
+        };
+    }
     Err(Box::new(
         exit_status::usage_diagnostic_error(
             "`--partitions` is valid only with `--device cpu`, `--device metal` or `--device cuda`",

@@ -972,7 +972,7 @@ pub struct CheckArgs {
 
     /// Report stored eligibility for every callable and advise where the
     /// package's kernels run serialized on this device
-    /// (`cpu`, `metal` or `cuda`): a single-lane kernel, a kernel the device
+    /// (`cpu`, `metal`, `cuda` or `amd`): a single-lane kernel, a kernel the device
     /// runs as one sequential call, a kernel it cannot place, and with
     /// `--partitions` a kernel that will not split across the partitions.
     /// With `--device cuda --partitions N` (N above 1) it also prints the
@@ -1179,14 +1179,14 @@ pub struct RunArgs {
     pub diagnostics_locale: Option<String>,
 
     /// Device selection for programs with kernels: `auto`, `reference`,
-    /// `cpu`, `metal`, or `cuda`. When omitted, the manifest `[device] device`
+    /// `cpu`, `metal`, `cuda`, or `amd`. When omitted, the manifest `[device] device`
     /// wins; otherwise the default `auto` applies. Precedence: CLI > manifest
     /// > `auto`. An explicit device request for a kernel program never
     /// silently falls back: it fails closed before launch
     /// (`E_DEVICE_UNAVAILABLE` when this machine has no runtime for it,
     /// `E_DEVICE_NONE_ADMITTED` when the runtime finds no usable device).
     /// Kernel-free programs do not open a device: `reference` uses the MIR
-    /// runner; explicit `cpu`, `metal`, or `cuda` selections use the ordinary
+    /// runner; explicit `cpu`, `metal`, `cuda`, or `amd` selections use the ordinary
     /// default host engine. `auto` retains its automatic device policy.
     /// `reference` on a program with kernels is plain sequential code on the
     /// MIR runner, the oracle device results are checked against: it lowers
@@ -1195,9 +1195,14 @@ pub struct RunArgs {
     /// `cuda`, using `--threads` workers shared across `--partitions` logical
     /// partitions. `auto` never picks `cpu`, and without an explicit
     /// `reference` or `cpu` a program that calls a kernel on a machine with no
-    /// GPU is refused. `metal` and `cuda` run kernels in process: Metal on
+    /// GPU is refused. `metal`, `cuda` and `amd` run kernels in process: Metal on
     /// Apple GPUs, CUDA through the NVIDIA driver with a PTX image built at
-    /// run time (`clang` with the NVPTX target on `PATH`).
+    /// run time (`clang` with the NVPTX target on `PATH`), AMD through the HIP
+    /// runtime (`libamdhip64`, loaded at run time) with a gfx942 code object
+    /// built at run time (`clang` with the AMDGPU target and `ld.lld`). A kernel that
+    /// calls `exp`, `log`, `sin` or `cos` links the ROCm device libraries from
+    /// `[device] amd_device_libs`, else `ROCM_PATH`, else `/opt/rocm`. `amd` runs one
+    /// partition: `--partitions` above 1 is refused.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
