@@ -3307,13 +3307,8 @@ fn assert_host_jit_declined_before_execution(
             arg.name == "detail" && arg.value == "clif-jit declined: decline detail"
         })
     );
-    assert!(
-        diagnostic
-            .message
-            .ends_with("pass `--device reference` to run on the interpreter"),
-        "{}",
-        diagnostic.message
-    );
+    // The help wording is the renderer's contract (engine_route's render tests); here the
+    // refusal is identified by its code, issue and detail arg above.
 }
 
 #[cfg(feature = "device-runtime")]
