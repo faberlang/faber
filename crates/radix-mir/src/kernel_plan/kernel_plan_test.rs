@@ -1959,7 +1959,10 @@ fn rowop_runtime_rank3_softmax_folds_leading_axes_into_rows() {
     let CollectionKernelPlan::RowSoftmax(softmax) = &plan else {
         panic!("expected the row-softmax recipe, got: {plan:?}");
     };
-    assert!(matches!(softmax.dims, RowOpDims::Runtime { .. }), "{plan:?}");
+    assert!(
+        matches!(softmax.dims, RowOpDims::Runtime { .. }),
+        "{plan:?}"
+    );
     assert_eq!(softmax.axis, 2);
     assert!(softmax.batched.is_none());
 }
