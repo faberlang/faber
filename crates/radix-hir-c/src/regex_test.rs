@@ -111,13 +111,12 @@ fn regex_matching_finding_and_split_emit_runtime_calls() {
 
 #[test]
 fn unsupported_regex_methods_remain_refused_by_name() {
-    let construct =
-        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
+    let message = "list of regex match values";
     assert_eq!(
         rejected_construct(
             "regex_find_all.fab",
-            "main { let list<match> found ← regex /a/.find_all(\"a\") }",
+            "main { let _ found ← regex /a/.find_all(\"a\") }",
         ),
-        construct
+        message
     );
 }
