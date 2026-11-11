@@ -711,7 +711,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Bits(width) => Ok(Ty::Bits(*width)),
         Type::Primitive(Primitive::Valor) => Ok(Ty::Valor),
         Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
-        Type::Primitive(Primitive::Match) => Err(unsupported("regex match type")),
+        Type::Primitive(Primitive::Match) => Err(unsupported(
+            "regex matching (C runtime has no matcher; it only constructs regex pattern values)",
+        )),
         // Capacity and ASCII restrictions do not select a different C cell;
         // conversion emission and the runtime own the checks on these texts.
         Type::Primitive(Primitive::Textus | Primitive::Ascii)

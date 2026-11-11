@@ -59,11 +59,15 @@ main {
 #[test]
 fn regex_operations_requiring_a_matcher_are_refused_by_name() {
     let construct =
-        "regex operation requiring a matcher (C backend does not implement a regex matcher)";
+        "regex matching (C runtime has no matcher; it only constructs regex pattern values)";
     for (name, source) in [
         (
             "regex_matching.fab",
             "main { let bool matched ← regex /a/.matches(\"a\") }",
+        ),
+        (
+            "regex_find_all.fab",
+            "main { let _ hits ← regex /a/.find_all(\"a\") }",
         ),
         (
             "regex_split.fab",

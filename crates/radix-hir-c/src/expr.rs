@@ -761,7 +761,7 @@ impl Emitter<'_> {
         }
         if let Some(Ty::Regex) = class {
             return Err(unsupported(
-                "regex operation requiring a matcher (C backend does not implement a regex matcher)",
+                "regex matching (C runtime has no matcher; it only constructs regex pattern values)",
             ));
         }
         self.list_method(expr.ty, receiver, method, args)
