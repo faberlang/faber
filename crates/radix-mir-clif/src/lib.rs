@@ -32,10 +32,10 @@ pub mod abi;
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.
 pub mod capability;
 mod emit;
-/// The KIR printer seam for the CPU device (not implemented; refuses by name).
-pub mod kir;
 /// Cranelift lane kernels for the CPU device (native chunk executors).
 pub mod kernel;
+/// The KIR printer seam for the CPU device (not implemented; refuses by name).
+pub mod kir;
 mod lower;
 
 /// Emission entry points and their owned object/error carriers, implemented in `emit`.
