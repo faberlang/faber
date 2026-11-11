@@ -1,6 +1,6 @@
 //! Parser tests for the retired wrapped numeric spelling (N7d-lock).
 //!
-//! Contract: `numerus<W>` / `fractus<W>` (every locale word of the type pack)
+//! Contract: `number<W>` / `float<W>` (every locale word of the type pack)
 //! is rejected whole, with PARSE040 `numeric_wrapper_retired` carrying the form
 //! as written (`form`) and the bare replacement (`bare`). The wrapper covers
 //! family-correct forms, wrong-family forms, `d64`/`inf`, the removed `d32`,

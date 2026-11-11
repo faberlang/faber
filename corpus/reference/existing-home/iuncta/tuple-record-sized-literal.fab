@@ -9,14 +9,6 @@ syntax = "tuple<A, B> [<elements>] | record<label: A, …> { label = value }"
 related = ["iuncta", "ratio"]
 locale = "en"
 
-+++ text stdout
-tuple [7, 9]
-7
-9
-7
-9
-tuple [7, 9]
-
 +++ faber
 # =============================================================================
 # iuncta / ratio — sized tuple and record literal constructors
@@ -54,3 +46,11 @@ main {
     print r.w
     print pair()
 }
+
++++ text stdout
+tuple [7, 9]
+7
+9
+7
+9
+tuple [7, 9]

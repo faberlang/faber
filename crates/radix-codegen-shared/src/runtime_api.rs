@@ -632,6 +632,8 @@ pub const TRAP_FAIL: RuntimeItem = trap_row("fail", RuntimeKind::Fn);
 pub const TRAP_RAISE: RuntimeItem = trap_row("raise", RuntimeKind::Fn);
 /// `trap.abort`: Rust abort helper entry; constructing or spelling the row has no process effect.
 pub const TRAP_ABORT: RuntimeItem = trap_row("abort", RuntimeKind::Fn);
+/// `trap.abort_result`: Rust failable-result abort helper entry.
+pub const TRAP_ABORT_RESULT: RuntimeItem = trap_row("abort_result", RuntimeKind::Fn);
 /// `trap.exit_on_trap`: Rust trap-exit policy setup entry; the catalog does not install that
 /// policy.
 pub const TRAP_EXIT_ON_TRAP: RuntimeItem = trap_row("exit_on_trap", RuntimeKind::Fn);
@@ -1504,6 +1506,7 @@ pub const TABLE: &[RuntimeItem] = &[
     TRAP_TRAP,
     TRAP_FAIL,
     TRAP_ABORT,
+    TRAP_ABORT_RESULT,
     TRAP_EXIT_ON_TRAP,
     TRAP_RAISE,
     TRAP_SOME,

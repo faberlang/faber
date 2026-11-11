@@ -9,9 +9,6 @@ syntax = "import from <source> <name> as <alias>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 
-+++ text stdout
-hi a! 7
-
 +++ faber
 # =============================================================================
 # importa — a named import is bound under the importer's alias
@@ -46,3 +43,6 @@ import from "./lib" lib as mylib
 main {
     print mylib.greet("a"), mylib.K
 }
+
++++ text stdout
+hi a! 7

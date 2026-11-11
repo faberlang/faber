@@ -9,14 +9,6 @@ syntax = "s[a‥b] · s[a…b]"
 related = ["textus", "intervallum"]
 locale = "en"
 
-+++ text stdout
-hé
-éllo😀
-
-héllo😀x
-😀x
-bcd
-
 +++ faber
 # =============================================================================
 # textus — a bracket range reads a character window
@@ -51,3 +43,11 @@ main {
     let string t ← "abcdef"
     print t[1 … 3]
 }
+
++++ text stdout
+hé
+éllo😀
+
+héllo😀x
+😀x
+bcd

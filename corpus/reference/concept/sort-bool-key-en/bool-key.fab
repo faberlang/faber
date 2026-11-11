@@ -6,10 +6,6 @@ category = "sort"
 grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
-+++ text stdout
-[3, 1, 2, 4]
-[2, 4, 3, 1]
-
 +++ faber
 # A body may return a bool key: ascending puts the false group first and
 # descending the true group first, ties keeping source order; the binder is let.
@@ -22,3 +18,7 @@ main {
         return x % 2 ≡ 0
     }
 }
+
++++ text stdout
+[3, 1, 2, 4]
+[2, 4, 3, 1]

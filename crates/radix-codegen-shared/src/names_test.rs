@@ -86,8 +86,7 @@ fn local_stmt(def: u32, name: Symbol) -> HirStatement {
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: radix_hir::HirLocalSize::None,
         }),
         span: span(),
     }
@@ -150,6 +149,7 @@ fn binding_kind_classifies_params_locals_and_declarations() {
         filum: None,
         binding: DefId(12),
         binding_name: loop_name,
+        binding_ty: None,
         iter: Box::new(expr(HirExpressionKind::Vacua)),
         body: HirBlock::simple(Vec::new(), None, span()),
         mutable: false,

@@ -34,8 +34,8 @@ main {
 const LOADER_TENSOR_MAIN: &str = r#"import from "./util" util
 
 main {
-    const size H ← 2
-    const size W ← 3
+    let size H ← 2
+    let size W ← 3
     let tensor<f32, [H, W]> t ← util.make(H * W) ↦ tensor<f32, [H, W]>
     print t
 }

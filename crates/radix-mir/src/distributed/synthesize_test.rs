@@ -68,10 +68,10 @@ fn assert_empty_communication_graph(plan: &DistributedExecutionPlan) {
         "N=1 synthesis must not carry Transfer, Collective, or Barrier: {:?}",
         plan.graph.operations
     );
-    assert!(plan.graph.transfers().is_empty());
-    assert!(plan.graph.collectives().is_empty());
-    assert!(plan.graph.barriers().is_empty());
-    assert!(plan.graph.commit_boundary.barriers.is_empty());
+    assert_eq!(plan.graph.transfers().len(), 0);
+    assert_eq!(plan.graph.collectives().len(), 0);
+    assert_eq!(plan.graph.barriers().len(), 0);
+    assert_eq!(plan.graph.commit_boundary.barriers.len(), 0);
 }
 
 /// Two-kernel single-device program: L1 writes mid, L2 reads mid and writes
@@ -192,7 +192,7 @@ fn synthesize_is_total_over_single_device_facts() {
             produced_by: LaunchId(2),
         }]
     );
-    assert!(partition.placements.is_empty());
+    assert_eq!(partition.placements.len(), 0);
 
     assert_eq!(plan.graph.launches().len(), 2);
     assert_eq!(plan.graph.launches()[0].launch, LaunchId(1));
@@ -201,9 +201,9 @@ fn synthesize_is_total_over_single_device_facts() {
     assert_eq!(plan.graph.launches()[1].partition, PartitionId(0));
     assert_eq!(plan.graph.commit_boundary.launches, vec![LaunchId(2)]);
 
-    assert!(plan.declared_placement.placements.is_empty());
-    assert!(plan.declared_placement.constraints.is_empty());
-    assert!(plan.declared_placement.objectives.is_empty());
+    assert_eq!(plan.declared_placement.placements.len(), 0);
+    assert_eq!(plan.declared_placement.constraints.len(), 0);
+    assert_eq!(plan.declared_placement.objectives.len(), 0);
     assert_eq!(plan.version, PlanVersion(LOGICAL_PLAN_VERSION));
 }
 
@@ -230,11 +230,11 @@ fn synthesize_empty_program_still_yields_one_partition() {
     assert_eq!(plan.partitions.len(), 1);
     let partition = &plan.partitions[0];
     assert_eq!(partition.id, PartitionId(0));
-    assert!(partition.kernels.is_empty());
-    assert!(partition.launches.is_empty());
-    assert!(partition.buffers.is_empty());
-    assert!(partition.results.is_empty());
-    assert!(plan.graph.operations.is_empty());
+    assert_eq!(partition.kernels.len(), 0);
+    assert_eq!(partition.launches.len(), 0);
+    assert_eq!(partition.buffers.len(), 0);
+    assert_eq!(partition.results.len(), 0);
+    assert_eq!(plan.graph.operations.len(), 0);
     assert_empty_communication_graph(&plan);
 }
 

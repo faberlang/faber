@@ -357,7 +357,7 @@ impl TypeChecker<'_> {
             return destination;
         }
         let issue = if self.is_integer_into_float(a, b) {
-            INTEGER_TO_FLOAT_REQUIRES_CONVERSIO
+            INTEGER_TO_FLOAT_REQUIRES_CONVERSION
         } else {
             issue
         };
@@ -559,11 +559,16 @@ impl TypeChecker<'_> {
             | (Type::Primitive(Primitive::Fractus), Type::Primitive(Primitive::Numerus))
                 if matches!(policy, UnifyPolicy::Join) =>
             {
-                return self.fractus_type();
+                return self.float_type();
             }
             (Type::Primitive(a), Type::Primitive(b)) if a == b => return left,
             (Type::Array(a), Type::Array(b)) => {
+                // A list of tensors relates its elements through the first one; only an
+                // outermost list, with no record path above it, names such a carrier.
+                let outer = !self.current_shape_element && self.current_shape_fields.is_empty();
+                self.current_shape_element |= outer;
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
+                self.current_shape_element &= !outer;
                 return self.types.array(inner);
             }
             (Type::Queue(a), Type::Queue(b)) => {
@@ -1533,4 +1538,4 @@ impl TypeChecker<'_> {
 }
 
 /// Diagnostic directing typed integer-to-float assignment to an explicit conversion.
-const INTEGER_TO_FLOAT_REQUIRES_CONVERSIO: &str = "integer_to_float_requires_conversio";
+const INTEGER_TO_FLOAT_REQUIRES_CONVERSION: &str = "integer_to_float_requires_conversio";

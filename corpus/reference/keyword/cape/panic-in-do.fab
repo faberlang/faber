@@ -9,8 +9,9 @@ syntax = "do { … panic e } catch name { … }"
 related = ["cape", "mori", "fac"]
 locale = "en"
 
-+++ text stdout
-in
+[case.expect]
+exit_nonzero = true
+stderr_contains = "abort: x"
 
 +++ faber
 # =============================================================================
@@ -39,3 +40,6 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+in

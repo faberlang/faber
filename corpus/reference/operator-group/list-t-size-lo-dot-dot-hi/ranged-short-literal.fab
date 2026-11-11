@@ -8,11 +8,11 @@ syntax = "let list<int, size 0 … 3> pair ← [1, 2]"
 related = ["list<T, size lo ‥ hi>", "lista"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 main {
     let list<int, size 0 … 3> pair ← [1, 2]
     print pair
 }
+
++++ text stdout
+[1, 2]

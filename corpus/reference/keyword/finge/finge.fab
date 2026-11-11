@@ -10,9 +10,6 @@ syntax = "finge <variant> [{ <field> = <expr>, ... }] [∷ <type>]"
 related = ["discretio"]
 locale = "en"
 
-+++ text stdout
-finge expressiones paratae
-
 +++ faber
 # =============================================================================
 # finge — Constructs a tagged union variant
@@ -84,3 +81,6 @@ main {
     let Responsum r2 ← variant Malum { causa = "opus fractum" } ∷ Responsum
     print "finge expressiones paratae"
 }
+
++++ text stdout
+finge expressiones paratae

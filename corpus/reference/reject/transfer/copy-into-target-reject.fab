@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM020:copy_into_target_immutable"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R2: the target must be writable tensor storage (a `mut` parameter, a `mut` local, or a writable field); a plain parameter is not.

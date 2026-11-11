@@ -9,20 +9,6 @@ syntax = "<collection>[<index>] | <collection>.accipe(<index>) | <collection>.ap
 related = ["accipe", "apud", "⊥", "fac", "cape"]
 locale = "la"
 
-+++ text stdout
-20
-é
-20
-nihil
-é
-nihil
-20
-0
-é
-?
-list at reported
-text at reported
-
 +++ faber
 # =============================================================================
 # Three reads of one element — bracket, accipe, apud
@@ -81,3 +67,17 @@ incipit {
         nota "text at reported"
     }
 }
+
++++ text stdout
+20
+é
+20
+nihil
+é
+nihil
+20
+0
+é
+?
+list at reported
+text at reported

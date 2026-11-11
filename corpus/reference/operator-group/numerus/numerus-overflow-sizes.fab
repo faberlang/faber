@@ -9,9 +9,6 @@ syntax = "<i8> + <i8>"
 related = ["numerus", "+", "wrapping"]
 locale = "en"
 
-+++ text stdout
-128
-
 +++ faber
 # =============================================================================
 # numerus — Sized numerus arithmetic is exact; storing past the declared width traps.
@@ -52,3 +49,6 @@ main {
     mut i8 total ← max + uno()
     print total
 }
+
++++ text stdout
+128

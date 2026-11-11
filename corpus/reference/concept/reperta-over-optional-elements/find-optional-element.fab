@@ -8,10 +8,6 @@ syntax = "<lista>.find(<predicate>)"
 related = ["reperta", "quilibet", "omnia"]
 locale = "en"
 
-+++ text stdout
-none
-7
-
 +++ faber
 # =============================================================================
 # reperta over optional elements — one optional result, never a nested one.
@@ -37,3 +33,7 @@ main {
     let int ∪ none seven ← xs.find((int ∪ none x) → bool ∴ x ≢ null)
     print seven
 }
+
++++ text stdout
+none
+7

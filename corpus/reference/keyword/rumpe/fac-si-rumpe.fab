@@ -8,9 +8,6 @@ summary = "rumpe exits fac from nested si without entering cape"
 related = ["fac", "si", "cape"]
 locale = "en"
 
-+++ text stdout
-0
-
 +++ faber
 # =============================================================================
 # rumpe — rumpe exits fac from nested si without entering cape
@@ -43,3 +40,6 @@ main {
     }
     print valorem
 }
+
++++ text stdout
+0

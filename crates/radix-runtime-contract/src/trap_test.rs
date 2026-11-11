@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::text;
 use super::{
     ABORT_LINE_PREFIX, TRAP_LINE_PREFIX, TRAP_TABLE, TrapKind, abort_exit_class, abort_exit_status,
     exit_class, exit_status, fault_code_kind, io_fault_kind, trap_line,
@@ -95,7 +96,35 @@ fn classes_are_sysexits_and_never_shell_or_signal_statuses() {
 fn the_trap_line_is_error_then_the_text() {
     assert_eq!(TRAP_LINE_PREFIX, "error: ");
     assert_eq!(ABORT_LINE_PREFIX, "abort: ");
+    assert_eq!(text::UNWRAP_OF_NIHIL, "unwrap of nihil");
+    assert_eq!(text::ASSERTION_FAILED, "assertion failed");
     assert_eq!(trap_line("numerus overflow"), "error: numerus overflow");
+}
+
+#[test]
+fn llvm_host_failure_messages_match_the_runner_contract() {
+    assert_eq!(
+        super::text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+        "textus to numerus conversion failed"
+    );
+    assert_eq!(
+        super::text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
+        "textus to numerus conversion out of range"
+    );
+    assert_eq!(
+        super::text::VALOR_TO_INSTANS_CONVERSION_FAILED,
+        "valor to instans conversion failed"
+    );
+    assert_eq!(
+        super::text::TEXTUS_TO_INSTANS_CONVERSION_FAILED,
+        "textus to instans conversion failed"
+    );
+    assert_eq!(
+        super::text::VALOR_TO_GENUS_CONVERSION_FAILED,
+        "valor to genus conversion failed"
+    );
+    assert_eq!(super::text::INVALID_REGEX_LITERAL, "invalid regex literal");
+    assert_eq!(super::text::INTERVAL_STEP, "interval step must be positive");
 }
 
 #[test]
@@ -143,6 +172,8 @@ fn an_abort_takes_the_class_of_a_leading_fault_code() {
     assert_eq!(abort_exit_class("ERR001 NotFound"), 66);
     assert_eq!(abort_exit_class("ERR002 Permission"), 77);
     assert_eq!(abort_exit_status("ERR007 TimedOut"), 75);
+    assert_eq!(abort_exit_class("ERR001\tNotFound"), 66);
+    assert_eq!(abort_exit_class("ERR002\nPermission"), 77);
     assert_eq!(abort_exit_class("ERR005 InvalidArgument"), 70);
 }
 

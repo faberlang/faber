@@ -9,10 +9,6 @@ syntax = "modulus<u32>"
 related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "¬"]
 locale = "en"
 
-+++ text stdout
-1567288269
-4197074466
-
 +++ faber
 # =============================================================================
 # modulus<u32> — One native SHA-256 compression round using modulus<u32>.
@@ -55,3 +51,7 @@ main {
     print temp1 + temp2
     print d + temp1
 }
+
++++ text stdout
+1567288269
+4197074466

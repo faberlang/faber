@@ -22,7 +22,7 @@ const LOCALES: &[&str] = &["la", "zh-Hans", "zh-Hant", "vi", "ar", "hi", "th-TH"
 
 /// Canonical Latin source: a small program with enough keywords to prove
 /// localization actually happened (functio, redde, fixum, nota, incipit,
-/// textus type).
+/// text type).
 const CANONICAL_SOURCE: &str = "\
 functio saluta(textus phr) → textus {
   redde phr
@@ -225,7 +225,7 @@ incipit {
 ";
 
 #[test]
-fn en_tensor_vacua_roundtrip_uses_pack_surface() {
+fn en_tensor_empty_roundtrip_uses_pack_surface() {
     let en_pack = load_pack("en");
     let session = source_session();
 
@@ -282,7 +282,7 @@ fn en_tensor_vacua_roundtrip_uses_pack_surface() {
 /// is declared under `la` frontmatter (la identity surface); the session pack
 /// drives the localized emit surface.
 #[test]
-fn th_tensor_vacua_roundtrip_uses_pack_surface() {
+fn th_tensor_empty_roundtrip_uses_pack_surface() {
     let th_pack = load_pack("th-TH");
     let session = source_session();
 
@@ -348,13 +348,13 @@ fn th_tensor_vacua_roundtrip_uses_pack_surface() {
 /// identifier and falls through to ordinary identifier semantics (undefined
 /// variable), with no new implicit acceptance.
 #[test]
-fn th_locale_vacua_acceptance_is_bounded_to_owned_rows() {
+fn th_locale_empty_acceptance_is_bounded_to_owned_rows() {
     let session = session_for("th-TH");
 
     // Owned row: the th-TH `vacua` gloss (`เซตว่าง`) parses as the
     // empty-collection marker. The fixture uses the declared th-TH surface
     // for its support keywords (`เริ่ม` incipit, `คงที่` fixum, `บันทึก` nota,
-    // `เทนเซอร์` tensor, `เศษ` fractus) — pack-authoritative, no Latin
+    // `เทนเซอร์` tensor, `เศษ` float) — pack-authoritative, no Latin
     // support vocabulary under the non-la pack.
     let owned = "เริ่ม {\n  กำหนด เทนเซอร์<f32, []> empty ← เซตว่าง\n  บันทึก empty\n}\n";
     let result = reemit_faber(
@@ -395,7 +395,7 @@ fn th_locale_vacua_acceptance_is_bounded_to_owned_rows() {
 }
 
 #[test]
-fn en_vacua_marker_rejects_after_alias_removal() {
+fn en_empty_marker_rejects_after_alias_removal() {
     let session = session_for("en");
     let source = with_frontmatter("en", "main {\n  mut list<int> xs ← vacua\n  print xs.length()\n}\n");
     let result = reemit_faber(
@@ -423,7 +423,7 @@ fn en_vacua_marker_rejects_after_alias_removal() {
     );
 }
 
-fn assert_bare_nihil_value_named_error(locale: &str, body: &str, replacement: &str) {
+fn assert_bare_none_value_named_error(locale: &str, body: &str, replacement: &str) {
     let session = session_for(locale);
     let source = with_frontmatter(locale, body);
     let result = reemit_faber(
@@ -457,13 +457,13 @@ fn assert_bare_nihil_value_named_error(locale: &str, body: &str, replacement: &s
 }
 
 #[test]
-fn en_bare_nihil_value_is_named_retired_error() {
-    assert_bare_nihil_value_named_error("en", "main {\n  let int union none n ← nihil\n  print n\n}\n", "null");
+fn en_bare_none_value_is_named_retired_error() {
+    assert_bare_none_value_named_error("en", "main {\n  let int union none n ← nihil\n  print n\n}\n", "null");
 }
 
 #[test]
-fn la_bare_nihil_value_is_named_retired_error() {
-    assert_bare_nihil_value_named_error("la", "incipit {\n  sit numerus ∪ nihil n ← nihil\n  scribe n\n}\n", "nulla");
+fn la_bare_none_value_is_named_retired_error() {
+    assert_bare_none_value_named_error("la", "incipit {\n  sit numerus ∪ nihil n ← nihil\n  scribe n\n}\n", "nulla");
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn en_empty_named_binding_compiles_with_marker_rhs() {
 }
 
 #[test]
-fn la_vacua_marker_still_compiles() {
+fn la_empty_marker_still_compiles() {
     let session = session_for("la");
     let source = with_frontmatter("la", "incipit {\n  varia lista<numerus> xs ← vacua\n  nota xs.longitudo()\n}\n");
     let result = reemit_faber(

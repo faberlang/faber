@@ -1,15 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-7
-denied
-9
-detail
-denied
-denied
-direct
-
 +++ faber
 import from "./checks" checks
 
@@ -42,3 +33,12 @@ main {
         print err.reason
     }
 }
+
++++ text stdout
+7
+denied
+9
+detail
+denied
+denied
+direct

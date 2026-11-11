@@ -274,13 +274,42 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     if !super::target_gate::target_compiled_in(target) {
         super::target_gate::exit_target_not_in_this_build(target);
     }
+    if let Some(requirement) = super::target_recipe::interpreter_requirement(target.as_str()) {
+        if let Err(diagnostic) = super::python_version::check_interpreter_requirement(&requirement)
+        {
+            fail_with_diagnostic(&diagnostic);
+        }
+    }
     if target == Target::MirEvm {
         eprintln!(
             "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
         );
         crate::exit_status::exit_usage();
     }
-    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
+    let host_worker_count = if emitted_host_target(target) {
+        let workers = match super::resolve_emitted_host_threads(command.threads, &raw_input_path) {
+            Ok(workers) => workers,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        Some(workers.map_or(
+            radix::module::driver::HostWorkerCount::RuntimeDefault,
+            radix::module::driver::HostWorkerCount::Fixed,
+        ))
+    } else {
+        if command.threads.is_some() {
+            eprintln!(
+                "error: `build --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+            );
+            crate::exit_status::exit_usage();
+        }
+        None
+    };
+    let is_package = use_package_compiler_for_build_with_locale(
+        target,
+        &raw_input_path,
+        command.package,
+        command.locale.as_deref(),
+    );
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -330,6 +359,10 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         config.with_safe_kernels()
     } else {
         config
+    };
+    let config = match host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
+        None => config,
     };
 
     if is_package && target == Target::MirScena {
@@ -666,6 +699,14 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     } else {
         None
     };
+    let source_admitted =
+        !is_package && (stdin_source.is_some() || std::fs::read_to_string(&input_path).is_ok());
+    if source_admitted {
+        // The standalone compiler resolves imports through the shared module resolver. Wait until
+        // the target and input are admitted (including a successful stdin/file read) before the
+        // embedded runtime's full table can be materialized.
+        crate::library::configure_embedded_library_home_if_unset();
+    }
     let result = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {
@@ -999,12 +1040,16 @@ fn single_file_rust_runtime_plan(
     })
 }
 
-/// Resolve the manifest before applying an explicit CLI target override.
+/// Whether a compiler target is named by one of the emitted-host spellings in the CLI registry.
 ///
-/// A discovered manifest supplies its declared target, or FHIR when it declares none. With no
-/// manifest, `command.target` is the fallback. Reading first ensures that a malformed manifest or
-/// unsupported declaration remains fatal even when the CLI target would otherwise override it.
-/// Availability in this binary is checked separately by the caller.
+/// The registry supplies compiler identity and user-facing names; product feature names and
+/// private target enum variants are deliberately not repeated here.
+fn emitted_host_target(target: Target) -> bool {
+    ["python", "c", "swift", "go", "ts"]
+        .into_iter()
+        .any(|name| super::target_gate::target_for_cli_spelling(name) == Some(target))
+}
+
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
     let manifest_target = match manifest_build_target_for_input(input_path) {
         Ok(target) => target,
@@ -1042,9 +1087,10 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// This is a routing decision, not an inventory of implemented package artifact builders.
 ///
 /// Cranelift uses the package-MIR object route when the file declares a non-kernel, non-`norma:`
-/// import: an entry-only object cannot link sibling definitions. The probe reads existing source
-/// with the default reader pack and suppresses read/parse failures; it is not full locale-aware
-/// import resolution. C keeps its single-file emit/refusal route here; only the build predicate
+/// import: an entry-only object cannot link sibling definitions. The probe uses the file's
+/// frontmatter locale or the supplied locale and lexes once, scanning only top-level import
+/// source strings; read and lexical failures return false. It does not perform import resolution.
+/// C keeps its single-file emit/refusal route here; only the build predicate
 /// widens it for linking.
 ///
 /// Relative paths are interpreted against the current directory, not normalized here. Neither a
@@ -1053,6 +1099,15 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// input. The argument wrapper additionally excludes empty input and stdin. This predicate emits
 /// no diagnostics, creates no files, and does not compile the source.
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
+    use_package_compiler_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
     if force_package {
         return true;
     }
@@ -1082,7 +1137,17 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         // route. The `c` target keeps its single-file emit route and its
         // named import refusal here; only `faber build` widens the rule
         // (`use_package_compiler_for_build`).
-        if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
+        if target == Target::MirClif
+            && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+        {
+            return true;
+        }
+        // A `norma:` library import is package-shaped for `clif` as well: the package emitter
+        // links the library's source bodies into the program, while the single-file route
+        // leaves every library call a provider call, which the object declines.
+        if target == Target::MirClif
+            && super::manifestless_file_declares_norma_import_with_locale(path, locale)
+        {
             return true;
         }
     }
@@ -1109,12 +1174,52 @@ pub fn use_package_compiler_for_build(
     path: &std::path::Path,
     force_package: bool,
 ) -> bool {
-    if use_package_compiler(target, path, force_package) {
+    use_package_compiler_for_build_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_for_build_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
+    if use_package_compiler_with_locale(target, path, force_package, locale) {
         return true;
     }
     target == Target::HirC
         && path.extension().is_some_and(|ext| ext == "fab")
-        && super::manifestless_file_declares_non_kernel_import(path)
+        && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+}
+
+/// Emit-specific routing that preserves the direct compiler lane for one import-free `.fab` input.
+///
+/// Rust retains package discovery for a lone file with any declared import, including selective
+/// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
+/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
+/// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
+/// decisions continue through [`use_package_compiler_from_args`].
+pub fn use_package_compiler_for_emit_from_args(
+    target: Target,
+    input: &[String],
+    force_package: bool,
+) -> bool {
+    if !force_package && !input.is_empty() && input[0] != "-" {
+        let path = super::absolutize_path(std::path::Path::new(&input[0]));
+        let direct_file_target = matches!(
+            target.as_str(),
+            "rust" | "fhir" | "metal-text" | "wasm-text" | "llvm-host"
+        );
+        if direct_file_target
+            && !path.is_dir()
+            && path.extension().is_some_and(|extension| extension == "fab")
+        {
+            if target.as_str() != "rust" || !super::manifestless_file_declares_import(&path) {
+                return false;
+            }
+        }
+    }
+
+    use_package_compiler_from_args(target, input, force_package)
 }
 
 /// CLI-argument variant of [`use_package_compiler`].
@@ -1207,7 +1312,7 @@ pub type CheckTargetRefusalStep =
 /// fails. A normal return means this command's selected checks passed, including its permissive
 /// policy; it is not by itself a certificate of fully typed HIR or executable target output.
 pub fn cmd_check_package(
-    command: radix::services::CheckCommand,
+    command: &radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,
@@ -1235,24 +1340,29 @@ pub fn cmd_check_package(
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
     // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target = if let Some(target) = check_target {
-        Some(target)
-    } else {
-        let declared = match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        match declared {
-            Some(target) => {
-                let library = match super::manifest_declares_library(&input_path) {
-                    Ok(library) => library,
-                    Err(diag) => fail_with_diagnostic(&diag),
-                };
-                if library { None } else { Some(target) }
+    let refusal_target =
+        if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
+            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // an emitted artifact: the stepper is an execution target and has no codegen artifact.
+            None
+        } else if let Some(target) = check_target {
+            Some(target)
+        } else {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
             }
-            None => None,
-        }
-    };
+        };
     if let Some(target) = refusal_target
         && !super::target_gate::target_compiled_in(target)
     {

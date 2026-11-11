@@ -112,14 +112,7 @@ fn private_field_set_in_construction_outside_the_type_is_accepted() {
     ));
 }
 
-#[test]
-fn interna_members_are_reachable_in_the_same_file() {
-    test_support::assert_accepts(
-        "genus Arca {\n    @ interna\n    varia numerus n\n}\n\nincipit {\n    varia Arca a ← Arca { n = 1 }\n    a.n ← 2\n    nota a.n\n}",
-    );
-}
-
-fn figura(circulus: &str, quadratum: &str) -> String {
+fn function(circulus: &str, quadratum: &str) -> String {
     format!(
         "genus Circulus {{\n    {circulus}varia textus nomen\n}}\n\n\
          genus Quadratum {{\n    {quadratum}varia textus nomen\n}}\n\n\
@@ -130,7 +123,7 @@ fn figura(circulus: &str, quadratum: &str) -> String {
 #[test]
 fn union_write_with_differing_member_visibility_is_rejected() {
     test_support::assert_rejects_with_args(
-        &figura("@ interna\n    ", ""),
+        &function("@ interna\n    ", ""),
         &[
             DiagnosticArg::new("issue", "union_member_visibility_differs"),
             DiagnosticArg::new("member", "nomen"),
@@ -144,15 +137,7 @@ fn union_write_with_differing_member_visibility_is_rejected() {
 
 #[test]
 fn union_write_with_matching_member_visibility_is_accepted() {
-    test_support::assert_accepts(&figura("@ interna\n    ", "@ interna\n    "));
-}
-
-#[test]
-fn union_read_of_a_private_member_is_rejected() {
-    let source = "genus Circulus {\n    @ privata\n    varia textus nomen\n}\n\n\
-         genus Quadratum {\n    @ privata\n    varia textus nomen\n}\n\n\
-         functio f(Circulus ∪ Quadratum x) → textus {\n    redde x.nomen\n}";
-    test_support::assert_rejects_with_issue(source, "member_private_read");
+    test_support::assert_accepts(&function("@ interna\n    ", "@ interna\n    "));
 }
 
 // IMPORTED TYPES
@@ -261,7 +246,7 @@ fn imported_private_members_are_rejected_even_in_the_same_package() {
 }
 
 #[test]
-fn imported_interna_members_are_reachable_in_the_same_package() {
+fn imported_internal_members_are_reachable_in_the_same_package() {
     let result = analyze_importer(
         "    a.domesticum ← 4\n    nota a.domesticum\n    a.domestica()",
         true,
@@ -270,7 +255,7 @@ fn imported_interna_members_are_reachable_in_the_same_package() {
 }
 
 #[test]
-fn imported_interna_members_are_rejected_across_packages() {
+fn imported_internal_members_are_rejected_across_packages() {
     let read = analyze_importer("    nota a.domesticum", false);
     assert!(
         has_error_issue(&read, "member_interna_read"),

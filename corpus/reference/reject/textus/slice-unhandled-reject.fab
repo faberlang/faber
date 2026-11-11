@@ -10,6 +10,10 @@ related = ["textus", "slice-window", "⊥", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:failable_call_requires_handler"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # textus reject case — an unhandled text slice is refused.
 # `slice` reports an out-of-range window on the error channel, so a function

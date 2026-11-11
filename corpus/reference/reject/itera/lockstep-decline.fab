@@ -10,6 +10,9 @@ related = ["ex", "itera", "apud"]
 locale = "en"
 diagnostics = ["SEM010:itera_lockstep_source_binder_arity_mismatch", "SEM010:itera_lockstep_at_coordinate_cardinality", "SEM010:itera_lockstep_length_mismatch"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

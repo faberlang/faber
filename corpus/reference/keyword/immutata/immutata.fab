@@ -10,7 +10,9 @@ syntax = "functio <name>(...) immutata → <type>"
 related = ["iacit"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # immutata — Marks a function as non-mutating
@@ -41,3 +43,5 @@ locale = "en"
 fn inspecta() → int {
     return 0
 }
+
++++ text stdout

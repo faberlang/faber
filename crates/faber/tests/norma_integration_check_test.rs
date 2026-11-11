@@ -22,7 +22,7 @@ const KNOWN_FAILING: &[(&str, &str)] = &[
 ];
 
 fn integration_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/proof/integration")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/norma-integration")
 }
 
 fn check_package(package: &Path) -> (String, Option<i32>) {
@@ -47,6 +47,7 @@ fn first_error_identity(stderr: &str) -> Option<&str> {
 }
 
 #[test]
+#[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps norma-integration"]
 fn norma_integration_packages_pass_faber_check() {
     let root = integration_root();
     let mut failures = Vec::new();

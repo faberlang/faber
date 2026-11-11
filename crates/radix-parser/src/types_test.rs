@@ -271,7 +271,7 @@ fn function_type_arrow_is_greedy_over_union_tail() {
 }
 
 #[test]
-fn parses_tensor_with_literal_and_infer_figura() {
+fn parses_tensor_with_literal_and_infer_shape() {
     let result = parse_ok_la("functio f(tensor<f32, [2, 3]> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -332,7 +332,7 @@ fn atomic_extra_type_parameter_emits_structured_expected_issue() {
 }
 
 #[test]
-fn parses_lista_infer_element_hole() {
+fn parses_list_infer_element_hole() {
     let result = parse_ok_la("functio f(lista<_> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -435,7 +435,7 @@ fn parses_qualified_type_path() {
 }
 
 #[test]
-fn parses_tensor_with_infer_figura_hole() {
+fn parses_tensor_with_infer_shape_hole() {
     let result = parse_ok_la("functio f(tensor<f32, _> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -448,7 +448,7 @@ fn parses_tensor_with_infer_figura_hole() {
 }
 
 #[test]
-fn rejects_tensor_without_figura() {
+fn rejects_tensor_without_shape() {
     parse_errors_include_issue(
         "functio f(tensor<f32> value) → vacuum {}",
         ParseErrorKind::Expected,
@@ -457,13 +457,13 @@ fn rejects_tensor_without_figura() {
 }
 
 #[test]
-fn tensor_without_figura_preserves_precise_message() {
+fn tensor_without_shape_preserves_precise_message() {
     let source = "functio f(tensor<f32> value) → vacuum {}";
     expect_expected_issue(source, "tensor_figura_after_element");
 }
 
 #[test]
-fn sparsa_without_figura_emits_structured_expected_issue() {
+fn sparsa_without_shape_emits_structured_expected_issue() {
     let source = "functio f(sparsa<f32> value) → vacuum {}";
     expect_expected_issue(source, "sparsa_figura_after_element");
 }
@@ -475,7 +475,7 @@ fn vector_without_width_emits_structured_expected_issue() {
 }
 
 #[test]
-fn matrix_without_figura_emits_structured_expected_issue() {
+fn matrix_without_shape_emits_structured_expected_issue() {
     let source = "functio f(matrix<f32> value) → vacuum {}";
     expect_expected_issue(source, "matrix_figura_after_element");
 }
@@ -497,7 +497,7 @@ fn generic_applied_arg_preserves_literal_as_source_value() {
 }
 
 #[test]
-fn parses_tensor_sugar_with_infer_figura() {
+fn parses_tensor_sugar_with_infer_shape() {
     let result = parse_ok_la("functio f(tf32 value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -514,7 +514,7 @@ fn parses_tensor_sugar_with_infer_figura() {
 }
 
 #[test]
-fn parses_tensor_sugar_with_bracket_figura() {
+fn parses_tensor_sugar_with_bracket_shape() {
     let result = parse_ok_la("functio f(ti64[2, 3] value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -645,7 +645,7 @@ fn parses_tensor_sugar_rank_zero_brackets() {
 }
 
 #[test]
-fn parses_sparsa_sugar_with_infer_figura() {
+fn parses_sparsa_sugar_with_infer_shape() {
     let result = parse_ok_la("functio f(sf32 value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -662,7 +662,7 @@ fn parses_sparsa_sugar_with_infer_figura() {
 }
 
 #[test]
-fn parses_sparsa_sugar_with_bracket_figura() {
+fn parses_sparsa_sugar_with_bracket_shape() {
     let result = parse_ok_la("functio f(si64[N] value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -750,16 +750,16 @@ fn rejects_tensor_sugar_angle_bracket_form() {
 }
 
 #[test]
-fn parses_lista_sugar_unsigned_width() {
+fn parses_list_sugar_unsigned_width() {
     let result = parse_ok_la("functio f(lu32 rows) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Named(lista, params) = &func.params[0].ty.kind else {
+    let TypeExprKind::Named(list, params) = &func.params[0].ty.kind else {
         panic!("expected lista sugar desugar");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     assert_eq!(params.len(), 1);
     let TypeExprKind::Named(elem, _) = &generic_arg_type(&params[0]).kind else {
         panic!("expected width element");
@@ -768,16 +768,16 @@ fn parses_lista_sugar_unsigned_width() {
 }
 
 #[test]
-fn parses_lista_sugar_float_width() {
+fn parses_list_sugar_float_width() {
     let result = parse_ok_la("functio f(lf32 flat) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Named(lista, params) = &func.params[0].ty.kind else {
+    let TypeExprKind::Named(list, params) = &func.params[0].ty.kind else {
         panic!("expected lista sugar desugar");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     let TypeExprKind::Named(elem, _) = &generic_arg_type(&params[0]).kind else {
         panic!("expected width element");
     };
@@ -785,7 +785,7 @@ fn parses_lista_sugar_float_width() {
 }
 
 #[test]
-fn parses_lista_sugar_bits_widths() {
+fn parses_list_sugar_bits_widths() {
     for marker in ["b8", "b16", "b32", "b64"] {
         let result = parse_ok_la(&format!("functio f(l{marker} rows) → vacuum {{}}"));
         let program = result.program.as_ref().expect("program");
@@ -794,10 +794,10 @@ fn parses_lista_sugar_bits_widths() {
         };
         let ty = &func.params[0].ty;
         assert_eq!(ty.form, radix_syntax::TypeFormLevel::SHORT);
-        let TypeExprKind::Named(lista, params) = &ty.kind else {
+        let TypeExprKind::Named(list, params) = &ty.kind else {
             panic!("expected lista sugar desugar");
         };
-        assert_eq!(result.interner.resolve(lista.name), "lista");
+        assert_eq!(result.interner.resolve(list.name), "lista");
         assert_eq!(params.len(), 1);
         let child = generic_arg_type(&params[0]);
         assert_eq!(child.form, radix_syntax::TypeFormLevel::SHORT);
@@ -826,7 +826,7 @@ fn bits_sugar_other_prefixes_remain_ordinary_type_names() {
 }
 
 #[test]
-fn rejects_lista_bits_sugar_arguments_and_shape() {
+fn rejects_list_bits_sugar_arguments_and_shape() {
     for name in ["lb8", "lb16", "lb32", "lb64"] {
         parse_errors_include_issue(
             &format!("functio f({name}<b8> rows) → vacuum {{}}"),
@@ -842,7 +842,7 @@ fn rejects_lista_bits_sugar_arguments_and_shape() {
 }
 
 #[test]
-fn rejects_lista_sugar_angle_bracket_form() {
+fn rejects_list_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(lu32<u32> rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
@@ -851,7 +851,7 @@ fn rejects_lista_sugar_angle_bracket_form() {
 }
 
 #[test]
-fn rejects_lista_sugar_bracket_suffix() {
+fn rejects_list_sugar_bracket_suffix() {
     parse_errors_include_issue(
         "functio f(lu32[] rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
@@ -860,7 +860,7 @@ fn rejects_lista_sugar_bracket_suffix() {
 }
 
 #[test]
-fn parses_sparsa_with_literal_figura() {
+fn parses_sparsa_with_literal_shape() {
     let result = parse_ok_la("functio f(sparsa<f32, [2, 3]> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -882,7 +882,7 @@ fn parses_sparsa_with_literal_figura() {
 }
 
 #[test]
-fn parses_sparsa_with_infer_figura_hole() {
+fn parses_sparsa_with_infer_shape_hole() {
     let result = parse_ok_la("functio f(sparsa<f32, _> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -903,7 +903,7 @@ fn parses_sparsa_with_infer_figura_hole() {
 // =============================================================================
 
 #[test]
-fn parses_iuncta_tuple_type_with_two_elements() {
+fn parses_tuple_type_with_two_elements() {
     let result = parse_ok_la("functio f(iuncta<textus, numerus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -925,7 +925,7 @@ fn parses_iuncta_tuple_type_with_two_elements() {
 }
 
 #[test]
-fn parses_labeled_and_unlabeled_iuncta_type_arguments() {
+fn parses_labeled_and_unlabeled_tuple_type_arguments() {
     let result =
         parse_ok_la("functio f(iuncta<gx: textus, numerus, fixum: fractus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
@@ -963,7 +963,7 @@ fn parses_labeled_and_unlabeled_iuncta_type_arguments() {
 }
 
 #[test]
-fn parses_labeled_iuncta_infer_argument() {
+fn parses_labeled_tuple_infer_argument() {
     let result = parse_ok_la("functio f(iuncta<loss: _, T> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -983,7 +983,7 @@ fn parses_labeled_iuncta_infer_argument() {
 }
 
 #[test]
-fn rejects_duplicate_iuncta_labels_at_the_duplicate_label() {
+fn rejects_duplicate_tuple_labels_at_the_duplicate_label() {
     let source = "functio f(iuncta<gx: f32, gx: numerus> pair) → vacuum {}";
     let result = parse_program_la(source);
     let error = result
@@ -1004,7 +1004,7 @@ fn rejects_duplicate_iuncta_labels_at_the_duplicate_label() {
 }
 
 #[test]
-fn rejects_iuncta_label_spelling_on_call_site_type_arguments() {
+fn rejects_tuple_label_spelling_on_call_site_type_arguments() {
     let source = "incipit { sit _ x ← f<gx: numerus>(x) }";
     let result = parse_program_la(source);
     let colon = u32::try_from(source.find(':').expect("label colon")).expect("offset fits u32");
@@ -1019,7 +1019,7 @@ fn rejects_iuncta_label_spelling_on_call_site_type_arguments() {
 }
 
 #[test]
-fn unlabeled_iuncta_elements_are_not_spelled_with_an_underscore_label() {
+fn unlabeled_tuple_elements_are_not_spelled_with_an_underscore_label() {
     let result = parse_program_la("functio f(iuncta<_: f32> pair) → vacuum {}");
     assert!(!result.success());
     assert!(
@@ -1031,7 +1031,7 @@ fn unlabeled_iuncta_elements_are_not_spelled_with_an_underscore_label() {
 }
 
 #[test]
-fn labeled_iuncta_arity_cap_counts_labeled_elements() {
+fn labeled_tuple_arity_cap_counts_labeled_elements() {
     let args = (0..16)
         .map(|index| format!("e{index}: u8"))
         .collect::<Vec<_>>()
@@ -1090,7 +1090,7 @@ fn rejects_promissum_comma_alternate_type() {
 }
 
 #[test]
-fn parses_iuncta_tuple_type_with_sixteen_elements() {
+fn parses_tuple_type_with_sixteen_elements() {
     // 16 elements — maximum allowed
     let source = "functio f(iuncta<u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8> many) → vacuum {}";
     let result = parse_ok_la(source);
@@ -1106,7 +1106,7 @@ fn parses_iuncta_tuple_type_with_sixteen_elements() {
 }
 
 #[test]
-fn rejects_iuncta_with_seventeen_elements() {
+fn rejects_tuple_with_seventeen_elements() {
     parse_errors_include_issue(
         "incipit { sit iuncta<u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8> big ← vacua }",
         ParseErrorKind::TypeInvalid,
@@ -1115,7 +1115,7 @@ fn rejects_iuncta_with_seventeen_elements() {
 }
 
 #[test]
-fn parses_iuncta_with_single_element() {
+fn parses_tuple_with_single_element() {
     let result = parse_ok_la("functio f(iuncta<textus> single) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -1129,7 +1129,7 @@ fn parses_iuncta_with_single_element() {
 }
 
 #[test]
-fn parses_iuncta_with_nested_types() {
+fn parses_tuple_with_nested_types() {
     let result =
         parse_ok_la("functio f(iuncta<lista<textus>, iuncta<numerus, f32>> nested) → vacuum {}");
     let program = result.program.as_ref().expect("program");
@@ -1141,13 +1141,13 @@ fn parses_iuncta_with_nested_types() {
     };
     assert_eq!(result.interner.resolve(name.name), "iuncta");
     assert_eq!(params.len(), 2);
-    // First param: lista<textus>
-    let TypeExprKind::Named(lista, lista_params) = &generic_arg_type(&params[0]).kind else {
+    // First param: list<text>
+    let TypeExprKind::Named(list, lista_params) = &generic_arg_type(&params[0]).kind else {
         panic!("expected lista type");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     assert_eq!(lista_params.len(), 1);
-    // Second param: iuncta<numerus, f32>
+    // Second param: iuncta<number, f32>
     let TypeExprKind::Named(inner_iuncta, inner_params) = &generic_arg_type(&params[1]).kind else {
         panic!("expected inner iuncta type");
     };
@@ -1293,7 +1293,7 @@ fn parses_union_hole_param_type() {
 }
 
 #[test]
-fn parses_union_hole_lista_element() {
+fn parses_union_hole_list_element() {
     let result = parse_ok_la("functio f(lista<∪> values) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -1562,7 +1562,7 @@ fn type_form_levels_capture_sugar_roots_and_width_children() {
     assert_eq!(long_list.form, TypeFormLevel::LONG);
     assert_eq!(first_type_arg(&long_list).form, TypeFormLevel::SHORT);
 
-    // Fused lista sugar: root SHORT, bare-width element SHORT.
+    // Fused list sugar: root SHORT, bare-width element SHORT.
     let fused_list = binding_annotation("sit lu32 xs ← vacua");
     assert_eq!(fused_list.form, TypeFormLevel::SHORT);
     assert_eq!(first_type_arg(&fused_list).form, TypeFormLevel::SHORT);
@@ -1595,14 +1595,14 @@ fn type_form_levels_capture_sugar_roots_and_width_children() {
 
 #[test]
 fn type_form_levels_stay_independent_under_nesting() {
-    // `lista<lista<u32>>`: both collection roots LONG, inner bare width SHORT.
+    // `list<list<u32>>`: both collection roots LONG, inner bare width SHORT.
     let nested = binding_annotation("sit lista<lista<u32>> xs ← vacua");
     assert_eq!(nested.form, TypeFormLevel::LONG);
     let mid = first_type_arg(&nested);
     assert_eq!(mid.form, TypeFormLevel::LONG);
     assert_eq!(first_type_arg(&mid).form, TypeFormLevel::SHORT);
 
-    // Fused sugar does not propagate SHORT to ancestors: `lista<lu32>` keeps
+    // Fused sugar does not propagate SHORT to ancestors: `list<lu32>` keeps
     // the outer root LONG with a SHORT fused-list child.
     let fused_child = binding_annotation("sit lista<lu32> xs ← vacua");
     assert_eq!(fused_child.form, TypeFormLevel::LONG);

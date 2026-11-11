@@ -11,43 +11,43 @@ fn common_type_preserves_optionality_on_join() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
 
-    let numerus = checker.numerus_type();
-    let opt_numerus = checker.types.option(numerus);
+    let number = checker.number_type();
+    let opt_number = checker.types.option(number);
     let nihil = checker.types.primitive(Primitive::Nihil);
     let vacuous_span = radix_lexer::Span::default();
 
     // Option<T> + T → Option<T> (not T)
-    let joined = checker.common_type(opt_numerus, numerus, vacuous_span);
+    let joined = checker.common_type(opt_number, number, vacuous_span);
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == numerus),
+        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == number),
         "F-009: common_type(Option<Numerus>, Numerus) must return Option<Numerus>, got {:?}",
         checker.types.get(resolved),
     );
 
     // T + Option<T> → Option<T>
-    let joined = checker.common_type(numerus, opt_numerus, vacuous_span);
+    let joined = checker.common_type(number, opt_number, vacuous_span);
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == numerus),
+        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == number),
         "F-009: common_type(Numerus, Option<Numerus>) must return Option<Numerus>, got {:?}",
         checker.types.get(resolved),
     );
 
     // Option<T> + nihil → Option<T> (not nihil)
-    let joined = checker.common_type(opt_numerus, nihil, vacuous_span);
+    let joined = checker.common_type(opt_number, nihil, vacuous_span);
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == numerus),
+        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == number),
         "F-009: common_type(Option<Numerus>, nihil) must return Option<Numerus>, got {:?}",
         checker.types.get(resolved),
     );
 
     // nihil + Option<T> → Option<T>
-    let joined = checker.common_type(nihil, opt_numerus, vacuous_span);
+    let joined = checker.common_type(nihil, opt_number, vacuous_span);
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == numerus),
+        matches!(checker.types.get(resolved), Type::Option(inner) if *inner == number),
         "F-009: common_type(nihil, Option<Numerus>) must return Option<Numerus>, got {:?}",
         checker.types.get(resolved),
     );
@@ -55,7 +55,7 @@ fn common_type_preserves_optionality_on_join() {
 
 // F-010: structural unify for Vector/Matrix/Sparsa/Atomic/Intervallum.
 #[test]
-fn unify_with_policy_handles_vector_matrix_sparsa_atomic_intervallum() {
+fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
@@ -73,15 +73,15 @@ fn unify_with_policy_handles_vector_matrix_sparsa_atomic_intervallum() {
     let int_a = types.intervallum(f32_id);
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let vacuous_span = radix_lexer::Span::default();
 
     // Create second set via checker.types
-    let vec_b = checker.types.vector_with_width(numerus, width_4);
-    let mat_b = checker.types.matrix_with_shape(numerus, shape_2x2);
-    let sp_b = checker.types.sparsa_with_shape(numerus, shape_2x2);
-    let atom_b = checker.types.atomic(numerus);
-    let int_b = checker.types.intervallum(numerus);
+    let vec_b = checker.types.vector_with_width(number, width_4);
+    let mat_b = checker.types.matrix_with_shape(number, shape_2x2);
+    let sp_b = checker.types.sparsa_with_shape(number, shape_2x2);
+    let atom_b = checker.types.atomic(number);
+    let int_b = checker.types.intervallum(number);
 
     // Vector: unify element types, width must match
     let joined = checker.unify_join(vec_a, vec_b, vacuous_span, "test");
@@ -136,7 +136,7 @@ fn function_type_join_uses_contravariant_params() {
     let resolver = Resolver::new();
 
     let f32_id = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
-    let fractus = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Fractus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     // f1: (f32) → void  (narrower param)
@@ -155,11 +155,11 @@ fn function_type_join_uses_contravariant_params() {
     };
     let func_a = types.function(sig_a.clone());
 
-    // f2: (fractus) → void  (wider param)
+    // f2: (float) → void  (wider param)
     let sig_b = FuncSig {
         type_params: vec![],
         params: vec![ParamType {
-            ty: fractus,
+            ty: float,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -191,23 +191,23 @@ fn function_type_join_uses_contravariant_params() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let vacuous_span = radix_lexer::Span::default();
 
-    // Sanity: f32 is assignable to fractus (widening), but not vice versa.
+    // Sanity: f32 is assignable to float (widening), but not vice versa.
     let f32_resolved = checker.resolve_inferred_type(f32_id);
-    let fractus_resolved = checker.resolve_inferred_type(fractus);
+    let float_resolved = checker.resolve_inferred_type(float);
     assert!(
-        !checker.types.is_assignable(fractus_resolved, f32_resolved),
+        !checker.types.is_assignable(float_resolved, f32_resolved),
         "F-012 precondition: fractus must not be assignable to f32 (narrowing)"
     );
     assert!(
-        checker.types.is_assignable(f32_resolved, fractus_resolved),
+        checker.types.is_assignable(f32_resolved, float_resolved),
         "F-012 precondition: f32 must be assignable to fractus (widening)"
     );
 
-    // Under the old covariant Join, (f32)→void and (fractus)→void would
-    // unsoundly join to (fractus)→void (wider param). Under the fixed
+    // Under the old covariant Join, (f32)→void and (float)→void would
+    // unsoundly join to (float)→void (wider param). Under the fixed
     // contravariant Join using Assign for params, incompatible param types
     // cause the join to fail because Assign checks is_assignable(param_b, param_a)
-    // = is_assignable(fractus, f32) = false.
+    // = is_assignable(float, f32) = false.
     let joined = checker.unify_join(func_a, func_b, vacuous_span, "test");
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
@@ -234,13 +234,13 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
     let mut sig_of = |sponte: bool| {
         types.function(FuncSig {
             type_params: vec![],
             params: vec![ParamType {
-                ty: numerus,
+                ty: number,
                 mode: SemanticParamMode::Owned,
                 optional: true,
                 sponte,
@@ -284,17 +284,17 @@ fn occurs_in_detects_var_in_type_param_constraints() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
 
     let infer = checker.fresh_infer();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
 
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             name: Symbol(0),
             sort: GenericParamSort::Typus,
-            constraint: TypeParamConstraint::OneOf(vec![infer, numerus]),
+            constraint: TypeParamConstraint::OneOf(vec![infer, number]),
             default: None,
         }],
         params: vec![],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -313,7 +313,7 @@ fn occurs_in_ignores_any_constraint() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
 
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
 
     // Create a FuncSig with TypeParamConstraint::Any (no TypeId references).
     let sig = FuncSig {
@@ -324,7 +324,7 @@ fn occurs_in_ignores_any_constraint() {
             default: None,
         }],
         params: vec![],
-        ret: numerus,
+        ret: number,
         err: None,
         is_async: false,
         is_generator: false,
@@ -347,7 +347,7 @@ fn occurs_in_walks_queue_stack_ledger_bounded_and_intersection() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
 
     let infer = checker.fresh_infer();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
     let capacity = checker
         .types
         .intern_index(radix_types::IndexExpr::Literal(4));
@@ -367,13 +367,13 @@ fn occurs_in_walks_queue_stack_ledger_bounded_and_intersection() {
             "bounded stack",
             checker.types.bounded_stack(infer, capacity),
         ),
-        ("ledger key", checker.types.ledger(infer, numerus)),
-        ("ledger value", checker.types.ledger(numerus, infer)),
+        ("ledger key", checker.types.ledger(infer, number)),
+        ("ledger value", checker.types.ledger(number, infer)),
         (
             "intersection",
             checker
                 .types
-                .intern(Type::Intersection(vec![numerus, infer])),
+                .intern(Type::Intersection(vec![number, infer])),
         ),
     ];
 
@@ -438,8 +438,8 @@ fn unify_applied_args_pairs_type_and_size_slots() {
     let span = radix_lexer::Span::default();
 
     let base = checker.types.intern(Type::Struct(DefId(7)));
-    let numerus = checker.numerus_type();
-    let fractus = checker.fractus_type();
+    let number = checker.number_type();
+    let float = checker.float_type();
     let width = checker.types.intern_index(IndexExpr::Literal(4));
 
     let applied = |checker: &mut TypeChecker<'_>, type_arg| {
@@ -448,9 +448,9 @@ fn unify_applied_args_pairs_type_and_size_slots() {
             vec![type_arg, radix_types::AppliedArg::Size(width)],
         ))
     };
-    let left = applied(&mut checker, radix_types::AppliedArg::Type(numerus));
-    let same = applied(&mut checker, radix_types::AppliedArg::Type(numerus));
-    let other = applied(&mut checker, radix_types::AppliedArg::Type(fractus));
+    let left = applied(&mut checker, radix_types::AppliedArg::Type(number));
+    let same = applied(&mut checker, radix_types::AppliedArg::Type(number));
+    let other = applied(&mut checker, radix_types::AppliedArg::Type(float));
 
     // Type arguments are invariant: a different argument is a mismatch, not a
     // join to the wider one.
@@ -474,7 +474,7 @@ fn unify_applied_args_pairs_type_and_size_slots() {
     ));
     let type_only = checker.types.intern(Type::Applied(
         base,
-        vec![radix_types::AppliedArg::Type(numerus)],
+        vec![radix_types::AppliedArg::Type(number)],
     ));
     let failed = checker.unify_join(size_only, type_only, span, "test");
     assert!(!checker.errors.is_empty());
@@ -491,16 +491,16 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
-    let numerus = checker.numerus_type();
+    let number = checker.number_type();
 
     let atomic_hole = checker.fresh_infer();
     let atomic_infer = checker.types.atomic(atomic_hole);
-    let atomic_numerus = checker.types.atomic(numerus);
-    let atomic_joined = checker.unify_join(atomic_infer, atomic_numerus, span, "test");
+    let atomic_number = checker.types.atomic(number);
+    let atomic_joined = checker.unify_join(atomic_infer, atomic_number, span, "test");
     let atomic_resolved = checker.resolve_inferred_type(atomic_joined);
     assert_eq!(
         atomic_resolved,
-        atomic_numerus,
+        atomic_number,
         "atomic<T> must bind T := numerus, got {:?}",
         checker.types.get(atomic_resolved)
     );
@@ -508,12 +508,12 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     let field = radix_lexer::Symbol(900);
     let record_hole = checker.fresh_infer();
     let record_infer = checker.types.record([(field, record_hole)]);
-    let record_numerus = checker.types.record([(field, numerus)]);
-    let record_joined = checker.unify_join(record_infer, record_numerus, span, "test");
+    let record_number = checker.types.record([(field, number)]);
+    let record_joined = checker.unify_join(record_infer, record_number, span, "test");
     let record_resolved = checker.resolve_inferred_type(record_joined);
     assert_eq!(
         record_resolved,
-        record_numerus,
+        record_number,
         "record field hole must bind to numerus, got {:?}",
         checker.types.get(record_resolved)
     );

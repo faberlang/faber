@@ -9,12 +9,6 @@ syntax = "<numeric-list> (+ | -) <numeric-list> | <numeric-list> (+ | - | * | /)
 related = ["+", "-", "*", "/", "↦"]
 locale = "en"
 
-+++ text stdout
-[11, 22, 33]
-[9, 18, 27]
-[20, 40, 60]
-[1, 2, 3]
-
 +++ faber
 # =============================================================================
 # Numeric lista operators — elementwise arithmetic and scalar broadcast.
@@ -49,3 +43,9 @@ main {
     print products
     print quotients
 }
+
++++ text stdout
+[11, 22, 33]
+[9, 18, 27]
+[20, 40, 60]
+[1, 2, 3]

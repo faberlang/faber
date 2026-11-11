@@ -9,10 +9,6 @@ syntax = "union Opt<T> { Some { T v }, Nada }"
 related = ["generic", "discretio", "discerne", "variant"]
 locale = "en"
 
-+++ text stdout
-4
-0
-
 +++ faber
 # =============================================================================
 # generic union option — a generic union constructed and matched
@@ -58,3 +54,7 @@ main {
     print unwrap_or(a, 0)
     print unwrap_or(b, 0)
 }
+
++++ text stdout
+4
+0

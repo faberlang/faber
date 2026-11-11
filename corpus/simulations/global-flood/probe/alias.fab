@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+# GF14 probe: one tensor into two parameter slots of a launch whose input
+# was written by an earlier launch in the same region duplicates the
+# dependency edge and the run is refused. Drop the fillit call and it runs.
+@ public
+kernel fillit<size R, size C>(mut tensor<f64, [R, C]> t) → void {
+    for from t at [i, j] thread lane let old {
+        t[[i, j]] ← 1.5
+    }
+}
+
+@ public
+kernel twice<size R, size C>(tensor<f64, [R, C]> a, tensor<f64, [R, C]> b, tensor<f64, [R, C]> c, mut tensor<f64, [R, C]> out) → void {
+    for from out at [i, j] thread lane let old {
+        out[[i, j]] ← a[[i, j]] + b[[i, j]] + c[[i, j]]
+    }
+}
+
+main {
+    let size R ← 2
+    let size C ← 2
+    mut list<f64> al ← []
+    for range 0 ‥ 4 let q {
+        al.append(1.0)
+    }
+    let tensor<f64, [R, C]> u ← al ↦ tensor<f64, [R, C]>
+    mut tensor<f64, [R, C]> t ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [R, C]> o ← tensor<f64, [R, C]> {}
+    do device {
+        fillit(mut t)
+        twice(t, t, u, mut o)
+    }
+    catch err {
+        print "alias,fail"
+    }
+    print o.flatten()[0]
+}

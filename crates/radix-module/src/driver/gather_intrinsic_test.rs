@@ -315,7 +315,7 @@ incipit {
 
 /// Tier 3: unbounded lists keep nullable lookup semantics on dynamic reads.
 #[test]
-fn unbounded_lista_dynamic_read_oob_remains_nullable() {
+fn unbounded_list_dynamic_read_oob_remains_nullable() {
     let source = r"
 incipit {
     sit lista<numerus> values ← [1, 2]

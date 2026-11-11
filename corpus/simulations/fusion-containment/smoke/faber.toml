@@ -14,9 +14,6 @@ entry = "main.fab"
 [paths.templates]
 fusion = "../src"
 
-[build]
-kind = "bin"
-
 # The imported solver sources are Latin; the smoke driver is Latin too, so the
 # whole package stays on one locale surface.
 [locale]

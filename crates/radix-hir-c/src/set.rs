@@ -48,6 +48,43 @@ impl Emitter<'_> {
         ))
     }
 
+    /// Emit direct element membership on a set, including `∉` as the complement of one
+    /// contains result. The analyzed operand types select one set and one matching element;
+    /// callers retain the original source order and determine the polarity. Sequencing occurs
+    /// before operands are rearranged, so effectful set and member expressions run once in order.
+    pub(crate) fn set_membership(
+        &mut self,
+        negated: bool,
+        elem: Elem,
+        left_is_set: bool,
+        l: Operand,
+        r: Operand,
+    ) -> Result<Operand, CodegenError> {
+        let effect = l.effect || r.effect;
+        let mut operands = [l, r];
+        let prelude = self.sequence(&mut operands)?;
+        let [l, r] = operands;
+        let (set, member) = if left_is_set { (l, r) } else { (r, l) };
+        if set.value != Value::Set(elem) || member.value != Value::from(elem.ty()) {
+            return Err(unsupported(
+                "membership of a value of another element class",
+            ));
+        }
+        self.need_class(Ty::Set(elem));
+        let contains = format!(
+            "(faber_set_{}_has({}, {}))",
+            self.elem_suffix(elem)?,
+            set.text,
+            member.text
+        );
+        let text = if negated {
+            format!("(!{contains})")
+        } else {
+            contains
+        };
+        Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
+    }
+
     /// Dispatch supported set intrinsics by the receiver type, method symbol, and arity.
     /// Requires a resolved set receiver and positional, unspread, unmarked arguments.
     /// Length/emptiness carry receiver effects; helper paths sequence arguments and mark the

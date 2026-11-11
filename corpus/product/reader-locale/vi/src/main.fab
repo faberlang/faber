@@ -1,8 +1,8 @@
 +++ toml
 locale = "vi"
 
-+++ text stdout
-Xin chào, bạn!
+[case]
+category = "locale"
 
 +++ faber
 hàm chào(văn_bản khách) → văn_bản {
@@ -14,3 +14,6 @@ bắt_đầu {
     đặt văn_bản lời_chào ← chào("bạn")
     ghi_chú lời_chào
 }
+
++++ text stdout
+Xin chào, bạn!

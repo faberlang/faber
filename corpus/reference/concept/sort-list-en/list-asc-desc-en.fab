@@ -6,11 +6,6 @@ category = "sort"
 grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
-+++ text stdout
-[0, 1, 2, 3, 3]
-[3, 3, 2, 1, 0]
-[3, 1, 2, 3, 0]
-
 +++ faber
 # sort via asc|desc from <list> builds a new list; the source is unchanged.
 main {
@@ -21,3 +16,8 @@ main {
     print down
     print xs
 }
+
++++ text stdout
+[0, 1, 2, 3, 3]
+[3, 3, 2, 1, 0]
+[3, 1, 2, 3, 0]

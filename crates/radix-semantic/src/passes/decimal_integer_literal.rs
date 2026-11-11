@@ -44,7 +44,7 @@ struct Respell<'a> {
 }
 
 impl Respell<'_> {
-    /// Follow aliases to a decimal `Numerus` width; require valid, non-cyclic arena references.
+    /// Follow aliases to a decimal `Number` width; require valid, non-cyclic arena references.
     fn is_decimal(&self, mut ty: TypeId) -> bool {
         loop {
             match self.types.get(ty) {

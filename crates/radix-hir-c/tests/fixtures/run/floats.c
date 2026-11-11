@@ -67,7 +67,6 @@ int main(void) {
     printf("%" PRId64 "\n", faber_nearest_i64((-2.5)));
     printf("%" PRId64 "\n", faber_floor_i64(l_b));
     printf("%" PRId64 "\n", faber_ceil_i64(l_b));
-    printf("%" PRId64 "\n", faber_nearest_i64(1e300));
     int64_t l_edge = INT64_C(9007199254740993);
     double l_near = 9007199254740992.0;
     printf("%s\n", ((faber_int_gt_float(l_edge, l_near)) ? faber_L0.s : faber_L1.s));

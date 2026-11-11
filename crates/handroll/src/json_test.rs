@@ -51,6 +51,7 @@ fn rejects_invalid_documents() {
         "1.",
         ".5",
         "1e",
+        "1e-9223372036854775808",
         "+1",
         "tru",
         "\"a",

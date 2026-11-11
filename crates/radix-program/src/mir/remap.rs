@@ -9,9 +9,9 @@
 //!
 //! There are two current coverage limits. `Interner::intern` applies identifier NFKC normalization
 //! even to literal/regex payloads; byte-exact preservation of unnormalized payloads is not
-//! established by this walker. `TensorShapeCheck` visits relation endpoints, but not the shape
-//! expressions in size-binding witnesses. Callers must not infer complete text translation from
-//! successful traversal alone.
+//! established by this walker. `TensorShapeCheck` remaps relation endpoints and size-binding
+//! witnesses, but does not alter argument positions or tensor axes. Callers must not infer complete
+//! semantic validation from successful traversal alone.
 //!
 //! Only program text is handled here. Definition, type, function, and positional IDs are not
 //! symbols and stay unchanged. `lower` separately remaps arenas, templates, and validation
@@ -289,9 +289,8 @@ pub(super) fn remap_callee_text_symbols(
 /// Translate intrinsic-owned text as well as ordinary call arguments.
 ///
 /// Includes nested conversion defaults/recovery operands, reduction term statements, and shape
-/// field paths in relations and shape-size expressions. Size-binding witnesses within a shape
-/// check are currently untouched. Semantic types are untouched. Every visited symbol must resolve
-/// in `source` or lookup panics; `target` may grow even if a later lookup fails.
+/// field paths in relations and size-binding witnesses. Semantic types are untouched. Every visited
+/// symbol must resolve in `source` or lookup panics; `target` may grow even if a later lookup fails.
 pub(super) fn remap_runtime_call_text_symbols(
     call: &mut MirRuntimeCall,
     source: &Interner,
@@ -324,11 +323,16 @@ pub(super) fn remap_runtime_call_text_symbols(
                 }
             }
         }
-        MirIntrinsic::FilumReduce(filum) => remap_filum_sum_text_symbols(filum, source, target),
+        MirIntrinsic::FilumReduce(reduction) => {
+            remap_reduction_sum_text_symbols(reduction, source, target)
+        }
         MirIntrinsic::TensorShapeCheck(check) => {
             for relation in &mut check.relations {
                 remap_shape_expr_text_symbols(&mut relation.left, source, target);
                 remap_shape_expr_text_symbols(&mut relation.right, source, target);
+            }
+            for binding in &mut check.size_bindings {
+                remap_shape_expr_text_symbols(&mut binding.witness, source, target);
             }
         }
         MirIntrinsic::TensorShapeSize(expression) => {
@@ -393,21 +397,21 @@ fn remap_shape_expr_text_symbols(
     }
 }
 
-/// Filum declaration facts carry the lane, term, and coordinate binder names
+/// Reduction declaration facts carry the lane, term, and coordinate binder names
 /// plus the captured term body — real MIR whose own statements, and any
 /// intrinsic nested in them, hold lowering-interner symbols. Optional unnamed binders remain
 /// absent; local slot IDs and capture layout are not translated here.
-fn remap_filum_sum_text_symbols(
-    filum: &mut MirFilumReduceOp,
+fn remap_reduction_sum_text_symbols(
+    reduction: &mut MirFilumReduceOp,
     source: &Interner,
     target: &mut Interner,
 ) {
-    filum.filum_binder = remap_optional_symbol(filum.filum_binder, source, target);
-    filum.term_binder_name = remap_optional_symbol(filum.term_binder_name, source, target);
-    for coordinate in &mut filum.coordinates {
+    reduction.filum_binder = remap_optional_symbol(reduction.filum_binder, source, target);
+    reduction.term_binder_name = remap_optional_symbol(reduction.term_binder_name, source, target);
+    for coordinate in &mut reduction.coordinates {
         coordinate.name = remap_optional_symbol(coordinate.name, source, target);
     }
-    for statement in &mut filum.term_body {
+    for statement in &mut reduction.term_body {
         remap_statement_text_symbols(statement, source, target);
     }
 }

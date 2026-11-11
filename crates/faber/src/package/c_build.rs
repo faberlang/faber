@@ -138,6 +138,23 @@ fn runtime_include_dir() -> Result<PathBuf, Box<Diagnostic>> {
     }
 }
 
+fn compiler_output_directory_error(
+    path: &Path,
+    compiler: &Path,
+    step: &str,
+    step_issue: &str,
+    error: &std::io::Error,
+) -> Box<Diagnostic> {
+    let detail = format!("failed to create '{}': {error}", path.display());
+    Box::new(
+        crate::package_diagnostic_error(detail.clone())
+            .with_arg("issue", step_issue)
+            .with_arg("step", step)
+            .with_arg("compiler", compiler.display().to_string())
+            .with_arg("detail", detail),
+    )
+}
+
 /// Run one compile/link step with captured output and no timeout or shell.
 ///
 /// Spawn/wait or nonzero status failures carry `step_issue`, `step`, `compiler`,
@@ -221,7 +238,12 @@ pub(crate) fn build_c_program(
     let compiler = find_compiler().map_err(tool)?;
     let include = runtime_include_dir().map_err(tool)?;
     let c_root = layout.cargo_target_dir.join("faber").join("c");
-    let options = radix::program::c::CPackageOptions::new(c_root.clone());
+    let options = match config.host_worker_count {
+        Some(count) => {
+            radix::program::c::CPackageOptions::new(c_root.clone()).with_host_worker_count(count)
+        }
+        None => radix::program::c::CPackageOptions::new(c_root.clone()),
+    };
     let build = match radix::program::c::build_package_c(
         config,
         input,
@@ -234,6 +256,7 @@ pub(crate) fn build_c_program(
             return Err(CBuildFailure::Compilation(diagnostics));
         }
     };
+    // The C emitter has already baked the worker policy into the entry translation unit.
     // The compiler has applied warning policy already. Only surviving warnings
     // reach this path; printing them here preserves diagnostics on successful builds.
     crate::postprocess::print_diagnostics(&build.diagnostics, diagnostic_mode, locale_pack);
@@ -241,9 +264,12 @@ pub(crate) fn build_c_program(
     let optimize = if release { "-O2" } else { "-O0" };
     let obj_dir = c_root.join("obj");
     std::fs::create_dir_all(&obj_dir).map_err(|error| {
-        tool(issue(
-            format!("failed to create '{}': {error}", obj_dir.display()),
+        tool(compiler_output_directory_error(
+            &obj_dir,
+            &compiler,
+            "compiling",
             "c_compile_failed",
+            &error,
         ))
     })?;
     let mut objects = Vec::with_capacity(build.units.len());
@@ -271,9 +297,12 @@ pub(crate) fn build_c_program(
 
     let bin_dir = c_root.join("bin");
     std::fs::create_dir_all(&bin_dir).map_err(|error| {
-        tool(issue(
-            format!("failed to create '{}': {error}", bin_dir.display()),
+        tool(compiler_output_directory_error(
+            &bin_dir,
+            &compiler,
+            "linking",
             "c_link_failed",
+            &error,
         ))
     })?;
     let binary = bin_dir.join(layout.binary_name());

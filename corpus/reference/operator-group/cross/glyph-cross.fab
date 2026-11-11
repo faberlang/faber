@@ -10,9 +10,6 @@ syntax = "<expression> × <expression>"
 related = ["vector"]
 locale = "en"
 
-+++ text stdout
-[-3.0, 6.0, -3.0]
-
 +++ faber
 # =============================================================================
 # × — glyph cross product (width-3 vectors).
@@ -47,3 +44,6 @@ main {
     let vf32[3] c ← a × b
     print c
 }
+
++++ text stdout
+[-3.0, 6.0, -3.0]

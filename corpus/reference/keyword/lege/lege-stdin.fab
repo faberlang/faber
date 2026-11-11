@@ -9,14 +9,6 @@ syntax = "lege"
 related = ["lineam", "scribe"]
 locale = "en"
 
-+++ text stdin
-one
-two
-
-+++ text stdout
-one
-two
-
 +++ faber
 # =============================================================================
 # lege-stdin — Reads all of stdin to end of input.
@@ -33,3 +25,11 @@ main {
     let _ all ← read
     print all
 }
+
++++ text stdin
+one
+two
+
++++ text stdout
+one
+two

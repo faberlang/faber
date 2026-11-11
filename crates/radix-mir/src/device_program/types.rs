@@ -296,15 +296,21 @@ pub const GENERIC_1D_WORKGROUP_X: u32 = 128;
 /// reject the kernel or establish that the original geometry is valid.
 pub const GENERIC_1D_MAX_ELEMENTS: u64 = i32::MAX as u64 - (GENERIC_1D_WORKGROUP_X as u64 - 1);
 
-/// Whether a recipe is admitted to workgroup-size-independent one-thread-per-output execution.
+/// Whether a recipe is admitted to the widened generic one-dimensional launch.
 ///
-/// Only elementwise and unbatched row-softmax plans currently return `true`. Batched softmax and
+/// Elementwise plans, unbatched row softmax, and RMS and layer normalization return `true`.
+/// Their flat bodies guard a global index, so they are correct at any block width, and the Metal
+/// row bodies share row statistics across the widened block's SIMD groups (the emitter reads this
+/// same policy to know the block it gets). An RMS normalization under the `RowReduction` contract
+/// carries its own row workgroup, which [`generic_1d_workgroup`] never widens. Batched softmax and
 /// all other recipes keep their own geometry; having a one-dimensional output is not sufficient
 /// admission. This is a closed policy check, not inspection of the emitted body or plan validation.
 #[must_use]
 pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
     match plan {
-        CollectionKernelPlan::Elementwise => true,
+        CollectionKernelPlan::Elementwise
+        | CollectionKernelPlan::RmsNormalization(_)
+        | CollectionKernelPlan::LayerNormalization(_) => true,
         // Batched softmax has a separate body; admission of the unbatched global-index body
         // is not evidence that the batched algorithm is independent of workgroup size.
         CollectionKernelPlan::RowSoftmax(softmax) => softmax.batched.is_none(),
@@ -480,11 +486,13 @@ pub struct LaunchId(pub u32);
 
 /// One launch occurrence selecting a kernel declaration by index.
 ///
-/// The constructor orders launch rows topologically over carried dependencies. That enumeration is
-/// not the graph: adjacency does not create an edge, and independent launches need no relative
-/// execution order. Dependencies live in `crate::device_semantics::DeviceSemantics`; registry
-/// writer/reader pairs are only candidates. Base program validation checks indices and unique IDs,
-/// not graph ordering. Each occurrence uses the selected [`KernelUnit`]'s static geometry.
+/// The constructor orders launch rows over retained value-flow precedences and, when there is one
+/// caller scope, its host-order precedences. Different callers may have incompatible local orders;
+/// their facts remain separately available in `DeviceSemantics`, and scoped region/scheduling
+/// consumers must select the relevant caller. Enumeration is not itself a dependency graph:
+/// adjacency never creates an edge. Registry writer/reader pairs are candidates only. Base program
+/// validation checks indices and unique IDs, not graph ordering. Each occurrence uses the selected
+/// [`KernelUnit`]'s static geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchUnit {
     /// Program-unique launch id.
@@ -606,9 +614,11 @@ pub struct DeviceProgram {
     /// Kernel declarations in stable declaration order; must be nonempty for base validation.
     /// Unlaunched declarations are permitted and still checked for resource consistency.
     pub kernels: Vec<KernelUnit>,
-    /// Launch occurrences; the constructor provides a stable topological enumeration. Base
-    /// validation requires a nonempty list with unique IDs and in-range kernel indices. The
-    /// semantic dependency graph is separate; row adjacency never implies a dependency.
+    /// Launch occurrences; the constructor provides a stable order satisfying value-flow and,
+    /// when there is one caller scope, its host-order precedences. Multiple callers' independent
+    /// schedules must be derived from their scoped semantic dependencies, not this flat inventory.
+    /// Base validation requires a nonempty list with unique IDs and in-range kernel indices.
+    /// Row adjacency never implies a dependency.
     pub launches: Vec<LaunchUnit>,
     /// Program execution-lifetime regime.
     pub lifetime: DeviceProgramLifetime,

@@ -873,13 +873,13 @@ functio f(lista<numerus> xs, lista<numerus> ys) {
 }
 
 #[test]
-fn nested_range_clause_is_named_until_nested_lowering_is_added() {
+fn nested_range_binder_assignment_is_checked() {
     crate::test_support::assert_rejects_with_issue_la(
         r"
 functio f() {
     itera ab 0‥3, ab 0‥3 sit i, j { i ← 1 }
 }
 ",
-        "itera_nested_clause_unsupported",
+        "immutable_second_assignment",
     );
 }

@@ -1,0 +1,23 @@
++++ toml
+term = "imported_function_value"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "function"
+canonical = false
+summary = "Exported function used by the imported-function-value exemplum."
+syntax = "@ public fn report(string line) → void"
+related = ["function", "import"]
+locale = "en"
+
++++ faber
+@ public
+fn report(string line) → void {
+    print line
+}
+
+main {
+    print "provider"
+}
+
++++ text stdout
+provider

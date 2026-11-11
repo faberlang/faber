@@ -9,6 +9,10 @@ related = ["nondum", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM017:nondum_function_for_target"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nondum — a call of a not-yet function is refused

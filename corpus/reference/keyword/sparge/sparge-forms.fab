@@ -9,15 +9,6 @@ syntax = "sparge <expression>"
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 1, 2]
-[0, 9]
-[7, 8, 1, 2]
-6
-[1, 2, 1, 2]
-4
-6
-
 +++ faber
 # =============================================================================
 # sparge — the spread forms on one page
@@ -85,3 +76,12 @@ main {
     let list<int> d ← [1, 2, 3]
     print sum3(spread d)
 }
+
++++ text stdout
+[1, 2, 1, 2]
+[0, 9]
+[7, 8, 1, 2]
+6
+[1, 2, 1, 2]
+4
+6

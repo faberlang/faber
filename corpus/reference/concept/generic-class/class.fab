@@ -9,16 +9,6 @@ syntax = "class Box<T> { mut T v; fn get() → T } | let Box<int> b ← Box { v 
 related = ["generic", "genus", "functio"]
 locale = "en"
 
-+++ text stdout
-4
-x
-z
-1
-3
-4
-q
-6
-
 +++ faber
 # =============================================================================
 # generic — generic classes
@@ -103,3 +93,13 @@ main {
     let Box<int> c ← Box { v = 6 }
     print c.v
 }
+
++++ text stdout
+4
+x
+z
+1
+3
+4
+q
+6

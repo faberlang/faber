@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+term = "reducta-range-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr", "filum_clause"]
+summary = "A range source carries no lanes, so `thread` is refused; the enclosing lane loop is what runs in parallel."
+diagnostics = ["SEM010:reducta_range_source_filum"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# This exemplum intentionally fails to compile. A range source carries no
+# lanes, so `thread` is refused; the enclosing lane loop is what runs in
+# parallel.
+@ public
+kernel total(tf32[4] a) → f32 {
+    return reduce via sum from 0 ‥ 4 thread lane let k {
+        return a[[k]]
+    }
+}
+
+main {
+    print 0
+}

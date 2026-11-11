@@ -16,8 +16,10 @@
 //! are separate declarations. A writable resource is not implicitly observable; observations
 //! explicitly end prepared regions. Generation zero is unset, but the semantic gate does not
 //! enforce monotonic numbering or equate generations with buffer schema versions. Region
-//! derivation uses graph connectivity and deterministic launch-ID tie-breaking, not declaration
-//! adjacency, and assumes the caller has already checked the graph.
+//! derivation uses value-flow connectivity plus retained host-order hazards and deterministic
+//! launch-ID tie-breaking. Independently valid caller orders can cycle when unioned: such a
+//! context-free partition is not an execution schedule, and region validation rejects its reversed
+//! precedences. Scoped derivation and validation retain every order for the selected caller.
 //!
 //! [`DeviceLegalityFacts`] rejects every supplied hostile-effect row; an empty record does not
 //! prove a body was inspected. Region validation and effect validation are separate gates.
@@ -31,7 +33,7 @@ use radix_hir::DefId;
 use radix_types::TypeId;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use std::fmt;
 
 /// Program-unique stable identity of one semantic device value.
@@ -161,6 +163,23 @@ pub struct DependencyEdge {
     pub buffer: BufferId,
     /// The content version that flows.
     pub version: u32,
+}
+
+/// A retained host-call sequencing constraint between two launches.
+///
+/// Unlike [`DependencyEdge`], this records no value production or buffer version. It connects
+/// launches for region formation and orders them when the caller's host wiring proves a
+/// read/write hazard. Constraints may form a cycle when caller-local orders from distinct
+/// functions are unioned; they are therefore not value-graph reachability or cycle-validation
+/// facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LaunchOrderDependency {
+    /// Host function whose call-site order establishes this constraint.
+    pub caller: MirFunctionId,
+    /// The earlier launch.
+    pub before: LaunchId,
+    /// The later launch.
+    pub after: LaunchId,
 }
 
 /// Independent initialization axis: how a buffer's storage is brought to
@@ -415,12 +434,15 @@ pub struct DeviceSemantics {
     /// Explicit writes, emitted in execution order by the constructor. Validation treats these
     /// as a set of unique nonzero `(value, generation)` pairs, without enforcing numeric order.
     pub generations: Vec<ValueGeneration>,
-    /// Unique launch IDs from which graph reachability is established. Empty roots cannot
-    /// justify any generation producer; a root may also have incoming dependencies.
+    /// Unique launch IDs from which value-flow reachability is established. Empty roots cannot
+    /// justify any generation producer; a root may also have incoming value-flow dependencies.
     pub roots: Vec<LaunchId>,
-    /// Directed producer/consumer edges. Empty is valid when every launch is a root and no
-    /// fact requires a producer path; declaration order is not scheduling order.
+    /// Directed producer/consumer value-flow edges. Empty is valid when every launch is a root
+    /// and no fact requires a producer path; declaration order is not scheduling order.
     pub dependencies: Vec<DependencyEdge>,
+    /// Caller-scoped host-order hazards. These connect launches for regions, but never assert
+    /// that a value flows or that the edge participates in producer reachability.
+    pub ordering_dependencies: Vec<LaunchOrderDependency>,
     /// Primal/derivative selections; empty means no companion relation is declared here.
     pub relations: Vec<LosslessMirCompanionEntry>,
     /// Independent buffer initialization policies; equal duplicates are accepted.
@@ -449,8 +471,9 @@ impl DeviceSemantics {
     ///
     /// Returns the first [`DeviceProgramError`] in check order: values, bindings, generations,
     /// roots/dependencies, relations, then initialization/observation facts. Conflicting IDs or
-    /// bindings, unset/repeated generations, invalid or cyclic dependencies, malformed relations,
-    /// conflicting initialization policies, and invalid observation references are rejected.
+    /// bindings, unset/repeated generations, invalid or cyclic value-flow dependencies, malformed
+    /// order constraints, malformed relations, conflicting initialization policies, and invalid
+    /// observation references are rejected.
     pub fn validate(&self, launches: &[LaunchId]) -> Result<(), DeviceProgramError> {
         self.validate_values()?;
         self.validate_bindings()?;
@@ -586,7 +609,7 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Legal roots; well-formed, acyclic dependencies; every generation
+    /// Legal roots; well-formed, acyclic value-flow dependencies; every generation
     /// producer reachable from a root (a missing dependency fails before
     /// launch).
     fn validate_roots_and_dependencies(
@@ -637,6 +660,34 @@ impl DeviceSemantics {
                 });
             }
         }
+        for dependency in &self.ordering_dependencies {
+            if dependency.before == dependency.after {
+                return Err(DeviceProgramError::SelfDependency {
+                    launch: dependency.before,
+                });
+            }
+            for endpoint in [dependency.before, dependency.after] {
+                if !launches.contains(&endpoint) {
+                    return Err(DeviceProgramError::AbsentDependencyEndpoint { launch: endpoint });
+                }
+            }
+            if self
+                .ordering_dependencies
+                .iter()
+                .filter(|edge| {
+                    edge.caller == dependency.caller
+                        && edge.before == dependency.before
+                        && edge.after == dependency.after
+                })
+                .count()
+                > 1
+            {
+                return Err(DeviceProgramError::RepeatedDependencyEdge {
+                    producer: dependency.before,
+                    consumer: dependency.after,
+                });
+            }
+        }
         self.reject_dependency_cycles()?;
         // A value that is consumed has a producer — a missing producer fails
         // closed. The edge's buffer binds exactly one value, and the producer
@@ -671,8 +722,8 @@ impl DeviceSemantics {
                 });
             }
         }
-        // Every non-root launch must be justified by an incoming dependency
-        // edge — a launch with no justification is a dangling consumer.
+        // Every non-root launch must be justified by an incoming value-flow
+        // edge — a launch with no value producer justification is a dangling consumer.
         for launch in launches {
             if self.roots.contains(launch) {
                 continue;
@@ -688,7 +739,7 @@ impl DeviceSemantics {
         Ok(())
     }
 
-    /// Whether `launch` is reachable from a declared root via dependency
+    /// Whether `launch` is reachable from a declared root via value-flow dependency
     /// edges (a launch with no incoming path from a root is a missing
     /// dependency).
     fn reachable_from_root(&self, launch: LaunchId) -> bool {
@@ -708,7 +759,7 @@ impl DeviceSemantics {
         false
     }
 
-    /// Reject a dependency cycle (the validator enforces acyclicity).
+    /// Reject a value-flow dependency cycle (the validator enforces acyclicity).
     fn reject_dependency_cycles(&self) -> Result<(), DeviceProgramError> {
         let mut visited: Vec<LaunchId> = Vec::new();
         let mut on_stack: Vec<LaunchId> = Vec::new();
@@ -877,8 +928,12 @@ impl DeviceSemantics {
     /// CPU observation between members. This computes logical groups, not executor command buffers.
     ///
     /// Supply the complete launch universe and previously validated semantic facts. The graph
-    /// is partitioned into undirected components, ordered by smallest launch ID. Within each
-    /// component a topological order places producers first, breaking ties by launch ID.
+    /// is partitioned into undirected components using value-flow and retained host-order edges,
+    /// ordered by smallest launch ID. A context-free derivation applies every host-order edge;
+    /// when callers have incompatible schedules, use [`Self::derive_prepared_regions_for_caller`]
+    /// to obtain an execution order for one caller instead of their cyclic union.
+    /// Within an applicable scope, value producers and host-order predecessors precede consumers,
+    /// with launch-ID tie-breaking.
     /// Every observed launch ends its current group, then each resulting part is split again
     /// into induced connected components while preserving member order. This prevents an
     /// observation split from leaving disconnected branches in one submission region.
@@ -888,9 +943,11 @@ impl DeviceSemantics {
     /// The input is unchanged and no device work is encoded or submitted by this function.
     ///
     /// This method does not validate semantics or effects. Edges outside the launch universe
-    /// are ignored during connectivity; cyclic residue is appended in launch-ID order rather
-    /// than rejected. Such output is not evidence of a legal schedule. Callers separately run
-    /// semantic, effect, and region checks before using regions for submission.
+    /// are ignored during connectivity; cyclic value-flow residue is appended in launch-ID order
+    /// rather than rejected. If callers' scoped orders cannot be represented by one context-free
+    /// sequence, use the caller-specific derivation and validation APIs before execution. Such
+    /// output is not evidence of a legal schedule. Callers separately run semantic, effect, and
+    /// region checks before using regions for submission.
     ///
     /// # Panics
     ///
@@ -898,10 +955,33 @@ impl DeviceSemantics {
     /// the number of derived regions within the `u32` identity space.
     #[must_use]
     pub fn derive_prepared_regions(&self, launches: &[LaunchId]) -> Vec<PreparedRegion> {
+        self.derive_prepared_regions_in_scope(None, launches)
+    }
+
+    /// Derive regions for one host caller, applying only that caller's order hazards.
+    ///
+    /// A program may contain different callers whose independent orders form a cycle when
+    /// flattened together. Callers executing one host function must use this scoped form: it
+    /// retains every precedence established by that caller without borrowing or discarding facts
+    /// from another caller.
+    #[must_use]
+    pub fn derive_prepared_regions_for_caller(
+        &self,
+        caller: MirFunctionId,
+        launches: &[LaunchId],
+    ) -> Vec<PreparedRegion> {
+        self.derive_prepared_regions_in_scope(Some(caller), launches)
+    }
+
+    fn derive_prepared_regions_in_scope(
+        &self,
+        caller: Option<MirFunctionId>,
+        launches: &[LaunchId],
+    ) -> Vec<PreparedRegion> {
         let mut next_id = 0u32;
         let mut regions = Vec::new();
-        for component in self.dependency_components(launches) {
-            let ordered = self.topological_order(&component);
+        for component in self.dependency_components(launches, caller) {
+            let ordered = self.topological_order(&component, caller);
             for part in split_at_observation_points(&self.observations, ordered) {
                 // The observation split can cut a branched component so a
                 // part's members connect only through launches in an EARLIER
@@ -909,7 +989,7 @@ impl DeviceSemantics {
                 // connected component is its own candidate and disconnected
                 // launches are separate regions, so the part is re-split into
                 // its connected components (member order preserved).
-                for connected in self.connected_components_in(&part) {
+                for connected in self.connected_components_in(&part, caller) {
                     regions.push(PreparedRegion {
                         id: RegionId(next_id),
                         launches: connected,
@@ -922,12 +1002,16 @@ impl DeviceSemantics {
     }
 
     /// Split a topologically-ordered launch group into its undirected
-    /// connected components over the carried dependency edges restricted to
+    /// connected components over value-flow and host-order dependencies restricted to
     /// the group's members (disconnected launches are separate regions). The
     /// given member order is preserved within each component; components are
     /// emitted ordered by their first member, so the returned sequence stays
     /// deterministic and independent of declaration order.
-    fn connected_components_in(&self, members: &[LaunchId]) -> Vec<Vec<LaunchId>> {
+    fn connected_components_in(
+        &self,
+        members: &[LaunchId],
+        caller: Option<MirFunctionId>,
+    ) -> Vec<Vec<LaunchId>> {
         if members.len() <= 1 {
             return vec![members.to_vec()];
         }
@@ -942,6 +1026,14 @@ impl DeviceSemantics {
                 (index.get(&edge.producer), index.get(&edge.consumer))
             {
                 union_find(&mut parent, producer, consumer);
+            }
+        }
+        for edge in &self.ordering_dependencies {
+            if caller.is_none_or(|caller| edge.caller == caller)
+                && let (Some(&before), Some(&after)) =
+                    (index.get(&edge.before), index.get(&edge.after))
+            {
+                union_find(&mut parent, before, after);
             }
         }
         // Group member positions by root, tracking each group's first member.
@@ -1015,11 +1107,14 @@ impl DeviceSemantics {
         })
     }
 
-    /// Connected components of the carried dependency graph over `launches`
-    /// (undirected connectivity: every edge joins its endpoints into one
-    /// component). Canonical — components and their members are keyed on
-    /// [`LaunchId`], never on declaration position.
-    fn dependency_components(&self, launches: &[LaunchId]) -> Vec<Vec<LaunchId>> {
+    /// Connected components of the carried value-flow and host-order graph over `launches`
+    /// (undirected connectivity: every edge joins its endpoints into one component). Canonical —
+    /// components and their members are keyed on [`LaunchId`], never on declaration position.
+    fn dependency_components(
+        &self,
+        launches: &[LaunchId],
+        caller: Option<MirFunctionId>,
+    ) -> Vec<Vec<LaunchId>> {
         let mut sorted: Vec<LaunchId> = launches.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1034,6 +1129,14 @@ impl DeviceSemantics {
                 (index.get(&edge.producer), index.get(&edge.consumer))
             {
                 union_find(&mut parent, producer, consumer);
+            }
+        }
+        for edge in &self.ordering_dependencies {
+            if caller.is_none_or(|caller| edge.caller == caller)
+                && let (Some(&before), Some(&after)) =
+                    (index.get(&edge.before), index.get(&edge.after))
+            {
+                union_find(&mut parent, before, after);
             }
         }
         let mut groups: HashMap<usize, Vec<LaunchId>> = HashMap::new();
@@ -1051,24 +1154,33 @@ impl DeviceSemantics {
         components
     }
 
-    /// A deterministic topological order of `component` (producer before
-    /// consumer), tie-breaking on [`LaunchId`] — declaration order never
-    /// decides the member order. On a cyclic graph (already rejected by
-    /// [`validate`](Self::validate)) the un-emitted residue is appended in
-    /// launch-id order so the derivation stays total.
-    fn topological_order(&self, component: &[LaunchId]) -> Vec<LaunchId> {
+    /// A deterministic topological order of `component` over value-flow and host-order
+    /// precedences applicable to `caller`, tie-breaking on [`LaunchId`] — declaration order never
+    /// decides the member order. A context-free derivation applies the union of caller orders;
+    /// a cycle in that union requires scoped derivation and validation before execution.
+    fn topological_order(
+        &self,
+        component: &[LaunchId],
+        caller: Option<MirFunctionId>,
+    ) -> Vec<LaunchId> {
         let mut indegree: HashMap<LaunchId, usize> =
             component.iter().map(|launch| (*launch, 0)).collect();
         let mut successors: HashMap<LaunchId, Vec<LaunchId>> = HashMap::new();
+        let mut precedences = BTreeSet::new();
         for edge in &self.dependencies {
-            if !component.contains(&edge.producer) || !component.contains(&edge.consumer) {
+            precedences.insert((edge.producer, edge.consumer));
+        }
+        for edge in &self.ordering_dependencies {
+            if caller.is_none_or(|caller| edge.caller == caller) {
+                precedences.insert((edge.before, edge.after));
+            }
+        }
+        for (producer, consumer) in precedences {
+            if !component.contains(&producer) || !component.contains(&consumer) {
                 continue;
             }
-            successors
-                .entry(edge.producer)
-                .or_default()
-                .push(edge.consumer);
-            *indegree.entry(edge.consumer).or_default() += 1;
+            successors.entry(producer).or_default().push(consumer);
+            *indegree.entry(consumer).or_default() += 1;
         }
         let mut ready: BinaryHeap<Reverse<LaunchId>> = component
             .iter()
@@ -1090,7 +1202,9 @@ impl DeviceSemantics {
                 }
             }
         }
-        // Cyclic residue (impossible for a validated program): keep total.
+        // A cyclic residue can come from invalid value-flow input or a context-free union of
+        // incompatible caller orders. Retain total output; region validation rejects reversed
+        // hazards, and execution must select the appropriate caller scope.
         let mut residue: Vec<LaunchId> = component
             .iter()
             .filter(|launch| !order.contains(launch))
@@ -1104,23 +1218,52 @@ impl DeviceSemantics {
     /// Check coverage, observation boundaries, and connectivity of supplied region members.
     ///
     /// Every supplied launch must occur in some region, and no member ID may occur twice across
-    /// all regions. Within each region only the final launch may carry an observation; members
-    /// must form an undirected connected group using dependencies restricted to that group.
+    /// all regions. Within each region only the final launch may carry an observation; its members
+    /// must form an undirected connected group using value-flow or host-order dependencies
+    /// restricted to that group. All applicable order hazards are checked as well. A cyclic union
+    /// of different callers' orders cannot validate as one schedule: use
+    /// [`Self::validate_regions_for_caller`] for each execution context. Value-flow precedences
+    /// are checked in every scope so a mixed value/order cycle cannot pass through its residue.
     ///
     /// The caller must already establish semantic/effect legality and that region members come
     /// from `launches`. This method does not reject foreign member IDs, empty regions, repeated
-    /// region IDs, non-topological order, or cycles. Empty/singleton member lists are connected
-    /// by definition. It returns no proof token and does not mutate or execute the regions.
+    /// region IDs, or value-flow cycles. Empty/singleton member lists are connected by definition.
+    /// It returns no proof token and does not mutate or execute the regions.
     ///
     /// # Errors
     ///
     /// Returns [`DeviceProgramError::RegionUnassignedLaunch`] for either repeated membership or
-    /// a missing launch (membership checks first), then `RegionCrossesBoundary` for an interior
-    /// observation or `RegionMembersDisconnected` for a disconnected region in supplied order.
+    /// a missing launch (membership checks first), `RegionCrossesBoundary` for an interior
+    /// observation, `RegionMembersDisconnected` for disconnected members, `RegionOrderViolation`
+    /// when an applicable caller-scoped hazard is reversed, or `RegionValueOrderViolation` when
+    /// a value consumer precedes its producer.
     pub fn validate_regions(
         &self,
         launches: &[LaunchId],
         regions: &[PreparedRegion],
+    ) -> Result<(), DeviceProgramError> {
+        self.validate_regions_in_scope(launches, regions, None)
+    }
+
+    /// Validate a prepared region schedule in the context of one host caller.
+    ///
+    /// Unlike context-free connectivity checks, this verifies every retained precedence belonging
+    /// to `caller`. A flat union of different callers' schedules may be cyclic; validate each
+    /// caller's schedule independently rather than weakening or dropping any caller's facts.
+    pub fn validate_regions_for_caller(
+        &self,
+        caller: MirFunctionId,
+        launches: &[LaunchId],
+        regions: &[PreparedRegion],
+    ) -> Result<(), DeviceProgramError> {
+        self.validate_regions_in_scope(launches, regions, Some(caller))
+    }
+
+    fn validate_regions_in_scope(
+        &self,
+        launches: &[LaunchId],
+        regions: &[PreparedRegion],
+        caller: Option<MirFunctionId>,
     ) -> Result<(), DeviceProgramError> {
         // Totality: every launch is a member of exactly one region.
         let mut seen: Vec<LaunchId> = Vec::new();
@@ -1154,16 +1297,48 @@ impl DeviceSemantics {
                 }
             }
             // Connectivity: the members form one path-connected group.
-            if !self.members_connected(&region.launches) {
+            if !self.members_connected(&region.launches, caller) {
                 return Err(DeviceProgramError::RegionMembersDisconnected { region: region.id });
+            }
+        }
+
+        let positions: HashMap<LaunchId, usize> = regions
+            .iter()
+            .flat_map(|region| region.launches.iter().copied())
+            .enumerate()
+            .map(|(position, launch)| (launch, position))
+            .collect();
+        for edge in &self.dependencies {
+            if let (Some(&producer), Some(&consumer)) =
+                (positions.get(&edge.producer), positions.get(&edge.consumer))
+                && producer >= consumer
+            {
+                return Err(DeviceProgramError::RegionValueOrderViolation { edge: *edge });
+            }
+        }
+        for edge in &self.ordering_dependencies {
+            if caller.is_some_and(|caller| caller != edge.caller) {
+                continue;
+            }
+            let (Some(&before), Some(&after)) =
+                (positions.get(&edge.before), positions.get(&edge.after))
+            else {
+                continue;
+            };
+            if before >= after {
+                return Err(DeviceProgramError::RegionOrderViolation {
+                    caller: edge.caller,
+                    before: edge.before,
+                    after: edge.after,
+                });
             }
         }
         Ok(())
     }
 
-    /// Whether `members` are path-connected through the carried dependency
-    /// edges (undirected): every member reachable from the first.
-    fn members_connected(&self, members: &[LaunchId]) -> bool {
+    /// Whether `members` are path-connected through value-flow or host-order edges
+    /// (undirected): every member reachable from the first.
+    fn members_connected(&self, members: &[LaunchId], caller: Option<MirFunctionId>) -> bool {
         if members.len() <= 1 {
             return true;
         }
@@ -1175,6 +1350,23 @@ impl DeviceSemantics {
                     Some(edge.consumer)
                 } else if edge.consumer == current {
                     Some(edge.producer)
+                } else {
+                    None
+                };
+                let Some(neighbor) = neighbor else { continue };
+                if members.contains(&neighbor) && !seen.contains(&neighbor) {
+                    seen.push(neighbor);
+                    frontier.push(neighbor);
+                }
+            }
+            for edge in &self.ordering_dependencies {
+                if caller.is_some_and(|caller| caller != edge.caller) {
+                    continue;
+                }
+                let neighbor = if edge.before == current {
+                    Some(edge.after)
+                } else if edge.after == current {
+                    Some(edge.before)
                 } else {
                     None
                 };

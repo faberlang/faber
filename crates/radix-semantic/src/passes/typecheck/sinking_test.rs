@@ -29,14 +29,6 @@ fn sinking_contract_local_shape_ok() {
 }
 
 #[test]
-fn sinking_contract_shape_rejected() {
-    test_support::assert_rejects_with_issue(
-        "@ radix contract \"sinking\"\nimplendum Sink<T> {\n    functio sink(T res) → vacuum\n    functio flush() → vacuum ⇥ textus\n}\n",
-        "radix_contract_sinking_shape",
-    );
-}
-
-#[test]
 fn sinking_contract_duplicate_rejected() {
     let source = format!(
         "{SINK}\
@@ -48,12 +40,4 @@ implendum Altera<T> {{
 "
     );
     test_support::assert_rejects_with_issue(&source, "radix_contract_duplicate");
-}
-
-#[test]
-fn sinking_contract_placement_rejected() {
-    test_support::assert_analysis_rejects_with_issue(
-        "@ radix contract \"sinking\"\ngenus Lapis {\n    varia numerus massa\n}\n",
-        "radix_contract_placement",
-    );
 }

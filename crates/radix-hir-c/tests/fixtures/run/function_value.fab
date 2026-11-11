@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # A named function is a value: it can be bound to a local or passed to a
 # parameter, and a call through the value is an indirect call with the same

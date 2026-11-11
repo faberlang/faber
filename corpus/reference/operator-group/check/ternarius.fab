@@ -11,13 +11,6 @@ aliases = ["✗"]
 related = ["si", "sin", "discerne"]
 locale = "en"
 
-+++ text stdout
-adultus
-B
-maximum: 30
-defectum
-licet bibere
-
 +++ faber
 # =============================================================================
 # ✓ ✗ — The value conditional: `c ✓ a ✗ b`, one level only.
@@ -83,3 +76,10 @@ main {
     let string licentia ← aetas ≥ 21 ✓ "licet bibere" ✗ "bibere non licet"
     print licentia
 }
+
++++ text stdout
+adultus
+B
+maximum: 30
+defectum
+licet bibere

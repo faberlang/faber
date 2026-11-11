@@ -1578,7 +1578,8 @@ impl TypeChecker<'_> {
     /// the existing per-binding policy.
     fn kill_ranges_for_loop_effects(&mut self, block: &HirBlock) {
         let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
-            self.is_read_only_intrinsic_call(receiver, name, arg_count)
+            // The body has not been checked yet, so method names are still reader surfaces.
+            self.is_read_only_intrinsic_surface_call(receiver, name, arg_count)
         };
         let mut collector = AssignmentTargetCollector {
             read_only: Some(&read_only),

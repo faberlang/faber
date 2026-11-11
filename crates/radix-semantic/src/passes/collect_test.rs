@@ -35,6 +35,7 @@ fn stmt(kind: StmtKind) -> Stmt {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     }
 }
 
@@ -417,6 +418,7 @@ fn collects_function_definitions() {
         body: Some(BlockStmt {
             statements: Vec::new(),
             end_trivia: Vec::new(),
+            opener_comment: None,
             span: Span::default(),
         }),
         annotations: Vec::new(),

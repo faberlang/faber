@@ -33,7 +33,7 @@ main {
     bump_literal(mut out)
     print out.flatten()
     for from [0, 1, 4] let count {
-        const size N ← count
+        let size N ← count
         mut tensor<f32, [size N]> dynamic ← tf32[size N] {}
         bump_runtime(mut dynamic)
         bump_runtime(mut dynamic)
@@ -90,6 +90,7 @@ fn faber(action: &str, package: &Path) -> Output {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn coordinate_self_output_lane_builds_and_runs_on_rust() {
     let dir = tempfile::tempdir().expect("temporary package");
     write_package(dir.path(), COORDINATE_SOURCE);

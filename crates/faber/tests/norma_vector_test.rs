@@ -85,7 +85,12 @@ fn vector_ops_run() {
     let probe = dir.join("vector-all.fab");
     fs::write(&probe, VECTOR_PROBE).expect("write vector probe");
 
-    let (stdout, stderr, ok) = run_faber(&["run", probe.to_str().expect("utf8 probe path")]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "run",
+        "--device",
+        "reference",
+        probe.to_str().expect("utf8 probe path"),
+    ]);
 
     assert!(ok, "norma:vector probe should run:\n{stderr}");
     assert_eq!(

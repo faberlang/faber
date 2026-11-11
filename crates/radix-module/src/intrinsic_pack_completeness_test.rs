@@ -88,6 +88,21 @@ const KEPT_IDENTITY: &[&str] = &[
     // Math built-ins keep the industry name (operator ruling 2026-10-27).
     "rank",
     "norm",
+    // The trigonometric family's canonical keys are the standard math names
+    // (operator ruling 2026-11-09); a pack may keep them or translate them.
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "asinh",
+    "acosh",
+    "atanh",
+    "atan2",
 ];
 
 /// Every installed non-la reader pack owns a row for every registry canonical,
@@ -206,7 +221,7 @@ fn queue_stack_method_rows_are_owned_by_all_installed_packs() {
 /// every non-la pack, each spelling resolves back to its canonical on its
 /// view, and no pack keeps the Latin spelling (en: `t.get()` / `t.finish()`).
 #[test]
-fn sermo_view_method_rows_are_owned_and_resolve_in_every_pack() {
+fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
         let pack = owned_installed_pack(locale);
         for entry in SERMO_VIEW_METHODS {

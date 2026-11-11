@@ -9,20 +9,6 @@ syntax = "varia <type> <name> ← <expr> | sit <type> <name> ← <expr>"
 related = ["varia", "fixum", "←"]
 locale = "en"
 
-+++ text stdout
-30
-Marcus
-true
-0
-pendens
-false
-100
-perfectum
-true
-3.14159
-0.05
-0.1
-
 +++ faber
 # =============================================================================
 # varia — Type-first sit and varia bindings with explicit types.
@@ -85,3 +71,17 @@ main {
     ratio ← 0.10
     print ratio
 }
+
++++ text stdout
+30
+Marcus
+true
+0
+pendens
+false
+100
+perfectum
+true
+3.14159
+0.05
+0.1

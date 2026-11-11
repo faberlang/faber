@@ -8,22 +8,6 @@ syntax = "<number> ⇐ <count> | <number> ⇒ <count>"
 related = ["⇐", "⇒", "bitwise", "bits-operations"]
 locale = "en"
 
-+++ text stdout
-128
-256
-512
-2147483648
-4294967296
-1099511627776
-125
-0
-0
--125
--1
-0x80
-0x00
-0x00
-
 +++ faber
 # =============================================================================
 # ⇐ — A shift of a number is `x·2ⁿ` or `⌊x/2ⁿ⌋` for every count, including counts at and past the bit width.
@@ -67,3 +51,19 @@ main {
     print raw ⇐ 8
     print raw ⇒ 8
 }
+
++++ text stdout
+128
+256
+512
+2147483648
+4294967296
+1099511627776
+125
+0
+0
+-125
+-1
+0x80
+0x00
+0x00

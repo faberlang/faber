@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 # Source-level runtime row recipes. Each kernel is called again with a new
 # shape in the same process; the last call returns to an odd, small width.
 
@@ -41,19 +42,19 @@ fn layer_rows_assign<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> wei
 }
 
 fn exercise(int rows, int cols) → void {
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [size R, size C]> x ← tf32[size R, size C] {}
     mut tensor<f32, [size C]> weight ← tf32[size C] {}
     mut tensor<f32, [size C]> bias ← tf32[size C] {}
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
-            x[[i, j]] ← (((i * cols + j) * 37 % 101) ↦ f32) / 37.0 - 1.0
+            x[[i, j]] ← ((i * cols + j) * 37 % 101 ↦ f32) / 37.0 - 1.0
         }
     }
     for range 0 ‥ cols let j {
-        weight[j] ← 0.8 + ((j % 11) ↦ f32) * 0.02
-        bias[j] ← ((j % 7) ↦ f32) * 0.03 - 0.09
+        weight[j] ← 0.8 + (j % 11 ↦ f32) * 0.02
+        bias[j] ← (j % 7 ↦ f32) * 0.03 - 0.09
     }
 
     let tensor<f32, [size R, size C]> probabilities ← softmax_rows(x)
@@ -124,15 +125,17 @@ fn exercise(int rows, int cols) → void {
     }
 }
 
-@ cli "runtime-rowops"
-@ operand int odd
-@ operand int medium
-@ operand int wide
-@ operand int vocabulary
+@ cli { name = "runtime-rowops" }
+@ operand { type = int, binding = odd }
+@ operand { type = int, binding = medium }
+@ operand { type = int, binding = wide }
+@ operand { type = int, binding = vocabulary }
 main args args {
     exercise(3, args.odd)
     exercise(2, args.medium)
     exercise(2, args.wide)
     exercise(1, args.vocabulary)
     exercise(5, args.odd)
+    # A wide row no SIMD group divides: one SIMD group per row.
+    exercise(3, args.wide - 511)
 }

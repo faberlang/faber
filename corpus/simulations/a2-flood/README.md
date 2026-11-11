@@ -64,7 +64,7 @@ cargo build -p faber
 target/debug/faber check corpus/simulations/a2-flood
 target/debug/faber run --device reference corpus/simulations/a2-flood
 target/debug/faber run --device cpu --threads 2 corpus/simulations/a2-flood
-target/debug/faber corpus corpus-suites/full --target runner --case sim/a2-flood
+target/debug/faber corpus corpus/simulations --target runner --case a2-flood/smoke
 ```
 
 The `metal` and `cuda` device routes run the same source on a physical device;

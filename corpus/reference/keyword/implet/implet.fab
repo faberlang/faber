@@ -11,9 +11,6 @@ aliases = ["implements"]
 related = ["genus", "implendum"]
 locale = "en"
 
-+++ text stdout
-Aurelia
-
 +++ faber
 # =============================================================================
 # implet — Declares that a type implements one or more implendum contracts
@@ -56,3 +53,6 @@ main {
     let Civis civis ← Civis { nomen = "Aurelia" }
     print civis.plenum()
 }
+
++++ text stdout
+Aurelia

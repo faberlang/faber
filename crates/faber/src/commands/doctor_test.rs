@@ -75,6 +75,7 @@ fn doctor_report_emits_structural_availability_keys() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn doctor_cli_exits_zero_with_structural_keys() {
     let binary = faber_binary();
     let output = Command::new(&binary)
@@ -102,6 +103,7 @@ fn doctor_cli_exits_zero_with_structural_keys() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn doctor_cli_honors_explicit_library_home() {
     let root = tempfile::tempdir().expect("temp home");
     write_file(&root.path().join("norma/cista.toml"), "not-toml");

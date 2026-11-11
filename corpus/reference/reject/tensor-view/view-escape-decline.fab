@@ -9,6 +9,9 @@ related = ["tensor", "materialize"]
 locale = "en"
 diagnostics = ["SEM057:tensor_view_escape"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # Both functions deliberately omit materialize() at an ownership boundary.

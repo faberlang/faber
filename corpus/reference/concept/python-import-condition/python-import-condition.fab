@@ -7,8 +7,8 @@ canonical = false
 summary = "A target-native import value observed at an `if` condition converts with implicit syntax but forced semantics, so the target's own comparison judges it."
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "si_stmt", "si_tail", "comparison", "nota_stmt", "member_suffix", "expression"]
 
-+++ text stdout
-1
+[case]
+args = ["3.0"]
 
 +++ faber
 # The condition door: a comparison over a target-native import value is
@@ -22,3 +22,6 @@ main {
         print 1
     }
 }
+
++++ text stdout
+1

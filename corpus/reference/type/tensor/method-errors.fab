@@ -9,6 +9,18 @@ syntax = "tensor.from_flat(flat, shape)"
 related = ["tensor", "structa"]
 locale = "en"
 no_expected = "traps-by-design"
+
+[case.expect]
+check_only = true
+
+[case.targets.swift]
+outcome = "pass"
+
+[case.targets.swift.expect]
+exit = 70
+stderr_contains = "tensor conversion expected 4 elements, got 3"
+check_only = false
+
 +++ faber
 # =============================================================================
 # tensor — Tensor method hard-error policy for structa count mismatch.

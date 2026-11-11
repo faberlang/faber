@@ -9,7 +9,9 @@ syntax = "functio <name>(<scalar-params>) → <scalar-type> <block>"
 related = ["numerus", "fractus", "bivalens"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # scalaria — Scalar operations on numerus, fractus, and bivalens in function
@@ -54,3 +56,5 @@ fn comparata(int a, int b) → bool {
 fn logica(bool a, bool b) → bool {
     return not a and b
 }
+
++++ text stdout

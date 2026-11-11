@@ -696,7 +696,7 @@ fn canonical_revalidation_rejects_analysis_errors() {
 }
 
 #[test]
-fn cli_function_keeps_argumenta_binding() {
+fn cli_function_keeps_args_binding() {
     // GRAMMAR: `functio f() argumenta args` — the CLI bundle param rides the
     // postfix sugar slot, not the parameter list.
     // The bundle is only a binding here (no CLI program, so it is `ignotum`);
@@ -725,13 +725,13 @@ fn implicit_entry_reemits_top_level_statements() {
 }
 
 #[test]
-fn explicit_entry_keeps_incipit_wrapper() {
+fn explicit_entry_keeps_main_wrapper() {
     let code = assert_idempotent("incipit {\n    scribe \"salve\"\n}\n");
     assert!(code.contains("incipit {"), "explicit entry must keep its wrapper:\n{code}");
 }
 
 #[test]
-fn negated_type_check_uses_infix_non_est() {
+fn negated_type_check_uses_infix_non_is() {
     // `<expr> non est <ty>`; a prefix `non` re-parses as `(non expr) est ty`.
     let code = assert_idempotent("functio probe(numerus x) → bivalens {\n    redde x non est textus\n}\n");
     assert!(
@@ -741,7 +741,7 @@ fn negated_type_check_uses_infix_non_est() {
 }
 
 #[test]
-fn conversio_via_clause_round_trips() {
+fn conversion_via_clause_round_trips() {
     // D11.9: a convert hint is a `via` clause after the target, never a type
     // argument, and the canonical emitter keeps it there.
     //
@@ -755,7 +755,7 @@ fn conversio_via_clause_round_trips() {
 }
 
 #[test]
-fn littera_code_via_clause_round_trips() {
+fn char_code_via_clause_round_trips() {
     // D10.6 `n ↦ littera via Code`: the target stays the plain scalar head,
     // never a float-family width wrap.
     let code = assert_idempotent("incipit {\n    sit littera c ← 65 ↦ littera via Code ⊥ '?'\n    scribe c\n}\n");
@@ -865,7 +865,7 @@ fn axis_sugar_reemits_as_authored() {
 }
 
 #[test]
-fn itera_coordinates_survive_reemission() {
+fn for_coordinates_survive_reemission() {
     // `itera ex src apud [i] fixum x` — the coordinate binding is
     // loop-visible; dropping it breaks bodies that reference it.
     //
@@ -881,7 +881,7 @@ fn itera_coordinates_survive_reemission() {
 }
 
 #[test]
-fn nested_filum_metadata_survives_reemission() {
+fn nested_thread_metadata_survives_reemission() {
     // K8-R: each `filum` lane binder rides its own loop head; dropping or
     // moving one changes which iterations the independence proof composes.
     let code = assert_idempotent(
@@ -900,14 +900,14 @@ fn scalar_math_and_vector_lift_survive_reemission() {
     // operators keep their operand order and parentheses (`s - v` is not
     // `v - s`; `-(v * s)` is not `(-v) * s`).
     let code = assert_idempotent(
-        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.radix() - (v * x.sinus()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
+        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.radix() - (v * x.sin()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
     );
     assert!(
-        code.contains("x.radix()") && code.contains("x.sinus()"),
+        code.contains("x.radix()") && code.contains("x.sin()"),
         "scalar math methods must survive:\n{code}"
     );
     assert!(
-        code.contains("x.radix() - (v * x.sinus()) / x") || code.contains("x.radix() - v * x.sinus() / x"),
+        code.contains("x.radix() - (v * x.sin()) / x") || code.contains("x.radix() - v * x.sin() / x"),
         "vector lift operand order must survive:\n{code}"
     );
     assert!(code.contains("-(v + x)"), "negated sum keeps its parentheses:\n{code}");
@@ -1002,7 +1002,7 @@ fn reduction_as_a_binary_operand_stays_grouped() {
 #[test]
 fn inference_hole_locals_stay_holes() {
     // `sit x ← …` must not materialize the inferred type: a materialized
-    // bounded-lista annotation narrows later spread legality on re-check.
+    // bounded-list annotation narrows later spread legality on re-check.
     //
     // D5.7 retired top-level `fixum`; this binding moves inside `incipit`
     // (the hole spelling under test is unrelated to item vs. local scope).
@@ -1011,7 +1011,7 @@ fn inference_hole_locals_stay_holes() {
 }
 
 #[test]
-fn ratio_authored_type_stays_stable_after_witness_normalization() {
+fn record_authored_type_stays_stable_after_witness_normalization() {
     // Record fields are stored in canonical map order, while authored ratio
     // children retain source order. Re-emission must normalize both analyses
     // without changing the authored ratio declaration.
@@ -1058,7 +1058,7 @@ fn union_hole_locals_stay_union_holes() {
 }
 
 #[test]
-fn nondum_availability_projects_through_en_pack() {
+fn unstable_availability_projects_through_en_pack() {
     // The availability family is a contextual keyword: `unstable` under en.
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack loads");
@@ -1086,20 +1086,21 @@ fn nondum_availability_projects_through_en_pack() {
     assert!(code.contains("@ unstable {"), "nondum must surface-project under en:\n{code}");
 }
 
+#[cfg(feature = "hir-rust")]
 #[test]
 fn bare_annotation_markers_stay_bare() {
-    // Authored brace shape is carried: `@ futura` (bare) must not gain the
-    // empty braced record, while `@ futura { }` keeps its braces.
+    // Empty annotation braces canonicalize to the bare marker. Both the bare
+    // and empty-braced source forms re-emit as the same stable text.
     let bare = assert_idempotent("@ futura\nfunctio f() → vacuum { }\n");
     assert!(!bare.contains("@ futura { }"), "bare marker must stay bare:\n{bare}");
     let braced = assert_idempotent("@ futura { }\nfunctio f() → vacuum { }\n");
-    assert!(braced.contains("@ futura { }"), "authored braces must survive:\n{braced}");
+    assert!(!braced.contains("@ futura { }"), "empty braces canonicalize to bare:\n{braced}");
     let kernel = assert_idempotent("@ nucleum\n@ publica\nfunctio k() → vacuum { }\n");
     assert!(kernel.contains("@ nucleum\n"), "bare nucleum marker must stay bare:\n{kernel}");
 }
 
 #[test]
-fn commune_annotation_round_trips_each_locale_spelling() {
+fn shared_annotation_round_trips_each_locale_spelling() {
     // la fixture: `@ commune` stays `@ commune`.
     let la = assert_idempotent("discretio E {\n    @ commune\n    textus nuntius\n\n    Malum\n}\n");
     assert!(la.contains("@ commune"), "la commune must stay commune:\n{la}");
@@ -1187,7 +1188,7 @@ fn ambiguous_local_variant_guard_qualifies_with_union() {
 }
 
 #[test]
-fn authored_elige_vocabulary_round_trips() {
+fn authored_switch_vocabulary_round_trips() {
     // la fixture: authored `elige … casu … ceterum` keeps its vocabulary;
     // a bare wildcard arm never replaces the authored default.
     let la = assert_idempotent(
@@ -1229,7 +1230,7 @@ fn authored_elige_vocabulary_round_trips() {
 }
 
 #[test]
-fn authored_discerne_wildcard_arm_stays_casu() {
+fn authored_match_wildcard_arm_stays_case() {
     // The mirror contract: an authored `discerne` with a wildcard arm keeps
     // `casu _`; only authored `elige` re-sugars a trailing wildcard to the
     // default spelling.
@@ -1290,7 +1291,7 @@ fn await_assignment_and_morphology_keep_their_authored_forms() {
 }
 
 #[test]
-fn ordo_enum_round_trips_discriminants() {
+fn enum_enum_round_trips_discriminants() {
     // la note: the la-surface `ordo` declaration does not register in this
     // build (pre-existing SEM001 on the declaration alone), so the fixture is
     // en-only — the surface keyword and discriminant emission are shared.
@@ -1340,7 +1341,7 @@ fn object_destructuring_reemits_as_pattern() {
 }
 
 #[test]
-fn itera_destructuring_binder_reemits_as_pattern() {
+fn for_destructuring_binder_reemits_as_pattern() {
     let source = "incipit {\n    sit _ m ← [[1, 2, 3], [4, 5, 6]]\n    itera ex m sit [caput, ceteri cauda] {\n        nota caput\n        nota cauda\n    }\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("itera ex m sit [caput, ceteri cauda] {\n"), "{emitted}");
@@ -1348,7 +1349,7 @@ fn itera_destructuring_binder_reemits_as_pattern() {
 }
 
 #[test]
-fn ordo_members_keep_their_authored_qualification() {
+fn enum_members_keep_their_authored_qualification() {
     let source = "ordo Color {\n    rubrum,\n    viridis\n}\n\nincipit {\n    sit Color color ← Color.rubrum\n    sit Color bare ← viridis\n    elige color {\n        casu Color.rubrum {\n            nota \"rubrum\"\n        }\n        casu viridis {\n            nota \"viridis\"\n        }\n    }\n    nota bare\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("ordo Color {"), "{emitted}");
@@ -1474,7 +1475,7 @@ fn closure_body_breakability_legacy_blocks_round_trip_with_and_without_comments(
 }
 
 #[test]
-fn closure_body_breakability_explicit_fac_blocks_remain_compact() {
+fn closure_body_breakability_explicit_do_blocks_remain_compact() {
     for (locale, function, ty, return_word, fac) in [
         ("en", "fn", "int", "return", "do"),
         ("la", "functio", "numerus", "redde", "fac"),
@@ -1487,7 +1488,7 @@ fn closure_body_breakability_explicit_fac_blocks_remain_compact() {
 }
 
 #[test]
-fn closure_body_breakability_revalidation_rejects_added_fac_scope() {
+fn closure_body_breakability_revalidation_rejects_added_do_scope() {
     let source = "functio f() { clausura → numerus { redde 1 } }\n";
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(
@@ -1517,14 +1518,14 @@ fn closure_body_breakability_revalidation_rejects_added_fac_scope() {
 }
 
 #[test]
-fn plain_fac_block_keeps_its_breakable_scope() {
+fn plain_do_block_keeps_its_breakable_scope() {
     let source = "incipit {\n    varia numerus m ← 0\n    fac {\n        fac {\n            m ↑\n            si m ≥ 2 {\n                rumpe\n            }\n        }\n    } dum m ≺ 6\n    nota m\n}\n";
     let emitted = assert_idempotent(source);
     assert_eq!(emitted.matches("fac {").count(), 2, "{emitted}");
 }
 
 #[test]
-fn elige_attached_cape_stays_attached() {
+fn switch_attached_catch_stays_attached() {
     let source = "functio electio(bivalens malum) → numerus {\n    elige malum {\n        casu verum {\n            iace \"x\"\n        }\n        ceterum {\n            redde 2\n        }\n    } cape err {\n        redde 0\n    }\n}\n\nincipit {\n    nota electio(verum)\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("} cape err {"), "{emitted}");
@@ -1677,7 +1678,7 @@ fn same_precedence_left_chain_re_emits_without_parens() {
 /// of the builtin `forma` genus, so the re-analysis must not inject that item
 /// (the meaning gate would refuse the file as `hir_meaning_diverged`).
 #[test]
-fn latin_forma_method_name_is_not_a_forma_genus_use() {
+fn latin_reshape_method_is_not_a_shape_type_use() {
     let source = "incipit {\n    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    sit tf32[2, 2] grid ← flat ↦ tf32[2, 2]\n    sit tensor<f32, [2, 2]> reshaped ← grid.forma([_, 2])\n    nota reshaped.magnitudines()\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("grid.forma([_, 2])"), "{emitted}");
@@ -1686,7 +1687,7 @@ fn latin_forma_method_name_is_not_a_forma_genus_use() {
 /// A typed conversation `sermo<O, R>` keeps its authored type arguments: the
 /// witness is the erased bare carrier, so only the authored form has them.
 #[test]
-fn typed_sermo_annotation_keeps_its_arguments() {
+fn typed_channel_annotation_keeps_its_arguments() {
     let source = "@ ad 'numeri:twice'\nfunctio twice(numerus n) → numerus {\n    redde n * 2\n}\n\nincipit {\n    sit sermo<numerus, numerus> t ← ad 'numeri:twice' (5)\n    sit sermo loose ← t\n    nota loose ↦ numerus\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("sermo<numerus, numerus> t"), "{emitted}");
@@ -1746,7 +1747,7 @@ fn inferred_constructor_tensor_zero_reemits_as_the_hole() {
 }
 
 #[test]
-fn inferred_constructor_genus_fields_reemit_as_the_hole() {
+fn inferred_constructor_class_fields_reemit_as_the_hole() {
     let code = emit_en_idempotent(
         "class Punctum {\n    mut int x = 0\n    mut int y = 0\n}\n\nfn origo() → Punctum {\n    return _ { x = 7, y = 9 }\n}\n",
     );

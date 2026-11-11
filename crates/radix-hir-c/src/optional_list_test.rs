@@ -16,6 +16,17 @@ fn nullable_integer_list_elements_test_their_payload_presence() {
 }
 
 #[test]
+fn optional_element_get_reuses_the_optional_integer_carrier() {
+    let code = emitted(
+        "main {\n    let list<int ∪ none> xs ← [1, null, 3]\n    let int ∪ none x ← xs.get(1)\n    print x is int\n}",
+    );
+    assert!(code.contains("faber_list_opt_i64_of(faber_a, 3"), "{code}");
+    assert!(code.contains("faber_list_opt_i64_get"), "{code}");
+    assert!(code.contains("faber_opt_i64"), "{code}");
+    assert!(code.contains("? faber_o"), "{code}");
+}
+
+#[test]
 fn optional_payload_type_tests_support_scalar_and_pointer_carriers() {
     let code = emitted(
         "main {\n    let int ∪ none x ← 3\n    let string ∪ none s ← null\n    print x is int, x not is int, s is string\n}",

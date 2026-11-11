@@ -94,6 +94,7 @@ axis = "axis"
 lege = "lege"
 lineam = "lineam"
 omnia = "omnia"
+gregatim = "gregatim"
 machina = "machina"
 idonea = "idonea"
 praefixum = "praefixum"
@@ -395,12 +396,15 @@ message = "unterminated C-style block comment; Faber uses # for line comments"
 help = "prefix comments with # instead of // or /* */"
 
 [diagnostics.LEX007]
-message = "inline comments are not accepted"
-help = "put the # comment on its own line above the code it documents"
+message = "Commentaria # in fine lineae tantum post sententiam perfectam vel aperturam corporis poni possunt"
+help = "Commentarium pone post sententiam perfectam vel aperturam corporis; intra expressionem imperfectam ne ponas."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments must start a line; move this comment above the code"
-help = "put the # comment on its own line above the code it documents"
+message = "Commentarium # in fine lineae poni potest, si linea sententiam finit vel corpus aperit"
+help = "Commentarium pone post sententiam perfectam vel post aperturam corporis; intra expressionem imperfectam ne ponas."
+[diagnostics.CODEGEN001]
+message = "codicis iterata scriptio defecit"
+help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
@@ -696,7 +700,19 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
-help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
+help = "scribe `{sit} T {name} ← …` (vel `{sit} {magnitudo} N ← valor` ad testimonium magnitudinis temporis currentis); `{fixum}`, etiam `{fixum} {magnitudo}`, tempus compilationis tantum significat et `=` postulat; initializerium expectatum `{sit}`, non `{fixum}`, utitur"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "forma `let size {name}` tantum `←` cum valore accipit; forma statica `=` est `const size`"
+help = "scribe `const size {name} = <litteralis naturalis>` ad magnitudinem staticam, vel `let size {name} ← <valor>` ad testimonium temporis currentis"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` testimonium magnitudinis non declarat"
+help = "scribe `let size N ← valor` ad testimonium temporis currentis, vel `const size N = litteralis` ad magnitudinem staticam"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "testimonium magnitudinis temporis currentis post `let size {name}` initium postulat"
+help = "scribe `let size {name} ← valor` ad dimensionem temporis currentis ligandam"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "a `{keyword}` declaration writes its type slot; `{name}` has none"
@@ -927,8 +943,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "blocus '{fac}' unum modificatorem ad summum capit"
-help = "unum modificatorem retine; facultates et errores per blocos inclusos compone"
+message = "blocus '{fac}' unum modificatorem tantum capit; '{gregatim}' et vetus '{omnia}' eundem locum occupant"
+help = "unum modificatorem tantum retine: '{gregatim}' est modificator gregatim canonicus, et vetus '{omnia}' in eodem loco adhuc accipitur"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
@@ -947,6 +963,10 @@ message = "missing condition"
 help = "add a condition expression"
 
 [diagnostics.PARSE022]
+message = "expected '{block}' block or '{ergo}' body"
+help = "add '{block}' or introduce a single statement with '{ergo}'"
+
+[diagnostics.PARSE022.issues.block_absent]
 message = "expected '{block}' block or '{ergo}' body"
 help = "add '{block}' or introduce a single statement with '{ergo}'"
 
@@ -1026,6 +1046,10 @@ help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{m
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
 
+[diagnostics.PARSE030.issues.conversio_before_binary_operator]
+message = "a conversion ends the expression, so an operator cannot follow it here"
+help = "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
+
 [diagnostics.PARSE030.issues.conditional_nested]
 message = "a '✓ ✗' conditional cannot appear inside another '✓ ✗'"
 help = "use '{si}'/'{sin}', '{discerne}', or a function that '{redde}'s each case"
@@ -1073,6 +1097,10 @@ help = "put '⊥' right after the call or conversion it defaults; use {capta} to
 [diagnostics.PARSE030.issues.expected_expression]
 message = "expected expression"
 help = "provide a valid expression in this position"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "keyword '{keyword}' is not declared on this reader surface"
+help = "use '{expected}' for this file's reader locale"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "expression-form ad must not have a block"
@@ -1866,8 +1894,8 @@ message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
 help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "conditio latitudinis {width} in nucleo deficere potest"
-help = "proba conditonem intra ambitum esse, aut cella volvente (`modulus`) aut saturata (`saturatus`) utere"
+message = "conditio latitudinis {width} in nucleo capi non potest: nullus valor quem gignit capitur"
+help = "omnis conditio huius deficeret; muta valorem, aut cella latiore, volvente (`modulus`) vel saturata (`saturatus`) utere"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
 message = "amplitudo intermedia nuclei {extent} ambitum intermedium integrum superat"
@@ -2420,6 +2448,14 @@ help = "make the expression type match the expected type"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "expression type mismatch"
 help = "make the expression type match the expected type"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main exit expression must have an integer type"
+help = "use an integer expression for the main exit code"
+
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main exit value must be in the POSIX range 0..255'
+help = 'use a main exit value from 0 through 255'
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
@@ -4517,6 +4553,26 @@ help = "write `per [i, j]` with the keys spelled out; a list held in a variable 
 message = "a grouped reduction with N keys produces a result tensor of rank N"
 help = "make the expected result tensor's rank equal the number of keys, or drop a key"
 
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "fons reductionis intervalli coordinatas non accipit"
+help = "clausulam `{apud}` omitte: ligamen iam valorem intervalli singulis passibus tenet"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "reductio intervalli in greges dividi non potest"
+help = "intervallum greges non habet; tensoris reductionem gregatim fac, aut intervallum in unum resultatum redige"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "fons reductionis intervalli clausulam `{filum}` non accipit"
+help = "clausulam `{filum}` omitte: ansa exterior per lineas currit, et unaquaeque linea intervallum ordine reducit"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "argmaxima, argminima et prima super intervallum non admittuntur"
+help = "super intervallum locus electus ipse valor ligaminis est; eum potius cum maxima, minima aut numeratione redige"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "reductio intervalli corpus termini requirit"
+help = "valorem intervalli liga et terminum redde: `{reducta} {via} … {ex} a ‥ b {sit} k {{ {redde} … }`"
+
 [diagnostics.SEM057.issues.axis_marker_required]
 message = "this argument is an `axis` argument and must be written with the `axis` marker"
 help = "write the marker at the call as the signature declares it, for example `f(axis 1)`"
@@ -5807,6 +5863,18 @@ help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scrip
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
 
+# Defectus consilii instantiae AIR genericae in MIR fasciculi.
+[diagnostics.GAS001]
+message = "Instantia AIR generica resolvi non potuit"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "Provider analysus pro instantia AIR generica deest"
+help = "Analysis moduli sororis vel bibliothecae connexae per coniunctionem fasciculi praesto serva."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "Importatio bibliothecae connexae pro instantia AIR generica deest"
+help = "Ligamen importationis bibliothecae restitue antequam instantiae AIR genericae disponantur."
+
 [diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
 message = "initiatio constantium scopi C circulum dependentiae habet: {cycle}"
 help = "circulum solve, ut unumquodque constans post ea quae legit initietur"
@@ -5837,9 +5905,6 @@ message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere
 message = "iterae vinculorum greges clausularum numerum non congruunt"
 help = "unum vinculi comma separatum gregem pro unaquaque clausula scribe"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "clausulae ansae interpositae nondum sustinentur"
-help = "una clausula ansae nunc utere"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "longitudines fontium simul ambulantium aequales demonstrari non possunt"
@@ -5849,10 +5914,111 @@ help = "fontes longitudinibus aequalibus statice cognitis utere"
 message = "tabulae et copiae fontes simul ambulantes esse non possunt"
 help = "fontibus lista per `et` iunctis utere"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "clausula `{ex}` simul ambulans intervallum cum aliis fontibus miscere non potest"
 help = "clausula `{ab}` ad intervallum utere, aut solis fontibus per `{ex}` iunctis"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "clausula intervalli `{ab}` fontes per `{et}` iungere non potest"
 help = "unumquodque intervallum ut clausulam comma separatam scribe"
+
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "Forma ligaminis iterationis non sustinetur"
+help = "Unum nomen simplex pro quolibet fonte scribe; destructio in iteratione unius fontis valet"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "Iteratio filum unum fontem requirit"
+help = "Utere {filum} cum iteratione unius fontis"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "Forma ligaminis iterationis simultaneae non sustinetur"
+help = "Unum nomen simplex pro quolibet fonte simultaneo liga"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "Iteratio simultanea unum coordinatum commune ad summum admittit"
+help = "Uno coordinato communi vel nullo cum {apud} utere"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "Longitudines fontium iterationis simultaneae differunt"
+help = "Fontibus aequalis longitudinis utere"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "Numerus ligaminum fontibus iterationis simultaneae non congruit"
+help = "Unum nomen pro quolibet fonte simultaneo liga"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "Fons iterationis simultaneae lista non est"
+help = "Fontibus listarum in iteratione simultanea utere"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "Ligamen finis intervalli aliud ligamen obumbrat"
+help = "Ligamen renomina ne nomen in limite intervalli adhibitum communicet"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "Iteratio intervalli fontes intervalli et non-intervalli miscet"
+help = "Post {ab} solis intervallis utere, aut {ex} pro fontibus listarum"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "Numerus ligaminum intervalli fontibus non congruit"
+help = "Unum nomen pro quolibet fonte intervalli liga"
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "tabula non inventa"
+help = "Inspice utrum via exstat et adiri possit."
+
+[diagnostics.ERR002]
+message = "permissio negata"
+help = "Inspice permissiones requisitas et regulam accessus."
+
+[diagnostics.ERR003]
+message = "via directorium non est"
+help = "Hac operatione utere via directorii."
+
+[diagnostics.ERR004]
+message = "via directorium est, non tabula"
+help = "Utere via tabulae, non directorii."
+
+[diagnostics.ERR005]
+message = "argumentum invalidum"
+help = "Da argumentum quod operatio accipit."
+
+[diagnostics.ERR006]
+message = "res iam exstat"
+help = "Elige nomen novum aut substitutionem permitte."
+
+[diagnostics.ERR007]
+message = "operatio tempus excessit"
+help = "Itera operationem aut tempus auge."
+
+[diagnostics.ERR008]
+message = "connexio recusata"
+help = "Inspice utrum ministerium currat et connexiones accipiat."
+
+[diagnostics.ERR009]
+message = "connexio restituta est"
+help = "Coniunge iterum; pars altera vel rete connexionem clausisse potest."
+
+[diagnostics.ERR010]
+message = "inscriptio iam adhibetur"
+help = "Elige aliam inscriptionem aut hanc libera."
+
+[diagnostics.ERR011]
+message = "operatio input/output defecit"
+help = "Inspice machinam, fluxum vel systema documentorum."
+
+[diagnostics.ERR012]
+message = "subsidium clausum est"
+help = "Subsidium aperi aut crea antequam eo utaris."
+
+[diagnostics.ERR013]
+message = "valor non definitus est"
+help = "Valor requisitus statue ante lectionem."
+
+[diagnostics.ERR014]
+message = "subsidium non praesto est"
+help = "Inspice utrum subsidium in hoc systemate praesto sit."
+
+[diagnostics.ERR015]
+message = "operatio cancellata est"
+help = "Itera tantum si operatio tuto iterari potest."

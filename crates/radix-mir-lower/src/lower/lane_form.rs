@@ -161,7 +161,11 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
-        let (def_id, name) = selection.lane_binding;
+        // A lane loop that is a matrix product lowers as the whole-tensor product, which
+        // launches its own grid.
+        if self.contraction(first).is_some() {
+            return;
+        }
         // The lane id is the 32-bit global invocation id the device launches.
         let Some(lane_ty) = lane_word(self.types) else {
             self.errors
@@ -169,7 +173,11 @@ impl FunctionBuilder<'_> {
             return;
         };
         let lane = self.next_local_id();
-        self.add_lane_param(def_id, name, lane_ty, first.span);
+        match selection.lane_binding {
+            Some((def_id, name)) => self.add_lane_param(def_id, name, lane_ty, first.span),
+            // A grouped reduction without a `thread lane` binder: no source name reads the lane.
+            None => self.add_unbound_lane_param(lane_ty, first.span),
+        }
         self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
     }
 
@@ -226,7 +234,7 @@ impl FunctionBuilder<'_> {
                     source: tensor,
                     group: None,
                     coordinates,
-                    filum,
+                    filum: Some(filum),
                     binding: binding.as_ref(),
                     body: body.as_ref(),
                     identity,
@@ -266,7 +274,7 @@ impl FunctionBuilder<'_> {
                 source,
                 group: None,
                 coordinates,
-                filum,
+                filum: Some(filum),
                 binding: binding.as_ref(),
                 body: body.as_ref(),
                 identity: Some(identity),
@@ -554,4 +562,178 @@ fn defines(statement: &MirStatement, base: &MirPlaceBase) -> bool {
         MirStatementKind::Call { .. } => return false,
     };
     place.projections.is_empty() && place.base == *base
+}
+
+/// A lane loop that is exactly a matrix product written per output:
+///
+/// ```text
+/// for from Y at [a, b] thread lane let _ {
+///     Y[[a, b]] ← reduce via sum from 0 ‥ K let k { return X[[a, k]] * W[[k, b]] }
+/// }
+/// ```
+///
+/// over three rank-2 tensors of one float element with `Y: [A, B]`, `X: [A, K]` and
+/// `W: [K, B]`, where `K` is the range's own end. Such a loop computes `Y ⇇ X · W`, so device
+/// lowering gives it the product's body instead of one serial dot per lane. The summation order
+/// is the product body's, which a float sum is free to choose.
+pub(super) struct Contraction<'h> {
+    /// The written tensor, as the lane loop's source path.
+    pub(super) y: &'h HirExpression,
+    /// The left factor, indexed `[a, k]`.
+    pub(super) x: &'h HirExpression,
+    /// The right factor, indexed `[k, b]`.
+    pub(super) w: &'h HirExpression,
+}
+
+impl FunctionBuilder<'_> {
+    /// Recognize a lane loop that is a matrix product; see [`Contraction`].
+    pub(super) fn contraction<'h>(&self, expr: &'h HirExpression) -> Option<Contraction<'h>> {
+        use radix_hir::{HirArrayElement, HirLiteral, HirRangeKind, HirReductionOp, HirStatementKind};
+        let HirExpressionKind::Itera { mode: HirIteraMode::Ex, coordinates, filum: Some(_), iter, body, .. } =
+            &expr.kind
+        else {
+            return None;
+        };
+        let [(a, _), (b, _)] = coordinates.as_slice() else {
+            return None;
+        };
+        let path = |expr: &HirExpression| match &expr.kind {
+            HirExpressionKind::Path(def) => Some(*def),
+            _ => None,
+        };
+        // `T[[p, q]]` read or written at exactly the coordinate names `p` and `q`.
+        let indexed = |expr: &'h HirExpression, p: DefId, q: DefId| -> Option<&'h HirExpression> {
+            let HirExpressionKind::Index(object, index) = &expr.kind else {
+                return None;
+            };
+            let HirExpressionKind::Array(items) = &index.kind else {
+                return None;
+            };
+            let [HirArrayElement::Expr(first), HirArrayElement::Expr(second)] = items.as_slice() else {
+                return None;
+            };
+            (path(first)? == p && path(second)? == q).then_some(&**object)
+        };
+        let y_def = path(iter)?;
+        if body.expr.is_some() || body.statements.len() != 1 {
+            return None;
+        }
+        let HirStatementKind::Expr(store) = &body.statements[0].kind else {
+            return None;
+        };
+        let HirExpressionKind::Assign(target, value) = &store.kind else {
+            return None;
+        };
+        if path(indexed(target, *a, *b)?)? != y_def {
+            return None;
+        }
+        let HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source,
+            coordinates: reduce_coordinates,
+            group: None,
+            filum: None,
+            binding: Some((k, _)),
+            body: Some(term_body),
+            identity: None,
+            ..
+        } = &value.kind
+        else {
+            return None;
+        };
+        if !reduce_coordinates.is_empty() || term_body.expr.is_some() || term_body.statements.len() != 1 {
+            return None;
+        }
+        let HirExpressionKind::Intervallum { start, end, step: None, kind: HirRangeKind::Exclusive } = &source.kind
+        else {
+            return None;
+        };
+        if !matches!(start.kind, HirExpressionKind::Literal(HirLiteral::Int(0))) {
+            return None;
+        }
+        let HirStatementKind::Redde(Some(term)) = &term_body.statements[0].kind else {
+            return None;
+        };
+        let HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) = &term.kind else {
+            return None;
+        };
+        let factors =
+            |left: &'h HirExpression, right: &'h HirExpression| Some((indexed(left, *a, *k)?, indexed(right, *k, *b)?));
+        let (x, w) = factors(lhs, rhs).or_else(|| factors(rhs, lhs))?;
+        let (x_def, w_def) = (path(x)?, path(w)?);
+        if x_def == y_def || w_def == y_def {
+            return None;
+        }
+        // Shapes: Y [A, B], X [A, K], W [K, B], one float element.
+        let matrix = |expr: &HirExpression| -> Option<(TypeId, radix_types::IndexId, radix_types::IndexId)> {
+            let ty = self.types.peel_access_marker(expr.ty?).1;
+            let radix_types::Type::Tensor(element, shape) = self.normalized_type(ty) else {
+                return None;
+            };
+            let radix_types::IndexExpr::Tuple(dims) = self.types.get_index(*shape) else {
+                return None;
+            };
+            let [rows, columns] = dims.as_slice() else {
+                return None;
+            };
+            Some((*element, *rows, *columns))
+        };
+        let (y_element, y_rows, y_columns) = matrix(iter)?;
+        let (x_element, x_rows, inner) = matrix(x)?;
+        let (w_element, w_inner, w_columns) = matrix(w)?;
+        let float = matches!(
+            self.normalized_type(y_element),
+            radix_types::Type::Primitive(Primitive::Fractus) | radix_types::Type::SizedNumeric(Primitive::Fractus, _)
+        );
+        if !float || x_element != y_element || w_element != y_element {
+            return None;
+        }
+        // Extents are compared by value: one size parameter or one literal, however many
+        // times its index node was interned.
+        let same = |p: radix_types::IndexId, q: radix_types::IndexId| {
+            p == q
+                || matches!(
+                    (self.types.get_index(p), self.types.get_index(q)),
+                    (radix_types::IndexExpr::Param(m), radix_types::IndexExpr::Param(n)) if m == n
+                )
+                || matches!(
+                    (self.types.get_index(p), self.types.get_index(q)),
+                    (radix_types::IndexExpr::Literal(m), radix_types::IndexExpr::Literal(n)) if m == n
+                )
+        };
+        if !same(inner, w_inner) || !same(x_rows, y_rows) || !same(w_columns, y_columns) {
+            return None;
+        }
+        // The range walks exactly the shared extent K.
+        let walks_inner = match (&end.kind, self.types.get_index(inner)) {
+            (HirExpressionKind::Literal(HirLiteral::Int(n)), radix_types::IndexExpr::Literal(m)) => n == m,
+            (HirExpressionKind::Path(def), radix_types::IndexExpr::Param(name)) => {
+                self.size_params.get(def) == Some(name)
+            }
+            _ => false,
+        };
+        walks_inner.then_some(Contraction { y: iter, x, w })
+    }
+
+    /// Lower a recognized [`Contraction`] as `Y ⇇ X · W`: the same runtime product the
+    /// whole-tensor form lowers to, so device planning gives it the matrix-product body.
+    pub(super) fn lower_contraction(
+        &mut self,
+        contraction: &Contraction<'_>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let product_ty = self.types.peel_access_marker(contraction.y.ty?).1;
+        // The loop's own identity is free: the loop itself is not lowered.
+        let product = HirExpression {
+            id: expr.id,
+            kind: HirExpressionKind::Binary(
+                HirBinOp::Dot,
+                Box::new(contraction.x.clone()),
+                Box::new(contraction.w.clone()),
+            ),
+            ty: Some(product_ty),
+            span: expr.span,
+        };
+        self.visit_copy_into_expr(contraction.y, &product, expr)
+    }
 }

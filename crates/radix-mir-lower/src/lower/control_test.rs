@@ -3,7 +3,7 @@
 //! The inclusive range `9223372036854775800 … 9223372036854775807` has eight
 //! values and the walk must count all eight without its counter ever
 //! leaving the `i64` carrier: every native backend (clif, llvm) traps a
-//! numerus `+` whose exact result does not fit, so an unguarded
+//! integer `+` whose exact result does not fit, so an unguarded
 //! `counter + stride` at the endpoint aborts a loop that is about to exit.
 //!
 //! The pins here assert the emitted CFG shape, never prose: the advance add
@@ -11,7 +11,8 @@
 //! exit edge leaves the loop without reaching the add again, and the
 //! guard's loop-invariant parts (the stride's sign and each carrier edge
 //! reduced by the stride) are computed once before the walk, so no back
-//! edge re-derives them.
+//! edge re-derives them. A walk whose bounds prove it ascends guards only
+//! the top edge, and an exclusive ascending unit walk needs no guard.
 
 use super::*;
 use radix_hir::HirId;
@@ -55,8 +56,9 @@ fn lower_range_walk(
     // The walk's carrier is the binder's inferred coordinate type when the
     // body reads the binder (`coordinate_type`), so a typed body path pins
     // the carrier the way a kernel coordinate read does.
-    let body = binder_ty
-        .map(|carrier| {
+    let body = binder_ty.map_or_else(
+        || HirBlock::simple(Vec::new(), None, Span::default()),
+        |carrier| {
             let binder_read = HirStatement {
                 id: HirId(9),
                 kind: HirStatementKind::Expr(HirExpression {
@@ -68,8 +70,8 @@ fn lower_range_walk(
                 span: Span::default(),
             };
             HirBlock::simple(vec![binder_read], None, Span::default())
-        })
-        .unwrap_or_else(|| HirBlock::simple(Vec::new(), None, Span::default()));
+        },
+    );
 
     let range_ty = binder_ty.unwrap_or(numerus);
     let iter = HirExpression {
@@ -91,6 +93,7 @@ fn lower_range_walk(
             filum: None,
             binding: BINDER,
             binding_name: ITEM,
+            binding_ty: None,
             iter: Box::new(iter),
             body,
             mutable: false,
@@ -157,7 +160,7 @@ fn local_add(value: &MirValue) -> Option<LocalAdd> {
         .then_some(LocalAdd { counter: *lhs, stride: *rhs })
 }
 
-/// The walk's advance block: the one block that adds two numerus locals into
+/// The walk's advance block: the one block that adds two integer locals into
 /// a temp and stores that temp back into the counter local. Returns `(block
 /// index, counter, stride)`.
 fn advance_block(builder: &FunctionBuilder<'_>) -> (usize, MirLocalId, MirLocalId) {
@@ -262,7 +265,7 @@ fn guards_of(builder: &FunctionBuilder<'_>, advance: usize, counter: MirLocalId)
                     && lhs_projections.is_empty()
                     && *lhs == counter
                     && edge_projections.is_empty())
-                .then(|| (*op, *edge))
+                .then_some((*op, *edge))
             })
             .unwrap_or_else(|| panic!("advance predecessor {index} guards the add with a past-the-brink comparison"));
         let (op, edge) = guard;
@@ -339,7 +342,7 @@ fn brink_reduction(builder: &FunctionBuilder<'_>, brink: MirLocalId, stride: Mir
 }
 
 /// The block defining a temp, when exactly one block defines it.
-fn defining_block(builder: &FunctionBuilder<'_>, temp: &MirTempId) -> Option<usize> {
+fn defining_block(builder: &FunctionBuilder<'_>, temp: MirTempId) -> Option<usize> {
     let mut definers = builder.blocks.iter().enumerate().filter(|(_, block)| {
         block.statements.iter().any(|statement| {
             matches!(
@@ -347,7 +350,7 @@ fn defining_block(builder: &FunctionBuilder<'_>, temp: &MirTempId) -> Option<usi
                 MirStatementKind::Assign {
                     place: MirPlace { base: MirPlaceBase::Temp(defined), projections },
                     ..
-                } if projections.is_empty() && defined == temp
+                } if projections.is_empty() && *defined == temp
             )
         })
     });
@@ -439,7 +442,7 @@ fn assert_guarded_at_edges(builder: &FunctionBuilder<'_>, carrier_min: i64, carr
         );
     }
     let (sign_branch, sign_temp) = guard_sign_branch(builder, &guards);
-    let sign_defined = defining_block(builder, &sign_temp)
+    let sign_defined = defining_block(builder, sign_temp)
         .unwrap_or_else(|| panic!("the guard's sign temp {sign_temp:?} has exactly one definition"));
     assert_ne!(
         sign_branch, sign_defined,
@@ -455,11 +458,174 @@ fn assert_guarded_walk(builder: &FunctionBuilder<'_>) {
     assert_guarded_at_edges(builder, i64::MIN, i64::MAX);
 }
 
+/// Whether the walk tests its stride's sign anywhere (`stride > 0` or
+/// `stride < 0` against a literal zero).
+fn tests_stride_sign(builder: &FunctionBuilder<'_>, stride: MirLocalId) -> bool {
+    builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Gt | MirBinOp::Lt,
+                            lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(lhs), .. }),
+                            rhs: MirOperand::Constant(MirConstant::Int(0)),
+                        },
+                        ..
+                    },
+                    ..
+                } if *lhs == stride
+            )
+        })
+}
+
+/// An ascending walk guards its add once, at the carrier's top edge, with
+/// the brink settled before the walk and no stride-sign test anywhere.
+fn assert_ascending_guard_at(builder: &FunctionBuilder<'_>, carrier_max: i64) {
+    let (advance, counter, stride) = advance_block(builder);
+    let (guards, brink) = guards_of(builder, advance, counter);
+    let [guard] = &guards[..] else {
+        panic!("an ascending walk guards its add once: {guards:?}");
+    };
+    assert!(
+        matches!(guard.op, MirBinOp::Gt),
+        "the guard tests the counter past the top brink"
+    );
+    assert!(!reaches(builder, guard.exit, advance), "the guard exit leaves the walk");
+    assert_eq!(
+        brink_edges(builder, brink),
+        [carrier_max],
+        "the brink starts at the top edge only"
+    );
+    let reduction = brink_reduction(builder, brink, stride).expect("the brink is reduced by the stride once");
+    assert!(
+        !reaches(builder, advance, reduction),
+        "the brink reduction sits outside the walk's cycle"
+    );
+    assert!(
+        !tests_stride_sign(builder, stride),
+        "an ascending walk never tests its stride's sign"
+    );
+}
+
+#[test]
+fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let start_call = DefId(101);
+    let end_call = DefId(102);
+    let step_call = DefId(103);
+    let identity_call = DefId(104);
+    let call = |definition, id| {
+        let callee = HirExpression {
+            id: HirId(id + 100),
+            kind: HirExpressionKind::Path(definition),
+            ty: None,
+            span: Span::default(),
+        };
+        HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Call(Box::new(callee), Vec::new(), Vec::new(), None),
+            ty: Some(integer),
+            span: Span::default(),
+        }
+    };
+    let start = call(start_call, 1);
+    let end = call(end_call, 2);
+    let step = call(step_call, 3);
+    let identity = call(identity_call, 4);
+    let source = HirExpression {
+        id: HirId(5),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(start),
+            end: Box::new(end),
+            step: Some(Box::new(step)),
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(6),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(7),
+                kind: HirExpressionKind::Path(BINDER),
+                ty: Some(integer),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let binding = (BINDER, ITEM);
+    let expression = HirExpression {
+        id: HirId(8),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Max,
+            &source,
+            &[],
+            None,
+            None,
+            Some(&binding),
+            Some(&body),
+            Some(&identity),
+            &expression,
+        )
+        .expect("range reduction lowers");
+
+    let calls: Vec<_> = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => Some(*source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [start_call, end_call, step_call, identity_call]);
+
+    let identity_block = builder
+        .blocks
+        .iter()
+        .position(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. }
+                        if *source == identity_call
+                )
+            })
+        })
+        .expect("identity has a materialized call");
+    let (advance, _, _) = advance_block(&builder);
+    assert!(reaches(&builder, 0, identity_block), "source setup reaches the identity");
+    assert!(reaches(&builder, identity_block, advance), "identity precedes the range walk");
+    assert!(
+        !reaches(&builder, advance, identity_block),
+        "no back edge re-evaluates the identity"
+    );
+}
+
 #[test]
 fn range_increment_stops_before_out_of_bound() {
     // The corpus walk: eight values to the inclusive i64 endpoint with the
-    // default stride. The stride sign is a run-time value in MIR, so both
-    // carrier edges must guard the add.
+    // default stride. The literal bounds ascend, so the top edge guards the
+    // add.
     let types = TypeTable::new();
     let edge = lower_range_walk(
         &types,
@@ -470,7 +636,7 @@ fn range_increment_stops_before_out_of_bound() {
         None,
         true,
     );
-    assert_guarded_walk(&edge);
+    assert_ascending_guard_at(&edge, i64::MAX);
 
     // A written stride overshooting the endpoint needs the same guard, for
     // inclusive and exclusive bounds alike.
@@ -483,7 +649,29 @@ fn range_increment_stops_before_out_of_bound() {
         None,
         true,
     );
-    assert_guarded_walk(&stride);
+    assert_ascending_guard_at(&stride, i64::MAX);
+
+    // A walk not proven to ascend settles its stride's sign at run time, so
+    // both carrier edges guard the add.
+    let descending = lower_range_walk(&types, 8, 0, None, HirRangeKind::Inclusive, None, true);
+    assert_guarded_walk(&descending);
+}
+
+/// An exclusive ascending unit walk admits only counters below its bound, so
+/// the next counter always fits the carrier: the add is plain, and the walk
+/// never tests its stride's sign.
+#[test]
+fn an_exclusive_ascending_unit_walk_is_unguarded() {
+    let types = TypeTable::new();
+    for step in [None, Some(1)] {
+        let walk = lower_range_walk(&types, 0, 4, step, HirRangeKind::Exclusive, None, true);
+        assert_unguarded_walk(&walk);
+        let (_, _, stride) = advance_block(&walk);
+        assert!(
+            !tests_stride_sign(&walk, stride),
+            "an ascending walk never tests its stride's sign"
+        );
+    }
 }
 
 /// An `i32`-carried walk guards at its own carrier edges. A device kernel
@@ -494,8 +682,10 @@ fn range_increment_stops_before_out_of_bound() {
 fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(i32_ty), true);
-    assert_guarded_at_edges(&walk, i64::from(i32::MIN), i64::from(i32::MAX));
+    let ascending = lower_range_walk(&types, 0, 3, None, HirRangeKind::Inclusive, Some(i32_ty), true);
+    assert_ascending_guard_at(&ascending, i64::from(i32::MAX));
+    let descending = lower_range_walk(&types, 3, 0, None, HirRangeKind::Exclusive, Some(i32_ty), true);
+    assert_guarded_at_edges(&descending, i64::from(i32::MIN), i64::from(i32::MAX));
 }
 
 #[test]
@@ -515,7 +705,7 @@ fn range_increment_guards_at_the_unsigned_u64_edge() {
         let (advance, counter, stride) = advance_block(&walk);
         assert_ne!(counter, stride);
         let (guards, brink) = guards_of(&walk, advance, counter);
-        assert_eq!(guards.len(), 2, "both stride directions guard the add");
+        assert_eq!(guards.len(), 1, "an ascending walk guards only the top edge");
         let edges = walk
             .blocks
             .iter()
@@ -530,7 +720,7 @@ fn range_increment_guards_at_the_unsigned_u64_edge() {
             .collect::<Vec<_>>();
         let mut edges = edges;
         edges.sort_unstable();
-        assert_eq!(edges, [0, u64::MAX], "u64 edges must use unsigned MIR constants");
+        assert_eq!(edges, [u64::MAX], "the u64 top edge must use an unsigned MIR constant");
         assert!(
             !reaches(
                 &walk,
@@ -694,8 +884,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
             is_await: false,
             runtime_provided: false,
             await_store: None,
-            size_decl: false,
-            size_static: false,
+            size: radix_hir::HirLocalSize::None,
         };
         let declaration = HirStatement { id: HirId(914), kind: HirStatementKind::Local(local), span: Span::default() };
         let exit = HirStatement { id: HirId(915), kind: exit_kind, span: Span::default() };
@@ -831,8 +1020,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: radix_hir::HirLocalSize::None,
     };
     let payload = HirExpression {
         id: HirId(944),

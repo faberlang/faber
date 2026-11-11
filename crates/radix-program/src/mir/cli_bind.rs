@@ -28,7 +28,7 @@ use super::{
 ///
 /// `None` section, or a section with no operands, means the package has no
 /// runtime CLI surface and the program is returned untouched. Otherwise the
-/// operand list must bind: at most one rest `lista<textus>` operand is
+/// operand list must bind: at most one rest text-list operand is
 /// allowed, and it consumes every remaining argument; with no rest operand
 /// the arguments must match the scalar operand count exactly, and with one
 /// they must at least fill the scalars.
@@ -64,6 +64,20 @@ pub(super) fn bind_fmir_text_runtime_cli<H: Host + ?Sized>(
         return Err(vec![mir_diag(
             path,
             "fmir-text image supports at most one rest textus list operand",
+        )]);
+    }
+    // The list consumes the entire tail, so a scalar after it would have no
+    // argument to read and otherwise panic during binding.
+    if cli
+        .root
+        .operand
+        .last()
+        .is_some_and(|operand| matches!(operand.ty, FmirTextCliValueType::ListaTextus))
+        != (list_count == 1)
+    {
+        return Err(vec![mir_diag(
+            path,
+            "fmir-text rest textus list operand must be last",
         )]);
     }
     // The rest operand takes everything after the scalars, so the arity
@@ -121,7 +135,7 @@ pub(super) fn bind_fmir_text_runtime_cli<H: Host + ?Sized>(
 
 /// Parse one raw runtime argument as the scalar operand's declared type.
 ///
-/// `textus` passes through unchanged; `numerus`, `fractus`, and `bivalens`
+/// text passes through unchanged; integer, float, and boolean values
 /// parse as `i64`, `f64`, and `bool` respectively. `ListaTextus` never
 /// reaches a scalar slot: a list binds the remaining arguments as a whole,
 /// so a list operand here is a malformed section.

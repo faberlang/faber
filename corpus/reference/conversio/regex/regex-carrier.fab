@@ -9,12 +9,6 @@ syntax = "<textus-or-ascii> ↦ regex"
 related = ["↦", "regex", "textus", "ascii"]
 locale = "en"
 
-+++ text stdout
-\d+
-(?i)[a-z]+
-rejected: syntax
-rejected: lookahead
-
 +++ faber
 # =============================================================================
 # regex — Regex carrier construction from textus and ascii.
@@ -66,3 +60,9 @@ main {
         }
     }
 }
+
++++ text stdout
+\d+
+(?i)[a-z]+
+rejected: syntax
+rejected: lookahead

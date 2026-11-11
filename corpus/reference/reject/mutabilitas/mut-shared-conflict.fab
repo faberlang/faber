@@ -9,6 +9,10 @@ related = ["mut", "ref"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM052:mutable_borrow_conflict"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — mut vs live ref (MU-4)

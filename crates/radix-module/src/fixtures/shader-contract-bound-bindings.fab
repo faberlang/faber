@@ -5,6 +5,7 @@ category = "library"
 canonical = true
 summary = "Fragment stage with two bound-type parameters and a bound library call (SS-3E)."
 locale = "la"
+
 +++ faber
 
 # End-to-end bound-binding fixture. The library `zqlib:shade` (opaque types

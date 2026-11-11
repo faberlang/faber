@@ -9,6 +9,10 @@ related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:unmarked_into_own"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — unmarked live into own (MU-3)

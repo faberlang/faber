@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 #[test]
-fn genus_list_corpus_pass_subset_emits_pointer_families() {
+fn class_list_corpus_pass_subset_emits_pointer_families() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = BTreeSet::new();
     for relative in include_str!("../tests/genus-list-corpus.txt").lines() {
@@ -32,7 +32,23 @@ fn genus_list_corpus_pass_subset_emits_pointer_families() {
 }
 
 #[test]
-fn genus_lists_use_pointer_families_and_preserve_object_identity() {
+fn d64_field_and_return_store_integer_constants_as_decimal_cells() {
+    let code = emitted(
+        "class Price {\n    mut d64 value\n}\nfn five() → d64 {\n    return 5\n}\nmain {\n    let Price price ← { value = 7 }\n    print price.value\n    print five()\n}",
+    );
+
+    assert!(
+        code.contains("->m_value = faber_dec_of(INT64_C(700000000))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("return faber_dec_of(INT64_C(500000000))"),
+        "{code}"
+    );
+}
+
+#[test]
+fn class_lists_use_pointer_families_and_preserve_object_identity() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nfn make_points() → list<Point> {\n    let Point p ← { x = 1 }\n    return [p]\n}\nmain {\n    mut list<Point> points ← make_points()\n    let Point alias ← points[0]\n    points[0] ← alias\n    for from points let point {\n        print point.x\n    }\n}",
     );
@@ -54,7 +70,7 @@ fn genus_lists_use_pointer_families_and_preserve_object_identity() {
 }
 
 #[test]
-fn an_entry_local_genus_list_requests_its_family_before_declarations() {
+fn an_entry_local_class_list_requests_its_family_before_declarations() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nmain {\n    let Point point ← { x = 3 }\n    let list<Point> points ← [point]\n    print points[0].x\n}",
     );
@@ -67,7 +83,29 @@ fn an_entry_local_genus_list_requests_its_family_before_declarations() {
 }
 
 #[test]
-fn genus_lists_support_empty_values_append_and_nested_fields() {
+fn class_list_families_precede_structural_records_that_store_them() {
+    let code = emitted(
+        "class Point {\n    mut int x = 0\n}\nmain {\n    let record<items: list<Point>> record ← record<items: list<Point>> { items = [] }\n    print record.items.length()\n}",
+    );
+
+    let family = code
+        .find("FABER_LIST_FAMILY(g_Point, faber_elem_g_Point, NULL)")
+        .expect("the Point list family must be emitted");
+    let record_body = code
+        .find("\nstruct faber_record_")
+        .expect("the structural record body must be emitted");
+    assert!(
+        code.contains("faber_list_g_Point *f_items;"),
+        "the structural record must store its Point list:\n{code}"
+    );
+    assert!(
+        family < record_body,
+        "the Point list family must precede the record field that uses it:\n{code}"
+    );
+}
+
+#[test]
+fn class_lists_support_empty_values_append_and_nested_fields() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nclass Group {\n    mut list<Point> points\n}\nmain {\n    mut list<Point> points ← []\n    mut Point point ← { x = 3 }\n    points.append(point)\n    mut Group group ← { points = points }\n    print group.points[0].x\n}",
     );

@@ -34,11 +34,11 @@ use radix_lexer::Interner;
 use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
-    MirConversion, MirFunction, MirFunctionId, MirFunctionSignature, MirIntrinsic, MirLocal,
-    MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
-    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind,
-    MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
-    ValidatedMir,
+    MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
+    MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
+    MirParamMode, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind,
+    MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -67,6 +67,10 @@ pub struct DeviceRoute {
     /// kernels and admitted whole-call entries. Calls to them lower to
     /// [`crate::abi::device::DEVICE_CALL`]; their bodies are skipped.
     pub dispatch_targets: FxHashSet<MirFunctionId>,
+    /// Why a declared kernel is absent from `dispatch_targets`, by program function ID, as
+    /// the device session recorded it. A host call to such a kernel is refused with this
+    /// reason rather than an anonymous shader-function gap.
+    pub declined: FxHashMap<MirFunctionId, String>,
 }
 
 /// Internal classification of a diagnostic shape before assigning its public gap category.
@@ -126,6 +130,10 @@ pub struct ClifCapability<'a> {
     signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
     /// Source identities implemented by any function in the program, even outside the filter.
     function_sources: FxHashSet<DefId>,
+    /// Functions whose signature has an omittable (`optional`) parameter. Lowering infers which
+    /// of their parameters receive none from direct calls only, so taking one as a function
+    /// value is refused.
+    omittable: FxHashSet<MirFunctionId>,
     /// `Some` filters functions to the static reachable set; `None` inspects all functions.
     /// This filter does not restrict program-wide source and conversation-type collection.
     reachable: Option<FxHashSet<MirFunctionId>>,
@@ -146,6 +154,8 @@ pub struct ClifCapability<'a> {
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
     /// (see `lower::bit_pattern_admitted`); a conversion outside one is a gap.
     bit_pattern_ok: bool,
+    /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
+    patterns: crate::lower::PatternFacts,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -269,6 +279,28 @@ pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
 }
 
 impl<'a> ClifCapability<'a> {
+    /// The gap shape for a reachable compute-shader function the host would have to lower.
+    ///
+    /// With a device route, the function is a kernel the session did not take as a
+    /// dispatch target: the shape names it and carries the session's reason when one was
+    /// recorded. Without a route, or without an interner to name it, the shape stays the
+    /// generic `shader function`.
+    fn shader_function_shape(&self, function: &MirFunction) -> String {
+        let Some(device) = self.device else {
+            return "shader function".to_owned();
+        };
+        let name = match (function.name, self.interner) {
+            (Some(name), Some(interner)) => format!(" `{}`", interner.resolve(name)),
+            _ => String::new(),
+        };
+        match device.declined.get(&function.id) {
+            Some(reason) => {
+                format!("shader function{name} was not admitted to the device: {reason}")
+            }
+            None => format!("shader function{name} was not admitted to the device"),
+        }
+    }
+
     /// Start with no gaps and no reachability filter; program-wide identities are filled later.
     /// `interner` names provider routes when supplied; `None` keeps the generic decline shape.
     /// `device` admits bridge-backed device shapes; `None` keeps them policy refusals.
@@ -282,12 +314,14 @@ impl<'a> ClifCapability<'a> {
             types,
             signatures,
             function_sources: FxHashSet::default(),
+            omittable: FxHashSet::default(),
             reachable: None,
             device,
             interner,
             sermo_handles: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
+            patterns: crate::lower::PatternFacts::default(),
         }
     }
 
@@ -311,7 +345,19 @@ impl<'a> ClifCapability<'a> {
             .iter()
             .filter_map(|function| function.source)
             .collect();
+        self.omittable = program
+            .functions
+            .iter()
+            .filter(|function| {
+                function
+                    .source
+                    .and_then(|source| self.signatures.get(&source))
+                    .is_some_and(|signature| signature.params.iter().any(|param| param.optional))
+            })
+            .map(|function| function.id)
+            .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
         if self.gaps.is_empty() {
             Lowerability::Capable
@@ -370,16 +416,20 @@ impl<'a> ClifCapability<'a> {
                     .is_none()
                     .then(|| Gap::Subset("byte buffer value".to_owned()))
             }
-            Type::Array(element) | Type::BoundedArray { element, .. } | Type::Cursor(element) => {
-                self.type_gap(MirType::semantic(*element))
-            }
+            // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
+            // The vector arm below computes the same gap but belongs to the tensor family, so
+            // the domains stay separate arms.
+            #[allow(clippy::match_same_arms)]
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::Cursor(element)
+            | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
             Type::Map(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::Queue(_)
-            | Type::BoundedQueue { .. }
+            Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
             | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
@@ -420,21 +470,26 @@ impl<'a> ClifCapability<'a> {
             ))
             .then(|| Gap::Subset("interval value".to_owned())),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
+            // The object route has no device session for tensor handles; retain the value family
+            // in this policy refusal instead of lumping it in with other device payloads.
+            // A vector element of dense scalar lanes is also carried (boxed vectors), so a
+            // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
-                // The bridge stores dense cells keyed by the element's backing kind;
-                // an element without one (boxed, record, vector lanes) keeps the refusal.
-                crate::lower::dense_kind_code(self.types, *element)
-                    .is_none()
-                    .then(|| Gap::Policy("device value".to_owned()))
+                (crate::lower::tensor_kind_code(self.types, *element).is_none()
+                    && crate::lower::dense_vector_lanes(self.types, *element).is_none())
+                .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
-            Type::Tensor(..)
-            | Type::Matrix(..)
-            | Type::Sparsa(..)
-            | Type::Atomic(_)
-            | Type::TensorEdgePolicy(_) => Some(Gap::Policy("device value".to_owned())),
+            Type::Tensor(..) => Some(Gap::Policy(
+                "device value (tensor): conversion requires the device bridge".to_owned(),
+            )),
+            Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
+                Some(Gap::Policy("device value".to_owned()))
+            }
+            Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
+            Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(_)) => None,
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
             _ => Some(Gap::Subset("unsupported type".to_owned())),
         }
@@ -593,9 +648,9 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
-    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`numerus`,
-    /// `fractus`, `bivalens`, `textus`), the two list replies (`lista<b8>`,
-    /// `lista<textus>`), open data, and the two epoch forms (`vacuum` drain,
+    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`number`,
+    /// `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
+    /// `list<text>`), open data, and the two epoch forms (`vacuum` drain,
     /// `instans`); every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
         conversion.store.is_none()
@@ -679,9 +734,10 @@ impl<'a> ClifCapability<'a> {
             MirAggregateKind::Tensor => {
                 (self.device.is_none()).then(|| Gap::Policy("device construction".to_owned()))
             }
-            MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
-                Some(Gap::Policy("device construction".to_owned()))
+            MirAggregateKind::SparseTensor => {
+                Some(Gap::Policy("sparse tensor construction".to_owned()))
             }
+            MirAggregateKind::Matrix => Some(Gap::Policy("device construction".to_owned())),
         }
     }
 
@@ -750,7 +806,27 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion) if self.sermo_materialization(conversion)
         );
-        renders_text || sermo_materialization || numeric || sequence || type_check || set_to_list
+        // EDGE: `let T x ↤ narrowed` after a `not is none` test converts a struct onto its own
+        // type; the record handle passes through unchanged, exactly as a plain copy does.
+        let struct_identity = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && self.resolve_alias(conversion.source_ty.semantic_id())
+                        == self.resolve_alias(conversion.target_ty.semantic_id())
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
+        renders_text
+            || sermo_materialization
+            || numeric
+            || sequence
+            || type_check
+            || set_to_list
+            || struct_identity
     }
 
     /// Admit the implemented boxing/unboxing routes for open data, not every type coercion.
@@ -785,7 +861,7 @@ impl<'a> ClifCapability<'a> {
                         Type::Map(..)
                     )
         );
-        // A leaf opener is typed `valor` in HIR while the operand keeps its
+        // A leaf opener is typed `value` in HIR while the operand keeps its
         // own scalar representation, so the `SermoSetOpener` conversion is an
         // identity at the type table. It boxes the payload the shims read, so
         // it is not the open-data gap the list and map conversions name.
@@ -801,9 +877,26 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // A json document read as `valor` shares its box: `valor` accepts every document, so
-        // the conversion checks nothing (the reverse, `valor ↦ json`, validates the document).
-        let json_as_valor = matches!(
+        // A `value` or `json` document decoded as a struct: the emitter walks the target's
+        // fields with the interpreter's missing-field policy (a `json` origin fails on a missing
+        // required field); `valor` structs of collections use the dedicated decoder in the
+        // store lowering.
+        let open_struct = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor | Primitive::Json)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
+        // A json document read as `value` shares its box: `value` accepts every document, so
+        // the conversion checks nothing (the reverse, `value ↦ json`, validates the document).
+        let json_as_value = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -818,8 +911,8 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Valor)
                     )
         );
-        // `valor ↦ lista<valor>` copies the document's list; the runner's element extraction
-        // onto `valor` is the identity, so no element is checked. Other element types extract
+        // `value ↦ list<value>` copies the document's list; the runner's element extraction
+        // onto `value` is the identity, so no element is checked. Other element types extract
         // (and may fail) one element at a time, which has no native route yet.
         let open_list = matches!(
             intrinsic,
@@ -840,8 +933,46 @@ impl<'a> ClifCapability<'a> {
                             )
                     )
         );
-        // `valor ↦ json` checks the document (object root, finite numbers) and shares its box.
-        let valor_as_json = matches!(
+        // `value ↦ list<b8>` reads a list of byte values into a fresh byte list; every other
+        // payload, and every element outside the byte range, is the conversion's failure.
+        let open_bytes = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Array(element)
+                            if matches!(
+                                self.types.get(self.resolve_alias(*element)),
+                                Type::Bits(BitsWidth::B8)
+                            )
+                    )
+        );
+        // A struct read as `json` becomes an object of its fields; the lowering declines a field of
+        // a kind it does not build.
+        let struct_as_json = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json)
+                    )
+        );
+        // `value ↦ json` checks the document (object root, finite numbers) and shares its box.
+        let value_as_json = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -856,7 +987,15 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json)
                     )
         );
-        open_data || open_identity || json_as_valor || valor_as_json || open_map || open_list
+        open_data
+            || open_identity
+            || json_as_value
+            || value_as_json
+            || open_map
+            || open_struct
+            || open_list
+            || open_bytes
+            || struct_as_json
     }
 
     /// Operation-level collection allowlist; operand-specific constraints may still decline late.
@@ -916,6 +1055,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Minimum
                 | MirCollectionOp::Maximum
                 | MirCollectionOp::Approximate
+                | MirCollectionOp::Atan2
                 | MirCollectionOp::ArgMax
                 | MirCollectionOp::ArgMin
                 | MirCollectionOp::ScalarMath(_)
@@ -995,7 +1135,8 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
-        self.bit_pattern_ok = crate::lower::bit_pattern_admitted(self.types, function);
+        self.bit_pattern_ok =
+            crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
             && !reachable.contains(&function.id)
         {
@@ -1027,21 +1168,15 @@ impl MirVisitor for ClifCapability<'_> {
             }
             return;
         }
-        // An `optional` parameter is lowered as a plain one whose omitted
-        // calls either inline a default (coalesce) or pass none under the
-        // parameter's own type (bare `optional`); the callee's none-tolerant
-        // reads have no native lowering, so the function declines by name.
-        if let Some(source) = function.source
-            && let Some(signature) = self.signatures.get(&source)
-            && signature.params.iter().any(|param| param.optional)
-        {
-            self.record(Gap::Subset("optional parameter omission".to_owned()));
-        }
+        // An `optional` parameter's omitted calls either inline a default (coalesce), so the
+        // slot only receives values, or pass none under the parameter's own type (bare
+        // `optional`). Lowering holds a parameter some direct call passes none-like as an
+        // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
             self.record(Gap::Subset("failable generator function".to_owned()));
         }
         if function.shader_stage.is_some() {
-            self.record(Gap::Policy("shader function".to_owned()));
+            self.record(Gap::Policy(self.shader_function_shape(function)));
         }
         self.check_type(function.return_ty);
         if let Some(error_ty) = function.error_ty {
@@ -1122,6 +1257,11 @@ impl MirVisitor for ClifCapability<'_> {
         {
             self.record(gap);
         }
+        if let MirOperand::Constant(MirConstant::Function(id)) = operand
+            && self.omittable.contains(id)
+        {
+            self.record(Gap::Subset("optional parameter omission".to_owned()));
+        }
         radix_mir::visit::walk_operand(self, operand);
     }
 
@@ -1198,14 +1338,13 @@ impl MirVisitor for ClifCapability<'_> {
         // A provider call is a host delegation this target has no implementation route for;
         // the decline names the exact provider identity when the owning interner is supplied,
         // so a remaining refusal is identifiable without the MIR dump.
-        // The `processus::argv` kernel provider is the exception on a device route: the bridge
-        // serves it from the captured program arguments, as the interpreter does.
-        let device_argv = self.device.is_some()
-            && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
-                    && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
+        // The `processus::argv` kernel provider is served by either the runtime or the device
+        // bridge from the captured program arguments, as the interpreter does.
+        let process_argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
+            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
         if let MirIntrinsic::Provider(provider) = &call.intrinsic
-            && !device_argv
+            && !process_argv
         {
             let shape = match self.interner {
                 Some(interner) => {
@@ -1217,7 +1356,7 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        if device_argv {
+        if process_argv {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1225,8 +1364,8 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Bridge-backed device operations: the tensor collection trio, a byte image decoded
-        // to a tensor, checked shape obligations. A route is required, and the shape-check descriptor encoding has
+        // Bridge-backed device operations: the tensor collection operations, a byte image decoded
+        // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
         // reduction declarations are not host operations here: a whole-call wrapper is
         // itself a dispatch target (its body skipped above), and anything else keeps
@@ -1236,11 +1375,38 @@ impl MirVisitor for ClifCapability<'_> {
                 &call.intrinsic,
                 MirIntrinsic::Collection(
                     MirCollectionOp::TensorCreate
+                        | MirCollectionOp::TensorFlatten
+                        | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorFill
+                        | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorAdd
+                        | MirCollectionOp::TensorSub
+                        | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorMatMul
                 )
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::flat_tensor_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_array_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::bytes_tensor_conversion(
                         self.types,
@@ -1256,6 +1422,18 @@ impl MirVisitor for ClifCapability<'_> {
                 radix_mir::visit::walk_runtime_call(self, call);
                 return;
             }
+        }
+        // A plain device handled block takes a failable kernel's fault at the call, so its
+        // enter/exit markers are bookkeeping on this target, like the eligibility markers;
+        // the synchronizing delivery point completes queued work through the bridge. An
+        // omnia region queues faults for its handler, which this host half does not
+        // implement, so it stays a named gap.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::DeviceBlock(op) if !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
+        ) {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
         }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
         // The conversion predicate recognizes only reply shapes with a lowering path; other
@@ -1274,6 +1452,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
+                    | MirIntrinsic::ReadLine
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
                     | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
@@ -1457,6 +1636,20 @@ pub fn classify_clif_reachable(
 #[must_use]
 pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerability {
     ClifCapability::new(types, &FxHashMap::default(), None, None).classify_program(program)
+}
+
+/// Classify a fixture program with caller-supplied types and an embedder device route.
+///
+/// This is the device-bridge companion to [`classify_with_types`], for fixtures that pin
+/// tensor construction, collection operations and other bridge-backed shapes. The route's
+/// dispatch targets are empty unless the fixture explicitly models dispatched functions.
+#[must_use]
+pub fn classify_with_types_and_device(
+    program: &MirProgram,
+    types: &TypeTable,
+    device: &DeviceRoute,
+) -> Lowerability {
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device)).classify_program(program)
 }
 
 /// Classify every function with caller-supplied types and the interner owning the program's

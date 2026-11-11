@@ -90,7 +90,7 @@ fn struct_def(node: &AnalyzedProgramNode, expression: &HirExpression) -> DefId {
 }
 
 #[test]
-fn praefixum_link_evaluates_imported_constant() {
+fn prefix_link_evaluates_imported_constant() {
     let dir = test_temp_dir("praefixum-link-const");
     let dir = dir.as_ref();
     write(dir, "consts.fab", CONSTS);
@@ -107,7 +107,7 @@ fn praefixum_link_evaluates_imported_constant() {
 }
 
 #[test]
-fn praefixum_link_evaluates_imported_call() {
+fn prefix_link_evaluates_imported_call() {
     let dir = test_temp_dir("praefixum-link-call");
     let dir = dir.as_ref();
     write(dir, "consts.fab", CONSTS);
@@ -124,7 +124,7 @@ fn praefixum_link_evaluates_imported_call() {
 }
 
 #[test]
-fn praefixum_link_evaluates_chained_comptime_modules() {
+fn prefix_link_evaluates_chained_comptime_modules() {
     let dir = test_temp_dir("praefixum-link-chain");
     let dir = dir.as_ref();
     write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
@@ -149,7 +149,7 @@ fn praefixum_link_evaluates_chained_comptime_modules() {
 }
 
 #[test]
-fn praefixum_link_exported_comptime_feeds_ordinary_constant() {
+fn prefix_link_exported_comptime_feeds_ordinary_constant() {
     let dir = test_temp_dir("praefixum-link-exported-feeds-const");
     let dir = dir.as_ref();
     write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
@@ -177,7 +177,7 @@ fn praefixum_link_exported_comptime_feeds_ordinary_constant() {
 /// as non-constant. Success is the assertion — no walk into function bodies
 /// for the local `X` exists in this file.
 #[test]
-fn praefixum_link_exported_comptime_feeds_block_constant() {
+fn prefix_link_exported_comptime_feeds_block_constant() {
     let dir = test_temp_dir("praefixum-link-block-const");
     let dir = dir.as_ref();
     write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
@@ -202,7 +202,7 @@ fn praefixum_link_exported_comptime_feeds_block_constant() {
 }
 
 #[test]
-fn praefixum_link_carried_provider_holds_evaluated_constant() {
+fn prefix_link_carried_provider_holds_evaluated_constant() {
     let dir = test_temp_dir("praefixum-link-carried-provider");
     let dir = dir.as_ref();
     write(dir, "consts.fab", CONSTS);
@@ -243,7 +243,7 @@ fn praefixum_link_carried_provider_holds_evaluated_constant() {
 }
 
 #[test]
-fn praefixum_link_imported_callee_that_prints_is_forbidden() {
+fn prefix_link_imported_callee_that_prints_is_forbidden() {
     let dir = test_temp_dir("praefixum-link-effect");
     let dir = dir.as_ref();
     write(
@@ -270,7 +270,7 @@ fn praefixum_link_imported_callee_that_prints_is_forbidden() {
 }
 
 #[test]
-fn praefixum_link_endless_imported_callee_hits_the_step_limit() {
+fn prefix_link_endless_imported_callee_hits_the_step_limit() {
     let dir = test_temp_dir("praefixum-link-step");
     let dir = dir.as_ref();
     write(
@@ -291,7 +291,7 @@ fn praefixum_link_endless_imported_callee_hits_the_step_limit() {
 }
 
 #[test]
-fn praefixum_link_library_import_is_unavailable() {
+fn prefix_link_library_import_is_unavailable() {
     let dir = test_temp_dir("praefixum-link-library");
     let dir = dir.as_ref();
     write(
@@ -308,7 +308,7 @@ fn praefixum_link_library_import_is_unavailable() {
 }
 
 #[test]
-fn praefixum_link_module_without_imports_is_untouched() {
+fn prefix_link_module_without_imports_is_untouched() {
     let dir = test_temp_dir("praefixum-link-local");
     let dir = dir.as_ref();
     write(
@@ -323,7 +323,7 @@ fn praefixum_link_module_without_imports_is_untouched() {
 }
 
 #[test]
-fn praefixum_link_imported_genus_result_is_the_importers_own() {
+fn prefix_link_imported_type_result_is_the_importers_own() {
     let dir = test_temp_dir("praefixum-link-genus");
     let dir = dir.as_ref();
     write(
@@ -395,7 +395,7 @@ fn praefixum_link_imported_genus_result_is_the_importers_own() {
 }
 
 #[test]
-fn praefixum_link_method_call_evaluates_to_literal() {
+fn prefix_link_method_call_evaluates_to_literal() {
     let dir = test_temp_dir("praefixum-link-method-literal");
     let dir = dir.as_ref();
     write(
@@ -416,7 +416,7 @@ fn praefixum_link_method_call_evaluates_to_literal() {
 }
 
 #[test]
-fn praefixum_link_method_that_prints_is_forbidden() {
+fn prefix_link_method_that_prints_is_forbidden() {
     let dir = test_temp_dir("praefixum-link-method-effect");
     let dir = dir.as_ref();
     write(
@@ -446,7 +446,7 @@ fn praefixum_link_method_that_prints_is_forbidden() {
 /// the method home is `a` by receiver `DefId` and `b`'s different `get` body
 /// (which would add 100) must not contaminate the evaluation.
 #[test]
-fn praefixum_link_method_homonym_genus_evaluates_in_its_own_home() {
+fn prefix_link_method_homonym_type_evaluates_in_its_own_home() {
     let dir = test_temp_dir("praefixum-link-homonym-genus");
     let dir = dir.as_ref();
     write(
@@ -475,7 +475,7 @@ fn praefixum_link_method_homonym_genus_evaluates_in_its_own_home() {
 /// `a.Box.get` is pure, so a site on `a.Box` evaluates and a site on `b.Box`
 /// is refused as forbidden.
 #[test]
-fn praefixum_link_method_homonym_genus_effect_is_its_own() {
+fn prefix_link_method_homonym_type_effect_is_its_own() {
     let a_source = "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n";
     let b_source = "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        print 7\n        return self.n\n    }\n}\n";
     let main_source = |home: &str| {
@@ -510,7 +510,7 @@ fn praefixum_link_method_homonym_genus_effect_is_its_own() {
 /// supplies no library bodies, so the site is refused as unavailable; the
 /// evaluated-4.0 arm stays asserted for the day bodies are supplied.
 #[test]
-fn praefixum_link_library_callee_evaluates_or_is_unavailable() {
+fn prefix_link_library_callee_evaluates_or_is_unavailable() {
     let dir = test_temp_dir("praefixum-link-library-callee");
     let dir = dir.as_ref();
     write(

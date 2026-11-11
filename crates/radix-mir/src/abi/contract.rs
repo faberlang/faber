@@ -1,10 +1,10 @@
 //! Shared launch contracts and builtin dependencies for MIR kernel signatures.
 //!
-//! Reads a function together with its owning validation type/layout tables and, for named
-//! parameters, its interner. Queries produce collection-operation shape facts or ordered builtin
-//! lists; `apply_collection_op_contract` updates a caller-owned signature's launch geometry and,
-//! for whole-tensor reductions, its primary output count. MIR and the validation context remain
-//! read-only.
+//! Reads a function together with its owning validation type/layout tables and, where source
+//! parameter names are needed for reflection, its interner. Queries produce collection-operation
+//! shape facts or ordered builtin lists; `apply_collection_op_contract` updates a caller-owned
+//! signature's launch geometry and, for whole-tensor reductions, its primary output count. MIR and
+//! the validation context remain read-only.
 //!
 //! The collection scan selects the first resolvable supported operation in stored statement order;
 //! it is not whole-body validation or evidence of backend availability. Some unresolved operands
@@ -29,11 +29,12 @@ use crate::{
 use radix_lexer::Interner;
 use radix_types::NumericWidth;
 
+use crate::tensor_type::Dim;
+
 use super::{
-    ERR_KERNEL_BUILTIN_DUPLICATE_NAME, ERR_KERNEL_BUILTIN_UNKNOWN_NAME, MirAbiError,
-    MirKernelBufferBindingKind, MirKernelBuiltin, MirKernelBuiltinInput, MirKernelDispatchSize,
-    MirKernelResourceAccess, MirKernelShaderAccess, MirKernelSignature, MirWorkgroupSize,
-    device_view_element_count, require_u32_index,
+    ERR_KERNEL_BUILTIN_DUPLICATE_NAME, MirAbiError, MirKernelBufferBindingKind, MirKernelBuiltin,
+    MirKernelBuiltinInput, MirKernelDispatchSize, MirKernelResourceAccess, MirKernelShaderAccess,
+    MirKernelSignature, MirWorkgroupSize, device_view_element_count, require_u32_index,
 };
 
 /// Merge parameter and runtime-call builtin requirements in first-seen order.
@@ -618,7 +619,7 @@ fn filum_declaration_launch_facts(
             let MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(filum),
+                        intrinsic: MirIntrinsic::FilumReduce(thread),
                         args,
                         ..
                     },
@@ -629,7 +630,7 @@ fn filum_declaration_launch_facts(
             };
             // The grid form has its own plan and launch split; it never
             // takes the declared sum's launch facts.
-            if filum.form != crate::MirFilumForm::Declared {
+            if thread.form != crate::MirFilumForm::Declared {
                 continue;
             }
             let Some(MirOperand::Place(place)) = args.first() else {
@@ -645,7 +646,7 @@ fn filum_declaration_launch_facts(
                 continue;
             };
             let length = device_view_element_count(param.ty, validation)?;
-            return Ok(Some((filum.lane_width, length)));
+            return Ok(Some((thread.lane_width, length)));
         }
     }
     Ok(None)
@@ -723,12 +724,13 @@ pub fn collection_op_contract(
                     }
                 }
                 MirCollectionOp::TensorTranspose => {
-                    if runtime_transpose_is_matmul_rhs(function, destination.as_ref(), validation) {
-                        // A run-time transpose consumed as the resident RHS of
-                        // a matmul is a view, not an independently dispatched
-                        // transpose kernel. Let the later matmul contract own
-                        // the launch geometry; the Metal recipe reads the
-                        // physical operand's axis extents in transposed order.
+                    if transpose_is_resident_matmul_rhs(function, destination.as_ref(), validation)
+                    {
+                        // A transpose consumed as the resident RHS of a matmul
+                        // is a view, not an independently dispatched transpose
+                        // kernel. Let the later matmul contract own the launch
+                        // geometry; the recipe reads the physical operand
+                        // out-major, its axis extents in transposed order.
                         continue;
                     }
                     if let Some(contract) = transpose_contract(function, args, validation)? {
@@ -799,10 +801,10 @@ pub fn collection_op_contract(
     Ok(None)
 }
 
-/// Whether a run-time transpose result is consumed as the whole right operand
-/// of a matmul. Such a transpose is a resident view whose dispatch belongs to
-/// the matmul rather than a separately materialized transpose kernel.
-fn runtime_transpose_is_matmul_rhs(
+/// Whether a transpose result is a resident view (`crate::resident_transpose`): the whole right
+/// operand of one matmul over a kernel parameter. Its dispatch belongs to the matmul rather than
+/// a separately materialized transpose kernel, whether its extents are literal or run-time.
+fn transpose_is_resident_matmul_rhs(
     function: &MirFunction,
     destination: Option<&MirPlace>,
     validation: &MirValidationContext<'_>,
@@ -810,77 +812,10 @@ fn runtime_transpose_is_matmul_rhs(
     let Some(destination) = destination else {
         return false;
     };
-    if !destination.projections.is_empty() {
-        return false;
-    }
-    let MirPlaceBase::Temp(temp) = destination.base else {
-        return false;
-    };
-    let is_matmul_rhs = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .any(|statement| {
-            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
-                return false;
-            };
-            if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) {
-                return false;
-            }
-            matches!(
-                call.args.get(1),
-                Some(MirOperand::Temp(rhs)) if *rhs == temp
-            ) || matches!(
-                call.args.get(1),
-                Some(MirOperand::Place(place))
-                    if place.projections.is_empty()
-                        && place.base == MirPlaceBase::Temp(temp)
-            )
-        });
-    if !is_matmul_rhs {
-        return false;
-    }
-    let source_is_parameter = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .find_map(|statement| {
-            let MirStatementKind::RuntimeCall {
-                destination: Some(destination),
-                call: MirRuntimeCall { args, .. },
-                ..
-            } = &statement.kind
-            else {
-                return None;
-            };
-            if destination.base != MirPlaceBase::Temp(temp) || !destination.projections.is_empty() {
-                return None;
-            }
-            let [MirOperand::Place(source)] = args.as_slice() else {
-                return None;
-            };
-            if !source.projections.is_empty() {
-                return None;
-            }
-            match source.base {
-                MirPlaceBase::Local(local) => {
-                    Some(function.params.iter().any(|param| param.local == local))
-                }
-                MirPlaceBase::Temp(_) => Some(false),
-            }
-        })
-        .unwrap_or(false);
-    if !source_is_parameter {
-        return false;
-    }
-    crate::local_ty::operand_ty(function, &MirOperand::Temp(temp))
-        .and_then(|ty| crate::tensor_type::tensor_dims(ty, validation).ok())
-        .is_some_and(|dims| {
-            dims.len() == 2
-                && dims
-                    .iter()
-                    .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
-        })
+    destination.projections.is_empty()
+        && crate::resident_transpose::resident_transposes(function, validation)
+            .iter()
+            .any(|resident| destination.base == MirPlaceBase::Temp(resident.temp))
 }
 
 /// Resolve a dense matmul grid or a runtime marker from the first two operand types.
@@ -1438,40 +1373,63 @@ fn batched_attention_contract(
     // the seq const (which may be the N+1 conversation position on a
     // dense continuation while the step itself is a single decode row).
     let step_rows = if is_projection {
-        projection_step_rows(function, args, validation, hidden)?
+        Some(projection_step_rows(function, args, validation, hidden)?)
     } else {
-        seq
+        None
     };
     let output_ty = destination
         .and_then(crate::read_analysis::place_local_base)
         .and_then(|local| crate::local_ty::local_ty(function, local))
         .ok_or_else(|| MirAbiError::new("batched attention output has no typed local"))?;
-    let output_dims =
-        crate::tensor_type::tensor_literal_dims(output_ty, validation).map_err(MirAbiError::new)?;
+    let seq_dim = if let Some(rows) = step_rows {
+        rows
+    } else if matches!(
+        kind,
+        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor
+    ) {
+        attention_query_rows_dim(function, args, validation).unwrap_or(Dim::Literal(seq))
+    } else {
+        Dim::Literal(seq)
+    };
+    // Runtime row shapes are resolved from the call's TensorAxisExtent; the
+    // plan retains a positive placeholder only for its static structural facts.
+    let plan_seq = match seq_dim {
+        Dim::Literal(rows) => rows,
+        Dim::Runtime => 1,
+    };
     let expected = match kind {
-        crate::kernel_plan::BatchedAttentionKind::ProjectionQ
-        | crate::kernel_plan::BatchedAttentionKind::ProjectionK
+        crate::kernel_plan::BatchedAttentionKind::ProjectionQ => vec![
+            Dim::Literal(kv_heads),
+            Dim::Literal(q_per_kv),
+            seq_dim,
+            Dim::Literal(head_dim),
+        ],
+        crate::kernel_plan::BatchedAttentionKind::ProjectionK
         | crate::kernel_plan::BatchedAttentionKind::ProjectionV => {
-            // Keep Q explicit as [kv_group, query_head, M, head_dim]
-            // even when the physical projection has one contiguous head
-            // axis. The sentinel and context contract depend on this rank-4
-            // view, so no emitter may flatten the GQA mapping implicitly.
-            if matches!(kind, crate::kernel_plan::BatchedAttentionKind::ProjectionQ) {
-                vec![kv_heads, q_per_kv, step_rows, head_dim]
-            } else {
-                vec![kv_heads, step_rows, head_dim]
-            }
+            vec![Dim::Literal(kv_heads), seq_dim, Dim::Literal(head_dim)]
         }
         crate::kernel_plan::BatchedAttentionKind::Scores
-        | crate::kernel_plan::BatchedAttentionKind::Softmax => {
-            vec![kv_heads, q_per_kv, seq, seq]
+        | crate::kernel_plan::BatchedAttentionKind::Softmax => vec![
+            Dim::Literal(kv_heads),
+            Dim::Literal(q_per_kv),
+            Dim::Literal(seq),
+            Dim::Literal(seq),
+        ],
+        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor => {
+            vec![seq_dim, Dim::Literal(hidden)]
         }
-        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor => vec![seq, hidden],
     };
+    let output_dims =
+        crate::tensor_type::tensor_dims(output_ty, validation).map_err(MirAbiError::new)?;
     if output_dims != expected {
-        return Err(MirAbiError::new(format!(
-            "batched attention {kind:?} output dims {output_dims:?} do not match {expected:?}"
-        )));
+        let detail = format!("{kind:?} output dims {output_dims:?}, expected {expected:?}");
+        return Err(MirAbiError::with_detail(
+            format!(
+                "batched attention {kind:?} output dims {output_dims:?} do not match {expected:?}"
+            ),
+            "mir_batched_attention_output_dims_mismatch",
+            detail,
+        ));
     }
     let layout = if is_projection {
         Some(packed_layout_from_operand(
@@ -1494,15 +1452,26 @@ fn batched_attention_contract(
     } else {
         0
     };
-    let output_elements = expected.iter().try_fold(1u64, |product, dim| {
-        product
-            .checked_mul(*dim)
-            .ok_or_else(|| MirAbiError::new("batched attention output size overflow"))
-    })?;
-    // Expand only the enabled single-row launch domain. The logical destination shape was
-    // checked above and must remain unpadded for buffer sizing and subsequent attention steps.
+    let runtime_shape = expected.iter().any(|dim| matches!(dim, Dim::Runtime));
+    let output_elements = if runtime_shape {
+        crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+    } else {
+        expected.iter().try_fold(1u64, |product, dim| {
+            let Dim::Literal(dim) = dim else {
+                return Err(MirAbiError::new(
+                    "batched attention output shape is not literal",
+                ));
+            };
+            product
+                .checked_mul(*dim)
+                .ok_or_else(|| MirAbiError::new("batched attention output size overflow"))
+        })?
+    };
+    // Expand only the enabled single-row launch domain. Runtime row counts
+    // retain the ordinary tiled body; their call-time size is not assumed to
+    // be one merely because the plan stores a structural placeholder.
     let output_elements = if is_projection
-        && step_rows == 1
+        && step_rows == Some(Dim::Literal(1))
         && crate::device_program_plans::DECODE_GEMV_SELECTION_ENABLED
     {
         output_elements
@@ -1515,7 +1484,7 @@ fn batched_attention_contract(
         kind,
         kv_heads,
         q_per_kv,
-        seq: step_rows,
+        seq: plan_seq,
         head_dim,
         hidden,
         layout,
@@ -1562,7 +1531,7 @@ fn projection_step_rows(
     args: &[MirOperand],
     validation: &MirValidationContext<'_>,
     hidden: u64,
-) -> Result<u64, MirAbiError> {
+) -> Result<Dim, MirAbiError> {
     let Some(input_ty) = args
         .first()
         .and_then(|arg| crate::local_ty::operand_ty(function, arg))
@@ -1571,25 +1540,39 @@ fn projection_step_rows(
             "batched projection requires a rank-2 input tensor",
         ));
     };
-    let dims =
-        crate::tensor_type::tensor_literal_dims(input_ty, validation).map_err(MirAbiError::new)?;
+    let dims = crate::tensor_type::tensor_dims(input_ty, validation).map_err(MirAbiError::new)?;
     if dims.len() != 2 {
         return Err(MirAbiError::new(
             "batched projection input must be rank-2 [M, hidden]",
         ));
     }
-    if dims[0] == 0 {
+    if dims[0] == Dim::Literal(0) {
         return Err(MirAbiError::new(
             "batched projection row count must be non-zero",
         ));
     }
-    if dims[1] != hidden {
+    if dims[1] != Dim::Literal(hidden) {
         return Err(MirAbiError::new(format!(
-            "batched projection input hidden {} does not match axis {hidden}",
+            "batched projection input hidden {:?} does not match axis {hidden}",
             dims[1]
         )));
     }
     Ok(dims[0])
+}
+
+/// Recover the query-row dimension for fused context attention. The rank-4
+/// query layout is `[kv_heads, q_per_kv, rows, head_dim]`; unknown/missing
+/// operands leave the call's explicit sequence constant authoritative.
+fn attention_query_rows_dim(
+    function: &MirFunction,
+    args: &[MirOperand],
+    validation: &MirValidationContext<'_>,
+) -> Option<Dim> {
+    let ty = args
+        .first()
+        .and_then(|arg| crate::local_ty::operand_ty(function, arg))?;
+    let dims = crate::tensor_type::tensor_dims(ty, validation).ok()?;
+    (dims.len() == 4).then_some(dims[2])
 }
 
 /// Read a signed nonnegative or unsigned constant at `index`; missing/noninteger values error.
@@ -1812,11 +1795,10 @@ fn reduction_workgroup_x(length: u64) -> u32 {
     u32::try_from(next.min(256)).unwrap_or(256)
 }
 
-/// Describe an already-validated index parameter as a builtin input.
+/// Describe the positional index parameter as a global invocation X input.
 ///
-/// A recognized name selects its builtin; absent interner/name or unknown spelling falls back
-/// to global invocation X. No `u32` check or duplicate check is done on this single-index path.
-/// Source names are copied for reflection only; they do not become new symbol identities.
+/// Its position in the declared indexed-view form selects the invocation coordinate; its spelling
+/// is copied for reflection only and does not select a different builtin.
 pub(crate) fn builtin_input_for_index_param(
     index: &MirParam,
     interner: Option<&Interner>,
@@ -1824,41 +1806,38 @@ pub(crate) fn builtin_input_for_index_param(
     MirKernelBuiltinInput {
         local: index.local,
         source_name: param_source_name(index, interner),
-        builtin: interner
-            .and_then(|interner| named_builtin_for_param(index, interner))
-            .unwrap_or(MirKernelBuiltin::GlobalInvocationX),
+        builtin: MirKernelBuiltin::GlobalInvocationX,
         ty: index.ty,
     }
 }
 
-/// Resolve builtin parameters in declaration order, requiring scalar `u32` layouts.
+/// Resolve lane-mode parameters in declaration order as global invocation X inputs.
 ///
-/// Lane-mode parameters always mean global invocation X; other modes require a recognized name.
-/// Empty input gives an empty vector. The interner must own the parameter symbols.
+/// Non-lane parameters are not builtin parameters and are ignored. Lane parameters require scalar
+/// `u32` layouts; duplicate builtin identities, including two lane parameters, are refused. Empty
+/// input gives an empty vector. The interner must own the parameter symbols.
 ///
 /// # Errors
 ///
-/// Returns `MirAbiError` for missing/wrong layouts, unknown/missing names on non-lane parameters,
-/// or duplicate builtin identities, including two lane parameters. No partial list is returned.
+/// Returns `MirAbiError` for missing/wrong lane layouts or duplicate builtin identities. No partial
+/// list is returned.
 ///
 /// # Panics
 ///
 /// Panics if a resolved parameter symbol is outside `interner`; foreign in-range symbols are
 /// not detected. Layout lookup failures are returned as errors instead.
-pub(crate) fn builtin_inputs_for_named_params(
+pub(crate) fn builtin_inputs_for_lane_params(
     params: &[MirParam],
     validation: &MirValidationContext<'_>,
     interner: &Interner,
 ) -> Result<Vec<MirKernelBuiltinInput>, MirAbiError> {
     let mut inputs = Vec::new();
     for param in params {
+        if param.mode != MirParamMode::Lane {
+            continue;
+        }
         require_u32_index(param.ty, validation)?;
-        let builtin = if param.mode == MirParamMode::Lane {
-            MirKernelBuiltin::GlobalInvocationX
-        } else {
-            named_builtin_for_param(param, interner)
-                .ok_or_else(|| MirAbiError::new(ERR_KERNEL_BUILTIN_UNKNOWN_NAME))?
-        };
+        let builtin = MirKernelBuiltin::GlobalInvocationX;
         if inputs
             .iter()
             .any(|input: &MirKernelBuiltinInput| input.builtin == builtin)
@@ -1906,17 +1885,4 @@ pub(crate) fn param_source_name(param: &MirParam, interner: Option<&Interner>) -
     let name = param.name?;
     let interner = interner?;
     Some(interner.resolve(name).to_owned())
-}
-
-/// Resolve a parameter's interned spelling to a known builtin identity.
-///
-/// Unnamed parameters and unknown spellings return `None`; this ignores parameter mode and type.
-/// The caller must supply the owning interner; an out-of-range symbol panics during resolution.
-pub(crate) fn named_builtin_for_param(
-    param: &MirParam,
-    interner: &Interner,
-) -> Option<MirKernelBuiltin> {
-    param
-        .name
-        .and_then(|name| MirKernelBuiltin::from_spelling(interner.resolve(name)))
 }

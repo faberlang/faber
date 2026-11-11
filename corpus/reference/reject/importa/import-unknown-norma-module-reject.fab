@@ -9,6 +9,10 @@ related = ["importa"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PKG001:unknown_library_module"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `norma:nonexistent` names no

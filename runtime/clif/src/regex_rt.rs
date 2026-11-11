@@ -22,6 +22,10 @@ fn leak<T>(arena: *const super::Arena, value: T) -> *const T {
     arena.put(value)
 }
 
+fn leak_owned<T>(arena: *const super::Arena, value: T) -> *const T {
+    arena.put_drop(value)
+}
+
 /// # Safety
 ///
 /// `handle` is a regex handle returned by this module.
@@ -68,7 +72,7 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_compile(
     pattern: *const u8,
 ) -> *const RegexProgram {
     match RegexProgram::compile(&unsafe { text_of(pattern) }) {
-        Ok(compiled) => leak(arena, compiled),
+        Ok(compiled) => leak_owned(arena, compiled),
         Err(payload) => {
             if let Ok(mut slot) = REGEX_ERROR.lock() {
                 *slot = payload;
@@ -100,7 +104,7 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_literal(
     pattern: *const u8,
 ) -> *const RegexProgram {
     match RegexProgram::compile(&unsafe { text_of(pattern) }) {
-        Ok(compiled) => leak(arena, compiled),
+        Ok(compiled) => leak_owned(arena, compiled),
         Err(payload) => {
             exit_trap(
                 &format!("constant regex is invalid: {payload}"),
@@ -140,7 +144,7 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_find(
             arena,
             Present {
                 tag: TAG_MATCH,
-                bits: leak(arena, value) as i64,
+                bits: leak_owned(arena, value) as i64,
             },
         ),
         None => std::ptr::null(),
@@ -161,7 +165,7 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_find_all(
     let items: Vec<(i32, i64)> = unsafe { program(regex) }
         .find_all(&unsafe { text_of(text) })
         .into_iter()
-        .map(|value| (TAG_MATCH, leak(arena, value) as i64))
+        .map(|value| (TAG_MATCH, leak_owned(arena, value) as i64))
         .collect();
     list_new_from(arena, &items)
 }

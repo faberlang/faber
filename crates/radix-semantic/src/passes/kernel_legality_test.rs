@@ -194,32 +194,6 @@ fn unbounded_collections_and_text_are_rejected_as_parameters() {
 }
 
 #[test]
-fn a_u32_index_vector_parameter_feeding_gather_is_rejected() {
-    // Rule 12.3 has no carve-out: an unbounded `lista<u32>` is a host
-    // collection even when it feeds `tensor.gather`.
-    // `gather` takes `tensor<u32, [n]>`, so the `lista<u32>` parameter is a
-    // type error at the call (the legality pass never sees an exemption to
-    // grant); the same parameter unused is SEM008 in the test below.
-    let result = analyze_source(
-        r"
-@ nucleum
-@ publica
-functio pick(tf32[8, 4] table, lista<u32> ids) → tf32[1, 4] {
-    redde table.gather(ids)
-}
-",
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && err.issue() == Some("argument_type_mismatch")),
-        "expected argument_type_mismatch on the lista gather ids, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn an_index_vector_parameter_not_feeding_gather_is_still_rejected() {
     expect_kernel_error(
         r"
@@ -266,7 +240,7 @@ functio k() → textus {
 }
 
 #[test]
-fn a_genus_with_an_illegal_member_is_rejected() {
+fn a_record_with_an_illegal_member_is_rejected() {
     expect_kernel_error(
         r"
 genus Label {

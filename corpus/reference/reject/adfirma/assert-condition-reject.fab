@@ -9,6 +9,10 @@ related = ["proba", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:assert_condition_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # adfirma — the condition must be boolean

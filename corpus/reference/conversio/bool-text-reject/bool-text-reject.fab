@@ -10,6 +10,10 @@ related = ["↦", "bool"]
 locale = "en"
 no_expected = "traps-by-design"
 ruling = "2eecb23a"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bool-text-reject — a bare text ↦ bool aborts on an unknown word

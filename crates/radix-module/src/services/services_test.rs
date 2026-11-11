@@ -305,7 +305,7 @@ fn cmd_targets_discovery_includes_llvm_host() {
 }
 
 #[test]
-fn cmd_targets_keeps_faber_package_capabilities_off_radix_surface() {
+fn cmd_targets_keeps_faber_package_capabilities_off_sqrt_surface() {
     for (target, delegated_note) in [
         (crate::codegen::Target::MirFmir, "delegated to `faber build --target fmir-text`"),
         (
@@ -408,10 +408,16 @@ fn rust_runner_and_go_declare_the_n2_leaves() {
         crate::codegen::Target::HirRust,
         crate::codegen::Target::MirFmir,
         crate::codegen::Target::MirFmirBinary,
-        crate::codegen::Target::HirGo,
     ] {
         assert_eq!(target_leaves(target), Leaf::ALL, "{target} must declare N2 leaves");
     }
+    // Go deliberately declares only implemented runtime families; FS joins stdio, process,
+    // clock and entropy, while TCP/HTTP/WebSocket/machine remain fail-closed.
+    assert_eq!(
+        target_leaves(crate::codegen::Target::HirGo),
+        &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock, Leaf::Entropy],
+        "Go must declare its implemented N2 leaf families"
+    );
 }
 
 #[test]
@@ -533,7 +539,7 @@ fn diagnostics_check_reports_parse_record() {
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
 
-    assert!(output.contains("error[PARSE022] parse main.fab"));
+    assert!(output.contains("error[PARSE022:block_absent] parse main.fab"));
     assert!(output.contains("phase: parse"));
     assert!(output.contains("file: main.fab"));
     assert!(output.contains("span: "));
@@ -542,7 +548,7 @@ fn diagnostics_check_reports_parse_record() {
 }
 
 #[test]
-fn diagnostics_check_accepts_frontmatter_on_proba_source() {
+fn diagnostics_check_accepts_frontmatter_on_test_source() {
     // The corpus fixture is a real frontmatter-bearing source; the `.proba`
     // name exercises the adjacent test-manifest check surface.
     let source = include_str!("../../../../corpus/reference/keyword/proba/proba.fab");
@@ -648,7 +654,7 @@ fn diagnostics_check_rejects_undeclared_latin_keyword_in_grammar_position() {
     }));
 }
 
-/// Shared fixture: compiles the `add_one` nucleum and returns parsed reflection JSON.
+/// Shared fixture: compiles the `add_one` kernel and returns parsed reflection JSON.
 fn gpu_reflection_fixture() -> (String, serde_json::Value) {
     let source = r#"+++
 locale = "la"
@@ -1421,6 +1427,7 @@ fn shader_contract_source_vertex_entry_emits_wgsl_contract() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn shader_contract_source_vertex_entry_validates_with_naga() {
     let result = compile_shader_contract_source_fixture();
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -1435,6 +1442,7 @@ fn shader_contract_source_vertex_entry_validates_with_naga() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn shader_contract_source_vertex_entry_emits_validated_wgsl_through_cli_path() {
     let result = compile_shader_contract_source_fixture();
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -1549,7 +1557,7 @@ fn wgsl_text_source_vertex_entry_rejects_parameters() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
-fn wgsl_text_source_vertex_entry_rejects_non_vacuum_return() {
+fn wgsl_text_source_vertex_entry_rejects_non_void_return() {
     // The source body now lowers far enough for WGSL entry validation to report
     // the non-vacuum return directly.
     let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
@@ -2175,7 +2183,7 @@ functio bad_fragment(numerus x) → vacuum {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
-fn wgsl_text_source_fragment_entry_rejects_non_vacuum_return() {
+fn wgsl_text_source_fragment_entry_rejects_non_void_return() {
     let source = r#"+++
 locale = "la"
 +++
@@ -2267,6 +2275,7 @@ fn assert_wgsl_body_reads_uv(fixture: &str, name: &str, source: &str) {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn wgsl_text_fragment_body_reads_uv() {
     assert_wgsl_body_reads_uv(
         "shader-contract-fragment-uv",
@@ -2277,6 +2286,7 @@ fn wgsl_text_fragment_body_reads_uv() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
+#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
 fn wgsl_text_vertex_body_reads_uv() {
     assert_wgsl_body_reads_uv(
         "shader-contract-vertex-uv",

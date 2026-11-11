@@ -93,6 +93,19 @@ pub fn package_diagnostic_spec() -> DiagnosticSpec {
     }
 }
 
+/// Return the generic AIR-specialization diagnostic code `GAS001`, with no generic help.
+///
+/// Package MIR producers distinguish the provider and import failures with an `issue` argument;
+/// locale packs supply the corresponding issue-specific message and remediation. This metadata
+/// declares the code for catalogs and tooling but does not validate issue names or arguments.
+#[must_use]
+pub fn generic_air_specialization_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "GAS001",
+        help: None,
+    }
+}
+
 /// Return `INFO001` for informational backend reporting, with no generic help.
 ///
 /// Serialization advice uses [`crate::Severity::Info`] to describe a kernel run
@@ -113,11 +126,10 @@ pub fn serialized_by_backend_spec() -> DiagnosticSpec {
 
 /// Return `ENGINE001` for a run whose host half executes on the MIR interpreter, with no generic help.
 ///
-/// The default run route prefers the Cranelift JIT and only falls back to the interpreter, which
-/// is far slower. The note names the cause in its `detail` fact (a JIT decline text, an option the
-/// JIT does not serve, or a build without the JIT). The `refused` issue is the same fact as an
-/// error, produced when strict engine mode forbids the fallback. The code reports a routing
-/// decision; it does not describe a fault in the program.
+/// The default run route prefers the Cranelift JIT. A host compile-time JIT decline is refused by
+/// default; other reasons to use the interpreter are notes unless strict engine mode is enabled.
+/// The diagnostic names its cause in the `detail` fact. The code reports a routing decision; it
+/// does not describe a fault in the program.
 #[must_use]
 pub fn host_interpreter_spec() -> DiagnosticSpec {
     DiagnosticSpec {

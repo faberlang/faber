@@ -94,8 +94,8 @@ impl Parser {
         if self.expression_contexts == 0 {
             self.folded_operators = 0;
         }
-        let previous_conversio_postfix_enabled = self.conversio_postfix_enabled;
-        self.conversio_postfix_enabled = true;
+        let previous_conversion_postfix_enabled = self.conversion_postfix_enabled;
+        self.conversion_postfix_enabled = true;
         self.expression_contexts = self.expression_contexts.saturating_add(1);
         let result = self.nested(
             ParseErrorKind::ExpressionInvalid,
@@ -103,7 +103,7 @@ impl Parser {
             Self::parse_assignment,
         );
         self.expression_contexts = self.expression_contexts.saturating_sub(1);
-        self.conversio_postfix_enabled = previous_conversio_postfix_enabled;
+        self.conversion_postfix_enabled = previous_conversion_postfix_enabled;
         result
     }
 
@@ -292,13 +292,13 @@ impl Parser {
         };
 
         self.advance();
-        let is_conversio = matches!(op, AssignOp::ConversioAssign);
+        let is_conversion = matches!(op, AssignOp::ConversioAssign);
         let value_marker = if matches!(op, AssignOp::Assign) {
             self.parse_value_marker(Some(TypeMode::Copy))
         } else {
             None
         };
-        let parse_value: fn(&mut Self) -> Result<Expr, ParseError> = if is_conversio {
+        let parse_value: fn(&mut Self) -> Result<Expr, ParseError> = if is_conversion {
             Self::parse_assignment_open
         } else {
             Self::parse_assignment
@@ -312,7 +312,7 @@ impl Parser {
         if self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
         }
-        let via = if is_conversio {
+        let via = if is_conversion {
             self.parse_via_clause()?
         } else {
             None
@@ -320,7 +320,7 @@ impl Parser {
         if via.is_some() && self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
         }
-        let recovery = if is_conversio {
+        let recovery = if is_conversion {
             self.parse_inline_default()?
         } else {
             None
@@ -365,6 +365,12 @@ impl Parser {
             return self.parse_check_ballot_tail(cond, start, first_inner_id);
         }
         if self.check(&TokenKind::Question) {
+            // In an `itera` source at the outer head depth, a bare `?` starts
+            // the optional-marker-free loop binder. Nested expressions retain
+            // the legacy conditional migration diagnostic.
+            if self.itera_source_and_barred_at == Some(self.expression_contexts) {
+                return Ok(cond);
+            }
             return Err(self.invalid_expression_error("conditional_question_colon_removed"));
         }
         if self.at_retired_sic_conditional() {
@@ -759,7 +765,7 @@ impl Parser {
     /// Fold both shift directions leftward over complete range/conversion operands.
     fn parse_shift(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
-        let mut left = self.parse_range_with_conversio()?;
+        let mut left = self.parse_range_with_conversion()?;
 
         loop {
             let op = if self.check(&TokenKind::BitwiseShl) {
@@ -772,7 +778,7 @@ impl Parser {
                 break;
             };
 
-            let right = self.parse_range_with_conversio()?;
+            let right = self.parse_range_with_conversion()?;
             left = self.binary_expr(start, left, op, right)?;
         }
 
@@ -841,13 +847,52 @@ impl Parser {
     ///
     /// Deferring `↦` until after `parse_range` lets it apply to the whole interval
     /// rather than only the high bound. Chained conversions keep their order.
-    fn parse_range_with_conversio(&mut self) -> Result<Expr, ParseError> {
+    ///
+    /// The fold sits above the range tier, so a binary operator after a
+    /// conversion has no tier left to bind it: `x ↦ float / y` would otherwise
+    /// die downstream as `call_arguments_end` or a bare `expected_expression`.
+    /// Refuse here by name, with the parenthesized spelling.
+    fn parse_range_with_conversion(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_range()?;
         let start = expr.span;
+        let mut folded = false;
         while self.check_keyword(TokenKind::Conversio) {
-            expr = self.parse_conversio_postfix(expr, start)?;
+            expr = self.parse_conversion_postfix(expr, start)?;
+            folded = true;
+        }
+        if folded && self.peek_binary_operator().is_some() {
+            let span = self.current_span();
+            return Err(
+                ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                    .with_arg("issue", "conversio_before_binary_operator"),
+            );
         }
         Ok(expr)
+    }
+
+    /// The operator token of a tier already closed inside the range bound
+    /// (multiplicative and additive), which therefore cannot bind after the
+    /// fold. Comparison, bitwise, and shift tiers sit above this fold and
+    /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
+    /// another conversion is the fold's own continuation.
+    fn peek_binary_operator(&self) -> Option<()> {
+        if self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio) {
+            return None;
+        }
+        match self.peek().kind {
+            TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Obelus
+            | TokenKind::Percent
+            | TokenKind::MiddleDot
+            | TokenKind::Cross
+            | TokenKind::CircledTimes
+            | TokenKind::CircledDot
+            | TokenKind::CircledDivide
+            | TokenKind::Plus
+            | TokenKind::Minus => Some(()),
+            _ => None,
+        }
     }
 
     /// Parse an additive range bound without allowing its own postfix conversion.
@@ -856,10 +901,10 @@ impl Parser {
     /// is restored on success or failure; a nested parenthesized expression may
     /// enable conversion again through its own `parse_expression` context.
     fn parse_range_bound(&mut self) -> Result<Expr, ParseError> {
-        let previous = self.conversio_postfix_enabled;
-        self.conversio_postfix_enabled = false;
+        let previous = self.conversion_postfix_enabled;
+        self.conversion_postfix_enabled = false;
         let result = self.parse_additive_inner();
-        self.conversio_postfix_enabled = previous;
+        self.conversion_postfix_enabled = previous;
         result
     }
 
@@ -1030,8 +1075,11 @@ impl Parser {
     ///
     /// ```text
     ///   unary := unary-op unary | postfix
-    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜'
+    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
+    ///
+    /// A math word (`sin`, `atanh`, …) is a prefix only under the rule of
+    /// [`Self::math_prefix_word`]; anywhere else it is an ordinary identifier.
     ///
     /// EDGE: `finge` is a unary-position variant constructor, not a prefix operator.
     fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
@@ -1040,6 +1088,7 @@ impl Parser {
         self.reject_retired_literal_prefix_predicate()?;
 
         let op = match self.peek().kind {
+            _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
             TokenKind::Minus => Some(UnOp::Neg),
             TokenKind::BitwiseNot => Some(UnOp::BitNot),
             TokenKind::RadicalSqrt => Some(UnOp::RadicalSqrt),
@@ -1078,6 +1127,50 @@ impl Parser {
         }
 
         self.parse_postfix_inner()
+    }
+
+    /// The canonical key when the current word is a math prefix word (`sin x`).
+    ///
+    /// GRAMMAR: a reader spelling of one of `radix_lexer::MATH_PREFIX_KEYS`
+    /// is a prefix operator only when (1) it stands in this unary slot,
+    /// (2) whitespace separates it from what follows (`sin(x)` is a call),
+    /// (3) the next token on the same line can only start an operand: a
+    /// non-keyword identifier, a number, a math atom (`π`), `(`, a radical or
+    /// a rounding opener.
+    /// A token that could also be a binary operator (`-`, `+`) never counts,
+    /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
+    /// `sin (-x)`. The word is never reserved.
+    fn math_prefix_word(&self) -> Option<&'static str> {
+        let current = self.peek();
+        let TokenKind::Ident(sym) = current.kind else {
+            return None;
+        };
+        let key = *self
+            .reader_math_prefix_keys
+            .get(self.interner.resolve(sym))?;
+        let next = self.peek_at(1);
+        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+            return None;
+        }
+        let operand_only = match next.kind {
+            TokenKind::Ident(next_sym) => self
+                .keyword_claim_key(next_sym)
+                .and_then(lookup_keyword_spec)
+                .is_none(),
+            TokenKind::Integer(_)
+            | TokenKind::BigInteger(_)
+            | TokenKind::Float(_)
+            | TokenKind::FloatText { .. }
+            | TokenKind::MathAtom(_)
+            | TokenKind::LParen
+            | TokenKind::RadicalSqrt
+            | TokenKind::RadicalCbrt
+            | TokenKind::RadicalFourth
+            | TokenKind::FloorOpen
+            | TokenKind::CeilOpen => true,
+            _ => false,
+        };
+        operand_only.then_some(key)
     }
 
     /// Parse the paired rounding delimiters.
@@ -1145,6 +1238,7 @@ impl Parser {
                 | TokenKind::BigInteger(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
@@ -1281,14 +1375,14 @@ impl Parser {
             TokenKind::Ident(sym) => {
                 let name = self.interner.resolve(*sym);
                 // Resolve a localized type spelling to its latin identity
-                // before matching the conversio-type list (`string` →
-                // `textus` under the en pack), so the field-boundary guard
+                // before matching the conversion-type list (`string` →
+                // `text` under the en pack), so the field-boundary guard
                 // fires under every reader locale.
                 let latin = self
                     .reader_type_latin_keys
                     .get(name)
                     .map_or(name, String::as_str);
-                Self::is_conversio_type_keyword(latin) || Self::is_capitalized_type_name(name)
+                Self::is_conversion_type_keyword(latin) || Self::is_capitalized_type_name(name)
             }
             _ => false,
         }
@@ -1331,8 +1425,8 @@ impl Parser {
             if self.budget_exhausted {
                 return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, start));
             }
-            let has_conversio_postfix =
-                self.conversio_postfix_enabled && self.check_keyword(TokenKind::Conversio);
+            let has_conversion_postfix =
+                self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio);
             let has_postfix = self.check(&TokenKind::LtAscii)
                 || self.check(&TokenKind::LParen)
                 || self.check(&TokenKind::Dot)
@@ -1346,7 +1440,7 @@ impl Parser {
                 || self.check(&TokenKind::BangBracket)
                 || self.check(&TokenKind::BangParen)
                 || self.check_keyword(TokenKind::Verte)
-                || has_conversio_postfix;
+                || has_conversion_postfix;
             if has_postfix {
                 self.charge_fold(start)?;
             }
@@ -1414,8 +1508,8 @@ impl Parser {
                 )?;
             } else if self.check_keyword(TokenKind::Verte) {
                 expr = self.parse_verte_postfix(start, expr)?;
-            } else if has_conversio_postfix {
-                expr = self.parse_conversio_postfix(expr, start)?;
+            } else if has_conversion_postfix {
+                expr = self.parse_conversion_postfix(expr, start)?;
             } else {
                 break;
             }
@@ -1691,15 +1785,15 @@ impl Parser {
     /// is checked for retired hint-as-type-argument syntax. `⇥` and `vel` are
     /// refused here as conversion recovery spellings; operand/target type
     /// compatibility and the meaning of a valid hint remain semantic checks.
-    fn parse_conversio_postfix(
+    fn parse_conversion_postfix(
         &mut self,
         operand: Expr,
         span_start: Span,
     ) -> Result<Expr, ParseError> {
         self.advance();
-        let target = self.parse_conversio_target()?;
+        let target = self.parse_conversion_target()?;
         if let ConversioTarget::Explicit(ty) = &target {
-            self.reject_retired_conversio_hint(ty)?;
+            self.reject_retired_conversion_hint(ty)?;
         }
         let via = self.parse_via_clause()?;
         if self.check(&TokenKind::ExitArrow) {
@@ -1729,13 +1823,13 @@ impl Parser {
     /// retired spellings get a specific diagnostic pointing at the
     /// clause: the hint as a further type argument of the scalar head
     /// (`ascii<N, Hex>`, `littera<Code>`) and the hint as a bracketed tail
-    /// after the target (`lista<b8, magnitudo 16><Le>`). The wrapped numeric spelling
+    /// after the target (`list<b8, magnitudo 16><Le>`). The wrapped numeric spelling
     /// (`int<u32, Bits>`) is rejected earlier, in type position, as a whole.
     ///
     /// WHY: only the scalar heads that ever took a hint are checked, so a
     /// user type named `Code` or `Bits` stays a legal type argument
-    /// (`↦ lista<Code>`).
-    fn reject_retired_conversio_hint(&mut self, ty: &TypeExpr) -> Result<(), ParseError> {
+    /// (`↦ list<Code>`).
+    fn reject_retired_conversion_hint(&mut self, ty: &TypeExpr) -> Result<(), ParseError> {
         if let Some(span) = self.retired_type_argument_hint(ty) {
             return Err(
                 ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
@@ -1857,10 +1951,10 @@ impl Parser {
     /// heads select range grammar, even if the result is just a named operand.
     /// `ConversioTarget::Intervallum` therefore does not guarantee an interval
     /// literal or a resolved interval type; semantic checking establishes that.
-    fn parse_conversio_target(&mut self) -> Result<ConversioTarget, ParseError> {
+    fn parse_conversion_target(&mut self) -> Result<ConversioTarget, ParseError> {
         // Speculative Integer/Float range parse must restore state if no
         // range operator follows, so the token isn't silently consumed.
-        if self.conversio_target_starts_inline_range() {
+        if self.conversion_target_starts_inline_range() {
             let checkpoint = self.checkpoint();
             let expr = self.parse_range()?;
             if matches!(expr.kind, ExprKind::Intervallum(_)) {
@@ -1872,7 +1966,7 @@ impl Parser {
         if let TokenKind::Ident(sym) = self.peek().kind {
             let name = self.interner.resolve(sym);
             // Resolve a localized type spelling to its latin identity before
-            // the conversio-type list match (`int` → `numerus` under the en
+            // the conversion-type list match (`int` → `number` under the en
             // pack), so `↦ int` routes to an explicit type target.
             let latin = self
                 .reader_type_latin_keys
@@ -1887,7 +1981,7 @@ impl Parser {
             let is_type_slot_keyword = self.check_keyword_ident(TokenKind::Modulus)
                 || self.check_keyword_ident(TokenKind::Iuncta)
                 || matches!(latin, "modulus" | "iuncta");
-            if !Self::is_conversio_type_keyword(latin)
+            if !Self::is_conversion_type_keyword(latin)
                 && !Self::is_capitalized_type_name(name)
                 && !self.is_qualified_capitalized_type_name()
                 && !is_type_slot_keyword
@@ -1906,7 +2000,7 @@ impl Parser {
     ///
     /// A leading minus or identifier is not admitted by this particular probe;
     /// identifier targets take the separate type-versus-range classification path.
-    fn conversio_target_starts_inline_range(&self) -> bool {
+    fn conversion_target_starts_inline_range(&self) -> bool {
         matches!(
             self.peek().kind,
             TokenKind::Integer(_)
@@ -1920,7 +2014,7 @@ impl Parser {
     ///
     /// Callers map reader surfaces first. This fixed syntactic set is not a name
     /// resolver: user-defined types are handled by capitalization/path heuristics.
-    fn is_conversio_type_keyword(name: &str) -> bool {
+    fn is_conversion_type_keyword(name: &str) -> bool {
         if radix_types::numeric_width::is_numeric_width_type_sugar(name)
             || radix_types::numeric_width::vector_sugar_width_marker(name).is_some()
         {
@@ -2090,7 +2184,7 @@ impl Parser {
     /// Parse `reducta via Op ex source` and its optional reduction clauses.
     ///
     /// The cursor is on the already-claimed head. `apud` clauses, group key,
-    /// `filum` name, binder/body, and identity are retained for semantic checking;
+    /// `thread` name, binder/body, and identity are retained for semantic checking;
     /// this does not evaluate the reduction or validate source shape. Absent
     /// clauses use empty vectors or `None`. With no body the mutability field is
     /// immutable and does not describe the source's actual access posture.
@@ -2142,7 +2236,7 @@ impl Parser {
         } else {
             None
         };
-        let filum = if self.is_keyword_key("filum") {
+        let thread = if self.is_keyword_key("filum") {
             self.advance();
             Some(self.parse_ident()?)
         } else {
@@ -2186,7 +2280,7 @@ impl Parser {
                 source: Box::new(source),
                 apud,
                 group,
-                filum,
+                filum: thread,
                 mutability,
                 binding,
                 body,
@@ -2196,10 +2290,10 @@ impl Parser {
         })
     }
 
-    /// Parse the ordered prefix scan, retaining a required `filum` binder/body.
+    /// Parse the ordered prefix scan, retaining a required `thread` binder/body.
     ///
     /// The cursor is on the claimed head. `via Op`, `ex source`, `apud`, and
-    /// `filum NAME sit NAME block` are required in that order, with optional
+    /// `thread NAME sit NAME block` are required in that order, with optional
     /// total, group, and order clauses in their fixed slots. Omitted total/order
     /// default to inclusive/ascending; an absent group is `None`. Unknown slot
     /// keywords return localized choice diagnostics. Unlike reduction, no
@@ -2271,7 +2365,7 @@ impl Parser {
             return Err(self.scan_expected_keyword_error(&["filum"]));
         }
         self.advance();
-        let filum = self.parse_ident()?;
+        let thread = self.parse_ident()?;
         self.expect_keyword_ident(TokenKind::Sit)?;
         let binding = self.parse_ident()?;
         let body = self.parse_block()?;
@@ -2285,7 +2379,7 @@ impl Parser {
                 apud,
                 group,
                 order,
-                filum,
+                filum: thread,
                 binding,
                 body,
             })),
@@ -2691,6 +2785,11 @@ impl Parser {
             TokenKind::FloatText { value, text } => {
                 self.advance();
                 ExprKind::Literal(Literal::FloatText { value, text })
+            }
+            TokenKind::MathAtom(atom) => {
+                self.advance();
+                let text = self.interner.intern(atom.digits());
+                ExprKind::Literal(Literal::MathAtom { atom, text })
             }
             TokenKind::String(s) => {
                 self.advance();
@@ -3425,7 +3524,7 @@ impl Parser {
         // as a closure param pair and then hard-fail on the `ergo`
         // wrong-context rejection, which is intentionally not rolled back.
         let second_slot = |kind: &TokenKind| match kind {
-            TokenKind::Underscore(_) | TokenKind::Tag => true,
+            TokenKind::Underscore(_) | TokenKind::Tag | TokenKind::Question => true,
             TokenKind::Ident(sym) => !self.ident_is_structure_keyword(*sym),
             _ => false,
         };
@@ -3440,7 +3539,7 @@ impl Parser {
                 if is_param_mode {
                     match self.peek_at(1).kind {
                         TokenKind::Ident(name) => !self.ident_is_structure_keyword(name),
-                        TokenKind::Underscore(_) => true,
+                        TokenKind::Underscore(_) | TokenKind::Question => true,
                         _ => false,
                     }
                 } else {
@@ -3515,7 +3614,19 @@ impl Parser {
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
         let ty = self.parse_type()?;
-        let name = self.parse_ident()?;
+        let name = if self.check(&TokenKind::Question) {
+            let span = self.advance().span;
+            Ident {
+                name: self.interner.intern("?"),
+                span,
+            }
+        } else {
+            self.parse_ident()?
+        };
+        if self.interner.resolve(name.name) == "?" && ty.mode.is_some() {
+            self.errors
+                .push(Self::expected_issue_error("expected_identifier", name.span));
+        }
         let span = param_start.merge(self.previous_span());
         Ok(ClausuraParam { ty, name, span })
     }
@@ -3804,6 +3915,7 @@ impl Parser {
                 | TokenKind::Integer(_)
                 | TokenKind::Float(_)
                 | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
                 | TokenKind::LBracket
         ) && !matches!(
@@ -3881,10 +3993,10 @@ impl Parser {
         }
         let start = self.current_span();
         self.advance();
-        let previous = self.conversio_postfix_enabled;
-        self.conversio_postfix_enabled = false;
+        let previous = self.conversion_postfix_enabled;
+        self.conversion_postfix_enabled = false;
         let parsed_source = self.parse_postfix_inner();
-        self.conversio_postfix_enabled = previous;
+        self.conversion_postfix_enabled = previous;
         let source = parsed_source?;
         if self.check_keyword_ident(TokenKind::Ex) && !self.raw_newline_before_next_word() {
             return Err(

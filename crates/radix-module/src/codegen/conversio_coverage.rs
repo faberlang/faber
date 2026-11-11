@@ -1,6 +1,6 @@
 //! Read-only predictions for conversion coverage at type-family granularity.
 //!
-//! The conversio (`↦`) analog of `super::coverage`. Where the `HIR` coverage
+//! The conversion (`↦`) analog of `super::coverage`. Where the `HIR` coverage
 //! matrix asks "can target X lower grammar production Y over the corpus", this
 //! matrix asks "can target X lower the `↦` operator for the family pair
 //! (src, tgt)". The universe is the **type-family** cartesian product, not a
@@ -97,7 +97,7 @@ impl ConversioCoverage {
     }
 }
 
-/// Coarse type-family universe for the conversio matrix.
+/// Coarse type-family universe for the conversion matrix.
 ///
 /// One row/column per family. Numeric widths, aggregate elements and shapes,
 /// instant precision, and the recognized cursor/promise wrappers collapse into
@@ -384,7 +384,7 @@ pub fn classify_conversio_coverage(
         ConversioCoverageTarget::TypeScript => {
             // Keep the byte/tensor prediction asymmetric: TypeScript models
             // decoding but excludes encoding before the shared dedicated set.
-            if driver_modular_word_blocked(src, tgt)
+            if ts_modular_word_excluded(src, tgt)
                 || (src == ConversioTypeFamily::Tensor && tgt == ConversioTypeFamily::Octeti)
             {
                 ConversioCoverage::NotEmitted
@@ -789,9 +789,8 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
 // excludes selected value representations. Remaining pairs receive Fallback.
 // ===========================================================================
 
-/// TypeScript-only modular-word exclusion used before dedicated-arm prediction.
-/// The helper's name is historical; it does not query driver policy or availability.
-fn driver_modular_word_blocked(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
+/// TypeScript-only modular-word exclusion applied before dedicated-arm prediction.
+fn ts_modular_word_excluded(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
     src == ConversioTypeFamily::Modulus || tgt == ConversioTypeFamily::Modulus
 }
 
@@ -818,7 +817,7 @@ fn go_has_dedicated_conversio_arm(src: ConversioTypeFamily, tgt: ConversioTypeFa
     ) {
         return true;
     }
-    // Modular-word sources have dedicated scalar/text/byte/valor/instans predictions;
+    // Modular-word sources have dedicated scalar/text/byte/value/instans predictions;
     // `numerus ↦ modulus` also has a dedicated path in this model.
     // Collection and ML targets take the type-assertion fallback.
     if matches!(

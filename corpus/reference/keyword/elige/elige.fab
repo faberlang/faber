@@ -11,12 +11,6 @@ aliases = ["switch", "choose"]
 related = ["casu", "ceterum"]
 locale = "en"
 
-+++ text stdout
-currit
-Recte
-modus operis
-opera parata
-
 +++ faber
 # =============================================================================
 # elige — Starts a value-based branch statement.
@@ -88,3 +82,9 @@ main {
         }
     }
 }
+
++++ text stdout
+currit
+Recte
+modus operis
+opera parata

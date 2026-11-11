@@ -5,13 +5,13 @@
 //! the trailing `dum` condition (`fac omnia { … } cape err { … } dum cond`).
 
 use crate::parse;
-use crate::test_support::{assert_parse_error_issue_la, parse_ok};
+use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
 use radix_lexer::KeywordPack;
 use radix_syntax::{FacModifier, StmtKind};
 
 #[test]
 fn parses_fac_omnia_with_cape() {
-    let result = parse_ok("fac omnia { tacet } cape err { tacet }");
+    let result = parse_ok_la("fac omnia { tacet } cape err { tacet }");
     let program = result
         .program
         .as_ref()
@@ -28,7 +28,7 @@ fn parses_fac_omnia_with_cape() {
 
 #[test]
 fn parses_plain_fac_without_omnia() {
-    let result = parse_ok("fac { tacet }");
+    let result = parse_ok_la("fac { tacet }");
     let program = result
         .program
         .as_ref()
@@ -41,7 +41,7 @@ fn parses_plain_fac_without_omnia() {
 
 #[test]
 fn fac_omnia_dum_parses_with_marker_and_condition() {
-    let result = parse_ok("fac omnia { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac omnia { tacet } cape err { tacet } dum verum");
     let program = result
         .program
         .as_ref()
@@ -70,6 +70,7 @@ impl KeywordPack for EnFacOmniaPack {
         match text {
             "do" => Some("fac"),
             "all" => Some("omnia"),
+            "batch" => Some("gregatim"),
             "device" => Some("machina"),
             "eligible" => Some("idonea"),
             "catch" => Some("cape"),
@@ -121,8 +122,91 @@ fn english_do_all_while_parses_through_the_same_flag() {
 }
 
 #[test]
+fn parses_batch_as_distinct_english_and_latin_fac_modifiers() {
+    let english = parse(radix_lexer::lex_with_locale_pack(
+        "do batch { pass } catch err { pass }",
+        &EnFacOmniaPack,
+    ));
+    assert!(english.success(), "{:?}", english.errors);
+    let program = english.program.as_ref().expect("English program");
+    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.modifier, FacModifier::Batch);
+    assert!(fac.catch.is_some());
+
+    let latin = parse_ok_la("fac gregatim { tacet } cape err { tacet }");
+    let program = latin.program.as_ref().expect("Latin program");
+    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.modifier, FacModifier::Batch);
+
+    let legacy = parse(radix_lexer::lex_with_locale_pack(
+        "do all { pass } catch err { pass }",
+        &EnFacOmniaPack,
+    ));
+    assert!(legacy.success(), "{:?}", legacy.errors);
+    let program = legacy.program.as_ref().expect("legacy program");
+    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.modifier, FacModifier::Omnia);
+}
+
+#[test]
+fn batch_is_an_ordinary_identifier_outside_the_fac_modifier_slot() {
+    let english = parse(radix_lexer::lex_with_locale_pack(
+        "sit numerus batch ← 1",
+        &EnFacOmniaPack,
+    ));
+    assert!(english.success(), "{:?}", english.errors);
+    assert!(parse_ok_la("sit numerus gregatim ← 1").program.is_some());
+}
+
+#[test]
+fn english_batch_modifier_pairs_and_repetitions_are_parse020() {
+    for source in [
+        "do batch device { pass }",
+        "do device batch { pass }",
+        "do all batch { pass }",
+        "do batch batch { pass }",
+    ] {
+        let result = parse(radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack));
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| has_arg(error, "issue", "fac_modifier_redundant")),
+            "{source}: expected PARSE020 fac_modifier_redundant, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn closure_fac_body_accepts_batch_modifier() {
+    let result =
+        parse_ok_la("sit _ result ← texts.mappata(textus s → numerus ∴ fac gregatim { tacet })");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected closure variable");
+    };
+    let radix_syntax::ExprKind::Call(call) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected closure call");
+    };
+    let radix_syntax::ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+        panic!("expected closure");
+    };
+    let radix_syntax::ClausuraBody::Fac(fac) = &closure.body else {
+        panic!("expected fac closure body");
+    };
+    assert_eq!(fac.modifier, FacModifier::Batch);
+}
+
+#[test]
 fn parses_fac_machina_with_cape_and_dum() {
-    let result = parse_ok("fac machina { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac machina { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
@@ -133,7 +217,7 @@ fn parses_fac_machina_with_cape_and_dum() {
 
 #[test]
 fn machina_stays_an_ordinary_identifier_outside_the_fac_slot() {
-    let result = parse_ok("sit numerus machina ← 1");
+    let result = parse_ok_la("sit numerus machina ← 1");
     assert!(result.program.is_some());
 }
 
@@ -164,7 +248,7 @@ fn english_do_device_parses_as_machina() {
 
 #[test]
 fn fac_idonea_preserves_handler_and_trailing_condition() {
-    let result = parse_ok("fac idonea { tacet } cape err { tacet } dum verum");
+    let result = parse_ok_la("fac idonea { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Fac(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
@@ -188,8 +272,8 @@ fn english_do_eligible_uses_the_canonical_modifier() {
 
 #[test]
 fn every_combined_or_repeated_fac_modifier_is_refused() {
-    for first in ["omnia", "machina", "idonea"] {
-        for second in ["omnia", "machina", "idonea"] {
+    for first in ["omnia", "gregatim", "machina", "idonea"] {
+        for second in ["omnia", "gregatim", "machina", "idonea"] {
             let source = format!("fac {first} {second} {{ tacet }}");
             assert_parse_error_issue_la(&source, "fac_modifier_redundant");
         }
@@ -198,12 +282,12 @@ fn every_combined_or_repeated_fac_modifier_is_refused() {
 
 #[test]
 fn idonea_is_an_identifier_outside_the_modifier_slot() {
-    let result = parse_ok("sit numerus idonea ← 1");
+    let result = parse_ok_la("sit numerus idonea ← 1");
     assert!(result.program.is_some());
 }
 
 #[test]
 fn nested_modifiers_compose_without_stacking() {
-    let result = parse_ok("fac idonea { fac omnia { tacet } }");
+    let result = parse_ok_la("fac idonea { fac omnia { tacet } }");
     assert!(result.program.is_some());
 }

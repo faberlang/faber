@@ -10,6 +10,10 @@ related = ["nucleum", "mutabilitas", "tensor"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:kernel_argument_overlap"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — kernel argument exclusivity rejects overlap (K1)

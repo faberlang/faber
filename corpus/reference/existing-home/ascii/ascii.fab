@@ -10,9 +10,6 @@ aliases = ["'...'"]
 related = ["textus", "string"]
 locale = "en"
 
-+++ text stdout
-pg:query
-
 +++ faber
 # =============================================================================
 # ascii — Single-quoted ASCII machine-text literals.
@@ -36,3 +33,6 @@ main {
     let ascii route ← 'pg:query'
     print route
 }
+
++++ text stdout
+pg:query

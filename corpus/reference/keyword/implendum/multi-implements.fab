@@ -10,11 +10,6 @@ aliases = ["interface", "multiple interfaces"]
 related = ["implendum", "genus", "implet"]
 locale = "en"
 
-+++ text stdout
-3
-6
-19
-
 +++ faber
 # =============================================================================
 # implendum — One class implements several contracts
@@ -106,3 +101,8 @@ main {
     }
     print t
 }
+
++++ text stdout
+3
+6
+19

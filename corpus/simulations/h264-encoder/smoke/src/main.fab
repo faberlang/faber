@@ -1,10 +1,6 @@
-+++ text stdout
-h264-encoder,clip,16,16,frames,2,qp,28
-h264-encoder,stream-bytes,124
-h264-encoder,stream-hex,0000000167424028da7a6880000003008000001e420000000168ce09c800000001658884affffd451aaaa825d810812ec085ea097604204bb021102043a0f51c80d4c8a8cc00000001419a22b0884429aaaa811e98074047ac03a94f8109408f58074047a601d4a7c08529f02172186e4d913e9e0caa6c93f57a22c7
-h264-encoder,recon-bytes,768
-h264-encoder,recon-sum,92794
-h264-encoder,moving-blocks,1
++++ toml
+[case]
+category = "simulation"
 
 +++ faber
 # Suite smoke for the h264-encoder simulation member: a self-contained
@@ -53,3 +49,11 @@ main {
     print "h264-encoder,recon-sum,§"(recon_sum)
     print "h264-encoder,moving-blocks,§"(result.moving_blocks)
 }
+
++++ text stdout
+h264-encoder,clip,16,16,frames,2,qp,28
+h264-encoder,stream-bytes,216
+h264-encoder,stream-hex,0000000167424028da7a6880000003008000001e420000000168ce09c800000001658884afffff146aaaa097604204bb0217a825d810812ec08440810e83d472035322a32001b5fcffbdffd235552dbafb4bdc3fff371e7f30d0018dddffbbe461da53b9e7e2b785f3c3568ffbcd00000001419a22b088446eaaaa047a601d011eb00ea53e0425023d601d011e9807529f0214a7c085c861b93644fa7832a9b24fd5e0020a0b002ea9b8a27e75456a496fffd72d6b57e4ffdef8817ba2b9c006115512d7bf4bf48b1d6ef69dc2f258dd6d7e1d14f5ffefb0
+h264-encoder,recon-bytes,768
+h264-encoder,recon-sum,92807
+h264-encoder,moving-blocks,1

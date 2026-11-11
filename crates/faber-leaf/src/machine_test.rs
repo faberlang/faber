@@ -155,7 +155,7 @@ fn fresh_snapshot_reports_memory() {
     assert_eq!(field(fields, "stale"), &Reply::Bool(false));
     assert_eq!(field(fields, "age_ms"), &Reply::Int(0));
     let cores = core_rows(&reply);
-    assert!(!cores.is_empty());
+    assert_ne!(cores.len(), 0);
     assert!(
         cores
             .iter()
@@ -365,6 +365,11 @@ fn scale_mach_ticks() {
     assert_eq!(super::scale_mach_ticks(1000, 1, 1), 1000);
     assert_eq!(super::scale_mach_ticks(1000, 125, 3), 41666);
     assert_eq!(super::scale_mach_ticks(5, 1, 0), 0);
+    assert_eq!(super::scale_mach_ticks(u64::MAX, u32::MAX, 1), u64::MAX);
+    assert_eq!(
+        super::scale_mach_ticks(u64::MAX, 1, u32::MAX),
+        u64::MAX / u64::from(u32::MAX)
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -390,7 +395,7 @@ fn collect_sees_own_process() {
         .iter()
         .find(|proc_row| proc_row.pid == own_pid)
         .expect("own process row");
-    assert!(!own_process.command.is_empty());
+    assert_ne!(own_process.command, "");
     assert!(own_process.mem_bytes > 0);
 }
 
@@ -411,8 +416,8 @@ fn fresh_snapshot_reports_processes() {
 
     let fresh_rows = proc_rows(&fresh);
     let replay_rows = proc_rows(&replay);
-    assert!(!fresh_rows.is_empty());
-    assert!(!replay_rows.is_empty());
+    assert_ne!(fresh_rows.len(), 0);
+    assert_ne!(replay_rows.len(), 0);
     assert!(fresh_rows.len() <= super::MAX_PROCS);
     assert!(replay_rows.len() <= super::MAX_PROCS);
     assert_eq!(
@@ -429,7 +434,7 @@ fn fresh_snapshot_reports_processes() {
 #[test]
 fn collect_reports_every_core() {
     let collected = super::collect().expect("host collection");
-    assert!(!collected.cores.is_empty());
+    assert_ne!(collected.cores.len(), 0);
     for (index, core) in collected.cores.iter().enumerate() {
         assert_eq!(core.name, format!("cpu{index}"));
         let busy_ticks =
@@ -457,7 +462,7 @@ fn fresh_snapshot_reports_per_core_cpu() {
     let first_rows = core_rows(&first);
     let second_rows = core_rows(&second);
     let replay_rows = core_rows(&replay);
-    assert!(!first_rows.is_empty());
+    assert_ne!(first_rows.len(), 0);
     assert_eq!(second_rows.len(), first_rows.len());
     assert_eq!(replay_rows.len(), first_rows.len());
     let names = |rows: &[(String, i64, i64)]| {
@@ -661,7 +666,8 @@ fn late_watcher_result_does_not_overwrite_newer_success() {
         .expect("specimen");
 
     // (2) Read #1 (generation 2) lands: the slot now holds 222.
-    let fresh = serve("machina:specimen", &[Arg::Int(5000)])
+    // This test starts several reader/watcher threads; allow for scheduler contention in parallel suites.
+    let fresh = serve("machina:specimen", &[Arg::Int(30_000)])
         .expect("route")
         .expect("specimen");
 

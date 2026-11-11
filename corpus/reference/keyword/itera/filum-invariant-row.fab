@@ -9,10 +9,6 @@ syntax = "for from row at [j] thread lane let v { cache[[pos, j]] ← v }"
 related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
-+++ text stdout
-[5.0, 5.0, 5.0, 5.0, 1.0, 2.0, 3.0, 4.0, 7.0, 7.0, 7.0, 7.0]
-[5.0, 5.0, 5.0, -1.0, 1.0, 2.0, 3.0, -2.0, 7.0, 7.0, 7.0, -3.0]
-
 +++ faber
 # =============================================================================
 # invariant row — a `thread` body writes its lane coordinate beside shared indices.
@@ -62,3 +58,7 @@ main {
     set_col(mut cache, col, 3)
     print cache
 }
+
++++ text stdout
+[5.0, 5.0, 5.0, 5.0, 1.0, 2.0, 3.0, 4.0, 7.0, 7.0, 7.0, 7.0]
+[5.0, 5.0, 5.0, -1.0, 1.0, 2.0, 3.0, -2.0, 7.0, 7.0, 7.0, -3.0]

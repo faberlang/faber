@@ -2,7 +2,7 @@ use super::{path_pattern_matches, TestSourceFilter};
 use std::path::Path;
 
 #[test]
-fn bare_stem_matches_proba_file_name() {
+fn bare_stem_matches_test_file_name() {
     assert!(path_pattern_matches("math", "math.proba"));
     assert!(path_pattern_matches("math", "nested/math.proba"));
     assert!(!path_pattern_matches("math", "matrix.proba"));

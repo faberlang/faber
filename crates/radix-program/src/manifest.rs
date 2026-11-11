@@ -143,6 +143,15 @@ pub struct ManifestLibrary {
 }
 
 /// `[build]` metadata accepted by the package command surface.
+///
+/// `kind` defaults to `bin`; it is validated as `bin` or `lib` and drives binary
+/// entry-vs-library provider/target requirements. The target is optional: build and
+/// package execution use it as a fallback when no target is explicitly selected,
+/// while an explicit `--target` wins. `faber check` uses an explicit target for
+/// analysis, but only a declared target (or flag) triggers its backend-refusal
+/// probe. Dispatch providers additionally require the literal declared target
+/// `rust`, independently of CLI override. See manifest validation and the package
+/// command target resolvers for these checks.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestBuild {
@@ -368,30 +377,34 @@ pub fn manifest_build_target(target: Option<&str>, path: &Path) -> Result<Target
     // the wild keep parsing.
     let spelling = if raw == "typescript" { "ts" } else { raw };
     match Target::from_spelling(spelling) {
-        None => Err(Box::new(
-            crate::package_diagnostic_error(format!(
-                "faber.toml build.target '{raw}' is not a build target; use one of: {}",
-                manifest_build_target_spellings()
+        None => {
+            let accepted = manifest_build_target_spellings();
+            Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml build.target '{raw}' is not a build target; use one of: {accepted}"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_build_target_unsupported")
+                .with_arg("target", raw.to_owned())
+                .with_arg("accepted", accepted),
             ))
-            .with_file(path.display().to_string())
-            .with_arg("issue", "package_build_target_unsupported")
-            .with_arg("target", raw.to_owned())
-            .with_arg("accepted", manifest_build_target_spellings()),
-        )),
+        }
         Some(target) if is_manifest_build_target(target) => Ok(target),
         // Only `MirStepper` / `MirAmd` reach this arm (the guard above takes
         // every eligible target).
-        Some(internal) => Err(Box::new(
-            crate::package_diagnostic_error(format!(
-                "faber.toml build.target '{internal}' is an internal compiler target with no \
-                 package build route; use one of: {}",
-                manifest_build_target_spellings()
+        Some(internal) => {
+            let accepted = manifest_build_target_spellings();
+            Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml build.target '{internal}' is an internal compiler target with no \
+                     package build route; use one of: {accepted}"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_build_target_internal")
+                .with_arg("target", internal.to_string())
+                .with_arg("accepted", accepted),
             ))
-            .with_file(path.display().to_string())
-            .with_arg("issue", "package_build_target_internal")
-            .with_arg("target", internal.to_string())
-            .with_arg("accepted", manifest_build_target_spellings()),
-        )),
+        }
     }
 }
 
@@ -418,15 +431,15 @@ pub fn validate_target_tables(
     else {
         return Ok(());
     };
+    let accepted = manifest_build_target_spellings();
     Err(Box::new(
         crate::package_diagnostic_error(format!(
-            "faber.toml [target.{key}] is not a target; use one of: {}",
-            manifest_build_target_spellings()
+            "faber.toml [target.{key}] is not a target; use one of: {accepted}"
         ))
         .with_file(path.display().to_string())
         .with_arg("issue", "package_target_table_unknown")
         .with_arg("target", key.clone())
-        .with_arg("accepted", manifest_build_target_spellings()),
+        .with_arg("accepted", accepted),
     ))
 }
 

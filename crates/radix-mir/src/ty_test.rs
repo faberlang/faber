@@ -1,5 +1,5 @@
 use crate::{MirConstant, MirOperand, MirTempId, MirType, ty::tuple_index_projection};
-use radix_types::{Primitive, Type, TypeTable};
+use radix_types::{IndexExpr, Primitive, SemanticMutability, Type, TypeTable};
 
 fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::TypeId) {
     let mut types = TypeTable::new();
@@ -7,6 +7,37 @@ fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::Typ
     let second = types.primitive(Primitive::Textus);
     let tuple = types.intern(Type::Tuple(vec![first, second]));
     (types, MirType::semantic(tuple), first, second)
+}
+
+#[test]
+fn index_projection_result_type_resolves_through_access_markers() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor = types.intern(Type::Tensor(element, shape));
+    let expected = Ok(MirType::semantic(element));
+
+    for mutability in [SemanticMutability::Immutable, SemanticMutability::Mutable] {
+        let marked = types.reference(mutability, tensor);
+        assert_eq!(
+            crate::ty::index_projection_result_ty(MirType::semantic(marked), &types),
+            expected,
+            "indexed tensor argument with {mutability:?} access must resolve its element type"
+        );
+    }
+}
+
+#[test]
+fn bounded_byte_index_projection_preserves_unsigned_byte_type() {
+    let mut types = TypeTable::new();
+    let byte = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U8);
+    let capacity = types.intern_index(IndexExpr::Literal(3));
+    let octeti = types.bounded_octeti(capacity);
+
+    assert_eq!(
+        crate::ty::index_projection_result_ty(MirType::semantic(octeti), &types),
+        Ok(MirType::semantic(byte))
+    );
 }
 
 #[test]

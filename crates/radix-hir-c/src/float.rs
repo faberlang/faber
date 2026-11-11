@@ -309,6 +309,15 @@ impl Emitter<'_> {
             MirMathFunction::Sin => "sin",
             MirMathFunction::Cos => "cos",
             MirMathFunction::Tan => "tan",
+            MirMathFunction::Asin => "asin",
+            MirMathFunction::Acos => "acos",
+            MirMathFunction::Atan => "atan",
+            MirMathFunction::Sinh => "sinh",
+            MirMathFunction::Cosh => "cosh",
+            MirMathFunction::Tanh => "tanh",
+            MirMathFunction::Asinh => "asinh",
+            MirMathFunction::Acosh => "acosh",
+            MirMathFunction::Atanh => "atanh",
         };
         let call = if is32 {
             format!("{base}f({})", receiver.text)
@@ -436,6 +445,26 @@ impl Emitter<'_> {
                 let [left, right] = operands;
                 let effect = effect || right.effect;
                 let call = format!("{helper}_{suffix}({}, {})", left.text, right.text);
+                return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
+            }
+            IntrinsicMirKind::Collection(MirCollectionOp::Atan2) => {
+                let Some(arg) = args.first() else {
+                    return Err(unsupported("float method outside the subset"));
+                };
+                let mut operands = [receiver, self.expr(&arg.expr)?];
+                if !matches!(operands[1].value, Value::Float | Value::Float32) {
+                    return Err(unsupported("float method argument that is not a float"));
+                }
+                self.support.need(Helper::Float);
+                let prelude = self.sequence(&mut operands)?;
+                let [y, x] = operands;
+                let effect = effect || x.effect;
+                // An `f32` pair computes in double and rounds back, as the runner does.
+                let call = if float_value == Value::Float32 {
+                    format!("(float)atan2((double)({}), (double)({}))", y.text, x.text)
+                } else {
+                    format!("atan2({}, {})", y.text, x.text)
+                };
                 return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
             }
             _ => return Err(unsupported("float method outside the subset")),

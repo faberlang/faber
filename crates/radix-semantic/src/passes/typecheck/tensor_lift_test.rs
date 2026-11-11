@@ -6,12 +6,15 @@
 //! Every rejection is pinned by kind (SEM code), `issue` and args.
 
 use crate::test_support::analyze_source;
+
 use crate::{SemanticError, SemanticErrorKind};
 
 const FAMILY_CROSSING: &str = "numeric_family_crossing_requires_conversio";
-const NUMERIC_OPERANDS_REQUIRED: &str = "numeric_operands_required";
+
 const NUMERIC_ELEMENT_REQUIRED: &str = "tensor_arithmetic_numeric_element_required";
+
 const EXACT_EQUALITY: &str = "equality_exact_types_required";
+
 const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";
 
 fn accepts(source: &str) {
@@ -60,34 +63,6 @@ fn operands_invalid(source: &str, issue: &str) {
 
 // --- arithmetic against a scalar -------------------------------------------
 
-#[test]
-fn plus_and_minus_lift_against_a_scalar_on_either_side() {
-    accepts(
-        r"functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a + 1.0 }
-functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde 1.0 + a }
-functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a - 1.0 }
-functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde 1.0 - a }",
-    );
-}
-
-#[test]
-fn unary_minus_lifts_over_a_tensor() {
-    accepts("functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde -a }");
-    accepts("functio f(tensor<i8, [3]> a) → tensor<i8, [3]> { redde -a }");
-}
-
-#[test]
-fn times_divide_and_remainder_lift_against_a_scalar_only() {
-    accepts(
-        r"functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a * 0.5 }
-functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde 2.0 * a }
-functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a / 2.0 }
-functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a % 2.0 }
-functio j(tensor<numerus, [4]> a) → tensor<numerus, [4]> { redde a / 3 }
-functio k(tensor<numerus, [4]> a) → tensor<u8, [4]> { redde a % 3 }",
-    );
-}
-
 /// Tensor multiplication and division point to the rule's alternatives;
 /// remainder says it lifts only against a scalar.
 #[test]
@@ -112,17 +87,6 @@ fn tensor_times_tensor_rejects_with_the_rule_alternatives() {
 }
 
 #[test]
-fn an_untyped_constant_adopts_the_tensor_element_type() {
-    accepts("functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a * 2 }");
-    accepts("functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a + 0.25 }");
-    // The constant takes part by value and the range rule widens the
-    // intermediate: [0,255] + 1 is [1,256] → `u16`.
-    accepts("functio f(tensor<u8, [2]> a) → tensor<u16, [2]> { redde a + 1 }");
-    // A constant beside an integer tensor joins by value: 300 needs `u16`.
-    accepts("functio f(tensor<u8, [2]> a) → tensor<u16, [2]> { redde a + 300 }");
-}
-
-#[test]
 fn family_crossing_needs_a_conversion() {
     operands_invalid(
         "functio f(tensor<f32, [2]> a, numerus n) → tensor<f32, [2]> { redde a + n }",
@@ -132,61 +96,6 @@ fn family_crossing_needs_a_conversion() {
         "functio f(tensor<numerus, [2]> a, f64 x) → tensor<numerus, [2]> { redde a * x }",
         FAMILY_CROSSING,
     );
-}
-
-#[test]
-fn integer_elements_take_the_scalar_range_rule_per_operator() {
-    // The element takes the scalar range rule per operator: `u8 + u16` is
-    // [0,65790] → `u32`, and `i8 - u8` is [-383,127] → `i16`.
-    accepts(
-        r"functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u32, [2]> { redde a + b }
-functio g(tensor<u8, [2]> a, u16 s) → tensor<u32, [2]> { redde a + s }
-functio h(tensor<i8, [2]> a, tensor<u8, [2]> b) → tensor<i16, [2]> { redde a - b }",
-    );
-    // A float pair joins by the lossless lattice like the scalar rule.
-    accepts(
-        r"functio f(tensor<f32, [2]> a, tensor<f64, [2]> b) → tensor<f64, [2]> { redde a + b }
-functio g(tensor<f32, [2]> a, f64 s) → tensor<f64, [2]> { redde a * s }",
-    );
-}
-
-#[test]
-fn tensor_lift_range_rule_intermediate_add_widens_to_u16() {
-    accepts("functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<u16, [2]> { redde a + b }");
-}
-
-#[test]
-fn tensor_lift_range_rule_intermediate_sub_widens_to_i16() {
-    accepts("functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<i16, [2]> { redde a - b }");
-}
-
-#[test]
-fn tensor_lift_range_rule_intermediate_narrows_only_at_the_store() {
-    // The intermediate keeps the range-rule tensor<u16,[2]> (still pinned by
-    // the unchanged sibling
-    // `tensor_lift_range_rule_intermediate_chain_keeps_the_range_rule_type`)
-    // and the u8 return slot applies the checked element narrowing (ruling
-    // Q-X3, 2026-10-15, need) — a run-time check, not a mismatch.
-    accepts("functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<u8, [2]> { redde a + b }");
-}
-
-#[test]
-fn tensor_lift_range_rule_intermediate_chain_keeps_the_range_rule_type() {
-    // `/` is floor division; `range::floor_div` answers [0, a₁] for two
-    // non-negative operands, so [0,510] / [2,2] stays [0,510] → `u16`. Floor
-    // division does not narrow the range, and the width applies only at the
-    // store (the value is still 150).
-    accepts(
-        "functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<u16, [2]> { redde (a + b) / 2 }",
-    );
-}
-
-#[test]
-fn a_wider_join_intermediate_narrows_at_the_return_store() {
-    // The u8+u16 range-rule intermediate is wider than u8, and the u8 return
-    // slot takes the checked element narrowing (ruling Q-X3, 2026-10-15,
-    // need).
-    accepts("functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u8, [2]> { redde a + b }");
 }
 
 #[test]
@@ -272,7 +181,7 @@ functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a 
 // --- comparisons -------------------------------------------------------------
 
 #[test]
-fn comparisons_produce_a_bivalens_tensor() {
+fn comparisons_produce_a_boolean_tensor() {
     // Numeric comparisons lift per element; `≡ ≢` compare whole values and are
     // pinned in `aggregate_compare_test`.
     for op in ["≺", "≻", "≤", "≥", "≅", "≇"] {
@@ -341,7 +250,7 @@ fn comparison_shapes_must_match() {
 // --- logic and select --------------------------------------------------------
 
 #[test]
-fn logic_lifts_over_bivalens_tensors() {
+fn logic_lifts_over_boolean_tensors() {
     accepts(
         r"functio f(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a et b }
 functio g(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a aut b }
@@ -360,18 +269,7 @@ functio j(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { re
 }
 
 #[test]
-fn select_lifts_the_value_conditional_over_a_mask() {
-    accepts(
-        r"functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde (a ≻ b) ✓ a ✗ b }
-functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ a ✗ 0.0 }
-functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ 1.0 ✗ a }
-functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ 1.0 ✗ 0.0 }",
-    );
-    accepts("functio f(tensor<u8, [3]> a) → tensor<u8, [3]> { redde (a ≻ 100) ✓ a ✗ 0 }");
-}
-
-#[test]
-fn select_needs_a_bivalens_mask_and_same_shape_branches() {
+fn select_needs_a_boolean_mask_and_same_shape_branches() {
     rejects(
         "functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a ✓ a ✗ a }",
         SemanticErrorKind::OperandTypesInvalid,
@@ -389,16 +287,7 @@ fn select_needs_a_bivalens_mask_and_same_shape_branches() {
 // --- vel ----------------------------------------------------------------------
 
 #[test]
-fn vel_lifts_over_nullable_elements() {
-    accepts(
-        r"functio f(tensor<numerus ∪ nihil, [2]> a, tensor<numerus, [2]> b) → tensor<numerus, [2]> { redde a vel b }
-functio g(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel 0 }
-functio h(tensor<numerus ∪ nihil, [2]> a, tensor<numerus ∪ nihil, [2]> b) → tensor<numerus, [2]> { redde a vel b vel 0 }",
-    );
-}
-
-#[test]
-fn vel_on_a_tensor_with_non_nullable_elements_is_an_error() {
+fn fallback_on_a_tensor_with_non_nullable_elements_is_an_error() {
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a vel b }",
         SemanticErrorKind::TypeMismatch,
@@ -408,7 +297,7 @@ fn vel_on_a_tensor_with_non_nullable_elements_is_an_error() {
 }
 
 #[test]
-fn vel_fallback_type_must_match_the_element() {
+fn fallback_type_must_match_the_element() {
     rejects(
         "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel \"x\" }",
         SemanticErrorKind::TypeMismatch,

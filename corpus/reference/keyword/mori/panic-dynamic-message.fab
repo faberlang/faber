@@ -9,9 +9,6 @@ syntax = "panic <expression>"
 related = ["mori", "cape"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # mori — A runtime text panic message is preserved by the host trap.
@@ -28,3 +25,6 @@ main {
     panic reason
     print "after"
 }
+
++++ text stdout
+before

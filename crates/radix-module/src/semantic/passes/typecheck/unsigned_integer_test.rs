@@ -52,7 +52,7 @@ fn analysis_rejects(source: &str) {
 }
 
 #[test]
-fn unsigned_integer_numerus_u64_accepts_i64_max_plus_one() {
+fn unsigned_integer_integer_u64_accepts_i64_max_plus_one() {
     analysis_accepts(
         r"
 incipit {
@@ -64,7 +64,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_numerus_u64_accepts_u64_max() {
+fn unsigned_integer_integer_u64_accepts_u64_max() {
     analysis_accepts(
         r"
 incipit {
@@ -76,7 +76,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_numerus_u64_accepts_radix_prefixed_u64_max() {
+fn unsigned_integer_integer_u64_accepts_sqrt_prefixed_u64_max() {
     analysis_accepts(
         r"
 incipit {
@@ -88,7 +88,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_numerus_u64_rejects_above_u64_max() {
+fn unsigned_integer_integer_u64_rejects_above_u64_max() {
     analysis_rejects(
         r"
 incipit {
@@ -122,8 +122,8 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_signed_numerus_range_unchanged() {
-    // Signed boundary floor: i64::MAX remains accepted and plain numerus
+fn unsigned_integer_signed_integer_range_unchanged() {
+    // Signed boundary floor: i64::MAX remains accepted and plain number
     // overflow above i64::MAX remains rejected by literal range checks.
     analysis_accepts(
         r"

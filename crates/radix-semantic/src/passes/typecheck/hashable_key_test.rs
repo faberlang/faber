@@ -17,7 +17,7 @@ fn assert_rejects(source: &str, issue: &str) {
 }
 
 #[test]
-fn fractus_tabula_key_rejects() {
+fn float_map_key_rejects() {
     assert_rejects(
         r"
 incipit {
@@ -29,7 +29,7 @@ incipit {
 }
 
 #[test]
-fn unsized_fractus_tabula_key_rejects_in_parameter() {
+fn unsized_float_map_key_rejects_in_parameter() {
     assert_rejects(
         r"
 functio probe(tabula<fractus, numerus> m) → numerus {
@@ -40,7 +40,7 @@ functio probe(tabula<fractus, numerus> m) → numerus {
 }
 
 #[test]
-fn lista_tabula_key_rejects() {
+fn list_map_key_rejects() {
     assert_rejects(
         r"
 functio probe(tabula<lista<numerus>, numerus> m) → numerus {
@@ -51,7 +51,7 @@ functio probe(tabula<lista<numerus>, numerus> m) → numerus {
 }
 
 #[test]
-fn fractus_copia_element_rejects() {
+fn float_set_element_rejects() {
     assert_rejects(
         r"
 functio probe(copia<f32> s) → numerus {
@@ -62,7 +62,7 @@ functio probe(copia<f32> s) → numerus {
 }
 
 #[test]
-fn tuple_key_with_fractus_part_rejects() {
+fn tuple_key_with_float_part_rejects() {
     assert_rejects(
         r"
 functio probe(tabula<iuncta<textus, f64>, numerus> m) → numerus {
@@ -73,7 +73,7 @@ functio probe(tabula<iuncta<textus, f64>, numerus> m) → numerus {
 }
 
 #[test]
-fn genus_key_with_fractus_field_rejects() {
+fn record_key_with_float_field_rejects() {
     assert_rejects(
         r"
 genus Punctum {
@@ -88,7 +88,7 @@ functio probe(tabula<Punctum, numerus> m) → numerus {
 }
 
 #[test]
-fn nested_map_in_genus_field_type_rejects() {
+fn nested_map_in_record_field_type_rejects() {
     assert_rejects(
         r"
 genus Index {
@@ -96,31 +96,5 @@ genus Index {
 }
 ",
         "tabula_key_not_hashable",
-    );
-}
-
-#[test]
-fn hashable_keys_accept() {
-    test_support::assert_accepts_la(
-        r"
-genus Locus {
-    sit textus regio
-    sit numerus annus
-}
-
-discretio Clavis {
-    Nomen { textus nomen },
-    Numerus { numerus n }
-}
-
-functio probe(
-    tabula<textus, numerus> a,
-    tabula<iuncta<textus, numerus>, numerus> b,
-    tabula<Locus, numerus> c,
-    copia<Clavis> d,
-    copia<u8> e
-) → numerus {
-    redde a.longitudo() + b.longitudo() + c.longitudo() + d.longitudo() + e.longitudo()
-}",
     );
 }

@@ -12,6 +12,63 @@ fn cli_long_help_includes_llm_guidance_and_output_contract() {
 }
 
 #[test]
+fn cli_debug_group_is_hidden_from_root_commands_but_has_a_help_entry() {
+    let mut command = Cli::command();
+    let root_help = command.render_long_help().to_string();
+    let visible_commands = root_help
+        .split("LLM Guidance:")
+        .next()
+        .unwrap_or(&root_help);
+    for hidden in ["debug", "lex", "parse", "hir", "mir", "cli-ir"] {
+        assert!(
+            !visible_commands.lines().any(|line| line.trim() == hidden),
+            "{hidden} should not be a root command entry:\n{visible_commands}"
+        );
+    }
+    assert!(root_help.contains("Developer tools"));
+    assert!(root_help.contains("faber debug"));
+
+    let debug = command
+        .find_subcommand_mut("debug")
+        .expect("hidden debug command remains discoverable to explicit callers");
+    let debug_help = debug.render_long_help().to_string();
+    for subcommand in ["lex", "parse", "hir", "mir", "cli-ir", "abi"] {
+        assert!(
+            debug_help.contains(subcommand),
+            "missing {subcommand}: {debug_help}"
+        );
+    }
+}
+
+#[test]
+fn cli_parses_debug_and_hidden_phase_dump_spellings() {
+    let debug =
+        Cli::try_parse_from(["faber", "debug", "lex", "sample.fab"]).expect("parse debug lex");
+    assert!(matches!(
+        debug.command,
+        Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+            command: crate::cli::DebugCommand::Lex(_)
+        }))
+    ));
+
+    let alias = Cli::try_parse_from(["faber", "lex", "sample.fab"])
+        .expect("parse hidden top-level lex alias");
+    assert!(matches!(alias.command, Some(crate::cli::Command::Lex(_))));
+
+    let abi = Cli::try_parse_from(["faber", "debug", "abi", "--format", "rust", "-o", "abi.rs"])
+        .expect("parse debug abi");
+    assert!(matches!(
+        abi.command,
+        Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+            command: crate::cli::DebugCommand::Abi(crate::cli::AbiArgs {
+                format: crate::cli::AbiFormat::Rust,
+                ..
+            })
+        }))
+    ));
+}
+
+#[test]
 fn cli_parses_c_one_liner_without_subcommand() {
     let cli = Cli::try_parse_from(["faber", "-c", "incipit { nota 1 }"]).expect("parse -c");
     assert!(cli.command.is_none());
@@ -366,6 +423,7 @@ fn cli_parses_build_output_and_mode_flags() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn cli_build_package_rust_binary_is_copied_to_out_dir() {
     use std::fs;
     use std::process::Command;
@@ -1625,6 +1683,7 @@ fn json_row<'a>(rows: &'a [serde_json::Value], name: &str) -> &'a serde_json::Va
 /// census tiers, byte spans, via-callee attribution, annotated flag, note),
 /// and keeps plain-check exit parity.
 #[test]
+#[ignore = "toolchain test: spawns cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn check_air_json_machine_rows_are_versioned_and_complete() {
     let output = run_faber_stdin(&["check", "--air", "--json", "-"], ALL_FOUR_VERDICTS);
     let stdout = String::from_utf8_lossy(&output.stdout);

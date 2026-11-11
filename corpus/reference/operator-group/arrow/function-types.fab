@@ -10,11 +10,6 @@ syntax = "functio <name>(<params>) → <type> | functio <name>(<params>) → <su
 related = ["⇥", "functio", "redde", "iace", "cape"]
 locale = "en"
 
-+++ text stdout
-salve
-5
-0
-
 +++ faber
 # =============================================================================
 # → — Success return type and recoverable alternate-exit type in function signatures.
@@ -67,3 +62,8 @@ main {
     print tutum(10, 2)
     print tutum(10, 0)
 }
+
++++ text stdout
+salve
+5
+0

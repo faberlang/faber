@@ -200,5 +200,5 @@ pub(super) fn check_sort_expr(
 /// or synthesize a comparison function. Composite and user-defined keys do not pass merely
 /// because another ordering operation can compare them.
 fn is_sort_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
-    checker.is_numeric(ty) || checker.is_textus(ty) || checker.is_bool(ty)
+    checker.is_numeric(ty) || checker.is_text(ty) || checker.is_bool(ty)
 }

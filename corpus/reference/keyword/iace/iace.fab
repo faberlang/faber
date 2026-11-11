@@ -11,11 +11,6 @@ aliases = ["throw"]
 related = ["⇥", "cape", "mori", "redde"]
 locale = "en"
 
-+++ text stdout
-Caught: Something went wrong
-Caught: Error code: 404
-Validation failed: Value must be non-negative
-
 +++ faber
 # =============================================================================
 # iace — Throws a recoverable error
@@ -77,3 +72,8 @@ main {
         print "Validation failed:", err
     }
 }
+
++++ text stdout
+Caught: Something went wrong
+Caught: Error code: 404
+Validation failed: Value must be non-negative

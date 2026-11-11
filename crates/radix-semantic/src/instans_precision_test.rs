@@ -42,7 +42,7 @@ fn faber_marker_roundtrips_parsed_precisions() {
 }
 
 #[test]
-fn instans_precision_widening_lattice() {
+fn decimal_precision_widening_lattice() {
     assert!(InstansPrecisionRank::is_widening_assignable(
         InstansPrecisionRank::Seconds,
         InstansPrecisionRank::Millis
@@ -58,7 +58,7 @@ fn instans_precision_widening_lattice() {
 }
 
 #[test]
-fn instans_assignable_in_type_table() {
+fn decimal_assignable_in_type_table() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);

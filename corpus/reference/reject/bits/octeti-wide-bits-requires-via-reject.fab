@@ -1,0 +1,20 @@
++++ toml
+term = "bits"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "owned_type", "base_type", "expression"]
+category = "bits"
+canonical = false
+summary = "A byte buffer cannot be regrouped into wider bit elements without an endian rule."
+syntax = "octeti ↦ list<b16> — rejected"
+related = ["bits", "↦"]
+locale = "en"
+diagnostics = ["SEM016:bits_via_clause_required"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<b16> wide ← |de ad| ↦ list<b16>
+    print wide
+}

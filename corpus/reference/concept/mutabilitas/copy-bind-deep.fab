@@ -8,12 +8,6 @@ syntax = "mut V3 b ← copy a"
 related = ["genus", "lista"]
 locale = "en"
 
-+++ text stdout
-1.0
-0
-5.0
-1
-
 +++ faber
 # =============================================================================
 # mutabilitas — deep copy bind (D-6)
@@ -41,3 +35,9 @@ main {
     print b.x
     print b.marks.length()
 }
+
++++ text stdout
+1.0
+0
+5.0
+1

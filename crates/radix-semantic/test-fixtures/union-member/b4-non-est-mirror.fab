@@ -7,9 +7,6 @@ class Bonum {
 }
 
 fn probe(Errata ∪ Bonum r) → string {
-    if r not is Bonum {
-        return r.message
-    } else {
-        return r.payload
-    }
+    if r not is Bonum then return r.message
+    else then return r.payload
 }

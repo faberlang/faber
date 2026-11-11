@@ -11,13 +11,6 @@ aliases = ["map", "dictionary"]
 related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
-+++ text stdout
-3
-1
-2
-3
-none
-
 +++ faber
 # =============================================================================
 # tabula — Generic key/value map type.
@@ -59,3 +52,10 @@ main {
     let int ∪ none absens ← puncta.get("missing")
     print absens
 }
+
++++ text stdout
+3
+1
+2
+3
+none

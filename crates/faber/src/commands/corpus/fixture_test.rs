@@ -136,7 +136,7 @@ fn absent_stdin_is_empty_and_closed() {
 }
 
 #[test]
-fn input_sections_are_collected_with_their_origin_and_raw_payload() {
+fn input_sections_exclude_the_separator_and_preserve_the_remaining_payload() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let path = dir.path().join("case.fab");
     fs::write(
@@ -148,7 +148,7 @@ fn input_sections_are_collected_with_their_origin_and_raw_payload() {
     let Some(Fixture { origin, bytes, .. }) = sections.stdout else {
         panic!("stdout section expected");
     };
-    assert_eq!(bytes, b"x  \n\n");
+    assert_eq!(bytes, b"x  \n");
     assert_eq!(origin, format!("{}: +++ text stdout", path.display()));
     let Some(Fixture { bytes, .. }) = sections.stdin else {
         panic!("stdin section expected");

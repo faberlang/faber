@@ -4,30 +4,16 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "conversio_expr", "shift_expr", "unary_expr", "additive_expr", "multiplicative_expr", "comparison", "assignment", "place", "call_expr", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = false
-summary = "wrapping<u8> arithmetic is exact in the ether; the ring reduction happens once, at the store. A shift on a number is multiplication by 2^n, not a bit operation."
+summary = "A full-width wrapping<u64> chain may exceed 2^64; the wrapping store reduces its exact result modulo 2^64."
 syntax = "let wrapping<u8> avg ← (a + b) / 2"
 related = ["numerus", "wrapping", "numerus-overflow", "modular-word-u8"]
 locale = "en"
 
-+++ text stdout
-150
-150
-300
-false
-true
-44
-400
-144
-200
-200
-70
--201
-55
-
 +++ faber
 # =============================================================================
-# numerus — wrapping<u8> arithmetic is exact in the ether; the ring reduction
-# happens once, at the store. A shift on a number is multiplication by 2^n.
+# numerus — wrapping stores reduce exact arithmetic at their destination,
+# including a full-width u64 chain whose intermediate exceeds the carrier cap.
+# A shift on a number is multiplication by 2^n.
 # =============================================================================
 #
 # What this teaches:
@@ -38,6 +24,8 @@ true
 #   • A shift on a number is multiplication by 2^n — `200 ⇐ 1` is 400, and only
 #     the store reduces it.
 #   • `¬` on a wrapping number is the complement inside the ring.
+#   • A full-width `wrapping<u64>` chain can pass 2^64 without a carrier trap;
+#     the wrapping store keeps the exact result modulo 2^64.
 #
 # Common mistakes:
 #   • Expecting per-operation wrap or trap like C/Java — the check is at the
@@ -71,4 +59,26 @@ main {
     print ¬ w2
     let wrapping<u8> nw ← ¬ w2
     print nw
+
+    # The exact product is greater than 2^64; the wrapping store keeps its
+    # low 64 bits, and neither the product nor the addition trips the carrier cap.
+    let wrapping<u64> full ← 18446744073709551615
+    let wrapping<u64> past_cap ← full * full + 7
+    print past_cap
 }
+
++++ text stdout
+150
+150
+300
+false
+true
+44
+400
+144
+200
+200
+70
+-201
+55
+8

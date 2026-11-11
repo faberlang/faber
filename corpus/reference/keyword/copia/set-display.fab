@@ -9,12 +9,6 @@ syntax = "print <copia>"
 related = ["copia", "lista", "intrinseca"]
 locale = "en"
 
-+++ text stdout
-[3]
-["x"]
-[]
-[3, 5, 7]
-
 +++ faber
 # =============================================================================
 # copia — a set prints in list shape
@@ -56,3 +50,9 @@ main {
     ordered.sort()
     print ordered
 }
+
++++ text stdout
+[3]
+["x"]
+[]
+[3, 5, 7]

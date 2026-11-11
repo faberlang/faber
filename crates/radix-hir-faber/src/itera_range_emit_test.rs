@@ -57,7 +57,7 @@ impl KeywordSurface for EnSurface {
             "fixum" => "const",
             "sit" => "let",
             "varia" => "mut",
-            // The `en` pack's filum row (`filum = "thread"`), as emitted by
+            // The `en` pack's `filum` row (`filum = "thread"`), as emitted by
             // the locale-backed surface bridge.
             "filum" => "thread",
             key => key,
@@ -322,20 +322,21 @@ fn english_mutable_binder_emits_mut() {
 }
 
 #[test]
-fn filum_lane_binder_round_trips_on_single_source_itera() {
+fn thread_lane_binder_round_trips_on_single_source_itera() {
     // BUG-4D4D0AE9 (K2): the declared lane binder re-emits in the shared
     // clause position (after `apud`, before the mutability marker) in both
     // surfaces, and the emitted head re-parses with the binder preserved.
     let build = |ctx: &mut Ctx| {
         let (binding, binding_name) = ctx.binder("v");
-        let (filum_def, filum_name) = ctx.binder("f");
+        let (thread_def, thread_name) = ctx.binder("f");
         let coordinates = vec![ctx.binder("i")];
         expr(HirExpressionKind::Itera {
             mode: HirIteraMode::Ex,
             coordinates,
-            filum: Some((filum_def, filum_name)),
+            filum: Some((thread_def, thread_name)),
             binding,
             binding_name,
+            binding_ty: None,
             iter: Box::new(int_range(0, 3)),
             body: HirBlock::simple(Vec::new(), None, Span::new(0, 0)),
             mutable: false,
@@ -360,8 +361,8 @@ fn filum_lane_binder_round_trips_on_single_source_itera() {
     let StmtKind::Itera(iter) = &program.statements[0].kind else {
         panic!("expected itera statement, got:\n{code}");
     };
-    let filum = iter.filum.as_ref().expect("filum clause survives re-parse");
-    assert_eq!(parsed.interner.resolve(filum.name), "f");
+    let thread_binding = iter.filum.as_ref().expect("filum clause survives re-parse");
+    assert_eq!(parsed.interner.resolve(thread_binding.name), "f");
 
     let mut ctx = Ctx::new();
     let lane_itera = build(&mut ctx);
@@ -381,6 +382,6 @@ fn filum_lane_binder_round_trips_on_single_source_itera() {
     let StmtKind::Itera(iter) = &program.statements[0].kind else {
         panic!("expected itera statement, got:\n{code}");
     };
-    let filum = iter.filum.as_ref().expect("filum clause survives re-parse");
-    assert_eq!(parsed.interner.resolve(filum.name), "f");
+    let thread_binding = iter.filum.as_ref().expect("filum clause survives re-parse");
+    assert_eq!(parsed.interner.resolve(thread_binding.name), "f");
 }

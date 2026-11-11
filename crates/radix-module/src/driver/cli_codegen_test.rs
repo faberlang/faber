@@ -77,7 +77,7 @@ incipit argumenta args {
 
 #[ignore = "slow: spawns cargo build of generated Rust binary; run with --ignored"]
 #[test]
-fn rust_single_command_cli_supports_fixed_exitus() {
+fn rust_single_command_cli_supports_fixed_exit() {
     let session = test_session_la(Target::HirRust);
     let source = r#"
 @ cli "tool"
@@ -346,6 +346,7 @@ functio config_ssl_verify(bivalens enabled) {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
+#[ignore = "toolchain test: spawns wasm-tools; run with scripta/toolchain-tests"]
 fn wasm_cli_program_routes_through_the_ordinary_emit_path() {
     // wasm-host-parity P1 residual: the shared MIR CLI-program lowering is
     // already in MIR (P1 a5e4b69f1), so the Wasm/WasmText targets route CLI

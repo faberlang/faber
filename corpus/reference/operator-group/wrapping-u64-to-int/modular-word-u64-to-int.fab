@@ -9,13 +9,6 @@ syntax = "(<wrapping<u64>> % m) ↦ int"
 related = ["wrapping", "int", "↦"]
 locale = "en"
 
-+++ text stdout
-187565860
-175
-14
-4073552
-537
-
 +++ faber
 # =============================================================================
 # wrapping<u64> to int — reduce first, convert the exact result
@@ -46,4 +39,24 @@ main {
     print q
     let int total ← (h % 1000 + h % 7) ↦ int
     print total
+
+    # Checked conversions keep a quotient or remainder wide when it still
+    # exceeds the safe-number range, and normalize genuinely narrow results.
+    let wrapping<u64> exact_h ← 18014398509481986
+    let int wide_q ← exact_h / 2 ↦ int
+    print wide_q
+    let int wide_r ← exact_h % 18014398509481987 ↦ int
+    print wide_r
+    let u32 narrow_q ← h / 4000000000000 ↦ u32
+    print narrow_q
 }
+
++++ text stdout
+187565860
+175
+14
+4073552
+537
+9007199254740993
+18014398509481986
+4073552

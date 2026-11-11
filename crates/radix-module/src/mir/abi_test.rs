@@ -1291,18 +1291,6 @@ fn gpu_builtin_global_invocation_axis_facts_are_stable() {
     assert_eq!(MirKernelBuiltin::GlobalInvocationX.spelling(), "global_invocation_x");
     assert_eq!(MirKernelBuiltin::GlobalInvocationY.spelling(), "global_invocation_y");
     assert_eq!(MirKernelBuiltin::GlobalInvocationZ.spelling(), "global_invocation_z");
-    assert_eq!(
-        MirKernelBuiltin::from_spelling("global_invocation_x"),
-        Some(MirKernelBuiltin::GlobalInvocationX)
-    );
-    assert_eq!(
-        MirKernelBuiltin::from_spelling("global_invocation_y"),
-        Some(MirKernelBuiltin::GlobalInvocationY)
-    );
-    assert_eq!(
-        MirKernelBuiltin::from_spelling("global_invocation_z"),
-        Some(MirKernelBuiltin::GlobalInvocationZ)
-    );
     assert_eq!(MirKernelBuiltin::GlobalInvocationX.axis(), MirKernelAxis::X);
     assert_eq!(MirKernelBuiltin::GlobalInvocationY.axis(), MirKernelAxis::Y);
     assert_eq!(MirKernelBuiltin::GlobalInvocationZ.axis(), MirKernelAxis::Z);
@@ -1327,15 +1315,12 @@ fn gpu_builtin_workgroup_and_local_axis_facts_are_stable() {
 
     for (builtin, spelling, axis) in cases {
         assert_eq!(builtin.spelling(), spelling);
-        assert_eq!(MirKernelBuiltin::from_spelling(spelling), Some(builtin));
         assert_eq!(builtin.axis(), axis);
     }
-    assert_eq!(MirKernelBuiltin::from_spelling("id"), None);
-    assert_eq!(MirKernelBuiltin::from_spelling("thread_position_in_grid"), None);
 }
 
 #[test]
-fn gpu_builtin_indexed_kernel_uses_reserved_index_parameter_name_as_source() {
+fn gpu_builtin_indexed_kernel_parameter_spelling_is_reflection_only() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
@@ -1349,13 +1334,12 @@ fn gpu_builtin_indexed_kernel_uses_reserved_index_parameter_name_as_source() {
         .expect("kernel signature");
     let reflection = MirKernelReflection::from_signature("named", &signature, &validation).expect("reflection");
 
-    assert_eq!(signature.builtin_inputs[0].builtin, MirKernelBuiltin::WorkgroupIdY);
+    assert_eq!(signature.builtin_inputs[0].builtin, MirKernelBuiltin::GlobalInvocationX);
     assert_eq!(signature.builtin_inputs[0].source_name.as_deref(), Some("workgroup_id_y"));
     assert_eq!(reflection.builtin_inputs[0].source_local, MirLocalId(2));
     assert_eq!(reflection.builtin_inputs[0].source_name.as_deref(), Some("workgroup_id_y"));
-    assert_eq!(reflection.builtin_inputs[0].builtin, MirKernelBuiltin::WorkgroupIdY);
-    assert_eq!(reflection.builtin_inputs[0].axis, MirKernelAxis::Y);
-    assert_eq!(reflection.builtin_inputs[0].layout, MirScalarLayout::U32);
+    assert_eq!(reflection.builtin_inputs[0].builtin, MirKernelBuiltin::GlobalInvocationX);
+    assert_eq!(reflection.builtin_inputs[0].axis, MirKernelAxis::X);
 }
 
 #[test]
@@ -1427,17 +1411,12 @@ fn gpu_builtin_signature_preserves_source_names() {
     let index_ty = u32_type(&mut types);
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::Lane;
     let mut interner = Interner::new();
     function.params[0].name = Some(interner.intern("input"));
     function.params[1].name = Some(interner.intern("output"));
     function.params[2].name = Some(interner.intern("global_invocation_x"));
-    function.params.push(MirParam {
-        local: MirLocalId(3),
-        name: Some(interner.intern("workgroup_id_y")),
-        ty: index_ty,
-        mode: MirParamMode::Owned,
-        span: test_span(),
-    });
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel_with_interner(&function, &validation, &interner)
         .expect("kernel signature");
@@ -1445,13 +1424,10 @@ fn gpu_builtin_signature_preserves_source_names() {
     assert_eq!(signature.output.source_local, Some(MirLocalId(1)));
     assert_eq!(signature.input.source_name.as_deref(), Some("input"));
     assert_eq!(signature.output.source_name.as_deref(), Some("output"));
-    assert_eq!(signature.builtin_inputs.len(), 2);
+    assert_eq!(signature.builtin_inputs.len(), 1);
     assert_eq!(signature.builtin_inputs[0].local, MirLocalId(2));
     assert_eq!(signature.builtin_inputs[0].source_name.as_deref(), Some("global_invocation_x"));
     assert_eq!(signature.builtin_inputs[0].builtin, MirKernelBuiltin::GlobalInvocationX);
-    assert_eq!(signature.builtin_inputs[1].local, MirLocalId(3));
-    assert_eq!(signature.builtin_inputs[1].source_name.as_deref(), Some("workgroup_id_y"));
-    assert_eq!(signature.builtin_inputs[1].builtin, MirKernelBuiltin::WorkgroupIdY);
 }
 
 #[test]
@@ -1461,21 +1437,16 @@ fn gpu_builtin_reflection_and_launch_preserves_source_names() {
     let index_ty = u32_type(&mut types);
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::Lane;
     let mut interner = Interner::new();
     function.params[0].name = Some(interner.intern("input"));
     function.params[1].name = Some(interner.intern("output"));
     function.params[2].name = Some(interner.intern("global_invocation_x"));
-    function.params.push(MirParam {
-        local: MirLocalId(3),
-        name: Some(interner.intern("workgroup_id_y")),
-        ty: index_ty,
-        mode: MirParamMode::Owned,
-        span: test_span(),
-    });
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel_with_interner(&function, &validation, &interner)
         .expect("kernel signature");
-    let reflection = MirKernelReflection::from_signature("multi", &signature, &validation).expect("reflection");
+    let reflection = MirKernelReflection::from_signature("lane", &signature, &validation).expect("reflection");
 
     assert_eq!(reflection.resources[0].source_name.as_deref(), Some("input"));
     assert_eq!(reflection.resources[1].source_name.as_deref(), Some("output"));
@@ -1485,38 +1456,33 @@ fn gpu_builtin_reflection_and_launch_preserves_source_names() {
         vec!["input".to_owned(), "output".to_owned()]
     );
     assert_eq!(launch.bind_groups[0].source_name_count, 2);
-    assert_eq!(reflection.builtin_inputs.len(), 2);
+    assert_eq!(reflection.builtin_inputs.len(), 1);
     assert_eq!(reflection.builtin_inputs[0].source_local, MirLocalId(2));
     assert_eq!(reflection.builtin_inputs[0].source_name.as_deref(), Some("global_invocation_x"));
     assert_eq!(reflection.builtin_inputs[0].builtin, MirKernelBuiltin::GlobalInvocationX);
     assert_eq!(reflection.builtin_inputs[0].axis, MirKernelAxis::X);
-    assert_eq!(reflection.builtin_inputs[1].source_local, MirLocalId(3));
-    assert_eq!(reflection.builtin_inputs[1].source_name.as_deref(), Some("workgroup_id_y"));
-    assert_eq!(reflection.builtin_inputs[1].builtin, MirKernelBuiltin::WorkgroupIdY);
-    assert_eq!(reflection.builtin_inputs[1].axis, MirKernelAxis::Y);
 }
 
 #[test]
-fn gpu_builtin_indexed_kernel_rejects_duplicate_trailing_builtin_sources() {
+fn gpu_builtin_indexed_kernel_rejects_duplicate_lane_parameters() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
-    let mut interner = Interner::new();
-    let builtin_name = interner.intern("global_invocation_x");
-    function.params[2].name = Some(builtin_name);
+    function.params[2].mode = MirParamMode::Lane;
     function.params.push(MirParam {
         local: MirLocalId(3),
-        name: Some(builtin_name),
+        name: None,
         ty: index_ty,
-        mode: MirParamMode::Owned,
+        mode: MirParamMode::Lane,
         span: test_span(),
     });
+    let interner = Interner::new();
     let validation = validation_with_device_tensor_layouts(&types);
 
     let error = MirKernelSignature::storage_buffer_kernel_with_interner(&function, &validation, &interner)
-        .expect_err("duplicate builtin sources should fail");
+        .expect_err("duplicate lane builtin parameters should fail");
 
     assert_eq!(error.issue, "mir_kernel_builtin_duplicate_name");
 }
@@ -1808,7 +1774,7 @@ fn indexed_tensor_view_kernel_abi_binds_and_reflects_scalar_resources() {
     assert_eq!(launch.bind_groups[0].resource_kinds[1], MirKernelResourceKind::StorageBuffer);
     assert_eq!(launch.bind_groups[0].resource_roles[1], MirKernelResourceRole::Input);
 
-    // Bare fractus is not an explicit f64 scalar cell, even though both
+    // Bare float is not an explicit f64 scalar cell, even though both
     // resolve to the same physical layout. Aliases must preserve that refusal.
     for ty in [default_fractus, alias, alias_chain] {
         function.params[1].ty = ty;
@@ -1842,7 +1808,7 @@ fn multi_input_return_buffer_kernel_binds_scalar_resources_without_tensor_count_
 }
 
 #[test]
-fn kernel_abi_rejects_default_fractus_layout() {
+fn kernel_abi_rejects_default_float_layout() {
     let mut types = TypeTable::new();
     let ty = fractus_type(&types);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), ty.semantic_id())));

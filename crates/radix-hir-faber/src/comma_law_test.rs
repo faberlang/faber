@@ -146,7 +146,7 @@ fn cs1_every_position_has_an_emitter_pin_or_verified_note() {
 
     // These parser-only shapes are deliberately explicit rather than silently
     // omitted: binding/destructure patterns are lowered before HIR emission,
-    // while the singleton nucleum field and flattened imports have no comma
+    // while the singleton kernel field and flattened imports have no comma
     // bearing in the canonical source form.
     assert_eq!(CS1_ROWS[0].1, "verified-note");
     assert_eq!(CS1_ROWS[1].1, "verified-note");
@@ -546,8 +546,8 @@ fn expression_item_lists_emit_between_only() {
 fn declaration_and_annotation_lists_emit_between_only() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
     let type_params = vec![
         HirTypeParam {
             def_id: DefId(1),
@@ -578,7 +578,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
         HirParam {
             def_id: DefId(4),
             name: interner.intern("a"),
-            ty: numerus,
+            ty: number,
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -588,7 +588,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
         HirParam {
             def_id: DefId(5),
             name: interner.intern("b"),
-            ty: textus,
+            ty: text,
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -598,7 +598,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
         HirParam {
             def_id: DefId(6),
             name: interner.intern("c"),
-            ty: numerus,
+            ty: number,
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -630,7 +630,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
             radix_hir::HirField {
                 def_id: DefId(20),
                 name: interner.intern("x"),
-                ty: numerus,
+                ty: number,
                 modifier: None,
                 sponte: false,
                 annotations: Vec::new(),
@@ -640,7 +640,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
             radix_hir::HirField {
                 def_id: DefId(21),
                 name: interner.intern("y"),
-                ty: numerus,
+                ty: number,
                 modifier: None,
                 sponte: false,
                 annotations: Vec::new(),
@@ -668,12 +668,12 @@ fn declaration_and_annotation_lists_emit_between_only() {
                 fields: vec![
                     HirVariantField {
                         name: interner.intern("first"),
-                        ty: numerus,
+                        ty: number,
                         span: span(),
                     },
                     HirVariantField {
                         name: interner.intern("second"),
-                        ty: textus,
+                        ty: text,
                         span: span(),
                     },
                 ],
@@ -781,8 +781,8 @@ fn type_positions_pin_fixed_and_item_shape_separators() {
     let mut interner = Interner::new();
     let surface = TestSurface;
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim3 = types.intern_index(IndexExpr::Literal(3));
@@ -791,22 +791,22 @@ fn type_positions_pin_fixed_and_item_shape_separators() {
     let applied = types.intern(Type::Applied(
         applied_base,
         vec![
-            radix_types::AppliedArg::Type(textus),
-            radix_types::AppliedArg::Type(numerus),
+            radix_types::AppliedArg::Type(text),
+            radix_types::AppliedArg::Type(number),
         ],
     ));
-    let tuple = types.intern(Type::Tuple(vec![textus, numerus]));
+    let tuple = types.intern(Type::Tuple(vec![text, number]));
     let function = types.intern(Type::Func(FuncSig {
         type_params: Vec::new(),
         params: vec![
             ParamType {
-                ty: textus,
+                ty: text,
                 mode: SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
             },
             ParamType {
-                ty: numerus,
+                ty: number,
                 mode: SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
@@ -820,7 +820,7 @@ fn type_positions_pin_fixed_and_item_shape_separators() {
 
     let tensor = types.tensor_with_shape(i32_ty, shape);
     let atomic = types.atomic(i32_ty);
-    let promissum_failable = types.promissum_failable(textus, numerus);
+    let promissum_failable = types.promissum_failable(text, number);
 
     let codegen = FaberCodegen::new(&types, &interner);
     assert_eq!(
@@ -931,7 +931,7 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
     // source fixture must produce byte-identical output on every pass.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let type_name = interner.intern("T");
     let param_name = interner.intern("x");
     let function = empty_function(
@@ -948,7 +948,7 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
         vec![HirParam {
             def_id: DefId(2),
             name: param_name,
-            ty: numerus,
+            ty: number,
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -986,8 +986,8 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
 fn tuple_without_type_args_derives_iuncta_prefix_from_expression_type() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let one_tuple = types.intern(Type::Tuple(vec![numerus]));
+    let number = types.primitive(Primitive::Numerus);
+    let one_tuple = types.intern(Type::Tuple(vec![number]));
 
     let rest_tuple = HirExpression {
         id: radix_hir::HirId(60),

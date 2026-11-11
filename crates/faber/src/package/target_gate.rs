@@ -20,6 +20,14 @@ use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use std::fmt::Write as _;
 
+/// Resolve a canonical CLI spelling through the compiler's target registry.
+///
+/// The returned identity is not proof of compiled-in availability; product admission remains
+/// the caller's responsibility. No private backend variants or feature names are repeated here.
+pub(crate) fn target_for_cli_spelling(name: &str) -> Option<Target> {
+    Target::from_spelling(name)
+}
+
 /// Diagnostic issue name for an unavailable product target, carried under code `PKG001`.
 ///
 /// This stable structured argument is independent of the target-specific message and help.
@@ -114,6 +122,33 @@ fn feature_compiled(feature: &str) -> bool {
     }
 }
 
+fn target_refusal_message(target: Target) -> String {
+    format!(
+        "target `{}` is not compiled into this faber build",
+        target.as_str()
+    )
+}
+
+fn target_refusal_help(target: Target) -> String {
+    let name = target.as_str();
+    let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
+    let target_list = match crate::target_catalog::compiled_target_names() {
+        Ok(names) if !names.is_empty() => names.join(", "),
+        Ok(_) => "no targets".to_owned(),
+        Err(_) => "unavailable".to_owned(),
+    };
+    let guidance = if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
+        format!(
+            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`. Targets compiled into this build: {target_list}"
+        )
+    } else {
+        format!(
+            "target `{name}` ships in the official faber release; use the official faber release to build or emit it. Targets compiled into this build: {target_list}"
+        )
+    };
+    format!("{guidance}; run `faber targets` for target details")
+}
+
 /// Construct an unavailable-target diagnostic with build guidance and structured identity.
 ///
 /// The caller must first establish unavailability; this constructor does not check it.
@@ -125,22 +160,11 @@ fn feature_compiled(feature: &str) -> bool {
 pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     let name = target.as_str();
     let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
-    let help = if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
-        format!(
-            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`, or run `faber targets` to list the targets this build has"
-        )
-    } else {
-        format!(
-            "target `{name}` ships in the official faber release; use the official faber release to build or emit it, or run `faber targets` to list the targets this build has"
-        )
-    };
-    crate::package_diagnostic_error(format!(
-        "target `{name}` is not compiled into this faber build"
-    ))
-    .with_arg("issue", TARGET_NOT_IN_THIS_BUILD)
-    .with_arg("target", name)
-    .with_arg("feature", feature)
-    .with_help(help)
+    crate::package_diagnostic_error(target_refusal_message(target))
+        .with_arg("issue", TARGET_NOT_IN_THIS_BUILD)
+        .with_arg("target", name)
+        .with_arg("feature", feature)
+        .with_help(target_refusal_help(target))
 }
 
 /// Admit a target through this binary's feature gate, without loading or compiling input.

@@ -14,8 +14,7 @@
 //! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
 //! `radix-mir-clif`); those crates consume the model defined here. The
 //! `radix` façade package re-exports part of this surface for library
-//! consumers. `docs/internals/mir.md` is the prose companion: the owners
-//! table, the value-ordering invariant, and the validation boundary.
+//! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and
 //! `radix-hir` facts (spans, store sites) and constructs its results in
@@ -46,6 +45,8 @@ pub mod display_tokens;
 pub mod distributed;
 pub mod dump;
 pub mod elementwise_plan;
+/// The exact float summation law shared by the interpreter and native backends.
+mod float_sum;
 pub mod generic;
 pub mod gradient;
 pub mod host_partition;
@@ -63,10 +64,14 @@ pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
 pub mod reduce_fusion;
+pub mod resident_transpose;
 pub mod result_use;
 pub mod shader_contract;
+/// Shared-input GEMV admission and launch facts.
+pub mod shared_gemv;
 pub mod static_shape_fold;
 pub mod store_trap;
+pub use float_sum::ExactF64Sum;
 pub mod struct_layout;
 pub mod structurize;
 pub mod tensor_expansion;
@@ -120,8 +125,8 @@ mod vector_op_test;
 #[cfg(test)]
 mod wrapping_store_test;
 
-/// Shared lista→tensor shape helpers used by validation and the MIR runner.
-pub mod lista_tensor_conversio;
+/// Shared list→tensor shape helpers used by validation and the MIR runner.
+pub mod list_tensor_conversion;
 /// Literal matrix shape resolution for MIR validation and the runner.
 pub mod matrix_shape;
 /// Literal vector width resolution for MIR layout and the runner.
@@ -129,10 +134,11 @@ pub mod vector_width;
 
 // Kernel ABI: signatures, resource and launch reflection, fault kinds, index proofs.
 pub use abi::{
-    INDEX_FAULT_TEXT, IndexGuard, LaneIndexProof, MirAbiError, MirBoundResourceReflection,
-    MirBroadcastDeclaration, MirColorTargetFormat, MirDepthCompareFunction, MirDepthStencilState,
-    MirFaultKind, MirFaultSite, MirFragmentOutputReflection, MirFunctionAbi, MirFunctionAbiParam,
-    MirGpuReflection, MirGraphicsPipelineReflection, MirInputStepMode, MirKernelBufferBindingKind,
+    CheckedSite, CheckedSiteKind, INDEX_FAULT_TEXT, IndexGuard, LaneIndexProof, MirAbiError,
+    MirBoundResourceReflection, MirBroadcastDeclaration, MirColorTargetFormat,
+    MirDepthCompareFunction, MirDepthStencilState, MirFaultKind, MirFaultSite,
+    MirFragmentOutputReflection, MirFunctionAbi, MirFunctionAbiParam, MirGpuReflection,
+    MirGraphicsPipelineReflection, MirInputStepMode, MirKernelBufferBindingKind,
     MirKernelBuiltinInput, MirKernelBuiltinInputReflection, MirKernelBuiltinUsage,
     MirKernelDispatchSize, MirKernelLaunchBindGroup, MirKernelLaunchBindGroupLayoutEntry,
     MirKernelLaunchBinding, MirKernelLaunchPipelineBindGroupLayout, MirKernelLaunchPipelineLayout,
@@ -147,9 +153,10 @@ pub use abi::{
     MirWebGpuDispatchWorkgroups, MirWebGpuLaunchAdapter, MirWebGpuPipelineLayoutDescriptor,
     MirWebGpuVertexAttributeDescriptor, MirWebGpuVertexBufferLayoutDescriptor,
     MirWebGpuVertexStepMode, MirWorkgroupSize, ParameterAliases, ThrowSite, UnprovenIndex,
-    UnprovenVectorIndex, collection_op_workgroup_count, d64_fault_site, grid_reduce_helper_tensors,
-    is_d64_type, rank_extension_broadcast_fact, reject_kernel_matrix_abi, throw_sites,
-    unproven_indexes, unproven_vector_indexes, validate_varying_consistency,
+    UnprovenVectorIndex, checked_site_text, checked_sites, collection_op_workgroup_count,
+    d64_fault_site, grid_reduce_helper_tensors, is_d64_type, rank_extension_broadcast_fact,
+    reject_kernel_matrix_abi, throw_sites, unproven_indexes, unproven_vector_indexes,
+    validate_varying_consistency,
 };
 // Status rows for the AI-workbench reporting facet.
 pub use ai_workbench_stage5::{
@@ -221,7 +228,7 @@ pub use inference_blocker_matrix::{
 // Fusion-group decomposition of multi-recipe kernel bodies.
 pub use kernel_decomposition::{
     KernelDecomposition, KernelSubchain, decompose_kernel_function,
-    decompose_kernel_function_with_limit,
+    decompose_kernel_function_with_limit, decompose_kernel_function_with_options,
 };
 // Collection kernel plans: matmul, reduction, quantized, transpose recipes.
 pub use kernel_plan::{
@@ -229,9 +236,8 @@ pub use kernel_plan::{
     MatMulPlan, MatMulShapes, OobPaddingPolicy, PackedAdmissionError, PackedDequantError,
     PackedDequantKind, PackedDequantResolution, PlanValidationError, QuantizedGatherPlan,
     QuantizedMatMulPlan, ROW_REDUCTION_WORKGROUP_X, ReduceOp, ReductionPlan, RowReductionFacts,
-    SIMDGROUP_MATMUL_MAX_N, SIMDGROUP_MATMUL_PARTIAL_SLOTS, SIMDGROUP_MATMUL_STAGING_SLOTS,
-    SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
-    TransposePlan, admit_quantized_gather, admit_quantized_matmul,
+    SIMDGROUP_MATMUL_MAX_N, SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan,
+    TRANSPOSE_WORKGROUP_X, TransposePlan, admit_quantized_gather, admit_quantized_matmul,
     causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
     matmul_class_for_extents, rmsnorm_row_reduction_admission, simdgroup_matmul_admission,
 };
@@ -337,8 +343,11 @@ pub use wrapping_store::{
 };
 
 /// Field name of the built-in error-message projection: `.nuntius` on a
-/// `textus` or `ignotum` value reads the message text as an identity read of
+/// `text` or `ignotum` value reads the message text as an identity read of
 /// the payload (no copy, no method call). Type checking, MIR lowering and MIR
 /// validation all compare the projected field symbol against this constant,
 /// so the spelling of the built-in field has exactly one home.
 pub const HANDLER_MESSAGE_FIELD: &str = "nuntius";
+
+#[cfg(test)]
+mod shared_gemv_test;

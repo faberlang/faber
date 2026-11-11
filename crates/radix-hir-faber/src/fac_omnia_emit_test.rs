@@ -50,6 +50,7 @@ impl KeywordSurface for EnSurface {
         match key {
             "fac" => "do",
             "omnia" => "all",
+            "gregatim" => "batch",
             "machina" => "device",
             "idonea" => "eligible",
             "dum" => "while",
@@ -79,6 +80,7 @@ impl KeywordPack for EnPack {
         match text {
             "do" => Some("fac"),
             "all" => Some("omnia"),
+            "batch" => Some("gregatim"),
             "device" => Some("machina"),
             "eligible" => Some("idonea"),
             "while" => Some("dum"),
@@ -209,6 +211,41 @@ fn fac_omnia_block_emits_marker() {
         "breakable FacOmnia block must emit its own keyword, got:\n{code}"
     );
     assert_fac_omnia(&code, false, false);
+}
+
+#[test]
+fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region() {
+    let ctx = Ctx::new();
+    let latin = ctx.render(
+        &expr(HirExpressionKind::Block(fac_block(
+            HirBreakableKind::FacBatch,
+            1,
+        ))),
+        &LatinSurface,
+    );
+    assert!(latin.starts_with("fac gregatim {"), "{latin}");
+    assert_fac_modifier(&latin, false, false, radix_syntax::FacModifier::Batch);
+
+    let english = ctx.render(
+        &expr(HirExpressionKind::Block(fac_block(
+            HirBreakableKind::FacBatch,
+            1,
+        ))),
+        &EnSurface,
+    );
+    assert!(english.starts_with("do batch {"), "{english}");
+    assert_fac_modifier(&english, true, false, radix_syntax::FacModifier::Batch);
+
+    assert!(HirBreakableKind::FacBatch.defers_faults());
+    assert!(HirBreakableKind::FacBatchLoop.defers_faults());
+    assert!(HirBreakableKind::FacOmnia.defers_faults());
+    assert!(!HirBreakableKind::FacBatch.is_device_region());
+    assert!(!HirBreakableKind::FacBatchLoop.is_device_region());
+    assert!(!HirBreakableKind::FacBatchLoop.is_scope());
+    assert_eq!(
+        HirBreakableKind::FacBatch.fac_modifier_key(),
+        Some("gregatim")
+    );
 }
 
 #[test]

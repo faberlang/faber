@@ -10,20 +10,6 @@ syntax = "saturating<u32, 0 ‥ 8>"
 related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
-+++ text stdout
-7
-3
-10
-7
-7
-0
--5
-7
-4
-7
-9
-255
-
 +++ faber
 # =============================================================================
 # saturating<W, lo ‥ hi> — a store clamps into a range inside the width
@@ -93,3 +79,17 @@ main {
     let saturating<u8, 0 … 255> same ← plain
     print same
 }
+
++++ text stdout
+7
+3
+10
+7
+7
+0
+-5
+7
+4
+7
+9
+255

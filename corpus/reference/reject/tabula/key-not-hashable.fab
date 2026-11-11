@@ -10,6 +10,9 @@ related = ["tabula", "copia", "iuncta", "genus"]
 locale = "en"
 diagnostics = ["SEM010:tabula_key_not_hashable", "SEM010:copia_element_not_hashable"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # key-not-hashable — map keys and set elements must be hashable.

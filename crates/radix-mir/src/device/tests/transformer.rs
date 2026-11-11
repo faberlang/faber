@@ -371,7 +371,7 @@ fn ids_tensor_ty(types: &mut TypeTable, count: u64) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(ids_element, shape)))
 }
 
-/// A `lista<u32>` param: never a device buffer (campaign rule 12.3).
+/// A `list<u32>` param: never a device buffer (campaign rule 12.3).
 fn ids_array_ty(types: &mut TypeTable) -> MirType {
     let ids_element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
     MirType::semantic(types.array(ids_element))
@@ -744,7 +744,7 @@ fn gi3_inference_recipes_and_gather_ids_pass_target_entry_gate() {
 #[test]
 fn unrelated_array_param_still_fails_target_entry_gate() {
     // There is no array allowance (rule 12.3): a device function carrying
-    // an `Array(numerus<u32>)` param — gather ids included, which are a
+    // an `Array(number<u32>)` param — gather ids included, which are a
     // tensor now — fails the gate with the aggregate diagnostic.
     let mut types = TypeTable::new();
     let tensor = rank2_tensor_ty(&mut types, [4, 4]);

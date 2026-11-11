@@ -10,7 +10,6 @@ use radix_hir::{
 use radix_types::{NumericWidth, Primitive};
 
 const OUT_OF_RANGE: &str = "float_constant_out_of_range";
-const INEXACT: &str = "float_constant_inexact";
 const U64_SIGNED: &str = "u64_signed_arithmetic_requires_conversion";
 
 /// Implicit store nodes and integer literal types found in analyzed HIR.
@@ -62,47 +61,9 @@ fn float_literal_beside_a_float_outside_the_finite_range_is_rejected() {
     }
 }
 
-#[test]
-fn integer_constant_outside_a_float_range_is_rejected() {
-    assert_rejects_with_issue_la(
-        "incipit {\nsit f16 x ← 1.5\nnota x + 70000\n}\n",
-        OUT_OF_RANGE,
-    );
-    assert_rejects_with_issue_la("incipit {\nsit f16 y ← 65536\nnota y\n}\n", OUT_OF_RANGE);
-}
-
-#[test]
-fn float_constants_inside_the_range_are_accepted() {
-    assert_accepts_la("incipit {\nsit f32 x ← 1.5\nnota x + 3.0e38\n}\n");
-    assert_accepts_la("incipit {\nsit f16 y ← 65504.0\nnota y\n}\n");
-    assert_accepts_la("incipit {\nsit f64 x ← 1.5\nnota x + 1e300\n}\n");
-    assert_accepts_la("incipit {\nsit f32 y ← -∞\nnota y\n}\n");
-}
-
 // ---------------------------------------------------------------------------
 // 5. Exactness is representability, not a magnitude limit (ruling 20(1))
 // ---------------------------------------------------------------------------
-
-#[test]
-fn exactly_representable_large_integer_constants_are_accepted() {
-    assert_accepts_la("incipit {\nsit f64 y ← 18014398509481984\nnota y\n}\n");
-    assert_accepts_la("incipit {\nsit f64 x ← 1.5\nnota x * (1 ⇐ 60)\n}\n");
-    assert_accepts_la("incipit {\nsit f32 y ← 1073741824\nnota y\n}\n");
-    assert_accepts_la("incipit {\nsit bf16 y ← 1024\nnota y\n}\n");
-}
-
-#[test]
-fn inexact_integer_constants_are_still_rejected() {
-    assert_rejects_with_issue_la(
-        "incipit {\nsit f64 y ← 9007199254740993\nnota y\n}\n",
-        INEXACT,
-    );
-    assert_rejects_with_issue_la("incipit {\nsit f32 y ← 16777217\nnota y\n}\n", INEXACT);
-    assert_rejects_with_issue_la(
-        "incipit {\nsit f64 x ← 1.5\nnota x * ((1 ⇐ 60) + 1)\n}\n",
-        INEXACT,
-    );
-}
 
 // ---------------------------------------------------------------------------
 // 2. Calls and conditionals into a narrower slot get the store node
@@ -217,19 +178,6 @@ fn constant_negative_shift_count_is_a_compile_error() {
 // 7. Ruling 16: an integer quotient into a float slot points at `÷`
 // ---------------------------------------------------------------------------
 
-#[test]
-fn integer_quotient_into_a_float_slot_names_true_division() {
-    assert_rejects_with_issue_la(
-        "incipit {\nsit numerus a ← 7\nsit numerus b ← 2\nsit fractus avg ← a / b\nnota avg\n}\n",
-        "integer_quotient_to_float_requires_true_division",
-    );
-    // The plain integer-into-float case keeps its own help.
-    assert_rejects_with_issue_la(
-        "incipit {\nsit numerus a ← 7\nsit fractus f ← a\nnota f\n}\n",
-        "integer_to_float_requires_conversio",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // 8. Constant arguments carry the parameter type; i64::MIN is a literal
 // ---------------------------------------------------------------------------
@@ -250,20 +198,6 @@ fn constant_argument_carries_the_parameter_type() {
         result.types.get(ty),
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
     ));
-}
-
-#[test]
-fn the_smallest_int_is_a_valid_constant() {
-    assert_accepts_la("incipit {\nsit numerus a ← -9223372036854775808\nnota a\n}\n");
-    assert_accepts_la("incipit {\nsit i64 a ← -9223372036854775808\nnota a\n}\n");
-    assert_rejects_with_issue_la(
-        "incipit {\nsit i32 a ← -9223372036854775808\nnota a\n}\n",
-        "store_constant_out_of_range",
-    );
-    assert_rejects_with_issue_la(
-        "incipit {\nsit numerus a ← -9223372036854775809\nnota a\n}\n",
-        "numerus_literal_out_of_range",
-    );
 }
 
 // ---------------------------------------------------------------------------

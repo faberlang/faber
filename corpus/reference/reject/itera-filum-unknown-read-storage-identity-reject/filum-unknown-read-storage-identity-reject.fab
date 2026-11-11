@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+term = "itera-filum-unknown-read-storage-identity-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The read comes from storage with unknown identity while shared output is written; pass a known tensor source."
+no_expected = "rejects"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unknown_read_storage_identity"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The read comes from storage with unknown identity while shared output is written; pass a known tensor source.
+@ nucleum
+functio kernel(in tensor<numerus, [4]> output, de tensor<numerus, [4]> src, de lista<numerus> xs) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        output[i] ← value
+        sit numerus item ← xs[i]
+    }
+}
+incipit {}

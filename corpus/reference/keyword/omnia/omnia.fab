@@ -10,9 +10,6 @@ syntax = "omnia"
 related = ["praepara", "postpara"]
 locale = "en"
 
-+++ text stdout
-activa
-
 +++ faber
 # =============================================================================
 # omnia — Marks a test hook as applying to every case.
@@ -59,3 +56,6 @@ main {
     let Condicio condicio ← variant Activa
     print narra(condicio)
 }
+
++++ text stdout
+activa

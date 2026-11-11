@@ -414,7 +414,9 @@ impl<'a> LintContext<'a> {
     fn check_function(&mut self, func: &HirFunction) {
         self.push_scope();
         for param in &func.params {
-            self.declare_binding(param.name, param.def_id, param.span, func.body.is_some());
+            if !self.is_name_hole(param.name) {
+                self.declare_binding(param.name, param.def_id, param.span, func.body.is_some());
+            }
             self.warn_on_explicit_ignotum(param.ty, param.span);
         }
         if let Some(body) = &func.body {
@@ -515,7 +517,9 @@ impl<'a> LintContext<'a> {
     /// Register the declared name before its initializer and record mutation/alias
     /// candidates. Ref slots can be repointed, but are excluded from `varia` advice.
     fn check_local(&mut self, local: &HirLocal, span: Span) {
-        self.declare_binding(local.name, local.def_id, span, true);
+        if !self.is_name_hole(local.name) {
+            self.declare_binding(local.name, local.def_id, span, true);
+        }
         if let Some(ty) = local.ty {
             self.warn_on_explicit_ignotum(ty, span);
         }
@@ -667,6 +671,17 @@ impl<'a> LintContext<'a> {
         if let Some(scope) = self.scope.last_mut() {
             scope.insert(name, def_id);
         }
+    }
+
+    /// Whether a syntax-carried name is the reserved name-hole sentinel.
+    ///
+    /// Test HIR may contain symbols unrelated to this interner; an absent entry is
+    /// therefore not a name hole and must not panic during linting.
+    fn is_name_hole(&self, name: radix_lexer::Symbol) -> bool {
+        self.interner
+            .strings()
+            .get(name.0 as usize)
+            .is_some_and(|spelling| spelling == "?")
     }
 
     /// Record a source binding for shadowing, `DefId` spelling, unused
@@ -905,7 +920,7 @@ fn add_chain_operands<'x>(expr: &'x HirExpression, operands: &mut Vec<&'x HirExp
     }
 }
 
-/// Whether a raw textus payload contains a `\"` escape. A backslash consumes
+/// Whether a raw text payload contains a `\"` escape. A backslash consumes
 /// the character that follows it, so `\\` stays a bare backslash and the quote
 /// after it is unescaped.
 fn has_escaped_quote(raw: &str) -> bool {

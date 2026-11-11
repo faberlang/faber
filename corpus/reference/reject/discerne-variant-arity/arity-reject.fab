@@ -10,6 +10,10 @@ related = ["discerne", "casu", "discretio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM013:variant_pattern_arity_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # A variant pattern is either a unit pattern (`case Dot`) or a full

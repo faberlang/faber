@@ -98,7 +98,7 @@ impl super::FaberCodegen<'_> {
         let ty = self.types.get(type_id);
 
         match ty {
-            // The retired `octeti`/`bytes` word re-emits as a list of `b8`,
+            // The retired `bytes`/`bytes` word re-emits as a list of `b8`,
             // bounded or not.
             Type::Primitive(Primitive::Octeti) => format!(
                 "{}<{}>",
@@ -249,8 +249,8 @@ impl super::FaberCodegen<'_> {
             }
 
             // Bare width marker (`u8`, `f32`, `d64`, `inf`): valid in every
-            // locale and every type position. The wrapped `numerus<u8>` /
-            // `fractus<f32>` spellings are retired; the policy words
+            // locale and every type position. The wrapped `number<u8>` /
+            // `float<f32>` spellings are retired; the policy words
             // (`trapping`, `wrapping`, `saturating`) keep their own heads.
             Type::SizedNumeric(prim, width) => match prim {
                 Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
@@ -733,7 +733,7 @@ impl super::FaberCodegen<'_> {
                     if self.same_figura(*index, *shape, surface) =>
                 {
                     let marker = self.fused_child_marker(child)?;
-                    Ok(fused_with_figura(
+                    Ok(fused_with_shape(
                         "t",
                         &marker,
                         &self.format_figura(*shape, surface),
@@ -748,7 +748,7 @@ impl super::FaberCodegen<'_> {
             // the figura rides the witness.
             Type::Vector(_, width) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "v",
                     &marker,
                     &self.format_figura(*width, surface),
@@ -756,7 +756,7 @@ impl super::FaberCodegen<'_> {
             }
             Type::Matrix(_, shape) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "m",
                     &marker,
                     &self.format_figura(*shape, surface),
@@ -764,7 +764,7 @@ impl super::FaberCodegen<'_> {
             }
             Type::Sparsa(_, shape) => {
                 let marker = self.fused_width_marker(form)?;
-                Ok(fused_with_figura(
+                Ok(fused_with_shape(
                     "s",
                     &marker,
                     &self.format_figura(*shape, surface),
@@ -912,9 +912,9 @@ impl super::FaberCodegen<'_> {
                 Ok(self.bounded_primitive_head(Primitive::Ascii, *capacity, surface))
             }
             Type::BoundedOcteti { capacity } => {
-                // A bounded byte buffer spells `lista<b8, magnitudo N>`,
+                // A bounded byte buffer spells `list<b8, magnitudo N>`,
                 // so the live authored form carries the `b8` type child; the
-                // retired `octeti<N>`/`bytes<N>` word carried none. Both
+                // retired `bytes<N>`/`bytes<N>` word carried none. Both
                 // re-emit as the list form.
                 let element = if form.args.is_empty() {
                     BitsWidth::B8.faber_marker().to_owned()
@@ -929,7 +929,7 @@ impl super::FaberCodegen<'_> {
                 ))
             }
             // An authored empty-arg array form witnesses the retired
-            // `octeti`/`bytes` word; it re-emits as the list form.
+            // `bytes`/`bytes` word; it re-emits as the list form.
             Type::Array(element)
                 if form.args.is_empty()
                     && matches!(self.types.get(*element), Type::Bits(BitsWidth::B8)) =>
@@ -986,7 +986,7 @@ impl super::FaberCodegen<'_> {
                 Ok(format!("async cursor<{} ⇥ {}>", members[0], members[1]))
             }
             Type::Map(_, _) => {
-                // `series` (the `tabula<textus, valor>` synonym) lowers with
+                // `series` (the `tabula<text, value>` synonym) lowers with
                 // no form children; the synonym itself is not captured, so it
                 // re-emits through the canonical path.
                 if form.args.is_empty() {
@@ -1639,13 +1639,13 @@ fn sorted_record_fields(
 /// emits the bare fused token. A single-literal figura prints unbracketed
 /// from `format_figura` (lowering interns `vf32[4]`'s width as a bare
 /// `Literal`), so bracket it here — the sugar grammar has no `vf324` form.
-fn fused_with_figura(prefix: &str, marker: &str, figura: &str) -> String {
-    if figura == "_" {
+fn fused_with_shape(prefix: &str, marker: &str, shape: &str) -> String {
+    if shape == "_" {
         format!("{prefix}{marker}")
-    } else if figura.starts_with('[') {
-        format!("{prefix}{marker}{figura}")
+    } else if shape.starts_with('[') {
+        format!("{prefix}{marker}{shape}")
     } else {
-        format!("{prefix}{marker}[{figura}]")
+        format!("{prefix}{marker}[{shape}]")
     }
 }
 

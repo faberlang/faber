@@ -9,6 +9,10 @@ related = ["importa", "fixum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM006:selective_import_missing_member"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # importa — a selective import names an exported member

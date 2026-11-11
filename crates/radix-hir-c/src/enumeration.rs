@@ -480,7 +480,8 @@ impl Emitter<'_> {
             format!("b->{}", field.c_name),
         );
         match field.ty {
-            Ty::Int | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+            Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+
             Ty::Text => {
                 self.support.need_stdio();
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
@@ -500,6 +501,7 @@ impl Emitter<'_> {
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
+            | Ty::Record(_)
             | Ty::Func(_) => Err(unsupported(
                 "equality of a union with a payload of this class",
             )),
@@ -586,7 +588,13 @@ impl Emitter<'_> {
                     fallback.text
                 } else {
                     self.support.need(Helper::Trap);
-                    "(faber_abort(\"no ordo member has this value\"), NULL)".to_owned()
+                    format!(
+                        "({}, NULL)",
+                        crate::trap::c_abort_lit(
+                            "no ordo member has this value",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        )
+                    )
                 };
                 let mut def = None;
                 // Reverse folding preserves route priority: the earliest numeric match becomes

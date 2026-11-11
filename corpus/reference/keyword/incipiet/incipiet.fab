@@ -10,12 +10,6 @@ syntax = "incipiet <block>"
 related = ["incipit", "figendum", "tacebit"]
 locale = "en"
 
-+++ text stdout
-incipiet initium
-acceptum: datum paratum
-longitudo: 13
-opus perfectum
-
 +++ faber
 # =============================================================================
 # incipiet — Declares the asynchronous program entry point
@@ -67,3 +61,9 @@ async_main {
     print "longitudo: §"(longitudo)
     print "opus perfectum"
 }
+
++++ text stdout
+incipiet initium
+acceptum: datum paratum
+longitudo: 13
+opus perfectum

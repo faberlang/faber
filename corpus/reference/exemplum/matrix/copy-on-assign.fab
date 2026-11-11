@@ -9,10 +9,6 @@ syntax = "mut mf32[2, 2] b ← a"
 related = ["matrix", "element-access"]
 locale = "en"
 
-+++ text stdout
-1.0
-9.0
-
 +++ faber
 # =============================================================================
 # matrix — a matrix is a silent value, so `b ← a` copies
@@ -47,3 +43,7 @@ main {
     print a[[0, 0]]
     print b[[0, 0]]
 }
+
++++ text stdout
+1.0
+9.0

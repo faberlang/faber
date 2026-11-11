@@ -57,7 +57,7 @@ const ISSUE_DUPLICATE_MARKER: &str = "annotatio_duplicate_marker";
 const ISSUE_COMMUNE_ON_NON_UNION: &str = "commune_on_non_union";
 const ISSUE_DUPLICATE_COMMUNE_FIELD: &str = "duplicate_commune_field";
 const ISSUE_VARIANT_REDECLARES_COMMUNE: &str = "union_variant_redeclares_shared_field";
-const ISSUE_CONVERSIO_MISPLACED: &str = "union_conversio_misplaced";
+const ISSUE_CONVERSION_MISPLACED: &str = "union_conversio_misplaced";
 const FAMILY_COMMUNE: &str = "commune";
 
 /// Declaration-site categories accepted by user-defined annotation contracts.
@@ -368,7 +368,7 @@ pub fn collect_local_contracts(
         collect_declaration_contract(stmt, resolver, interner, &mut registry, &mut errors);
         reject_misplaced_annotatio(stmt, interner, &mut errors);
         reject_misplaced_commune(stmt, interner, &mut errors);
-        reject_misplaced_conversio(stmt, &mut errors);
+        reject_misplaced_conversion(stmt, &mut errors);
         reject_commune_field_uniqueness(stmt, &mut errors);
     }
 
@@ -821,21 +821,21 @@ fn reject_misplaced_commune(stmt: &Stmt, interner: &Interner, errors: &mut Vec<S
 }
 
 /// Conversion placement uses the parser's dedicated annotation kind rather than name matching.
-fn annotation_is_conversio(annotation: &Annotation) -> bool {
+fn annotation_is_conversion(annotation: &Annotation) -> bool {
     matches!(&annotation.kind, AnnotationKind::Conversio)
 }
 
 /// `@ conversio` is legal only on a standalone function declaration prefix
 /// (the parser enforces the prefix shape); every other placement fails closed.
-fn reject_conversio_on_list(
+fn reject_conversion_on_list(
     annotations: &[Annotation],
     function_site: bool,
     errors: &mut Vec<SemanticError>,
 ) {
     for annotation in annotations {
-        if annotation_is_conversio(annotation) && !function_site {
+        if annotation_is_conversion(annotation) && !function_site {
             errors.push(
-                invalid_annotation(annotation.span, ISSUE_CONVERSIO_MISPLACED)
+                invalid_annotation(annotation.span, ISSUE_CONVERSION_MISPLACED)
                     .with_arg("annotation", "@ conversio"),
             );
         }
@@ -843,22 +843,22 @@ fn reject_conversio_on_list(
 }
 
 /// Check declaration/member prefixes, allowing conversion only on standalone function sites.
-fn reject_misplaced_conversio(stmt: &Stmt, errors: &mut Vec<SemanticError>) {
+fn reject_misplaced_conversion(stmt: &Stmt, errors: &mut Vec<SemanticError>) {
     let on_function = matches!(stmt.kind, StmtKind::Func(_));
-    reject_conversio_on_list(&stmt.annotations, on_function, errors);
+    reject_conversion_on_list(&stmt.annotations, on_function, errors);
     match &stmt.kind {
-        StmtKind::Func(func) => reject_conversio_on_list(&func.annotations, true, errors),
+        StmtKind::Func(func) => reject_conversion_on_list(&func.annotations, true, errors),
         StmtKind::Class(class) => {
             for member in &class.members {
-                reject_conversio_on_list(&member.annotations, false, errors);
+                reject_conversion_on_list(&member.annotations, false, errors);
                 if let ClassMemberKind::Method(method) = &member.kind {
-                    reject_conversio_on_list(&method.annotations, false, errors);
+                    reject_conversion_on_list(&method.annotations, false, errors);
                 }
             }
         }
         StmtKind::Interface(iface) => {
             for method in &iface.methods {
-                reject_conversio_on_list(&method.annotations, false, errors);
+                reject_conversion_on_list(&method.annotations, false, errors);
             }
         }
         _ => {}

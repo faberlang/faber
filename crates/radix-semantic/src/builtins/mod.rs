@@ -62,7 +62,7 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 /// Seed the compiler-shipped conversion rows in the coherence registry.
 ///
 /// The pairs are the builtin `textus <-> octeti` (`lista<b8>`)
-/// re-presentations that the typecheck conversio checks already admit.
+/// re-presentations that the typecheck conversion checks already admit.
 /// Seeding them as builtin rows makes the single coherence registry the
 /// authority for their identity: a user `@ conversio` row enrolling the same
 /// ordered pair later fails closed as a builtin shadow instead of silently
@@ -70,9 +70,9 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 /// exactly once per analysis; the `debug_assert` pins that invariant (the
 /// registry itself would reject a second seeding as a duplicate conflict).
 fn register_builtin_conversion_rows(resolver: &mut Resolver, types: &mut TypeTable) {
-    let textus = types.primitive(Primitive::Textus);
-    let octeti = types.octeti_list();
-    for (source, destination) in [(textus, octeti), (octeti, textus)] {
+    let text = types.primitive(Primitive::Textus);
+    let bytes = types.octeti_list();
+    for (source, destination) in [(text, bytes), (bytes, text)] {
         let result = resolver.register_builtin_conversion(
             ConversionPair::new(source, destination),
             radix_lexer::Span::default(),

@@ -10,9 +10,6 @@ aliases = ["class constant read across modules"]
 related = ["fixum", "genus", "importa"]
 locale = "en"
 
-+++ text stdout
-7
-
 +++ faber
 # =============================================================================
 # class constant import — a class constant of an imported genus
@@ -33,3 +30,6 @@ import from "./lectio" lectio
 main {
     print lectio.Tab.LIMIT
 }
+
++++ text stdout
+7

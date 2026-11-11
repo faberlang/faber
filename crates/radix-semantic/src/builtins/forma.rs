@@ -112,8 +112,8 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
     struct FormaUsageVisitor {
         forma_name: Symbol,
         found: bool,
-        /// Addresses of member-name identifiers, which never name the genus.
-        member_names: HashSet<usize>,
+        /// Pointers to member-name identifiers, which never name the genus.
+        member_names: HashSet<*const radix_syntax::Ident>,
         /// Depth the walker refused to enter, if it stopped short.
         depth_exceeded: Option<DepthExceeded>,
     }
@@ -131,7 +131,7 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
 
         /// Record `ident` as a member name so `visit_ident` ignores it.
         fn note_member_name(&mut self, ident: &radix_syntax::Ident) {
-            self.member_names.insert(std::ptr::from_ref(ident) as usize);
+            self.member_names.insert(std::ptr::from_ref(ident));
         }
     }
 
@@ -181,9 +181,7 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
 
         fn visit_ident(&mut self, ident: &radix_syntax::Ident) {
             if ident.name == self.forma_name
-                && !self
-                    .member_names
-                    .contains(&(std::ptr::from_ref(ident) as usize))
+                && !self.member_names.contains(&std::ptr::from_ref(ident))
             {
                 self.found = true;
             }
@@ -241,9 +239,9 @@ pub fn inject_hir_item(
         return;
     };
 
-    let textus = types.primitive(Primitive::Textus);
-    let valor = types.primitive(Primitive::Valor);
-    let params_ty = types.array(valor);
+    let text = types.primitive(Primitive::Textus);
+    let value = types.primitive(Primitive::Valor);
+    let params_ty = types.array(value);
 
     let strukt = HirStruct {
         name: interner.intern(FORMA_NAME),
@@ -252,7 +250,7 @@ pub fn inject_hir_item(
             HirField {
                 def_id: resolver.fresh_def_id(),
                 name: template_name,
-                ty: textus,
+                ty: text,
                 sponte: false,
                 modifier: None,
                 annotations: Vec::new(),

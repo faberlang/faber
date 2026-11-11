@@ -74,6 +74,8 @@ pub enum CollectionKernelPlan {
     Elementwise,
     /// Dense matrix contraction with cooperative operand tiles; see [`MatMulPlan`].
     TiledMatMul(MatMulPlan),
+    /// Independent dense products sharing a rank-one input, in one row-tile launch.
+    SharedInputGemv(crate::shared_gemv::SharedInputGemvPlan),
     /// Grid-stride partial fold followed by a workgroup tree; see [`ReductionPlan`].
     TreeReduction(ReductionPlan),
     /// Copy with a rank-2 index remap, optionally repeated across batches; see [`TransposePlan`].
@@ -122,7 +124,7 @@ pub enum CollectionKernelPlan {
     ///   not the first read buffer by convention and not the numeric binding itself.
     /// - `rank`: number of axes in that source's shape, checked against the call-site shape
     ///   during launch binding.
-    /// - `nested_workgroup`: lane width of a `filum` reduce nested in the lane region's body.
+    /// - `nested_workgroup`: lane width of a `thread` reduce nested in the lane region's body.
     ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
     ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
     ///   the reduction's inner extent in chunks of the width. The nested node owns no second
@@ -668,19 +670,19 @@ pub struct SsmScanPlan {
 
 /// Declared distributed sum with captured term-body MIR and a portable tree-reduction floor.
 ///
-/// `filum` retains the declaration and coordinate binders from lowering, rather than a recognized
+/// `thread` retains the declaration and coordinate binders from lowering, rather than a recognized
 /// source pattern. The term body and its local identities must stay coherent with that metadata.
 /// The constructor receives a caller-supplied source length; it does not inspect a signature.
 /// The caller must derive that length from the corresponding source resource. Validation checks
 /// the tree floor and lane-width equality, not the captured term's binders or arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributedSumPlan {
-    /// The filum declaration facts: filum metadata, term-body MIR, and coordinate binders (the
+    /// The thread declaration facts: thread metadata, term-body MIR, and coordinate binders (the
     /// module lowering's captured term body).
-    pub filum: crate::MirFilumReduceOp,
+    pub thread: crate::MirFilumReduceOp,
     /// True flat source length `K` (the source buffer's element count).
     pub length: u64,
-    /// Workgroup lane count on `x` — equals the filum lane width `W`.
+    /// Workgroup lane count on `x` — equals the thread lane width `W`.
     pub workgroup_x: u32,
     /// Total partial-record count, one per workgroup: `ceil(length / workgroup_x)`.
     pub partials: u64,
@@ -760,6 +762,11 @@ pub struct MatMulPlan {
     /// derives counts from signature resources. The right axes form a prefix of the left axes for
     /// grouped-query sharing; static validation checks counts, not that axis prefix.
     pub right_batch: u64,
+    /// The right operand is a resident transposed view (`crate::resident_transpose`): the
+    /// kernel binds the source parameter's physical `[N, K]` buffer and reads it out-major, so
+    /// the call-site shape of that resource is the logical `[K, N]` reversed. Only a rank-2,
+    /// unbatched product carries it; an emitter without an out-major right read must refuse it.
+    pub right_transposed: bool,
 }
 
 /// Extent source and body class of a [`MatMulPlan`].
@@ -867,32 +874,20 @@ pub struct MatMulSharedMemory {
     pub shared_b: SharedMemoryLayout,
 }
 
-/// f32 staging slots per operand for the simdgroup matmul override.
-///
-/// The 128 slots describe a double-buffered pair of canonical 8-by-8 tiles. Actual target
-/// allocation and barrier placement are not verified here; those belong to the emitter.
-pub const SIMDGROUP_MATMUL_STAGING_SLOTS: u32 = 128;
-
 /// Largest output-column extent admitted by the simdgroup matmul extent gate.
 ///
 /// Wider contractions retain another body family; this policy cap is not a device hardware limit.
 pub const SIMDGROUP_MATMUL_MAX_N: u64 = 8192;
 
-/// f32 slots reserved for combining two simdgroups of 64 partial accumulators each.
-pub const SIMDGROUP_MATMUL_PARTIAL_SLOTS: u32 = 128;
-
-/// Resource counts for a simdgroup override of the ordinary dense matmul recipe.
+/// Facts of a simdgroup override of the ordinary dense matmul recipe.
 ///
 /// The override preserves the recipe and ABI; it is not another [`CollectionKernelPlan`] variant.
-/// These counts do not certify emitter-local operand windows or target feature support.
+/// Its tiling and threadgroup-memory sizes belong to the target emitter. These facts do not
+/// certify emitter-local operand windows or target feature support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimdgroupMatMulFacts {
     /// Exact `k / tile` slice count; admission excludes a partial final K tile.
     pub k_tiles: u64,
-    /// f32 slots per operand staging buffer, holding two `tile * tile` tiles.
-    pub staging_slots: u32,
-    /// Partial-accumulator combine buffer slots.
-    pub partial_slots: u32,
 }
 
 /// Return plan-level admission facts for a simdgroup dense-matmul override.
@@ -919,8 +914,6 @@ pub fn simdgroup_matmul_admission(plan: &MatMulPlan) -> Option<SimdgroupMatMulFa
     }
     Some(SimdgroupMatMulFacts {
         k_tiles: plan.k / u64::from(plan.tile),
-        staging_slots: SIMDGROUP_MATMUL_STAGING_SLOTS,
-        partial_slots: SIMDGROUP_MATMUL_PARTIAL_SLOTS,
     })
 }
 

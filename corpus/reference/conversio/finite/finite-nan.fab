@@ -10,14 +10,6 @@ syntax = "x ↦ b32 ↦ u32 field reads: (bits ⇒ 23) ∧ 255 and bits ∧ 8388
 related = ["↦", "fractus", "functio"]
 locale = "en"
 
-+++ text stdout
-true
-false
-false
-true
-2143289344
-true
-
 +++ faber
 # =============================================================================
 # ↦ — finite()/NaN detection through the bN field-read gate.
@@ -103,3 +95,11 @@ main {
     print back
     print back ≡ 2143289344 ∷ u32
 }
+
++++ text stdout
+true
+false
+false
+true
+2143289344
+true

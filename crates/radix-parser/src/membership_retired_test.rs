@@ -9,7 +9,7 @@
 //!
 //! Tests assert code (the error kind), issue and args only, never prose.
 
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BinOp, ExprKind, StmtKind};
@@ -82,9 +82,9 @@ fn assert_retired(result: &ParseResult, keyword: &str) -> BinOp {
 
 #[test]
 fn latin_inter_and_intra_are_retired() {
-    let result = parse_program("sit _ v ← x inter xs");
+    let result = parse_program_la("sit _ v ← x inter xs");
     assert!(matches!(assert_retired(&result, "inter"), BinOp::Member));
-    let result = parse_program("sit _ v ← n intra 0‥10");
+    let result = parse_program_la("sit _ v ← n intra 0‥10");
     assert!(matches!(assert_retired(&result, "intra"), BinOp::Member));
 }
 
@@ -108,15 +108,15 @@ fn a_non_latin_pack_word_is_retired() {
 fn recovery_continues_past_the_retired_word() {
     // The operand parses as `Member`, so the logical tier above it still
     // builds and the one diagnostic is not followed by a cascade.
-    let result = parse_program("sit _ v ← x inter xs et y");
+    let result = parse_program_la("sit _ v ← x inter xs et y");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     assert!(has_arg(&result.errors[0], "issue", ISSUE));
 }
 
 #[test]
 fn the_words_stay_ordinary_identifiers() {
-    let _ = parse_ok("sit numerus inter ← 3\nsit numerus intra ← inter + 1");
-    let _ = parse_ok("sit _ v ← blk.get(inter)\nsit _ w ← f(intra, inter)");
+    let _ = parse_ok_la("sit numerus inter ← 3\nsit numerus intra ← inter + 1");
+    let _ = parse_ok_la("sit _ v ← blk.get(inter)\nsit _ w ← f(intra, inter)");
     let result = parse_with("en", "let int between ← 3\nlet int within ← between + 1");
     assert!(
         result
@@ -130,6 +130,6 @@ fn the_words_stay_ordinary_identifiers() {
 
 #[test]
 fn glyph_membership_is_unaffected() {
-    let result = parse_ok("sit _ v ← x ∈ xs");
+    let result = parse_ok_la("sit _ v ← x ∈ xs");
     assert!(result.errors.is_empty());
 }

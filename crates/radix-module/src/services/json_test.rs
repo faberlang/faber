@@ -226,7 +226,7 @@ fn presentation_json_escapes_comment_payloads() {
 }
 
 #[test]
-fn annotation_json_reports_interna_kind() {
+fn annotation_json_reports_internal_kind() {
     use radix_syntax::AnnotationKind;
 
     let annotations = vec![crate::syntax::Annotation { kind: AnnotationKind::Interna, span: span(0, 9) }];

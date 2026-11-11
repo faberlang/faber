@@ -51,6 +51,24 @@ fn entry_exit_clause_reaches_the_process_host() {
 }
 
 #[test]
+fn out_of_range_runtime_exit_values_are_runner_logic_faults() {
+    for value in [-1_i64, 256, i64::from(i32::MAX) + 1] {
+        let mut host = BufferHost::default();
+        let source = program(&format!("fn status() → int {{ return {value} }}\nmain exit status() {{ }}"));
+        let errors = run_host("entry-exit-range.fab", &source, &mut host)
+            .expect_err("runtime exit outside POSIX range must trap");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].exit_status(), 70, "{value}: {:?}", errors[0]);
+        assert_eq!(
+            errors[0].issue, "runner_main_exit_code_outside_0_255",
+            "{value}: {:?}",
+            errors[0]
+        );
+        assert!(host.last_abort.is_none());
+    }
+}
+
+#[test]
 fn entry_exit_does_not_override_a_body_trap() {
     let mut host = BufferHost::default();
     let source = program("main exit 3 {\n  let int x ← 0\n  print 100 / x\n}");

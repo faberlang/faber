@@ -651,12 +651,16 @@ impl Builder {
             HirExpressionKind::Itera {
                 iter: source, body, ..
             } => self.build_source_loop(expression, std::slice::from_ref(&**source), body),
-            HirExpressionKind::IteraLockstep { sources, body, .. } => {
-                self.build_source_loop(expression, sources, body)
+            HirExpressionKind::IteraLockstep {
+                sources: iterables,
+                body,
+                ..
             }
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
-                self.build_source_loop(expression, ranges, body)
-            }
+            | HirExpressionKind::IteraRange {
+                ranges: iterables,
+                body,
+                ..
+            } => self.build_source_loop(expression, iterables, body),
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
             } => self.build_discerne(expression, scrutinees, arms),
@@ -667,17 +671,10 @@ impl Builder {
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.build_call_default(expression, body, default)
             }
-            // A closure value is created at this site; its body executes
-            // later, on call, so the body is its own component with real
-            // locations and no invented call-site edges.
-            HirExpressionKind::Clausura(_, _, _, body) => {
-                self.add_expr_component(body)?;
-                Ok(self.leaf_fragment(expression))
-            }
-            // A `praefixum` block evaluates at build time in its own
-            // context: one more disconnected component, like a closure body,
-            // so its statements keep real locations.
-            HirExpressionKind::Praefixum(body) => {
+            // Closures execute later on call; `praefixum` executes at build time.
+            // Both bodies are disconnected components with real locations and no
+            // invented call-site edges.
+            HirExpressionKind::Clausura(_, _, _, body) | HirExpressionKind::Praefixum(body) => {
                 self.add_expr_component(body)?;
                 Ok(self.leaf_fragment(expression))
             }
@@ -1319,7 +1316,8 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         | K::Cede(value)
         | K::Reddet(value)
         | K::Tacebit(value)
-        | K::Yield(value) => children.push(value),
+        | K::Yield(value)
+        | K::Format { value, .. } => children.push(value),
         K::Verte {
             source, entries, ..
         } => {
@@ -1328,14 +1326,12 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.extend(entries.iter().filter_map(|field| field.value.as_ref()));
             }
         }
-        K::Widen { operand, .. } => children.push(operand),
+        K::Widen { operand, .. } | K::TypeCheck { expr: operand, .. } => children.push(operand),
         K::Ad {
             opener: Some(opener),
             ..
         } => children.push(opener),
         K::Ref(_, object) | K::Deref(object) => children.push(object),
-        K::TypeCheck { expr, .. } => children.push(expr),
-        K::Format { value, .. } => children.push(value),
         K::Reduction {
             source,
             group,

@@ -37,12 +37,13 @@ fn pid_is_positive() {
 #[test]
 fn cwd_is_non_empty() {
     match serve("processus:sedes", &[]).expect("route").expect("cwd") {
-        Reply::Str(path) => assert!(!path.is_empty()),
+        Reply::Str(path) => assert_ne!(path, ""),
         other => panic!("unexpected {other:?}"),
     }
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn capture_returns_status_stdout_and_stderr() {
     let reply = serve(
         "processus:captura",
@@ -63,6 +64,7 @@ fn capture_returns_status_stdout_and_stderr() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn capture_accepts_flattened_argv() {
     let reply = serve(
         "processus:captura",
@@ -100,6 +102,7 @@ fn spawn_accepts_flattened_argv() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn exec_returns_stdout() {
     let reply = serve("processus:exsequi", &[Arg::Str("printf hello".to_owned())])
         .expect("route")
@@ -108,6 +111,7 @@ fn exec_returns_stdout() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn capture_decodes_invalid_and_mixed_utf8_like_go_leaf() {
     const STDOUT_COMMAND: &str = r"printf '\377A\342\202B\303\251'";
     const STDERR_COMMAND: &str = r"printf '\376C\342\202D\303\251' >&2";
@@ -130,6 +134,7 @@ fn capture_decodes_invalid_and_mixed_utf8_like_go_leaf() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn both_exec_routes_decode_invalid_and_mixed_utf8_like_go_leaf() {
     const COMMAND: &str = r"printf '\377A\342\202B\303\251'";
     for route in ["processus:exsequi", "processus:exsequetur"] {
@@ -213,6 +218,7 @@ fn empty_detach_argv_is_invalid() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn exspecta_returns_exit_code() {
     let Reply::Int(pid) = serve(
         "processus:genera",

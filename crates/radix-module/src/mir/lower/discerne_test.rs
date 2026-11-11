@@ -4,22 +4,14 @@
 
 use super::*;
 
-/// Part 1 parses nested clauses but intentionally stops at their named
-/// lowering refusal. Runtime order proofs belong to the later lowering part.
-fn assert_nested_range_refused(name: &str, source: &str) {
-    use crate::mir::{BufferHost, RunSourceError, run_source};
+/// Run a source containing comma-separated range clauses through the target.
+fn run_nested_range(name: &str, source: &str) -> Vec<String> {
+    use crate::mir::{BufferHost, run_source};
 
     let session = Session::new(la_config().with_target(Target::HirTypeScript));
     let mut host = BufferHost::default();
-    match run_source(&session, name, source, &mut host) {
-        Err(RunSourceError::Frontend(diagnostics)) => assert!(
-            diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
-            "expected the nested-clause refusal: {diagnostics:?}"
-        ),
-        other => panic!("expected nested-clause refusal, got {other:?}"),
-    }
+    run_source(&session, name, source, &mut host).unwrap_or_else(|error| panic!("nested ranges must run: {error:?}"));
+    host.stdout_lines
 }
 
 #[test]
@@ -410,7 +402,7 @@ fn edge_si_no_secus_lowers_to_single_arm_branch_and_join() {
 }
 
 #[test]
-fn lowers_numeric_range_itera_ab_to_loop_cfg() {
+fn lowers_numeric_range_for_range_to_loop_cfg() {
     let dump = dump_source(
         r"functio range_sum() → numerus {
   varia numerus total ← 0
@@ -485,7 +477,7 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
 }
 
 #[test]
-fn edge_empty_range_itera_ab_skips_loop_body() {
+fn edge_empty_range_for_range_skips_loop_body() {
     let dump = dump_source(
         r"functio noop() → numerus {
   varia numerus total ← 0
@@ -595,7 +587,9 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
     // length comes from the first source, each further source is guarded
     // equal before the loop, and every binder reads its own projection.
     let dump = dump_source(
-        r"functio summaVecta(lista<numerus> ks, lista<numerus> vs) → numerus {
+        r"functio summaVecta() → numerus {
+  sit lista<numerus> ks ← [1, 2, 3]
+  sit lista<numerus> vs ← [10, 20, 30]
   varia numerus total ← 0
   itera ex ks et vs sit k et v {
     total ← total + k + v
@@ -619,30 +613,29 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
 }
 
 #[test]
-fn lockstep_itera_unequal_lengths_abort_fail_closed() {
-    // The walk never truncates to the shorter source: the runtime admission
-    // aborts before the first body visit (no partial output).
-    let mut host = crate::mir::BufferHost::default();
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::mir::run_source(
-            &Session::new(la_config().with_target(Target::HirTypeScript)),
-            "lockstep-mismatch.fab",
-            r"incipit {
-  varia lista<numerus> ks ← [1, 2, 3]
-  varia lista<numerus> vs ← [10, 20]
-  itera ex ks et vs sit k et v {
+fn lockstep_itera_unequal_literal_lengths_are_rejected_at_analysis() {
+    // The checker refuses known unequal literal lengths before MIR lowering.
+    let source = r"incipit {
+  itera ex [1, 2, 3] et [10, 20] sit k et v {
     nota k + v
   }
-}",
-            &mut host,
-        )
-    }));
-    assert!(failed.is_err(), "unequal lockstep lengths must abort");
-    assert_eq!(
-        host.last_abort.as_deref(),
-        Some("itera lockstep sources must have equal length")
+}";
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let Err(errors) =
+        crate::driver::analyze_source(&session, "lockstep-mismatch.fab", source, AnalyzeRequest::default())
+    else {
+        panic!("unequal lockstep lengths must be rejected before lowering")
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| { error.code == Some("SEM010") && error.issue() == Some("itera_lockstep_length_mismatch") }),
+        "expected SEM010 / itera_lockstep_length_mismatch, got: {:?}",
+        errors
+            .iter()
+            .map(|error| (error.code, error.issue()))
+            .collect::<Vec<_>>()
     );
-    assert!(host.stdout_lines.is_empty(), "no partial rows before the abort");
 }
 
 #[test]
@@ -652,13 +645,10 @@ fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
         &Session::new(la_config().with_target(Target::HirTypeScript)),
         "lockstep-run.fab",
         r#"incipit {
-  varia lista<numerus> ks ← [1, 2, 3]
-  varia lista<numerus> vs ← [10, 20, 30]
-  varia lista<textus> ts ← ["a", "b", "c"]
-  itera ex ks et vs sit k et v {
+  itera ex [1, 2, 3] et [10, 20, 30] sit k et v {
     nota k + v
   }
-  itera ex ks et vs et ts apud [i] sit k et v et t {
+  itera ex [1, 2, 3] et [10, 20, 30] et ["a", "b", "c"] apud [i] sit k et v et t {
     nota t
   }
 }"#,
@@ -669,69 +659,87 @@ fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
 }
 
 #[test]
-fn two_range_clauses_remain_named_until_lowering() {
-    assert_nested_range_refused(
-        "range-product-n2.fab",
-        r"incipit {
+fn two_range_clauses_run_outermost_first() {
+    assert_eq!(
+        run_nested_range(
+            "range-product-n2.fab",
+            r"incipit {
   itera ab 0‥2, ab 0‥3 sit i, j {
     nota i * 10 + j
   }
 }",
+        ),
+        ["0", "1", "2", "10", "11", "12"]
     );
 }
 #[test]
-fn three_range_clauses_remain_named_until_lowering() {
-    assert_nested_range_refused(
-        "range-product-n3.fab",
-        r"incipit {
+fn three_range_clauses_run_with_the_leftmost_outermost() {
+    assert_eq!(
+        run_nested_range(
+            "range-product-n3.fab",
+            r"incipit {
   itera ab 0‥2, ab 0‥2, ab 0‥2 sit i, j, p {
     nota i * 100 + j * 10 + p
   }
 }",
+        ),
+        ["0", "1", "10", "11", "100", "101", "110", "111"]
     );
 }
 #[test]
-fn mixed_range_clauses_remain_named_until_lowering() {
-    assert_nested_range_refused(
-        "range-product-semantics.fab",
-        r"incipit {
+fn range_steps_run_independently_inside_nested_clauses() {
+    assert_eq!(
+        run_nested_range(
+            "range-product-semantics.fab",
+            r"incipit {
   itera ab 0‥4 per 2, ab 0…2 sit i, j {
     nota i * 10 + j
   }
 }",
+        ),
+        ["0", "1", "2", "20", "21", "22"]
     );
 }
 #[test]
-fn range_clause_lowering_is_named_until_nested_lowering() {
-    assert_nested_range_refused(
-        "range-product-dump.fab",
-        r"functio grid(numerus m, numerus n) → vacuum {
-  itera ab 0‥m, ab 0‥n sit i, j {
+fn nested_range_clauses_execute_the_inner_body_per_pair() {
+    assert_eq!(
+        run_nested_range(
+            "range-product-dump.fab",
+            r"incipit {
+  itera ab 0‥2, ab 0‥2 sit i, j {
     nota i
     nota j
   }
 }",
+        ),
+        ["0", "0", "0", "1", "1", "0", "1", "1"]
     );
 }
 #[test]
-fn nested_range_control_transfers_wait_for_nested_lowering() {
-    assert_nested_range_refused(
-        "range-product-rumpe.fab",
-        r"incipit {
+fn nested_range_control_transfers_target_the_inner_loop() {
+    assert_eq!(
+        run_nested_range(
+            "range-product-rumpe.fab",
+            r"incipit {
   itera ab 0‥2, ab 0‥3 sit i, j {
     si j ≡ 2 { rumpe }
     nota i * 10 + j
   }
 }",
+        ),
+        ["0", "1", "10", "11"]
     );
-    assert_nested_range_refused(
-        "range-product-perge.fab",
-        r"incipit {
+    assert_eq!(
+        run_nested_range(
+            "range-product-perge.fab",
+            r"incipit {
   itera ab 0‥2, ab 0‥3 sit i, j {
     si j ≡ 1 { perge }
     nota i * 10 + j
   }
 }",
+        ),
+        ["0", "2", "10", "12"]
     );
 }
 #[test]
@@ -1019,7 +1027,7 @@ fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
 
 #[test]
 fn textus_itera_ex_runs_char_inspection_through_runner() {
-    // Run-row law for need: `itera ex` over textus executes through
+    // Run-row law for need: `itera ex` over text executes through
     // the MIR runner, yielding one character per iteration (the gradus
     // `_numeric` shape — convert-assign the lane binding and inspect it).
     let source = r#"functio numerumSeptem(textus s) → numerus {

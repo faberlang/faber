@@ -2,14 +2,14 @@
 
 use crate::test_support::program;
 
-fn emitted_latin(body: &str) -> String {
+fn emitted_latin_source(body: &str) -> String {
     let source = format!("+++ toml\nlocale = \"la\"\n+++ faber\n{body}\n");
     program("valor_test.fab", &source)
 }
 
 #[test]
 fn dynamic_literals_use_arena_tagged_nodes_and_runner_display() {
-    let code = emitted_latin(
+    let code = emitted_latin_source(
         "incipit {\n    sit tabula<textus, valor> tree ← {\"truth\": true, \"items\": [1, \"text\", null, 1.5]}\n    nota tree\n}",
     );
     for fragment in [
@@ -27,8 +27,8 @@ fn dynamic_literals_use_arena_tagged_nodes_and_runner_display() {
 }
 
 #[test]
-fn a_byte_list_boxes_each_unsigned_byte_as_dynamic_numerus() {
-    let code = emitted_latin(
+fn a_byte_list_boxes_each_unsigned_byte_as_dynamic_integer() {
+    let code = emitted_latin_source(
         "incipit {\n    sit lista<b8> bytes ← |de ad|\n    sit valor boxed ← bytes ↦ valor\n    nota boxed\n}",
     );
     assert!(
@@ -41,7 +41,7 @@ fn a_byte_list_boxes_each_unsigned_byte_as_dynamic_numerus() {
 
 #[test]
 fn scalar_dynamic_extraction_checks_the_tag_instead_of_parsing_text() {
-    let code = emitted_latin(
+    let code = emitted_latin_source(
         "incipit {\n    sit valor dynamicText ← \"5\"\n    nota dynamicText ↦ numerus ⊥ 0\n}",
     );
     assert!(code.contains("faber_valor_numerus_i64"), "{code}");
@@ -50,13 +50,13 @@ fn scalar_dynamic_extraction_checks_the_tag_instead_of_parsing_text() {
 
 #[test]
 fn dynamic_list_and_table_conversions_use_atomic_numeric_extraction() {
-    let list = emitted_latin(
+    let list = emitted_latin_source(
         "incipit {\n    sit lista<valor> raw ← [\"5\"]\n    sit lista<numerus> parsed ← raw ↦ lista<numerus> ⊥ [0]\n    nota parsed\n}",
     );
     assert!(list.contains("faber_valor_lista_numerus(faber_a"), "{list}");
     assert!(list.contains("faber_list_i64_of"), "{list}");
 
-    let table = emitted_latin(
+    let table = emitted_latin_source(
         "incipit {\n    sit tabula<textus, valor> raw ← {\"count\": \"5\"}\n    sit tabula<textus, numerus> fallback ← {\"count\": 0}\n    sit tabula<textus, numerus> parsed ← raw ↦ tabula<textus, numerus> ⊥ fallback\n    nota parsed ↦ lista<numerus>\n}",
     );
     assert!(

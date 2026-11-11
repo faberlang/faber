@@ -10,6 +10,10 @@ related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE020:fac_modifier_redundant"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Composition uses nested blocks, never stacked modifiers.
 main {

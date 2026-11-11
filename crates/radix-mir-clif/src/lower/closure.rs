@@ -78,6 +78,21 @@ impl ModuleState<'_> {
         if let Some(found) = self.shims.get(&function) {
             return Ok(*found);
         }
+        // A function value is called through paths that read its result as a signed `i64`.
+        if self.patterns.returns(function) {
+            return Err(Decline::new("function value of a u64 pattern"));
+        }
+        // The optional-parameter boxes are inferred from direct calls only; a call through a
+        // function value could pass none to a parameter that inference left plain.
+        if self
+            .input
+            .structs
+            .optional_params
+            .keys()
+            .any(|(callee, _)| *callee == function)
+        {
+            return Err(Decline::new("function value with an optional parameter"));
+        }
         let target = self
             .input
             .program
@@ -291,7 +306,7 @@ impl FunctionLower<'_, '_> {
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
         values.push(environment);
-        let returns = self.call_arguments(&flags, args, &wanted, &mut values)?;
+        let returns = self.call_arguments(&flags, args, &wanted, None, &mut values)?;
         let signature_ref = self.builder.import_signature(abi_signature);
         self.publish_tensors();
         let call = self
@@ -337,7 +352,7 @@ impl FunctionLower<'_, '_> {
         );
         self.scratch_floor = scratch.0 + 1;
         let slot = Slot::Temp(scratch);
-        self.declare(slot, rep);
+        self.declare(slot, rep, ty);
         self.slot_tys.insert(slot, ty);
         let target = MirPlace {
             base: MirPlaceBase::Temp(scratch),

@@ -243,9 +243,10 @@ fn shared_gate_defers_register_policy_to_typescript_but_keeps_other_targets_gate
     assert_eq!(issue, Some(VECTOR_ISSUE));
 }
 
-/// The Go carrier spells the vector pair, scalar, unary, `÷` and extrema rows
-/// (`LIFTED` up to the first comparison); the lane comparisons and fuzzy tests
-/// stay gated by name, and every matrix form stays gated.
+/// The Go carrier supports float matrix arithmetic, negation and extrema; lane
+/// comparisons and fuzzy tests stay gated by name. Vector comparisons and
+/// fuzzy tests are likewise gated, while vector scalar arithmetic, `÷` and
+/// extrema have their own supported emitters.
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_rejects_the_lifted_register_forms() {
@@ -260,7 +261,15 @@ fn go_rejects_the_lifted_register_forms() {
     for body in gated {
         assert!(rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}`");
     }
-    for body in LIFTED_MATRIX {
+    let matrix_comparisons = LIFTED_MATRIX
+        .iter()
+        .position(|body| body.contains("matrix<bivalens"))
+        .expect("the matrix comparison forms");
+    let (arithmetic, gated_matrix) = LIFTED_MATRIX.split_at(matrix_comparisons);
+    for body in arithmetic {
+        assert!(!rejected_with(Target::HirGo, body, MATRIX_ISSUE), "`{body}` is gated");
+    }
+    for body in gated_matrix {
         assert!(rejected_with(Target::HirGo, body, MATRIX_ISSUE), "`{body}`");
     }
 }

@@ -3,7 +3,7 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session};
 
 #[test]
-fn lowers_own_textus_param_as_by_value_mir_storage() {
+fn lowers_own_text_param_as_by_value_mir_storage() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()

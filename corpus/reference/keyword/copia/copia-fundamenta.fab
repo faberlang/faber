@@ -11,9 +11,6 @@ aliases = ["set"]
 related = ["lista", "tabula", "∈"]
 locale = "en"
 
-+++ text stdout
-true true 2 false
-
 +++ faber
 # =============================================================================
 # copia — Generic set collection type
@@ -55,3 +52,6 @@ main {
     let bool vacuaest ← numeri.is_empty()
     print habetduo, remotus, longitudo, vacuaest
 }
+
++++ text stdout
+true true 2 false

@@ -24,7 +24,7 @@ fn literal_receiver_scalar_math_stored_into_f64_validates() {
         "sit f64 y ← (8.0).radix_cubica()",
         "sit f64 y ← (8.0).radix()",
         "sit f64 y ← ∜ 16.0",
-        "sit f64 y ← (0.0).sinus()",
+        "sit f64 y ← (0.0).sin()",
     ] {
         let dump = dump_source(&format!("incipit {{\n    {body}\n    nota y\n}}\n"));
         assert!(dump.contains("scalar_math"), "{body}\n{dump}");

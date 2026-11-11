@@ -67,6 +67,34 @@ pub fn trap_line(text: &str) -> String {
 /// byte-identical across routes. The strings are the whole visible surface —
 /// no route may reword, re-case, or append to one.
 pub mod text {
+    /// A text value that cannot be parsed as a numeric value.
+    pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "textus to numerus conversion failed";
+
+    /// A parsed text numeric value does not fit the requested numeric cell.
+    pub const TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE: &str =
+        "textus to numerus conversion out of range";
+
+    /// A text value cannot be converted to an instant.
+    pub const TEXTUS_TO_INSTANS_CONVERSION_FAILED: &str = "textus to instans conversion failed";
+
+    /// A Valor value cannot be converted to an instant.
+    pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "valor to instans conversion failed";
+
+    /// A Valor or JSON value cannot provide the required genus fields.
+    pub const VALOR_TO_GENUS_CONVERSION_FAILED: &str = "valor to genus conversion failed";
+
+    /// A regex literal's pattern does not compile; a runtime detail follows.
+    pub const INVALID_REGEX_LITERAL: &str = "invalid regex literal";
+
+    /// A stepped interval has a zero or negative step.
+    pub const INTERVAL_STEP: &str = "interval step must be positive";
+
+    /// A successful non-null assertion was made on `nihil`.
+    pub const UNWRAP_OF_NIHIL: &str = "unwrap of nihil";
+
+    /// A failed assertion without a custom message.
+    pub const ASSERTION_FAILED: &str = "assertion failed";
+
     /// An exact intermediate or a checked operation left its range.
     pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
 
@@ -275,7 +303,7 @@ pub fn fault_code_kind(code: &str) -> Option<TrapKind> {
 #[must_use]
 pub fn abort_exit_class(reason: &str) -> u8 {
     let kind = reason
-        .split_once(' ')
+        .split_once(char::is_whitespace)
         .and_then(|(code, _)| fault_code_kind(code))
         .unwrap_or(TrapKind::ProgramLogic);
     exit_class(kind)

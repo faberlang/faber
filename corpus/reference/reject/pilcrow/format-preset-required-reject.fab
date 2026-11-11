@@ -11,6 +11,10 @@ locale = "en"
 canonical = false
 no_expected = "rejects"
 diagnostic = "SEM011:format_spec_preset_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — an instant takes a named preset, not a layout

@@ -6,11 +6,6 @@ category = "vector"
 summary = "A vector literal returned into an optional vector return type lowers as the vector and widens into the option."
 locale = "en"
 
-+++ text stdout
-[-1.0, 0.0, 0.0]
-[0.0, 0.0, 0.0]
-none
-
 +++ faber
 # =============================================================================
 # vector — a vector literal returned into `vector<f32, size 3> ∪ none`.
@@ -47,3 +42,8 @@ main {
         print "none"
     }
 }
+
++++ text stdout
+[-1.0, 0.0, 0.0]
+[0.0, 0.0, 0.0]
+none

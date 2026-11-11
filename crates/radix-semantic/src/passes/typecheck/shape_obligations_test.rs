@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn runtime_extent_kernel_call_records_one_relation_and_one_size_binding() {
+    let source = r#"
+@ kernel
+@ public
+fn consume<size N>(tensor<f32, [N]> values) → void {}
+
+main {
+    let int n ← 4
+    let tensor<f32, [size n]> values ← tf32[size n] {}
+    consume(values)
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+
+    assert_eq!(result.result.shape_obligations.calls.len(), 1);
+    let (call, relations) = result
+        .result
+        .shape_obligations
+        .calls
+        .iter()
+        .next()
+        .expect("kernel call should retain its runtime boundary relation");
+    assert_eq!(relations.len(), 1, "{relations:?}");
+    assert_eq!(relations[0].boundary, ShapeRelationBoundary::Call);
+
+    let bindings = result
+        .result
+        .shape_obligations
+        .call_size_bindings
+        .get(call)
+        .expect("the generic size witness should be bound at this call");
+    assert_eq!(bindings.len(), 1, "{bindings:?}");
+    assert_eq!(bindings[0].parameter, 0);
+}
+
+#[test]
 fn runtime_extent_to_fixed_call_is_rejected_with_generic_remedy() {
     let source = r#"
 @ kernel
@@ -10,7 +52,7 @@ fn first(tf32[4] xs) → tf32[4] {
 }
 
 main {
-    const size N ← 4
+    let size N ← 4
     let tensor<f32, [size N]> a ← tf32[size N] {}
     print first(a)
 }
@@ -37,6 +79,61 @@ main {
         .expect("the fixed-call diagnostic has issue-specific help");
     assert!(help.contains("<size N>"), "help: {help}");
     assert!(help.contains("tf32[4]"), "help: {help}");
+}
+
+#[test]
+fn duplicate_call_relations_ignore_spans_and_resolve_distinct_ids() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let call = HirId(43);
+    checker.current_shape_call = Some(call);
+
+    let left = checker
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            11,
+        ))));
+    let right = checker
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            12,
+        ))));
+    checker.record_shape_relation(
+        left,
+        right,
+        radix_lexer::Span::new(1, 2),
+        ShapeRelationBoundary::Call,
+    );
+
+    let duplicate_left =
+        checker
+            .types
+            .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+                11,
+            ))));
+    let duplicate_right =
+        checker
+            .types
+            .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+                12,
+            ))));
+    assert_ne!(left, duplicate_left);
+    assert_ne!(right, duplicate_right);
+    checker.record_shape_relation(
+        duplicate_left,
+        duplicate_right,
+        radix_lexer::Span::new(3, 4),
+        ShapeRelationBoundary::Call,
+    );
+
+    let relations = checker
+        .shape_obligations
+        .calls
+        .get(&call)
+        .expect("the first call relation remains recorded");
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0].span, radix_lexer::Span::new(1, 2));
 }
 
 #[test]
@@ -532,6 +629,97 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
     );
 }
 
+#[test]
+fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let n = interner.intern("N");
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let element = checker
+        .types
+        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let param_n = checker.types.intern_index(IndexExpr::Param(n));
+    let shape = checker.types.intern_index(IndexExpr::Tuple(vec![param_n]));
+    let tensor = checker.types.tensor_with_shape(element, shape);
+    let list = checker.types.array(tensor);
+    let parameter = |def_id, ty| HirParam {
+        def_id,
+        name: n,
+        ty,
+        mode: radix_hir::HirParamMode::In,
+        optional: false,
+        sponte: false,
+        default: None,
+        span: radix_lexer::Span::default(),
+    };
+    let generic = radix_hir::HirTypeParam {
+        def_id: DefId(9),
+        kind: radix_syntax::GenericParamKind::Magnitudo,
+        name: n,
+        span: radix_lexer::Span::default(),
+        constraint: radix_hir::HirTypeParamConstraint::Any,
+        default: None,
+    };
+
+    // The list comes first, but a tensor parameter supplies the size when there is one.
+    checker.current_function_def = Some(DefId(10));
+    checker.install_function_shape_sources(
+        &[generic.clone()],
+        &[parameter(DefId(11), list), parameter(DefId(12), tensor)],
+    );
+    let binding = checker
+        .shape_obligations
+        .function_size_bindings
+        .get(&DefId(10))
+        .and_then(|rows| rows.first())
+        .expect("size should be witnessed");
+    assert!(matches!(
+        checker.types.get_index(binding.witness),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter: 1,
+            axis: 0
+        })
+    ));
+
+    // A list alone carries the size through its first element, and a nested call reads the
+    // caller's list binding.
+    checker.current_shape_param_sources.clear();
+    checker.current_shape_param_call_sources.clear();
+    checker.current_function_def = Some(DefId(20));
+    checker.install_function_shape_sources(&[generic], &[parameter(DefId(21), list)]);
+    let binding = checker
+        .shape_obligations
+        .function_size_bindings
+        .get(&DefId(20))
+        .and_then(|rows| rows.first())
+        .expect("a list of tensors should witness its size");
+    assert!(matches!(
+        checker.types.get_index(binding.witness),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis {
+            parameter: 0,
+            axis: 0
+        })
+    ));
+    assert!(
+        checker
+            .shape_obligations
+            .functions
+            .get(&DefId(20))
+            .is_none_or(Vec::is_empty),
+        "a list element has no entry equation"
+    );
+    checker.current_shape_call = Some(HirId(44));
+    let call_witness = checker.runtime_substitute_shape_params(param_n);
+    assert!(matches!(
+        checker.types.get_index(call_witness),
+        IndexExpr::Runtime(RuntimeExtentId::TensorBindingElementAxis {
+            binding: DefId(21),
+            axis: 0
+        })
+    ));
+}
+
 fn tensor_param(
     checker: &mut TypeChecker<'_>,
     def_id: DefId,
@@ -554,7 +742,7 @@ fn tensor_param(
     }
 }
 
-fn magnitudo_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
+fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
     radix_hir::HirTypeParam {
         def_id,
         kind: radix_syntax::GenericParamKind::Magnitudo,
@@ -583,7 +771,7 @@ fn entry_relation_count(device_function: bool, static_extent: bool) -> usize {
     let generics = if static_extent {
         vec![]
     } else {
-        vec![magnitudo_param(DefId(9), n)]
+        vec![size_param(DefId(9), n)]
     };
     checker.install_function_shape_sources(&generics, &[first, second]);
     checker
@@ -600,7 +788,7 @@ fn host_function_keeps_the_repeated_size_entry_check() {
 
 #[test]
 fn device_function_records_no_entry_shape_relation() {
-    // Q3: kernels and nucleum fragments are checked at the typed call site
+    // Q3: kernels and kernel fragments are checked at the typed call site
     // and the host launch boundary, never by a runtime call at entry.
     assert_eq!(entry_relation_count(true, false), 0);
 }

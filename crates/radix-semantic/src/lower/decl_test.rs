@@ -1,7 +1,7 @@
 //! Purity gate for `@ conversion` function bodies (CTR-04).
 //!
 //! A marked row is a pure re-presentation, so a mutation anywhere in the body
-//! fails closed with `conversio_impure_body`, however deeply the control flow
+//! fails closed with `conversion_impure_body`, however deeply the control flow
 //! nests it. Each test hides one mutation inside one construct and nothing
 //! else, so a gate that only inspects the top-level statement list (and plain
 //! `Block` expressions) lets the program through.
@@ -78,7 +78,7 @@ fn top_level_assignment_is_still_impure() {
 }
 
 #[test]
-fn mutation_inside_si_then_branch_is_impure() {
+fn mutation_inside_if_then_branch_is_impure() {
     assert_body_is_impure(
         "    if c.degrees ≻ 0.0 {
         c.degrees ← 1.0
@@ -87,7 +87,7 @@ fn mutation_inside_si_then_branch_is_impure() {
 }
 
 #[test]
-fn mutation_inside_si_else_branch_is_impure() {
+fn mutation_inside_if_else_branch_is_impure() {
     assert_body_is_impure(
         "    if c.degrees ≻ 0.0 {
         print \"positive\"
@@ -99,7 +99,7 @@ fn mutation_inside_si_else_branch_is_impure() {
 }
 
 #[test]
-fn mutable_local_inside_si_is_impure() {
+fn mutable_local_inside_if_is_impure() {
     assert_body_is_impure(
         "    if c.degrees ≻ 0.0 {
         mut float d ← c.degrees
@@ -109,7 +109,7 @@ fn mutable_local_inside_si_is_impure() {
 }
 
 #[test]
-fn mutation_inside_dum_is_impure() {
+fn mutation_inside_while_is_impure() {
     assert_body_is_impure(
         "    while c.degrees ≺ 1.0 {
         c.degrees ← c.degrees + 1.0
@@ -118,7 +118,7 @@ fn mutation_inside_dum_is_impure() {
 }
 
 #[test]
-fn mutation_inside_itera_is_impure() {
+fn mutation_inside_iteration_is_impure() {
     assert_body_is_impure(
         "    for range 0‥3 let _ {
         c.degrees ← 1.0
@@ -127,7 +127,7 @@ fn mutation_inside_itera_is_impure() {
 }
 
 #[test]
-fn mutation_inside_fac_dum_loop_is_impure() {
+fn mutation_inside_try_while_loop_is_impure() {
     assert_body_is_impure(
         "    do {
         c.degrees ← 1.0
@@ -166,7 +166,7 @@ fn toFahrenheit(Reading r) → Fahrenheit {{
 }
 
 #[test]
-fn mutation_inside_discerne_arm_is_impure() {
+fn mutation_inside_match_arm_is_impure() {
     let source = format!(
         "{PRELUDE}\
 @ conversion

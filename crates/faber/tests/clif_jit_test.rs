@@ -1,6 +1,7 @@
 //! `faber run --target clif-jit`: the program is compiled in memory and run in
-//! this process, with the same stdout, stderr and exit status as the runner
-//! and as a `--target clif` executable.
+//! this process, with the same program stdout/stderr and exit status as the runner
+//! and as a `--target clif` executable. Route-summary lines are reported separately
+//! and excluded from the parity comparisons.
 //!
 //! Each case is compared against the runner (`faber run --device reference`);
 //! the runner and the linked clif executable agree on these programs (see
@@ -18,6 +19,7 @@ fn faber() -> Command {
     command
 }
 
+#[derive(Debug)]
 struct Outcome {
     stdout: String,
     stderr: String,
@@ -33,8 +35,21 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
+}
+
+fn without_route_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| !line.starts_with("engine: ") && !line.starts_with("kernels: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -84,6 +99,74 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
     ]
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    for case in ["apud-rank3.fab", "apud-rank4.fab"] {
+        let source = root.join("corpus/reference/keyword/itera").join(case);
+        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+        assert_eq!(runner.status, Some(0), "{case}: runner: {runner:?}");
+        assert!(
+            !runner.stdout.is_empty(),
+            "{case}: runner output is the oracle"
+        );
+        assert_eq!(jit.status, Some(0), "{case}: clif-jit: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: clif-jit matches runner");
+    }
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let source = root.join("corpus/reference/type/tensor-runtime-shape/runtime-shape-boundary.fab");
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "clif-jit matches runner");
+}
+
+#[test]
+fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(dir.path(), "hello", "main { print \"hello\" }\n");
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .arg(&source),
+    );
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert_eq!(result.stdout, "hello\n");
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus/acceptance/cpu-proba-kernels");
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .arg(package),
+    );
+    assert_eq!(result.status, Some(64), "{result:?}");
+    assert!(
+        result.stderr.contains("--device reference"),
+        "the refusal names the unsupported selection: {}",
+        result.stderr
+    );
+}
+
 #[test]
 fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -109,6 +192,43 @@ fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
             "{name}: error line"
         );
     }
+}
+
+#[test]
+fn clif_jit_boxes_byte_lists_as_numbers_and_round_trips_them() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "byte_valor",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    nota boxed
+    sit lista<b8> empty ← vacua
+    sit valor empty_boxed ← empty ↦ valor
+    nota empty_boxed
+    sit lista<b8> returned ← boxed ↦ lista<b8>
+    nota returned
+    sit b8 direct ← 222
+    nota direct
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
+    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
+    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(
+        jit.stdout, expected,
+        "clif-jit output; stderr: {}",
+        jit.stderr
+    );
+    assert_eq!(jit.status, runner.status, "exit status");
 }
 
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
@@ -151,13 +271,17 @@ fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
     );
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&declined));
     assert_ne!(built.status, Some(0), "clif must decline the exemplar");
-    assert!(
-        built.stderr.contains("clif target declines"),
+    assert_eq!(
+        first_error_code(&built.stderr),
+        Some("CODEGEN001"),
         "unexpected clif refusal:\n{}",
         built.stderr
     );
     assert_eq!(jit.stdout, built.stdout);
-    assert_eq!(jit.stderr, built.stderr);
+    assert_eq!(
+        without_route_lines(&jit.stderr),
+        without_route_lines(&built.stderr)
+    );
     assert_eq!(jit.status, built.status);
 }
 
@@ -211,6 +335,7 @@ main args args exit 3 {
 /// `faber run --target clif-jit` binds a CLI entry's operands and options from the program
 /// arguments exactly as the runner's package route does, and a bad operand ends the run with the
 /// runner's own report and exit status rather than running with defaults.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -254,7 +379,11 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
             );
             assert_eq!(runner.status, Some(status), "{label}: runner status");
             assert_eq!(jit.stdout, runner.stdout, "{label}: stdout");
-            assert_eq!(jit.stderr, runner.stderr, "{label}: stderr");
+            assert_eq!(
+                without_route_lines(&jit.stderr),
+                without_route_lines(&runner.stderr),
+                "{label}: stderr"
+            );
             assert_eq!(jit.status, runner.status, "{label}: exit status");
             if status != 0 && name == "cli_args" {
                 assert!(
@@ -268,6 +397,7 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
 
 /// The default engine runs a CLI entry on the JIT: strict engine mode, which refuses any
 /// interpreter fallback, completes with the bound operands.
+#[cfg(feature = "device-runtime")]
 #[test]
 fn the_default_engine_runs_a_cli_entry_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -299,7 +429,10 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
             .args(["--", "bob"]),
     );
     assert_eq!(bad.stdout, runner.stdout);
-    assert_eq!(bad.stderr, runner.stderr);
+    assert_eq!(
+        without_route_lines(&bad.stderr),
+        without_route_lines(&runner.stderr)
+    );
     assert_eq!(bad.status, runner.status);
 }
 
@@ -307,8 +440,8 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
 /// natively: a `value` map read back out, `valor` read as `json` and back, a `valor` list copied
 /// out, a text parsed into an unbounded integer, a raw 64-bit pattern read as `u64` where every
 /// derived value stays exact (the `finite` idiom: shift, mask, compare), and a bounded literal
-/// read as a byte list. Each source includes the conversion's failure paths (the `⊥` recovery
-/// and the fatal report).
+/// read as a byte list, and `wrapping<u64>` words. Each source includes the conversion's failure
+/// paths (the `⊥` recovery and the fatal report).
 fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     vec![
         (
@@ -389,6 +522,154 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
 }
 "#,
             65,
+        ),
+        (
+            "valor_as_bytes",
+            r#"fn bytes_of(value body) → list<b8> {
+    let list<b8> raw ← body ↦ list<b8> ⊥ ||
+    return raw
+}
+
+main {
+    mut list<value> good ← empty
+    good.append(104 ↦ value)
+    good.append(105 ↦ value)
+    good.append(255 ↦ value)
+    let value ok ← good ↦ value
+    print bytes_of(ok)
+    mut list<value> big ← empty
+    big.append(104 ↦ value)
+    big.append(256 ↦ value)
+    let value too_big ← big ↦ value
+    print bytes_of(too_big)
+    mut list<value> mixed ← empty
+    mixed.append("x" ↦ value)
+    let value odd ← mixed ↦ value
+    print bytes_of(odd)
+    print bytes_of("text" ↦ value)
+    mut list<value> negative ← empty
+    negative.append(-1 ↦ value)
+    let value below ← negative ↦ value
+    print bytes_of(below)
+    print "before"
+    let list<b8> fatal ← too_big ↦ list<b8>
+    print fatal
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "struct_as_json",
+            r#"@ json
+class Inner {
+    mut string value
+}
+
+@ json
+class Outer {
+    mut int n
+    mut float f
+    mut bool ok
+    mut string name
+    mut Inner inner
+}
+
+fn build(float f) → json ⇥ string {
+    let Outer outer ← Outer { n = 7, f = f, ok = true, name = "wide", inner = Inner { value = "deep" } }
+    return outer ↦ json
+}
+
+fn show(json doc) → void {
+    let value as_value ← doc ↦ value
+    let map<string, value> fields ← as_value ↦ map<string, value> ⊥ empty
+    print fields.length()
+    let value n ← fields.get("n")
+    print n is int
+    print n ↦ int ⊥ -1
+    let value f ← fields.get("f")
+    print f ↦ float ⊥ -1.0
+    let value ok ← fields.get("ok")
+    print ok ↦ bool ⊥ false
+    let value name ← fields.get("name")
+    print name ↦ string ⊥ "?"
+    let value inner ← fields.get("inner")
+    let map<string, value> inner_fields ← inner ↦ map<string, value> ⊥ empty
+    print inner_fields.length()
+    let value deep ← inner_fields.get("value")
+    print deep ↦ string ⊥ "?"
+}
+
+main {
+    do {
+        show(build(2.5))
+        print "rescue"
+        let json fallback ← build(0.0 / 0.0) ⊥ build(1.5)
+        show(fallback)
+    }
+    catch err {
+        print "caught " + err
+    }
+    print "before"
+    let json fatal ← Outer { n = 1, f = 0.0 / 0.0, ok = false, name = "nan", inner = Inner { value = "x" } } ↦ json
+    show(fatal)
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "conversion_into_an_optional_slot",
+            r#"fn parse_int(string raw) → int ∪ none {
+    do {
+        return raw ↦ int
+    }
+    catch err {
+        return null
+    }
+}
+
+fn parse_float(string raw) → float ∪ none {
+    return raw ↦ float ⊥ 0.5
+}
+
+main {
+    print parse_int("40") coalesce -1
+    print parse_int("zz") coalesce -1
+    let int ∪ none maybe ← parse_int("7")
+    print maybe coalesce -1
+    print parse_float("2.25") coalesce -1.0
+    print parse_float("x") coalesce -1.0
+}
+"#,
+            0,
+        ),
+        (
+            "conversion_failure_in_a_non_text_channel",
+            r#"enum Bad {
+    Oops
+}
+
+fn read(list<u8> bytes, int offset) → int ⇥ Bad {
+    reject offset ≺ 0 throw Bad.Oops
+    let list<b8> window ← bytes[offset‥offset + 3] ↦ list<b8>
+    return window ↦ u64 via Le ↦ int ⊥ 0
+}
+
+main {
+    let list<u8> bytes ← [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    print "start"
+    do {
+        print read(bytes, 0)
+        print "unreachable"
+    }
+    catch err {
+        print "not caught"
+    }
+    print "after"
+}
+"#,
+            70,
         ),
         (
             "text_to_inf",
@@ -561,6 +842,244 @@ main {
 "#,
             0,
         ),
+        // A `wrapping<u64>` is the full unsigned pattern in an `i64`: constants above
+        // `i64::MAX`, SplitMix-style mixing, unsigned order, division, remainder and shifts,
+        // exact conversions out (unbounded integer, a narrower word, a range-checked `int`) and
+        // wrapping conversions in (a negative `int`).
+        (
+            "wrapping_u64_words",
+            r#"const wrapping<u64> GAMMA = 11400714819323198485
+
+const wrapping<u64> MULT1 = 13787848793156543929
+
+fn mix(wrapping<u64> z0) → wrapping<u64> {
+    mut wrapping<u64> z ← z0 + GAMMA
+    z ← z ⊻ z ⇒ 30
+    z ← z * MULT1
+    z ← z ⊻ z ⇒ 27
+    return z ⊻ z ⇒ 31
+}
+
+fn wmod(wrapping<u64> h, int m) → int {
+    let inf r ← (h ↦ inf) % (m ↦ inf)
+    return r ↦ int ⊥ 0
+}
+
+fn low_byte(wrapping<u64> h) → int {
+    return (h ↦ wrapping<u8>) ↦ int
+}
+
+fn as_int(wrapping<u64> h) → int {
+    return h ↦ int ⊥ -1
+}
+
+main {
+    let wrapping<u64> t ← 5 ↦ wrapping<u64>
+    let wrapping<u64> h ← mix(t)
+    print h
+    print wmod(h, 1000)
+    print low_byte(h)
+    print h ≻ GAMMA
+    print GAMMA ≺ h
+    print h ≥ h
+    print MULT1 ≻ GAMMA
+    print GAMMA ≢ MULT1
+    let int back ← 0 - 7
+    let wrapping<u64> neg ← back ↦ wrapping<u64>
+    print neg
+    print neg ↦ inf
+    print as_int(neg)
+    print as_int(t)
+    let wrapping<u64> half ← GAMMA / 2
+    print half
+    let wrapping<u64> third ← GAMMA / 3
+    print third
+    let wrapping<u64> rest ← GAMMA % 1000
+    print rest
+    let wrapping<u64> top ← GAMMA ⇒ 60
+    print top
+    let wrapping<u64> shifted ← (GAMMA ⇒ 4) ⇐ 4
+    print shifted
+    let wrapping<u64> gone ← GAMMA ⇒ 64
+    print gone
+    let wrapping<u64> inverse ← ¬ t
+    print inverse
+    let wrapping<u64> below ← t - GAMMA
+    print below
+    let wrapping<u64> product ← GAMMA * MULT1
+    print product
+    let wrapping<u64> compound ← (GAMMA ⊻ GAMMA ⇒ 30) * MULT1
+    print compound
+    let wrapping<u64> low ← GAMMA ∧ 255
+    print low
+    let wrapping<u64> flipped ← (GAMMA ∨ 1) ⊻ GAMMA
+    print flipped
+    mut wrapping<u64> acc ← 0 ↦ wrapping<u64>
+    for range 0 ‥ 5 let k {
+        acc ← acc + GAMMA
+    }
+    print acc
+    let wrapping<u64> widest ← GAMMA ↦ wrapping<u64>
+    print widest ↦ inf
+    let wrapping<u64> narrowed ← 70000 ↦ wrapping<u64>
+    let int small ← (narrowed ↦ wrapping<u8>) ↦ int
+    print small
+    let int whole ← narrowed ↦ int
+    print whole
+    mut list<wrapping<u64>> words ← empty
+    words.append(GAMMA)
+    words.append(t)
+    print words[0] ≻ words[1]
+}
+"#,
+            0,
+        ),
+        // The failable form of the same read, as modern library code writes it: inside a
+        // `do`/`catch`, with no `⊥`, each conversion is an outlined helper whose failure takes
+        // the catch. The `u64` crosses the helper boundary as its pattern, so a value above
+        // `i64::MAX` reaches the range-checked conversion exactly and fails there, in range
+        // (zero, one, `i64::MAX`), out of range (`2^63`, `2^64 - 1`) and of the wrong length.
+        (
+            "failable_u64_read_in_a_catch",
+            r#"union Bad {
+    @ shared
+    string message
+
+    BadBounds,
+    BadWire
+}
+
+fn decode_u64(list<b8> window) → int ⇥ Bad {
+    do {
+        return window ↦ u64 via Le ↦ int
+    }
+    catch err {
+        throw variant BadBounds { message = "exceeds" }
+    }
+}
+
+fn show(list<b8> window) → void {
+    do {
+        let int value ← decode_u64(window)
+        print value
+    }
+    catch err {
+        print "failed"
+    }
+}
+
+main {
+    show([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 127] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>)
+    show([1, 2, 3] ↦ list<b8>)
+}
+"#,
+            0,
+        ),
+        // The same chain with the failure text observable: a catch that rethrows what it caught,
+        // two readers of one window, and both byte orders.
+        (
+            "failable_u64_read_failure_text",
+            r#"union Bad {
+    @ shared
+    string message
+
+    BadBounds,
+    BadWire
+}
+
+fn decode_u64(list<b8> window) → int ⇥ Bad {
+    do {
+        return window ↦ u64 via Le ↦ int
+    }
+    catch err {
+        throw variant BadBounds { message = err }
+    }
+}
+
+fn decode_big(list<b8> window) → int ⇥ Bad {
+    do {
+        let int value ← window ↦ u64 via Be ↦ int
+        return value
+    }
+    catch err {
+        throw variant BadWire { message = err }
+    }
+}
+
+fn show(list<b8> window) → void {
+    do {
+        let int value ← decode_u64(window)
+        print value
+        let int other ← decode_big(window)
+        print other
+    }
+    catch err {
+        print err.message
+    }
+}
+
+main {
+    show([1, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 127] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>)
+    show([1, 2, 3] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 1] ↦ list<b8>)
+    show([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+}
+"#,
+            0,
+        ),
+        // A conversion failing in a function whose alternate exit is `unknown` (the open-data
+        // channel) carries its text there, for a text parse and for the `u64` read alike.
+        (
+            "conversion_failure_in_an_unknown_channel",
+            r#"fn to_number(string token) → int ⇥ unknown {
+    return token ↦ int
+}
+
+fn lookup(list<b8> window) → int ⇥ unknown {
+    return window ↦ u64 via Le ↦ int
+}
+
+main {
+    do {
+        print to_number("12")
+        print to_number("x1")
+        print "unreachable"
+    }
+    catch err {
+        print err
+    }
+    do {
+        print lookup([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+        print lookup([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+        print "unreachable"
+    }
+    catch err {
+        print err
+    }
+}
+"#,
+            0,
+        ),
+        // A difference below the exact interval is not a wrapped word until a store: the
+        // expression traps in its own right, as it does on the runner.
+        (
+            "wrapping_u64_exact_range_trap",
+            r#"const wrapping<u64> GAMMA = 11400714819323198485
+
+main {
+    let wrapping<u64> t ← 5 ↦ wrapping<u64>
+    print t
+    print t - GAMMA
+}
+"#,
+            70,
+        ),
     ]
 }
 
@@ -592,11 +1111,10 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
-/// A byte list read as `u64` that reaches a consumer which would narrow it (a print) has no exact
-/// flow either: the JIT declines it by name before running anything, and the default engine runs
-/// it on the interpreter, which prints the full unsigned value.
+/// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
+/// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
-fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -607,25 +1125,16 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n18446744073709551615\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }
 
-/// A raw 64-bit pattern read as `u64` that reaches a consumer which would narrow it (a print)
-/// has no exact flow: the JIT declines it by name before running anything, and the default
-/// engine runs it on the interpreter, which prints the full unsigned value.
+/// A raw 64-bit pattern read as `u64` preserves its unsigned value through CLIF JIT.
 #[test]
-fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -636,16 +1145,9 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n13836183955189006336\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }

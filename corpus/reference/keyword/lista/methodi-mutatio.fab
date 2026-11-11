@@ -10,11 +10,6 @@ aliases = ["array", "list"]
 related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-3
-4
-
 +++ faber
 # =============================================================================
 # lista — Generic ordered collection type.
@@ -56,3 +51,8 @@ main {
     print primusremotus
     print ultimusremotus
 }
+
++++ text stdout
+[1, 2]
+3
+4

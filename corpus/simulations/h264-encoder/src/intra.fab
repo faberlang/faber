@@ -160,8 +160,9 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
         bits.bits_put_bit(mut out, 1)
     }
     bits.bits_put_ue(mut out, 0)
-    # Intra CBP 31 = all luma groups plus chroma DC; codeNum=1.
-    bits.bits_put_ue(mut out, 1)
+    # Intra CBP 47 = all luma groups plus chroma DC and AC (Table 9-2,
+    # intra 4:2:0, codeNum=0).
+    bits.bits_put_ue(mut out, 0)
     bits.bits_put_se(mut out, 0)
     mut list<int> counts ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let list<int> bx_order ← [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
@@ -169,31 +170,67 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     for range 0 ‥ 16 let block {
         encode_luma_block(mut out, src, mut recon, width, mb_x * 16 + bx_order[block], mb_y * 16 + by_order[block], qp, mut counts)
     }
+    # Chroma residual syntax order: both planes' DC blocks, then each plane's
+    # four AC blocks (H.264 residual(), 4:2:0). The intra prediction here is
+    # the constant 128 plane, so each residual sample is src - 128. One
+    # macroblock is one slice, so every chroma AC block's nC is zero.
+    mut list<list<int>> dc_by_plane ← empty
+    mut list<list<list<int>>> scans_by_plane ← empty
     for range 0 ‥ 2 let plane {
         let int base ← plane ≡ 0 ✓ u_base ✗ v_base
         mut list<int> sums ← empty
+        mut list<list<int>> scans ← empty
         for range 0 ‥ 2 let by {
             for range 0 ‥ 2 let bx {
+                mut list<int> residual ← empty
                 mut int sum ← 0
                 for range 0 ‥ 4 let dy {
                     for range 0 ‥ 4 let dx {
                         let int p ← base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
-                        sum ← sum + ((src[p] ↦ u8) ↦ int) - 128
+                        let int value ← ((src[p] ↦ u8) ↦ int) - 128
+                        residual.append(value)
+                        sum ← sum + value
                     }
                 }
                 sums.append(sum)
+                let list<int> scan ← transform.zigzag4(transform.quantize4(transform.forward4(residual), transform.chroma_qp(qp)))
+                mut list<int> ac ← empty
+                for range 1 ‥ 16 let i {
+                    ac.append(scan[i])
+                }
+                scans.append(ac)
             }
         }
         let list<int> levels ← transform.chroma_dc_quant(sums, qp)
         cavlc.cavlc_write(mut out, levels, -1, 4)
-        let list<int> dc ← transform.chroma_dc_inverse(levels, qp)
-        for range 0 ‥ 8 let dy {
-            for range 0 ‥ 8 let dx {
-                let int p ← base + (mb_y * 8 + dy) * c_width + mb_x * 8 + dx
-                let int block ← dy / 4 * 2 + dx / 4
-                put_recon(mut recon, p, 128 + (dc[block] + 32 ⇒ 6))
+        dc_by_plane.append(transform.chroma_dc_inverse(levels, qp))
+        scans_by_plane.append(scans)
+    }
+    for range 0 ‥ 2 let plane {
+        let int base ← plane ≡ 0 ✓ u_base ✗ v_base
+        let list<int> dc ← dc_by_plane[plane]
+        let list<list<int>> scans ← scans_by_plane[plane]
+        for range 0 ‥ 4 let block {
+            let int bx ← block % 2
+            let int by ← block / 2
+            mut list<int> dequantized ← transform.dequantize4(transform.ac_scatter(scans[block]), transform.chroma_qp(qp))
+            dequantized[0] ← dc[block]
+            let list<int> pixels ← transform.inverse4(dequantized)
+            for range 0 ‥ 4 let y {
+                for range 0 ‥ 4 let x {
+                    let int p ← base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
+                    put_recon(mut recon, p, 128 + pixels[y * 4 + x])
+                }
             }
         }
+        # The 2x2 chroma AC array's own neighbours carry the nC context:
+        # block 0 has none, block 1 reads block 0 (left), block 2 reads
+        # block 0 (top), block 3 averages blocks 1 and 2.
+        let cavlc.CavlcResult r0 ← cavlc.cavlc_write(mut out, scans[0], 0, 15)
+        let cavlc.CavlcResult r1 ← cavlc.cavlc_write(mut out, scans[1], r0.total_coeff, 15)
+        let cavlc.CavlcResult r2 ← cavlc.cavlc_write(mut out, scans[2], r0.total_coeff, 15)
+        let int n_c3 ← (r1.total_coeff + r2.total_coeff + 1) / 2
+        cavlc.cavlc_write(mut out, scans[3], n_c3, 15)
     }
 }
 

@@ -25,7 +25,7 @@ fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn fixum_optional_list_non_null_appende_is_rejected() {
+fn constant_optional_list_non_null_append_is_rejected() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!.appende(1)\n}}"
     );
@@ -39,7 +39,7 @@ fn fixum_optional_list_non_null_appende_is_rejected() {
 }
 
 #[test]
-fn fixum_optional_list_non_null_detrahe_is_rejected() {
+fn constant_optional_list_non_null_remove_is_rejected() {
     // Value-returning in-place mutator: the registry predicate, not the
     // return type, decides.
     let source = format!(
@@ -49,7 +49,7 @@ fn fixum_optional_list_non_null_detrahe_is_rejected() {
 }
 
 #[test]
-fn varia_optional_list_non_null_appende_is_accepted() {
+fn mutable_optional_list_non_null_append_is_accepted() {
     let source = format!(
         "{PRELUDE}incipit {{\n    varia lista<numerus> ∪ nihil xs ← forte()\n    xs!.appende(1)\n    nota xs\n}}"
     );
@@ -66,22 +66,11 @@ fn varia_optional_list_non_null_appende_is_accepted() {
 }
 
 #[test]
-fn fixum_optional_list_non_null_read_is_accepted() {
+fn constant_optional_list_non_null_read_is_accepted() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    nota xs!.longitudo()\n}}"
     );
     test_support::assert_accepts(&source);
-}
-
-#[test]
-fn non_null_field_receiver_keeps_shallow_behavior() {
-    // `p!.xs.appende(3)`: the non-null boundary is a field access on `p`, not
-    // the method callee; the receiver is a field place (shallow D-1).
-    test_support::assert_accepts(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\
-         functio da() → Punctum ∪ nihil { redde Punctum { xs = [] } }\n\
-         incipit {\n    sit Punctum ∪ nihil p ← da()\n    p!.xs.appende(3)\n}",
-    );
 }
 
 #[test]

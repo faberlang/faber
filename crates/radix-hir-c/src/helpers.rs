@@ -47,16 +47,22 @@ pub(crate) enum Helper {
     Quoted,
     /// Regex carrier construction and its dialect scanner; construction allocates in the arena.
     Regex,
-    /// Tagged `valor` tree construction and display, backed by the current arena.
+    /// Tagged dynamic-value tree construction and display, backed by the current arena.
     Valor,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
     Tensor(TensorElem),
+    /// Elementwise, scalar-lift and matrix-product arithmetic over a float tensor family.
+    TensorArith(TensorElem),
+    /// The exact whole-tensor sum over a float tensor family.
+    TensorSum(TensorElem),
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
     Sub,
+    /// Checked native range-counter advancement.
+    RangeAdvanceI64,
     /// Checked exact integer multiplication.
     Mul,
     /// Checked exact integer division with floor semantics, not float true division.
@@ -83,8 +89,10 @@ pub(crate) enum Helper {
     MulO,
     /// Signed 64-bit division fast path.
     FdivI64,
-    /// Signed 64-bit remainder fast path.
+    /// Signed 64-bit remainder fast path with a provably safe divisor.
     FmodI64,
+    /// Signed 64-bit remainder fast path with exact-retry cases.
+    FmodO,
     /// Float arithmetic, rounding, and direct printing, classified as non-allocating.
     /// Formatting a float as arena-owned text instead needs `FloatText`.
     Float,
@@ -168,6 +176,7 @@ impl Helper {
             | Helper::LeafHeader(_)
             | Helper::Add
             | Helper::Sub
+            | Helper::RangeAdvanceI64
             | Helper::Mul
             | Helper::Div
             | Helper::Rem
@@ -182,13 +191,16 @@ impl Helper {
             | Helper::MulO
             | Helper::FdivI64
             | Helper::FmodI64
+            | Helper::FmodO
             | Helper::TextRead
             | Helper::Conv
             | Helper::IntCmp
             | Helper::Wide
             | Helper::Decimal
             | Helper::Float
-            | Helper::Tensor(_) => false,
+            | Helper::Tensor(_)
+            | Helper::TensorArith(_)
+            | Helper::TensorSum(_) => false,
         }
     }
 }
@@ -242,6 +254,24 @@ impl Support {
         self.helpers.iter().any(|helper| helper.allocates())
     }
 
+    /// The distinct nested-list element families any recorded list facility
+    /// names, in the set's deterministic order. A nested family instantiates
+    /// its own template over the inner family's pointer, so the declarations
+    /// writer collects them here rather than from the genus tables.
+    pub(crate) fn nested_list_families(&self) -> Vec<Elem> {
+        let mut families: Vec<Elem> = self
+            .helpers
+            .iter()
+            .filter_map(|helper| match helper {
+                Helper::List(elem @ Elem::Nested(_), _) => Some(*elem),
+                _ => None,
+            })
+            .collect();
+        families.sort();
+        families.dedup();
+        families
+    }
+
     /// Build runtime include directives and an include-path note without reading any files.
     ///
     /// Returns empty text only when no facility was requested and `arena` is false. A forced
@@ -274,6 +304,19 @@ impl Support {
                     elem.marker(),
                     elem.c_type()
                 ));
+            }
+        }
+        for helper in &self.helpers {
+            match helper {
+                Helper::TensorArith(elem) => out.push_str(&format!(
+                    "FABER_TENSOR_ARITH({}, {})\n",
+                    elem.marker(),
+                    elem.c_type()
+                )),
+                Helper::TensorSum(elem) => {
+                    out.push_str(&format!("FABER_TENSOR_SUM({})\n", elem.marker()));
+                }
+                _ => {}
             }
         }
         out.push('\n');

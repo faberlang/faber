@@ -116,9 +116,9 @@ pub(super) struct KernelFact {
 /// Module-level facts shared by the body walk and the type classifier.
 #[derive(Debug, Default)]
 pub(super) struct ModuleFacts {
-    /// Local top-level functions and struct methods with a nucleum role, keyed by definition.
+    /// Local top-level functions and struct methods with a kernel role, keyed by definition.
     pub kernels: FxHashMap<DefId, KernelFact>,
-    /// Top-level functions and struct methods with no nucleum role; interface methods are absent.
+    /// Top-level functions and struct methods with no kernel role; interface methods are absent.
     pub host_functions: FxHashSet<DefId>,
     /// Independently proven helpers admitted in device call position without changing kernel facts.
     pub eligible_helpers: FxHashSet<DefId>,
@@ -556,7 +556,8 @@ pub(super) fn kernels_on_cycles(edges: &FxHashMap<DefId, Vec<DefId>>) -> FxHashS
 /// Each visited node expands once per query; duplicate edges can still add stack entries.
 fn reaches(edges: &FxHashMap<DefId, Vec<DefId>>, from: DefId, target: DefId) -> bool {
     let mut seen = FxHashSet::default();
-    let mut stack: Vec<DefId> = edges.get(&from).cloned().unwrap_or_default();
+    let mut stack = Vec::new();
+    stack.extend(edges.get(&from).into_iter().flatten().copied());
     while let Some(next) = stack.pop() {
         if next == target {
             return true;

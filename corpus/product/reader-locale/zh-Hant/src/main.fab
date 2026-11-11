@@ -1,8 +1,8 @@
 +++ toml
 locale = "zh-Hant"
 
-+++ text stdout
-歡迎光臨,朋友!
+[case]
+category = "locale"
 
 +++ faber
 函式 迎接(文字 訪客) → 文字 {
@@ -14,3 +14,6 @@ locale = "zh-Hant"
     設為 文字 訊息 ← 迎接("朋友")
     註記 訊息
 }
+
++++ text stdout
+歡迎光臨,朋友!

@@ -45,15 +45,6 @@ fn write_through_a_ref_local_is_one_diagnostic() {
 }
 
 #[test]
-fn a_scalar_ref_local_is_refused() {
-    let errors = error_issues("main {\n    let int n ← 3\n    ref int m ← n\n    print m\n}\n");
-    assert!(
-        errors.iter().any(|e| e == "scalar_access_marker"),
-        "{errors:?}"
-    );
-}
-
-#[test]
 fn bare_parameter_may_be_repointed() {
     let errors = error_issues(&format!(
         "{CELL}fn f(Cell a, Cell b) → int {{\n    a ← b\n    return a.value\n}}\nmain {{}}\n"
@@ -105,53 +96,7 @@ fn mut_over_an_optional_reference_type_is_legal() {
 }
 
 #[test]
-fn ref_over_an_optional_scalar_is_refused() {
-    let errors = error_issues(
-        "fn f(int ∪ none maybe) → int {\n    ref int ∪ none cur ← maybe\n    return 5\n}\nmain {}\n",
-    );
-    assert!(
-        errors.iter().any(|e| e == "scalar_access_marker"),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn a_vector_ref_local_is_refused() {
-    // Operator ruling 7b25889f R1: a vector is a silent value, so `ref` over
-    // one is the scalar refusal, and `b ← a` copies on its own.
-    let errors = error_issues(
-        "main {\n    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]\n    ref vf32[3] b ← a\n    print b[0]\n}\n",
-    );
-    assert!(
-        errors.iter().any(|e| e == "scalar_access_marker"),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn a_matrix_ref_local_is_refused() {
-    let errors = error_issues(
-        "main {\n    let mf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ mf32[2, 2]\n    ref mf32[2, 2] b ← a\n    print b[[0, 0]]\n}\n",
-    );
-    assert!(
-        errors.iter().any(|e| e == "scalar_access_marker"),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn ref_over_a_non_optional_union_keeps_the_nested_marker_refusal() {
-    let errors = error_issues(
-        "class A { mut int x }\nclass B { mut int y }\nmain {\n    let A a ← A { x = 1 }\n    let B b ← B { y = 2 }\n    ref A ∪ B cur ← a\n    print cur.x\n}\n",
-    );
-    assert!(
-        errors.iter().any(|e| e == "nested_access_marker"),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn a_dum_test_narrows_an_optional_ref_cursor_to_its_core() {
+fn a_while_test_narrows_an_optional_ref_cursor_to_its_core() {
     // The motivating walk: reads inside the narrowed body need no `?.`, and
     // the re-point after them stays legal.
     let errors = error_issues(&format!(
@@ -190,19 +135,4 @@ fn write_through_an_optional_ref_cursor_is_one_diagnostic() {
         "{NODE}fn bump(Node head) → void {{\n    ref Node ∪ none cur ← head\n    while cur not is none {{\n        cur.value ← 99\n        cur ← cur.next\n    }}\n}}\nmain {{}}\n"
     ));
     assert_eq!(errors, ["assign_through_ref"], "{errors:?}");
-}
-
-#[test]
-fn la_optional_ref_cursor_walk_typechecks() {
-    crate::test_support::assert_accepts_la(
-        "genus Nodus {\n    varia numerus valor\n    varia Nodus proximus sponte\n}\n\nfunctio ultimus(Nodus caput) → numerus {\n    de Nodus ∪ nihil cursus ← caput\n    dum cursus non est nihil {\n        cursus ← cursus.proximus\n    }\n    redde caput.valor\n}\n\nincipit {\n    sit Nodus a ← Nodus { valor = 1 }\n    nota ultimus(a)\n}\n",
-    );
-}
-
-#[test]
-fn la_optional_ref_scalar_is_refused() {
-    crate::test_support::assert_rejects_with_issue(
-        "functio f(numerus ∪ nihil forte) → numerus {\n    de numerus ∪ nihil cursus ← forte\n    redde 5\n}\n\nincipit {\n    nota f(nulla)\n}\n",
-        "scalar_access_marker",
-    );
 }

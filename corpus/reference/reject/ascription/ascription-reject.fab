@@ -10,6 +10,10 @@ summary = "A numeric type ascription cannot narrow a value or lose precision; wr
 syntax = "300 ∷ u8 — rejected; write 300 ↦ u8"
 related = ["∷", "↦"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # Numeric ascription — a narrowing claim is a conversion, not a fact.

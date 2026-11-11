@@ -9,6 +9,10 @@ related = ["ad", "call"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:ad_handler_multiple_routes"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ad — a handler serves one route, not two

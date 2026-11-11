@@ -1,0 +1,334 @@
+//! Shaped loops: shaped iteration levels, tensor and matrix bodies, and scalar
+//! snapshots.
+
+use super::{
+    ArrayIteraLowering, BreakableContext, DefId, FunctionBuilder, HirVisitor, LocalBinding, MirAggregateFields,
+    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirDeviceRole, MirError,
+    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
+    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, NumericWidth, Primitive, Span, Type, TypeId,
+    coordinate_type,
+};
+
+impl FunctionBuilder<'_> {
+    /// Build a rank-N coordinate walk with hoisted bounds and an element local.
+    /// Requires nonzero rank matching coordinate count; matrix dimensions must be
+    /// literal. Tensor bodies use checked runtime reads plus assumed unwraps;
+    /// matrices dispatch dynamic coordinates to static cell projections.
+    pub(super) fn lower_shaped_itera(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        element: TypeId,
+        rank: usize,
+        literal: Option<&[i64]>,
+        matrix: bool,
+    ) -> Option<()> {
+        if rank == 0 || rank != iter.coordinates.len() || (matrix && literal.is_none()) {
+            self.errors.push(MirError::unsupported(
+                iter.iter.span,
+                "itera shaped collection dimensions before nested loop MIR lowering",
+            ));
+            return None;
+        }
+
+        let element_ty = MirType::semantic(element);
+        let binding = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: element_ty,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: element_ty });
+
+        // Tensor shape is invariant for this walk, so bounds can be hoisted.
+        let bounds = self.tensor_axis_bounds(&collection, literal, rank, iter.span)?;
+        let matrix_dimensions = if matrix { literal } else { None };
+        let after_id = self.fresh_block(iter.span);
+        self.lower_shaped_level(iter, collection, element, binding, &bounds, matrix_dimensions, 0, after_id)?;
+        self.switch_to(after_id);
+        Some(())
+    }
+
+    /// Build one nested shaped axis; the last axis owns the user body and loop exits.
+    /// Bounds/coordinates must agree in rank. Kernel non-AIR counters use declared i32,
+    /// not potentially widened body uses. Exhaustion reaches the outer continuation.
+    pub(super) fn lower_shaped_level(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        element: TypeId,
+        binding: MirLocalId,
+        bounds: &[MirOperand],
+        matrix: Option<&[i64]>,
+        level: usize,
+        continuation: MirBlockId,
+    ) -> Option<()> {
+        let (coordinate_def, coordinate_name) = iter.coordinates[level];
+        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+            let Some(coordinate) = self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            else {
+                self.errors
+                    .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
+                return None;
+            };
+            coordinate
+        } else {
+            coordinate_type(iter.body, coordinate_def)
+                .or_else(|| {
+                    iter.coordinates
+                        .iter()
+                        .find_map(|(def, _)| coordinate_type(iter.body, *def))
+                })
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+        };
+        let numerus = MirType::semantic(coordinate_ty);
+        let coordinate = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: coordinate,
+            name: Some(coordinate_name),
+            ty: numerus,
+            mutable: true,
+            span: iter.span,
+        });
+        self.bindings
+            .insert(coordinate_def, LocalBinding { local: coordinate, ty: numerus });
+        self.assign(
+            MirPlace::local(coordinate),
+            MirOperand::Constant(MirConstant::Int(0)),
+            numerus,
+            iter.span,
+        );
+
+        let condition_id = self.fresh_block(iter.span);
+        let body_id = self.fresh_block(iter.body.span);
+        let increment_id = self.fresh_block(iter.span);
+        let loop_after_id = self.fresh_block(iter.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition_id), iter.span);
+
+        self.switch_to(condition_id);
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(coordinate)),
+            bounds[level].clone(),
+            MirType::semantic(self.types.primitive(Primitive::Bivalens)),
+            iter.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_id, else_block: loop_after_id },
+            iter.span,
+        );
+
+        self.switch_to(body_id);
+        if level + 1 < bounds.len() {
+            self.lower_shaped_level(iter, collection, element, binding, bounds, matrix, level + 1, increment_id)?;
+        } else if let Some(dimensions) = matrix {
+            self.lower_shaped_matrix_body(
+                iter,
+                &collection,
+                element,
+                binding,
+                coordinate,
+                iter.coordinates[level - 1].0,
+                dimensions,
+                increment_id,
+                loop_after_id,
+            )?;
+        } else {
+            self.lower_shaped_tensor_body(iter, collection, element, binding, increment_id, loop_after_id)?;
+        }
+
+        self.switch_to(increment_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(coordinate)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            iter.span,
+        );
+        self.assign(MirPlace::local(coordinate), next, numerus, iter.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition_id), iter.span);
+
+        self.switch_to(loop_after_id);
+        self.terminate_open_current(MirTerminatorKind::Goto(continuation), iter.span);
+        Some(())
+    }
+
+    /// Gather the current coordinate tuple and read the known-in-range tensor element.
+    /// Requires bound coordinate locals, their list type, and the element option type;
+    /// missing facts return `None`. Continue/break target this innermost axis only.
+    pub(super) fn lower_shaped_tensor_body(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: MirPlace,
+        element: TypeId,
+        binding: MirLocalId,
+        increment_id: MirBlockId,
+        loop_after_id: MirBlockId,
+    ) -> Option<()> {
+        let numerus = self.bindings.get(&iter.coordinates.first()?.0)?.ty;
+        let index_array = self.require_array(numerus.semantic_id(), iter.iter.span, "shaped itera coordinate list")?;
+        let mut coordinate_operands = Vec::with_capacity(iter.coordinates.len());
+        for (def_id, _) in iter.coordinates {
+            let Some(binding) = self.bindings.get(def_id) else {
+                self.errors
+                    .push(MirError::validation(iter.iter.span, "shaped itera coordinate has no binding"));
+                return None;
+            };
+            coordinate_operands.push(MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(binding.local))));
+        }
+        let index_list = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(coordinate_operands),
+            MirType::semantic(index_array),
+            iter.span,
+        );
+        let Some(option_ty) = self.types.find_equal(&Type::Option(element)) else {
+            self.errors
+                .push(MirError::missing_type(iter.iter.span, "shaped itera element option"));
+            return None;
+        };
+        let option = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+            vec![MirOperand::Place(collection), index_list],
+            MirType::semantic(option_ty),
+            iter.iter.span,
+        );
+        if !self.current_is_open() {
+            return None;
+        }
+        let value = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::Unwrap { value: option, mode: MirOptionUnwrapMode::Assume }),
+            MirType::semantic(element),
+            iter.span,
+        );
+        self.assign(MirPlace::local(binding), value, MirType::semantic(element), iter.span);
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: loop_after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
+        self.visit_block(iter.body);
+        self.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
+        Some(())
+    }
+
+    /// Switch a row-major offset into literal `MatrixCell` projections before one body.
+    /// Requires two dimensions fitting `u8` and the row binding. The default skips to
+    /// increment; loop bounds are responsible for keeping it dynamically unreachable.
+    pub(super) fn lower_shaped_matrix_body(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        collection: &MirPlace,
+        element: TypeId,
+        binding: MirLocalId,
+        column: MirLocalId,
+        row_def: DefId,
+        dimensions: &[i64],
+        increment_id: MirBlockId,
+        loop_after_id: MirBlockId,
+    ) -> Option<()> {
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let Some(row) = self.bindings.get(&row_def).map(|binding| binding.local) else {
+            self.errors
+                .push(MirError::validation(iter.iter.span, "matrix row coordinate has no binding"));
+            return None;
+        };
+        let rows = u8::try_from(dimensions[0]).ok()?;
+        let columns = u8::try_from(dimensions[1]).ok()?;
+        let row_stride = self.binary_temp(
+            MirBinOp::Mul,
+            MirOperand::Place(MirPlace::local(row)),
+            MirOperand::Constant(MirConstant::Int(i64::from(columns))),
+            numerus,
+            iter.span,
+        );
+        let linear = self.binary_temp(
+            MirBinOp::Add,
+            row_stride,
+            MirOperand::Place(MirPlace::local(column)),
+            numerus,
+            iter.span,
+        );
+        let body_id = self.fresh_block(iter.body.span);
+        let cases = (0..u16::from(rows) * u16::from(columns))
+            .map(|offset| MirSwitchCase {
+                value: MirConstant::Int(i64::from(offset)),
+                target: self.fresh_block(iter.span),
+            })
+            .collect::<Vec<_>>();
+        let cell_blocks = cases.iter().map(|case| case.target).collect::<Vec<_>>();
+        self.terminate_current(
+            MirTerminatorKind::Switch { value: linear, cases, default: increment_id },
+            iter.span,
+        );
+        for (offset, cell_id) in cell_blocks.into_iter().enumerate() {
+            let matrix_row = u8::try_from(offset / usize::from(columns)).ok()?;
+            let matrix_column = u8::try_from(offset % usize::from(columns)).ok()?;
+            self.switch_to(cell_id);
+            let mut cell = collection.clone();
+            cell.projections
+                .push(MirProjection::MatrixCell { row: matrix_row, column: matrix_column });
+            self.assign(
+                MirPlace::local(binding),
+                MirOperand::Place(cell),
+                MirType::semantic(element),
+                iter.span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(body_id), iter.span);
+        }
+        self.switch_to(body_id);
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: loop_after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
+        self.visit_block(iter.body);
+        self.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
+        Some(())
+    }
+
+    /// Find a buffer's existing u8/scalar element type, or `None` if unavailable.
+    pub(super) fn scalar_buffer_element(&self, ty: &Type) -> Option<TypeId> {
+        match ty {
+            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::U8),
+            Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => Some(self.types.primitive(Primitive::Littera)),
+            _ => None,
+        }
+    }
+
+    /// Drain a text cursor once into a list of Unicode scalars for indexed iteration.
+    /// This avoids byte-index text projections. Missing cursor/list types are errors.
+    pub(super) fn text_scalar_snapshot(&mut self, text: MirOperand, element: TypeId, span: Span) -> Option<MirPlace> {
+        let Some(cursor) = self.types.find_equal(&Type::Cursor(element)) else {
+            self.errors
+                .push(MirError::missing_type(span, "itera text scalar cursor"));
+            return None;
+        };
+        let cursor_ty = MirType::semantic(cursor);
+        let array_ty = MirType::semantic(self.require_array(element, span, "itera text scalar list")?);
+        let cursor = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::CordCursor),
+            vec![text],
+            cursor_ty,
+            span,
+        );
+        let snapshot = self.runtime_call_value(
+            MirIntrinsic::Sermo(radix_mir::MirSermoOp::DrainCursor),
+            vec![cursor],
+            array_ty,
+            span,
+        );
+        Some(self.materialize_operand_place(snapshot, array_ty, span))
+    }
+}
