@@ -77,7 +77,7 @@ fn ts_emits_method_calls_on_the_asserted_payload() {
             r#"(({name}) ?? (() => {{ throw Object.assign(new Error("unwrap of nihil"), {{ __faberAbort: true }}); }})()) as {ty})"#
         )
     };
-    let xs = unwrap("l_xs", "Array<number>");
+    let xs = unwrap("l_xs", "Array<number | bigint>");
     let t = unwrap("l_t", "string");
     assert!(code.contains(&format!("({xs}.push(3);")), "{code}");
     // A list length stays `.length`; a text length counts Unicode characters
