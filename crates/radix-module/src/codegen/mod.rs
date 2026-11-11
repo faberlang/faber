@@ -182,6 +182,10 @@ mod float_integer_conversio_emit_test;
 mod swift_contract_call_label_test;
 
 #[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_reduction_identity_test.rs"]
+mod swift_reduction_identity_test;
+
+#[cfg(all(test, feature = "hir-swift"))]
 #[path = "swift_record_hole_test.rs"]
 mod swift_record_hole_test;
 
