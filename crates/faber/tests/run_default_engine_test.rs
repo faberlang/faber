@@ -653,10 +653,11 @@ fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
         "the kernel package never ran: {result:?}"
     );
     assert!(
-        result.stderr.contains(
-            "`--device reference` has no device session for kernel packages on `--target clif-jit`"
+        has_diagnostic_identity(
+            &result.stderr,
+            "error[PKG001:clif_jit_reference_kernel_device_unavailable]"
         ),
-        "the unsupported selection is named: {result:?}"
+        "the unsupported route has a stable diagnostic identity: {result:?}"
     );
 }
 

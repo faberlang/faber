@@ -1290,7 +1290,7 @@ fn ensure_partitions_cpu_route(
             "`--partitions` is valid only with `--device cpu`, `--device metal` or `--device cuda`",
         )
         .with_arg("issue", "E_PARTITIONS_REQUIRES_CPU")
-        .with_arg("device", selection.spelling()),
+        .with_arg(exit_status::DEVICE_ARG, selection.spelling()),
     ))
 }
 

@@ -54,6 +54,33 @@ fn entry_for(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     (dir, entry)
 }
 
+#[test]
+fn reference_kernel_device_unavailability_has_structured_diagnostic_identity() {
+    let diagnostic = clif_jit_reference_kernel_device_unavailable();
+
+    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.issue(),
+        Some("clif_jit_reference_kernel_device_unavailable")
+    );
+    for (name, value) in [
+        (crate::exit_status::DEVICE_ARG, "reference"),
+        ("target", "clif-jit"),
+        ("exit_class", "usage"),
+    ] {
+        assert!(
+            diagnostic
+                .args
+                .contains(&radix::module::diagnostics::DiagnosticArg::new(name, value)),
+            "missing diagnostic argument {name}={value}: {diagnostic:?}"
+        );
+    }
+    assert_eq!(
+        crate::exit_status::status_for_diagnostic(&diagnostic),
+        crate::exit_status::USAGE
+    );
+}
+
 /// Library-cache builds made by `work` on this thread: one per package preparation.
 fn preparations<R>(work: impl FnOnce() -> R) -> (R, usize) {
     LIBRARY_CACHE_BUILDS.with(|builds| builds.set(0));
