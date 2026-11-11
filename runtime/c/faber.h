@@ -2411,6 +2411,8 @@ FABER_LIST_FAMILY(text, faber_text, faber_text_empty.s)
 FABER_LIST_FAMILY(bool, bool, false)
 FABER_LIST_FAMILY(f64, double, 0.0)
 FABER_LIST_FAMILY(f32, float, 0.0)
+/* d64 list cells preserve the exact fixed-scale decimal carrier. */
+FABER_LIST_FAMILY(d64, faber_dec, ((faber_dec){0}))
 /* Raw bits have their own ABI families: they must not alias the `uN`
  * modular-word family even though both use the same unsigned C cell. */
 FABER_LIST_FAMILY(b8, uint8_t, 0)
@@ -2617,6 +2619,31 @@ static inline faber_text faber_list_bool_show(faber_arena *arena, const faber_li
     return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
 }
 
+static inline faber_text faber_list_d64_show(faber_arena *arena,
+                                              const faber_list_d64 *list) {
+    size_t capacity = faber_collection_size_add(
+        3, faber_collection_size_mul(faber_collection_count_size(list->len), 52));
+    char *out = (char *)faber_alloc(arena, sizeof(faber_text_header) + capacity) +
+                sizeof(faber_text_header);
+    size_t at = 0;
+    int64_t index;
+    out[at++] = '[';
+    for (index = 0; index < list->len; index++) {
+        char buffer[48];
+        const char *text = faber_dec_text_into(list->items[index], buffer);
+        size_t length = strlen(text);
+        if (index > 0) {
+            out[at++] = ',';
+            out[at++] = ' ';
+        }
+        memcpy(out + at, text, length);
+        at += length;
+    }
+    out[at++] = ']';
+    out[at] = '\0';
+    return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
+}
+
 static inline faber_text faber_list_f64_show(faber_arena *arena, const faber_list_f64 *list) {
     size_t capacity = faber_collection_size_add(
         3, faber_collection_size_mul(faber_collection_count_size(list->len), FABER_F64_TEXT + 2));
@@ -2774,6 +2801,8 @@ static inline int32_t faber_f32_total_key(float value) {
 #define FABER_LIST_LT_SCALAR(a, b) ((a) < (b))
 #define FABER_LIST_EQ_TEXT(a, b) (strcmp((a), (b)) == 0)
 #define FABER_LIST_LT_TEXT(a, b) (strcmp((a), (b)) < 0)
+#define FABER_LIST_EQ_D64(a, b) (faber_dec_cmp((a), (b)) == 0)
+#define FABER_LIST_LT_D64(a, b) (faber_dec_cmp((a), (b)) < 0)
 #define FABER_LIST_LT_F64(a, b) (faber_f64_total_key(a) < faber_f64_total_key(b))
 #define FABER_LIST_LT_F32(a, b) (faber_f32_total_key(a) < faber_f32_total_key(b))
 
@@ -3041,6 +3070,7 @@ FABER_LIST_OPS(text, faber_text, FABER_LIST_EQ_TEXT, FABER_LIST_LT_TEXT, faber_t
 FABER_LIST_OPS(bool, bool, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, false, FABER_LIST_QSORT)
 FABER_LIST_OPS(f64, double, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F64, 0.0, FABER_LIST_QSORT)
 FABER_LIST_OPS(f32, float, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_F32, 0.0, FABER_LIST_QSORT)
+FABER_LIST_OPS(d64, faber_dec, FABER_LIST_EQ_D64, FABER_LIST_LT_D64, ((faber_dec){0}), FABER_LIST_QSORT)
 FABER_LIST_OPS(i8, int8_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
 FABER_LIST_OPS(i16, int16_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
 FABER_LIST_OPS(i32, int32_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FABER_LIST_QSORT)
