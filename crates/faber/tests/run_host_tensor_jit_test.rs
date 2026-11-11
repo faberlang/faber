@@ -38,7 +38,7 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
         fs::write(&path, source).expect("write tensor program");
 
         let jit = faber()
-            .args(["run", "--strict-engine"])
+            .args(["run"])
             .arg(&path)
             .output()
             .expect("run strict JIT");
@@ -119,7 +119,7 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
     )
     .expect("write BF16 host program");
     let jit = faber()
-        .args(["run", "--strict-engine"])
+        .args(["run"])
         .arg(&path)
         .output()
         .expect("run BF16 JIT");

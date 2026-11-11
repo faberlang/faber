@@ -4675,16 +4675,16 @@ message = "范围绑定数与来源数不匹配"
 help = "为每个范围来源绑定一个名称"
 
 [diagnostics.ENGINE001]
-message = '正在 MIR 解释器上运行（慢）：{detail}'
+message = '拒绝在 MIR 解释器上运行：{detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = '拒绝在 MIR 解释器上运行（严格引擎模式）：{detail}'
+message = '拒绝在 MIR 解释器上运行：{detail}'
 
 [diagnostics.ENGINE002]
-message = '内核 `{kernel}` 正在解释型 lane 引擎上运行（慢）：{detail}'
+message = '拒绝在解释型 lane 引擎上运行内核 `{kernel}`：{detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = '拒绝在解释型 lane 引擎上运行内核 `{kernel}`（严格引擎模式）：{detail}'
+message = '拒绝在解释型 lane 引擎上运行内核 `{kernel}`：{detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = '{adfirma} 消息前应有 `{mori}`'

@@ -102,7 +102,7 @@ def route_run(route, args, out_dir, tag, stats_path):
     faber, particles, first_id = args.faber, args.particles, args.first_id
     if route in ("faber-metal", "faber-cpu", "faber-reference"):
         cmd = [str(faber), "run", str(MAGNA), "--device", route.split("-")[1],
-               "--strict-engine", "--stats-file", str(stats_path)]
+               "--stats-file", str(stats_path)]
         if route == "faber-cpu":
             cmd += ["--threads", str(args.cpu_threads)]
         cmd += ["--", str(particles), "1", str(first_id)]

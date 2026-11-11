@@ -105,7 +105,7 @@ metal (reference runs it). Reduce bodies here return plain values only.
 
 A kernel taking a `class` parameter (even with only an `f32` field)
 logs `ENGINE002 ... kernel genus parameter` and runs interpreted on the
-CPU device route, which `--strict-engine` refuses. All kernel
+CPU device route, which `faber run` refuses (`ENGINE002`). All kernel
 parameters are scalars and tensors; no repro file (found in-tree during
 development, fixed by inlining the one field as an `f32` scalar).
 

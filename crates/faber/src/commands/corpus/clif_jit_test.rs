@@ -107,15 +107,19 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
 }
 
 #[test]
-fn a_refusal_is_expected_failure_for_a_passing_case_and_keeps_a_rejects_pin_rejected() {
+fn a_refusal_fails_a_passing_case_and_keeps_a_rejects_pin_rejected() {
     let refused = exited(
         65,
         "",
         "error[TST001:clif-policy] clif target declines: shape\ncompilation failed\n",
     );
     let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &refused);
-    assert_eq!(status, "expected-fail");
+    assert_eq!(status, "fail");
     let reason = reason.expect("the refusal is named");
+    assert!(
+        reason.contains("refused where the case is pinned to pass"),
+        "reason names the pass pin: {reason}"
+    );
     assert!(
         reason.contains("clif-jit refuses the program"),
         "reason names the refusal: {reason}"
@@ -207,13 +211,13 @@ fn a_running_case_is_judged_against_the_runner_expectation() {
 
 #[cfg(unix)]
 #[test]
-fn a_refused_running_case_is_expected_failure_never_pass() {
+fn a_refused_running_case_fails_never_passes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let faber = fake_faber(dir.path(), "refuse");
     let mut case = running_case(dir.path());
     case.expect.as_mut().expect("expectation").check_only = true;
     let row = run_case(&case, &faber);
-    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["status"], "fail");
     let reason = row["reason"].as_str().expect("reason");
     assert!(reason.contains("clif-jit refuses the program"), "{reason}");
     assert_eq!(row["exit"], 65);

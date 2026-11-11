@@ -124,6 +124,15 @@ struct RunMetadata {
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
     crate::commands::validate_deny_codes(&args.deny);
+    // Every test runs on the MIR interpreter until tests run on clif-jit, so executing them must
+    // be asked for by name (operator rule, 2026-11-10: zero interpreter fallback). Listing runs
+    // nothing.
+    if !args.list {
+        super::run::require_explicit_reference(
+            args.device,
+            &faber_cli::engine_route::HostFallback::Tests,
+        );
+    }
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
     }

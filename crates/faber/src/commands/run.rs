@@ -13,11 +13,12 @@
 //! compiled-target feature is a usage error. With no target, eligible inputs try Cranelift JIT when
 //! compiled in; a program that declares kernels runs its host half on the JIT against the device
 //! session the resolved `--device`, `--threads` and `--partitions` select. A host JIT compile
-//! decline is refused before interpretation; an execution failure is never retried. Runner-only
-//! options, ZIP archives, CLI entries, and certain imports can select other interpreter routes.
-//! Host JIT declines are refused by default, while other interpreter landings are announced once
-//! (`ENGINE001`) and strict engine mode refuses them. `--device reference` explicitly selects the
-//! interpreter without an ENGINE diagnostic.
+//! decline is refused before interpretation; an execution failure is never retried. Every route
+//! that would land on the MIR interpreter without `--device reference` (a JIT decline, runner-only
+//! options, ZIP archives, cluster placement) is refused with `ENGINE001` before any program code
+//! runs, and the runner's program-execution gate stays closed unless the run selected
+//! `--device reference`, so no unnamed route can reach the interpreter either. `--device
+//! reference` explicitly selects the interpreter without an ENGINE diagnostic.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
 //! CLI counts must be positive; route resolution checks device/worker/partition compatibility
@@ -58,7 +59,7 @@ use super::run_stats::{self, RunStatsArtifact};
 #[path = "run_device_route.rs"]
 mod device_route;
 #[cfg(feature = "device-runtime")]
-use device_route::{finish_device_run, finish_failed_device_run, try_device_session};
+use device_route::try_device_session;
 
 /// Execute a source path after input-shape checks and engine/device-route selection.
 ///
@@ -118,10 +119,9 @@ pub(super) fn cmd_run(args: &RunArgs) {
         _ => {}
     }
 
-    // Fallbacks are announced (or, under strict engine mode, refused) from several depths of the
-    // run, so the policy and the pack that renders it are installed once, before any route.
+    // Interpreter landings are refused from several depths of the run, so the pack that renders
+    // the refusal is installed once, before any route.
     faber_cli::engine_route::configure(
-        package::resolve_strict_engine(args.strict_engine, &input_path),
         analysis_config(
             &input_path,
             args.locale.as_deref(),
@@ -137,9 +137,11 @@ pub(super) fn cmd_run(args: &RunArgs) {
     if args.cluster.is_some() {
         #[cfg(feature = "device-runtime")]
         {
-            eprintln!("engine: runner (cluster placement)");
-            run_cluster(&args, &input_path, diagnostic_mode);
-            return;
+            // Cluster placement runs the host program on the MIR interpreter and its workers run
+            // kernels on the interpreted lane engine: refused, never a silent interpreter run.
+            faber_cli::engine_route::refuse_host_interpreter(
+                &faber_cli::engine_route::HostFallback::Cluster,
+            );
         }
         #[cfg(not(feature = "device-runtime"))]
         {
@@ -162,8 +164,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         _ => radix::module::driver::HostWorkerCount::RuntimeDefault,
     };
 
-    // `Some` names an interpreter landing that is announced or refused before execution; `None`
-    // is the oracle (`--device reference`), or a failure the interpreter route reports itself.
+    // `Some` names an interpreter landing that is refused before execution; `None` is the oracle
+    // (`--device reference`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
         // An explicit interpreter and non-JIT fallback reasons converge here. Host JIT declines
         // are refused by the shared diagnostic path before interpretation begins.
@@ -291,10 +293,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         // The default engine tries the Cranelift JIT first. An accepted image owns the run, while
         // compile-time host declines are refused by default; explicit reference runs stay on the
         // interpreter without an ENGINE diagnostic.
-        None => match default_engine_route(&args, &input_path, diagnostic_mode) {
-            EngineRoute::Interpret(fallback) => fallback,
-            EngineRoute::Finished => return,
-        },
+        None => default_engine_route(&args, &input_path, diagnostic_mode),
     };
 
     if let Some(seed) = args.shuffle_seed {
@@ -321,17 +320,18 @@ pub(super) fn cmd_run(args: &RunArgs) {
     };
 
     if let Some(reason) = &fallback {
-        eprintln!("engine: runner ({})", reason.detail());
-        faber_cli::engine_route::note_host_interpreter(reason);
+        faber_cli::engine_route::refuse_host_interpreter(reason);
     } else if selection == DeviceSelection::Reference {
+        // The only route that opens the interpreter: the caller asked for it by name.
         eprintln!("engine: runner (explicit reference)");
+        open_interpreter();
     } else {
+        // The interpreter route below only reports a failure the JIT attempt left to it (a source,
+        // configuration or device-admission error). The interpreter stays closed: should the route
+        // reach a program entry instead, the runner's gate refuses it with `ENGINE001`.
         eprintln!("engine: device ({selection:?})");
     }
 
-    let decline_reason = fallback
-        .as_ref()
-        .map(faber_cli::engine_route::HostFallback::detail);
     interpret_path(
         &input_path,
         &args.args,
@@ -345,71 +345,56 @@ pub(super) fn cmd_run(args: &RunArgs) {
         args.stats_file.as_ref(),
         diagnostic_mode,
         "runner",
-        decline_reason.as_deref(),
     );
 }
 
-/// What the no-target route's JIT attempt left for `cmd_run` to do.
-enum EngineRoute {
-    /// The interpreter route follows. `Some` names a host interpreter landing to announce before it
-    /// starts; compile-time JIT declines are refused instead. `None` is the oracle
-    /// (`--device reference`) or a failure the interpreter route reports itself without running.
-    Interpret(Option<faber_cli::engine_route::HostFallback>),
-    /// The run is over: the JIT refused the host half of a kernel program and the interpreter
-    /// already ran it, over the package preparation the JIT attempt had made. A failure of that
-    /// run has been reported and ended the process.
-    Finished,
-}
-
-/// Decide whether the no-target route runs JIT, explicitly interprets, or refuses a host decline.
+/// Decide whether the no-target route runs JIT, explicitly interprets, or refuses.
 ///
-/// `EngineRoute::Interpret(None)` means the interpreter route follows without an announcement:
-/// `--device reference` is the oracle by request, and a route-resolution, configuration, source or
-/// device-admission failure is reported by the interpreter route itself before any program code
-/// runs. `Interpret(Some(_))` names a host interpreter landing; a host-side JIT compile decline
-/// is refused before interpretation.
+/// `None` means the interpreter route follows: `--device reference` is the oracle by request, and
+/// a route-resolution, configuration, source or device-admission failure is reported by the
+/// interpreter route itself before any program code runs (the closed execution gate refuses any
+/// other landing). `Some(_)` names a host interpreter landing, which the caller refuses.
 /// An accepted JIT image owns the process and never returns.
 ///
 /// Options only the interpreter serves (shuffle seeds and ZIP archives) skip the attempt with their
 /// reason. Statistics on kernel packages ride the JIT device-session bridge; kernel-free inputs
-/// with stats still use the interpreter's host meter. A program that declares an `@ cli` entry, or
+/// with stats have no native meter and are refused. A program that declares an `@ cli` entry, or
 /// a lone file that imports a sibling module, is attempted too: the JIT route prepares it like the
 /// interpreter's package route, which binds the authored operands and options and links the
 /// imports, and a bad operand ends the run with the interpreter route's own report. Every other
 /// input is attempted: a program that declares kernels runs its host half on the JIT against
 /// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
 /// other program compiles as one host program. Nothing here prepares the package a second time to
-/// choose the route: the kernel route decides from its single preparation, and when it must
-/// interpret a kernel program it does so over that same preparation (`Finished`).
+/// choose the route: the kernel route decides from its single preparation.
 ///
 /// A declined attempt can read and analyze inputs but never executes host program code. A
-/// kernel-host decline is refused by the device route before host interpretation. Cluster
-/// placement is handled before this helper is called.
+/// kernel-host decline is refused by the device route. Cluster placement is refused before this
+/// helper is called.
 fn default_engine_route(
     args: &RunArgs,
     input_path: &Path,
     diagnostic_mode: radix::services::DiagnosticMode,
-) -> EngineRoute {
+) -> Option<faber_cli::engine_route::HostFallback> {
     use faber_cli::engine_route::HostFallback;
     // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
     let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
-        return EngineRoute::Interpret(None);
+        return None;
     };
     if selection == DeviceSelection::Reference {
-        return EngineRoute::Interpret(None);
+        return None;
     }
     if args.shuffle_seed.is_some() {
-        return EngineRoute::Interpret(Some(HostFallback::ShuffleSeed));
+        return Some(HostFallback::ShuffleSeed);
     }
     if super::archive::is_zip_archive(input_path) {
-        return EngineRoute::Interpret(Some(HostFallback::Archive));
+        return Some(HostFallback::Archive);
     }
     #[cfg(feature = "mir-clif")]
     {
         // A test-only file has nothing to run; the interpreter route names that refusal, so the
         // JIT must not silently run its empty program.
         if package::manifestless_file_is_test_only(input_path) {
-            return EngineRoute::Interpret(None);
+            return None;
         }
         let Ok((config, diagnostics_locale_pack)) = script_package_config(
             input_path,
@@ -418,20 +403,19 @@ fn default_engine_route(
             args.device_mode.to_compiler(),
             args.safe,
         ) else {
-            return EngineRoute::Interpret(None);
+            return None;
         };
-        let counters = || enable_device_counter_report(args.debug);
         let stats_requested = args.stats || args.stats_file.is_some();
         #[cfg(not(feature = "device-runtime"))]
         if stats_requested {
-            return EngineRoute::Interpret(Some(HostFallback::Stats));
+            return Some(HostFallback::Stats);
         }
         #[cfg(feature = "device-runtime")]
         let stats_reporter = {
             let stats_metadata = if stats_requested {
                 match run_stats::package_metadata(input_path) {
                     Ok(metadata) => Some(metadata),
-                    Err(_) => return EngineRoute::Interpret(Some(HostFallback::Stats)),
+                    Err(_) => return Some(HostFallback::Stats),
                 }
             } else {
                 None
@@ -518,7 +502,6 @@ fn default_engine_route(
             config: &config,
             selection,
             shape: cpu_device_shape(args, workers),
-            before_interpreter: &counters,
             package_prep: package_prep_reason(input_path, args.locale.as_deref()),
             rendering: &rendering,
             stats: stats_requested,
@@ -534,11 +517,11 @@ fn default_engine_route(
             args.debug,
             Some(&routing),
         ) {
-            package::DefaultDecline::Announce(reason) => EngineRoute::Interpret(Some(reason)),
-            package::DefaultDecline::Silent => EngineRoute::Interpret(None),
-            package::DefaultDecline::Interpreted(Ok(())) => EngineRoute::Finished,
-            // The interpreted device route's failure, reported as `interpret_path` reports it.
-            package::DefaultDecline::Interpreted(Err(diagnostics)) => {
+            package::DefaultDecline::Announce(reason) => Some(reason),
+            package::DefaultDecline::Silent => None,
+            // A refusal the kernel route raised over its own preparation, reported as
+            // `interpret_path` reports a device-route failure.
+            package::DefaultDecline::Refused(diagnostics) => {
                 eprint_run_diagnostics(
                     &diagnostics,
                     diagnostic_mode,
@@ -551,15 +534,14 @@ fn default_engine_route(
     }
     #[cfg(not(feature = "mir-clif"))]
     {
-        EngineRoute::Interpret(Some(HostFallback::NoJitInBuild))
+        Some(HostFallback::NoJitInBuild)
     }
 }
 
 /// Turn on Metal's end-of-run counters report when `--debug` asks for it.
 ///
-/// Only the interpreter route reports them, so this runs when the interpreter is about to start:
-/// from `cmd_run` for an interpreter run, and from the kernel route when the JIT's refusal hands
-/// the run to the interpreter. Without the Metal device runtime it does nothing.
+/// Only the interpreter route reports them, so this runs from `cmd_run` when the interpreter is
+/// about to start. Without the Metal device runtime it does nothing.
 fn enable_device_counter_report(debug: bool) {
     let _debug = debug;
     #[cfg(all(feature = "device-runtime", target_os = "macos"))]
@@ -589,105 +571,6 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
         ))
     } else {
         None
-    }
-}
-
-/// Run an absolute source/package path through explicit CPU cluster placement.
-///
-/// The caller has checked input shape and supplied `args.cluster`; this handler also refuses its
-/// absence. No explicit run target is accepted. Device selection must resolve to CPU
-/// (from CLI or manifest), with validated workers/partitions. The cluster service reads topology,
-/// checks requested counts against it, opens worker endpoints, and owns package MIR preparation
-/// and execution. This path does not extract ZIP inputs or attempt ordinary JIT/device fallback.
-///
-/// Reader/message locales and safe-kernel policy use the ordinary script configuration. Requested
-/// statistics metadata is collected before launch; completed or partially failed runs use the same
-/// reporting helpers as local device sessions. Program arguments are passed to the stdio host.
-/// Shuffle-seed installation and local debug-counter configuration in `cmd_run` are bypassed.
-///
-/// Setup errors are reduced to message text and reissued as `PKG001` diagnostics with issue
-/// `cluster_configuration_invalid`; the original diagnostic's structured class is not preserved.
-/// Execution failures keep the service diagnostics and are not retried. Diagnostics go to stderr;
-/// success returns, while failures and artifact-write errors terminate the process.
-#[cfg(feature = "device-runtime")]
-fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::DiagnosticMode) {
-    let fail = |message: String| -> ! {
-        let diagnostic = Diagnostic::error(message.clone())
-            .with_code("PKG001")
-            .with_arg("issue", "cluster_configuration_invalid")
-            .with_arg("detail", message);
-        eprint_run_diagnostics(
-            std::slice::from_ref(&diagnostic),
-            mode,
-            None,
-            eprint_route_diagnostics,
-        );
-        exit_status::exit_for_run_diagnostic(&diagnostic);
-    };
-    if args.target.is_some() {
-        fail("cluster placement requires the device-session execution route".into());
-    }
-    let (selection, workers) =
-        resolve_route_options(args, path).unwrap_or_else(|error| fail(error.message.clone()));
-    if selection != DeviceSelection::Cpu {
-        fail("this cluster prototype requires an explicit cpu device; another class is never substituted".into());
-    }
-    let topology = args
-        .cluster
-        .as_deref()
-        .unwrap_or_else(|| fail("cluster topology is absent".into()));
-    let (config, pack) = runner_package_config(
-        path,
-        args.locale.as_deref(),
-        args.diagnostics_locale.as_deref(),
-        args.device_mode.to_compiler(),
-        args.safe,
-    )
-    .unwrap_or_else(|error| fail(error.message.clone()));
-    let collect = args.stats || args.stats_file.is_some();
-    let metadata = if collect {
-        Some(run_stats::package_metadata(path).unwrap_or_else(|e| fail(e.message.clone())))
-    } else {
-        None
-    };
-    let mut host = StdioHost::with_argumenta(args.args.clone());
-    faber_cli::engine_route::note_host_interpreter(&faber_cli::engine_route::HostFallback::Cluster);
-    let started = Instant::now();
-    match package::cluster::run_package(
-        &config,
-        path,
-        topology,
-        args.partitions,
-        workers.map(std::num::NonZeroU32::get),
-        &mut host,
-        collect,
-    ) {
-        Ok(run) => {
-            if let Err(diagnostics) = finish_device_run(
-                run,
-                metadata,
-                started,
-                args.stats,
-                args.stats_file.as_ref(),
-                &mut io::stdout(),
-                0,
-            ) {
-                eprint_run_diagnostics(&diagnostics, mode, pack.as_ref(), eprint_route_diagnostics);
-                exit_status::exit_for_run_diagnostics(&diagnostics);
-            }
-        }
-        Err(failure) => {
-            let diagnostics = finish_failed_device_run(
-                failure,
-                metadata,
-                started,
-                args.stats,
-                args.stats_file.as_ref(),
-                &mut io::stdout(),
-            );
-            eprint_run_diagnostics(&diagnostics, mode, pack.as_ref(), eprint_route_diagnostics);
-            exit_status::exit_for_run_diagnostics(&diagnostics);
-        }
     }
 }
 
@@ -724,7 +607,6 @@ fn interpret_path(
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
     host_engine: &str,
-    decline_reason: Option<&str>,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -829,11 +711,7 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(
-                        host_engine,
-                        decline_reason.map(str::to_owned),
-                        None,
-                    );
+                    .with_engine(host_engine, None, None);
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -946,11 +824,7 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(
-                        host_engine,
-                        decline_reason.map(str::to_owned),
-                        None,
-                    );
+                    .with_engine(host_engine, None, None);
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }
@@ -1501,9 +1375,38 @@ fn eprint_archive_diagnostics(diagnostics: &[Diagnostic]) {
 /// Execute an in-memory `-c`/`--command` source with the forwarded arguments and stdio host.
 /// Uses the script runner, not default JIT routing. The diagnostic identity is `command-line`;
 /// script errors and nonzero explicit exits terminate the process through the script adapter.
-pub(super) fn cmd_eval(source: &str, args: Vec<String>) {
+pub(super) fn cmd_eval(source: &str, device: Option<DeviceChoice>, args: Vec<String>) {
+    require_explicit_reference(device, &faber_cli::engine_route::HostFallback::Script);
     let mut host = StdioHost::with_argumenta(args);
     interpret_source_or_exit("command-line", source, &mut host);
+}
+
+/// Close the MIR runner's program-execution gate for the whole process: any program entry that
+/// would start on the interpreter is refused with `ENGINE001` and the unavailable exit status.
+/// Only an explicit `--device reference` request opens it again ([`open_interpreter`]).
+pub(super) fn close_interpreter() {
+    radix_mir_runner::close_program_execution(|| {
+        faber_cli::engine_route::refuse_host_interpreter(
+            &faber_cli::engine_route::HostFallback::Unrequested,
+        );
+    });
+}
+
+/// Open the gate: the command explicitly asked for the interpreter (`--device reference`).
+fn open_interpreter() {
+    radix_mir_runner::open_program_execution();
+}
+
+/// Open the MIR interpreter for a command that runs only there, or refuse (`ENGINE001`) unless the
+/// caller selected `--device reference` by name.
+pub(super) fn require_explicit_reference(
+    device: Option<DeviceChoice>,
+    reason: &faber_cli::engine_route::HostFallback,
+) {
+    if device != Some(DeviceChoice::Reference) {
+        faber_cli::engine_route::refuse_host_interpreter(reason);
+    }
+    open_interpreter();
 }
 
 /// Read REPL lines and reinterpret the entire accumulated source after each nonempty input.
@@ -1514,6 +1417,7 @@ pub(super) fn cmd_eval(source: &str, args: Vec<String>) {
 /// lines are ignored; `:quit`, `:exit`, or EOF returns. A stdin read failure exits with `NO_INPUT`.
 /// `interpret_source` discards successful script exit statuses, so they do not end the REPL.
 pub(super) fn cmd_repl(args: ReplArgs) {
+    require_explicit_reference(args.device, &faber_cli::engine_route::HostFallback::Script);
     let mut host = StdioHost::with_argumenta(args.args);
     let mut buffer = String::new();
     let stdin = io::stdin();
@@ -1576,6 +1480,14 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
     let selection = args
         .device
         .map_or(decision.declared_selection, DeviceChoice::selection);
+    // An FMIR image runs only on the MIR interpreter: the image or the command line must select
+    // the reference device by name.
+    if selection != DeviceSelection::Reference {
+        faber_cli::engine_route::refuse_host_interpreter(
+            &faber_cli::engine_route::HostFallback::FmirImage,
+        );
+    }
+    open_interpreter();
     let mut host = StdioHost::with_argumenta(args.args);
     // Leave device-bearing versus host-only reconstruction to the image service so a CLI override
     // cannot accidentally bypass image admission/validation by constructing a different host here.

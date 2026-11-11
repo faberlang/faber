@@ -168,7 +168,7 @@ locale = "en"
 
 +++ faber
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
-faber test <file-or-package>         # test cases on the runner: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
+faber test --device reference <file-or-package>  # test cases on the runner (`--device reference` required): a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
 faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)
 faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
@@ -192,8 +192,9 @@ faber run <package> --target clif-jit          # compile and run in memory; same
 faber run <package> --device cpu --threads 4   # package kernels on CPU workers (`[device] threads`); `--device reference` is sequential
 faber check <package> --device cpu|metal|cuda  # build the device image without running; INFO001 placement advice, not an error
 faber run <package> --safe                     # lower every kernel to the default tier (also `build --safe`, `[device] safe = true`)
-faber run <package> --strict-engine            # refuse slow fallbacks (exit 69); by default one `ENGINE001` line announces a run on the MIR interpreter (JIT decline, `--stats`, `--shuffle-seed`, archive, `@ cli` entry) and `ENGINE002` a CPU kernel on the interpreted lane engine; `[run] strict-engine = true`; `--device reference` is the interpreter by request
-faber test <package> --only-in <environment>   # `--solum-in` is retired; `faber test --device cpu|reference` (never metal/cuda)
+faber run <package>                            # never falls back: a run that would land on the MIR interpreter (JIT decline, `--stats` on a kernel-free program, `--shuffle-seed`, archive, `--cluster`) is refused with `ENGINE001`, a CPU kernel without a native executor with `ENGINE002` (exit 69); `--device reference` is the interpreter by request
+faber test <package> --device reference         # tests run on the MIR interpreter, so `--device reference` is required (refused with `ENGINE001` otherwise); `--only-in <environment>`; `--solum-in` is retired
+faber --device reference -c '<source>'          # command strings and `faber repl --device reference` run only on the interpreter and require it
 ```
 
 `fmir-bin` is retired; `fmir` and `fmir-text` are image outputs, not inputs to `faber run`.
