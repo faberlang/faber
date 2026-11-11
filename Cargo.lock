@@ -631,6 +631,7 @@ dependencies = [
 name = "faber-host-clif"
 version = "0.84.0"
 dependencies = [
+ "allocator-api2",
  "faber-leaf",
  "radix-runtime-contract",
  "regex",
