@@ -440,10 +440,6 @@ pub enum MirCollectionOp {
     /// The runner uses exact integer-pair comparison for its default tolerances
     /// `(1e-9, 0)`; other tolerance/operand combinations take the floating path.
     Approximate,
-    /// Quadrant-aware arctangent of two float operands (`atan2`,
-    /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
-    /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
-    Atan2,
     /// Sum of a `lista`'s or tensor's elements (`summa`) in the result
     /// numeric carrier.
     Sum,
@@ -736,6 +732,12 @@ pub enum MirCollectionOp {
     /// identity is preserved. Receiver-mutating: neither `TensorSet` (one
     /// element) nor `TensorFill` (tiles, returns a new tensor) fits.
     TensorCopyInto,
+    /// Quadrant-aware arctangent of two float operands (`atan2`,
+    /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
+    /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    Atan2,
 }
 
 /// Identity of a unary math function shared by scalar-float methods and tensor lifts.
