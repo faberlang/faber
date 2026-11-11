@@ -75,6 +75,8 @@ mod bits_test;
 #[cfg(test)]
 mod bounded_test;
 #[cfg(test)]
+mod bytes_test;
+#[cfg(test)]
 mod char_test;
 #[cfg(test)]
 mod class_const_test;
@@ -112,8 +114,6 @@ mod name_hole_test;
 mod names_test;
 #[cfg(test)]
 mod numeric_test;
-#[cfg(test)]
-mod octeti_test;
 #[cfg(test)]
 mod option_test;
 #[cfg(test)]

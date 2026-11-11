@@ -168,7 +168,7 @@ impl Emitter<'_> {
     /// # Errors
     /// Decode failure returns a `CodegenError` with the validation detail rather than panicking;
     /// this error does not use the unsupported-issue form.
-    pub(crate) fn octeti_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
+    pub(crate) fn bytes_literal(&mut self, symbol: Symbol) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
         let raw = self.names.resolve_symbol(symbol);
         let bytes = decode_hex_bytes(raw).map_err(|err| CodegenError {
