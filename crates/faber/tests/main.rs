@@ -17,6 +17,7 @@ mod corpus_sexp_traps_test;
 mod cuda_descriptor_test;
 mod debug_cli_test;
 mod device_buffer_reuse;
+mod device_kernels_debug_test;
 mod emit_fhir_integration_test;
 mod emit_fhir_without_feature_test;
 mod emit_integration_test;

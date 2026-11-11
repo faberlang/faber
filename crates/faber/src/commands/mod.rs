@@ -381,6 +381,32 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
         DebugCommand::Mir(_) => exit_runner_feature_unavailable("debug mir"),
         DebugCommand::CliIr(args) => cmd_inspect_cli_ir(&args.input),
         DebugCommand::Abi(args) => abi::cmd_abi(args),
+        DebugCommand::DeviceKernels(args) => cmd_device_kernels(&args),
+    }
+}
+
+/// Inspect compiler artifacts only; no device or interpreter is opened.
+fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
+    #[cfg(all(feature = "runner", feature = "device", feature = "device-runtime"))]
+    {
+        let input = vec![args.input.to_string_lossy().into_owned()];
+        let config = single_file_locale_config(&input)
+            .with_target(radix::module::codegen::Target::MirFmirBinary);
+        match package::device_kernels::inspect(&config, &args.input, args.diff) {
+            Ok(text) => print!("{text}"),
+            Err(diagnostics) => {
+                eprint_compile_diagnostics(&diagnostics);
+                exit_status::exit_for_diagnostics(&diagnostics);
+            }
+        }
+    }
+    #[cfg(not(all(feature = "runner", feature = "device", feature = "device-runtime")))]
+    {
+        eprintln!(
+            "debug device-kernels for '{}' requires runner, device and device-runtime features",
+            args.input.display()
+        );
+        exit_status::exit_unavailable();
     }
 }
 
