@@ -341,6 +341,7 @@ fn corpus_suite_pins_expected_stdout_mismatch_as_known_failure() {
 
 #[cfg(feature = "hir-go")]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_external_target_pins_a_nonzero_exit_without_diagnostics() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/process-failure");
@@ -388,6 +389,7 @@ fn corpus_external_target_pins_a_nonzero_exit_without_diagnostics() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
 fn corpus_external_target_forwards_case_specific_arguments() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/arguments");
@@ -449,9 +451,11 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/probe");
+    let cargo_target = temp.path().join("cargo-target");
     fs::create_dir_all(&case).expect("create case directory");
     let suite_manifest = temp.path().join("corpus.toml");
     fs::write(
@@ -479,6 +483,8 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let first = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
+        .current_dir(temp.path())
         .output()
         .expect("build first binary");
     assert!(
@@ -509,6 +515,8 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
     let broken = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
+        .env("CARGO_TARGET_DIR", &cargo_target)
+        .current_dir(temp.path())
         .output()
         .expect("run failing build");
     assert!(!broken.status.success());
@@ -528,6 +536,7 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/probe");
@@ -588,6 +597,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn corpus_rust_rejects_a_wrong_golden_after_building() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/probe");
@@ -888,6 +898,7 @@ fn corpus_requires_each_case_to_classify_the_selected_target() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn corpus_external_recipe_builds_and_checks_the_program_sections() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases").join("probe");
@@ -1050,6 +1061,7 @@ fn runtime_recipe(target: &str) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout() {
     let recipe = format!(
         "\n[targets.canonical]\nruntime = {}\n",
@@ -1176,6 +1188,7 @@ fn corpus_loader_accepts_rejects_and_known_fail_why() {
 
 #[cfg(feature = "hir-go")]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_external_target_pins_a_wrong_exit_status() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/ignored-exit");
@@ -1325,6 +1338,7 @@ fn corpus_rejects_pins_the_target_cannot_judge_instead_of_panicking() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn corpus_rust_and_canonical_emit_known_failure_cannot_hide_an_unexpected_pass() {
     for target in ["rust", "canonical"] {
         // Emit succeeds and the emitted program contains the pinned fragment: the exit
@@ -1348,6 +1362,7 @@ fn corpus_rust_and_canonical_emit_known_failure_cannot_hide_an_unexpected_pass()
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn corpus_rust_and_canonical_emit_pass_without_a_diagnostic_fragment() {
     for target in ["rust", "canonical"] {
         let suite = probe_suite(
@@ -1368,6 +1383,7 @@ fn corpus_rust_and_canonical_emit_pass_without_a_diagnostic_fragment() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
     let suite_extra = "\n[targets.probe]\nemit = \"faber\"\nextension = \"fab\"\nrun = [\"sh\", \"-c\", \"sleep 40 & echo $! > {case_dir}/child.pid; wait\"]\n";
     let suite = probe_suite(
@@ -1392,23 +1408,11 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
         rows[0]["reason"]
     );
 
-    let relative_suite: PathBuf = suite
-        .path()
-        .components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect();
-    let pid = fs::read_to_string(
-        faber_cli::package::cache_dir()
-            .join("corpus")
-            .join(relative_suite)
-            .join("probe/case_0000/child.pid"),
-    )
-    .expect("the hanging case recorded its child")
-    .trim()
-    .to_owned();
+    let pid =
+        fs::read_to_string(corpus_cache_workspace(suite.path()).join("probe/case_0000/child.pid"))
+            .expect("the hanging case recorded its child")
+            .trim()
+            .to_owned();
     let alive = || {
         Command::new("sh")
             .args(["-c", "kill -0 \"$1\"", "sh", &pid])
@@ -1586,6 +1590,7 @@ fn corpus_embedded_only_ignores_library_home_env() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns cargo, cc, rustc, xcrun; run with scripta/toolchain-tests"]
 fn corpus_embedded_only_rust_builds_against_materialized_runtime() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/smoke");
@@ -1638,18 +1643,27 @@ fn exit_class_suite() -> tempfile::TempDir {
     temp
 }
 
-fn block_corpus_workspace(suite: &Path, target: &str) {
-    let relative: PathBuf = suite
+/// The Faber-cache workspace `faber corpus` uses for a suite outside the Git
+/// checkout: the suite's canonical path, mirrored under the cache. The CLI
+/// canonicalizes the suite first, so a temporary directory reached through a
+/// symlink (macOS `/var` → `/private/var`) lands under its real path; building
+/// the path from the uncanonical name would miss the workspace there.
+fn corpus_cache_workspace(suite: &Path) -> PathBuf {
+    let canonical = suite.canonicalize().expect("canonical suite path");
+    let relative: PathBuf = canonical
         .components()
         .filter_map(|component| match component {
             std::path::Component::Normal(name) => Some(name),
             _ => None,
         })
         .collect();
-    let lane = faber_cli::package::cache_dir()
+    faber_cli::package::cache_dir()
         .join("corpus")
         .join(relative)
-        .join(target);
+}
+
+fn block_corpus_workspace(suite: &Path, target: &str) {
+    let lane = corpus_cache_workspace(suite).join(target);
     fs::create_dir_all(lane.parent().expect("lane has workspace parent"))
         .expect("create workspace parent");
     fs::write(lane, "not a directory").expect("block cached lane workspace");
@@ -1673,6 +1687,7 @@ const CANT_CREATE: i32 = 73;
 const CONFIG: i32 = 78;
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_invocation_and_config_exit_classes() {
     let suite = exit_class_suite();
 

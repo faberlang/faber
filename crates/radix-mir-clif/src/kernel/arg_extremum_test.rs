@@ -226,6 +226,7 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
             },
         ],
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     };
     compile_lane_kernel(&request)
         .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"))

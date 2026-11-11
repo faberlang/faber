@@ -228,6 +228,7 @@ fn runner_target_pins_the_reference_route() {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pidfile = dir.path().join("pid");
@@ -274,6 +275,7 @@ fn run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
 
 #[cfg(unix)]
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn run_bounded_returns_output_when_child_and_pipes_close_promptly() {
     let mut command = Command::new("sh");
     command.args(["-c", "echo out; echo err 1>&2"]);
@@ -719,6 +721,71 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
         .expect("a header without the key is ordinary");
     assert!(plain.target.reject_tokens.is_empty());
     assert!(matches!(plain.target.outcome, Outcome::Pass));
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let token = "SEM010:gradient_expression_unsupported";
+    for target in ["c", "clif", "go", "llvm", "python", "rust", "ts", "runner"] {
+        let loaded = super::load_suite(&suite, target)
+            .unwrap_or_else(|error| panic!("{target}: reference suite loads: {error}"));
+        let case = loaded
+            .cases
+            .iter()
+            .find(|case| case.id == "reject/gradient/selected-gradient-reject.fab")
+            .unwrap_or_else(|| panic!("{target}: selected-gradient exemplar exists"));
+        assert!(
+            case.target.rejects,
+            "{target}: shared oracle is a rejection"
+        );
+        assert_eq!(
+            case.target.reject_tokens,
+            [token],
+            "{target}: shared identity"
+        );
+        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+
+        let refusal = Output {
+            status: ExitStatus::from_raw(65 << 8),
+            stdout: Vec::new(),
+            stderr: format!("error[{token}] analysis").into_bytes(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &refusal),
+            Some(("rejected", None)),
+            "{target}: the reference diagnostic is judged before the expected phase"
+        );
+
+        let successful_compile = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: b"target output".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &successful_compile)
+                .expect("the reject oracle judges a successful compilation")
+                .0,
+            "fail",
+            "{target}: successful compilation is a negative witness"
+        );
+
+        let different_diagnostic = Output {
+            status: ExitStatus::from_raw(65 << 8),
+            stdout: Vec::new(),
+            stderr: b"error[SEM009:other_issue] analysis".to_vec(),
+        };
+        assert_eq!(
+            super::judge_reject_tokens(case, &different_diagnostic)
+                .expect("the reject oracle judges a different diagnostic")
+                .0,
+            "fail",
+            "{target}: a different diagnostic is a negative witness"
+        );
+    }
 }
 
 #[test]

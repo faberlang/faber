@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A single clause cannot be paired with two comma-separated binder groups."
+syntax = "for from <xs> let <a>, <b>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["SEM008:itera_binder_clause_shape_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn mismatch(list<int> xs) → void {
+    for from xs let a, b {
+        print a
+    }
+}

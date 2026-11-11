@@ -7,8 +7,8 @@
 //!
 //! The first block is the entry. Block IDs must be unique but need not equal vector positions;
 //! uniqueness is a caller obligation, not checked here. Only reachable blocks are inspected;
-//! unreachable blocks are omitted. Reachable `Goto`, `Branch`, `Return`, and `ReturnError`
-//! terminators are supported. Other terminators, missing edge targets, irreducible loops,
+//! unreachable blocks are omitted. Reachable `Goto`, `Branch`, `Return`, `ReturnError`, and
+//! `Unreachable` terminators are supported. Other terminators, missing edge targets, irreducible loops,
 //! and jumps that require labelled outer-loop exits return
 //! `StructurizeError`. Neither the input function nor shared state is mutated; no diagnostics,
 //! files, or processes are produced.
@@ -67,6 +67,9 @@ pub enum Region {
     /// saturated to `u32::MAX` on conversion overflow. This does not prove a constant-text
     /// throw; device admission must establish that separately before using the ABI slot.
     Fault(u32),
+    /// A block that ends in `Unreachable`: its statements end the function (a panic call), so
+    /// control never continues. A device emitter reports the panic through its fault site.
+    Unreachable,
     /// A natural loop, exited by `Break`, a return, or a fault.
     /// The `body` field is a boxed `Seq` starting with the loop header in generated trees;
     /// `Continue` restarts it. Break and continue always refer to the innermost loop.
@@ -243,7 +246,9 @@ impl Graph {
         state[at] = 1;
         let block = &function.blocks[at];
         let targets: Vec<MirBlockId> = match &block.terminator.kind {
-            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => Vec::new(),
+            MirTerminatorKind::Return(_)
+            | MirTerminatorKind::ReturnError(_)
+            | MirTerminatorKind::Unreachable => Vec::new(),
             MirTerminatorKind::Goto(target) => vec![*target],
             MirTerminatorKind::Branch {
                 then_block,
@@ -600,6 +605,10 @@ impl Walker<'_> {
                         })
                         .count();
                     out.push(Region::Fault(u32::try_from(ordinal).unwrap_or(u32::MAX)));
+                    break;
+                }
+                MirTerminatorKind::Unreachable => {
+                    out.push(Region::Unreachable);
                     break;
                 }
                 MirTerminatorKind::Goto(_) => at = self.graph.targets[at][0],

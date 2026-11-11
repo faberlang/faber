@@ -301,6 +301,12 @@ pub struct LexResult {
     /// Does not override the separate keyword-claim policy.
     pub has_latin_fallback: bool,
 
+    /// Active code reader pack ID, or `None` for direct Latin-registry lexing.
+    ///
+    /// Kept independently of keyword-claim policy so diagnostics can be reader-specific
+    /// without changing which spellings the pack admits. This is not the diagnostics locale.
+    pub reader_pack_id: Option<String>,
+
     /// Parser keyword-claim policy derived from the pack id, registry-direct without a pack.
     pub keyword_surface: KeywordSurfaceMode,
 

@@ -677,13 +677,22 @@ pub fn compile_package_clif(
             };
             match &config.clif_engine {
                 radix_module::ClifEngine::Object => {
-                    radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
-                        .map(|object| {
-                            radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
-                                bytes: object.bytes,
-                            })
+                    // The empty route binds the runtime archive's host-tensor
+                    // entries: dense tensor values and the tensor collection and
+                    // arithmetic operations link against `runtime/clif`, while
+                    // every kernel dispatch stays refused by name.
+                    let route = radix_mir_clif::capability::DeviceRoute::default();
+                    radix_mir_clif::emit_object_with_device(
+                        &lowered.validated,
+                        &lowered.interner,
+                        &route,
+                    )
+                    .map(|object| {
+                        radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
+                            bytes: object.bytes,
                         })
-                        .map_err(declined)
+                    })
+                    .map_err(declined)
                 }
                 radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
                     &lowered.validated,

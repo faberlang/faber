@@ -27,12 +27,14 @@
 //! executes, not while lowering. No files are written and no tools or generated code run here.
 //! Callers abandon a declined function; the enclosing lowerer seals any blocks created by guards.
 
+use handroll::FxHashSet;
+
 use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCallee,
-    MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
-    MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind,
-    NumericWidth, Primitive, Rep, RuntimeSymbol, Slot, Type, TypeTable, Value, abi, rep_of,
-    resolve, trap_text, types,
+    MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace,
+    MirPlaceBase, MirProgram, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
+    MirValueId, MirValueKind, NumericWidth, Primitive, Rep, RuntimeSymbol, Slot, Type, TypeTable,
+    Value, abi, closure, rep_of, resolve, trap_text, types,
 };
 
 /// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
@@ -173,6 +175,105 @@ impl PatternFacts {
     /// Whether `function` takes parameter `index` as an exact `u64` pattern.
     pub(super) fn param(&self, function: MirFunctionId, index: usize) -> bool {
         self.params.contains(&(function, index))
+    }
+}
+
+/// The exact-value plan for a function's `b64 ↦ u64` conversions, with the temporaries that stay
+/// `I128` (`wide_temps`) and, when every conversion's flow stays exact, the slots of the plan.
+///
+/// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, so the conversion is admitted only
+/// where `bit_pattern_flow` shows the value reaches nothing that would narrow it. The plan
+/// is void if one of its slots is a parameter, a closure cell or an environment slot, none of
+/// which can be declared `I128`. A function with no such conversion has an empty plan.
+pub(super) fn bit_pattern_plan(
+    table: &TypeTable,
+    function: &MirFunction,
+    cells: &FxHashSet<Slot>,
+    environments: &FxHashSet<Slot>,
+    environment_local: Option<MirLocalId>,
+    facts: &PatternFacts,
+    may_return: bool,
+) -> (FxHashSet<MirTempId>, Option<FxHashSet<Slot>>) {
+    let destinations = bit_pattern_destinations(table, function, facts);
+    let wide_temps = wide_temps(table, function, &destinations.clone().unwrap_or_default());
+    let plan = destinations
+        .and_then(|destinations| {
+            bit_pattern_flow(
+                table,
+                function,
+                &destinations,
+                &wide_temps,
+                facts,
+                may_return,
+            )
+        })
+        .filter(|plan| {
+            plan.iter().all(|slot| {
+                !cells.contains(slot)
+                    && !environments.contains(slot)
+                    && match slot {
+                        Slot::Local(id) => {
+                            !function.params.iter().any(|param| param.local == *id)
+                                && environment_local != Some(*id)
+                        }
+                        Slot::Temp(_) => true,
+                    }
+            })
+        });
+    (wide_temps, plan)
+}
+
+/// Whether every `b64 ↦ u64` conversion in `function` keeps an exact flow, as lowering will plan
+/// it; the capability pass uses this to name the conversion a gap only where lowering declines it.
+pub(crate) fn bit_pattern_admitted(
+    table: &TypeTable,
+    function: &MirFunction,
+    facts: &PatternFacts,
+) -> bool {
+    if bit_pattern_destinations(table, function, facts).is_some_and(|found| found.is_empty()) {
+        return true;
+    }
+    let (cells, environments) = closure::construction_slots(function);
+    bit_pattern_plan(
+        table,
+        function,
+        &cells,
+        &environments,
+        None,
+        facts,
+        facts.returns(function.id),
+    )
+    .1
+    .is_some()
+}
+
+impl PatternFacts {
+    /// Collect the functions of `program` that pass an exact `u64` as its pattern.
+    ///
+    /// A parameter qualifies when it is read only by range-checked conversions to an integer; a
+    /// function returns a pattern when its result is an exact flow of a `b64 ↦ u64` conversion
+    /// or a byte-list read. Both are properties of the callee body alone, so the facts need no
+    /// fixed point; a caller that cannot keep the value exact declines instead.
+    pub(crate) fn of_program(table: &TypeTable, program: &MirProgram) -> Self {
+        let mut facts = Self::default();
+        for function in &program.functions {
+            let (cells, environments) = closure::construction_slots(function);
+            for index in 0..function.params.len() {
+                if u64_pattern_param(table, function, index, &cells) {
+                    facts.params.insert((function.id, index));
+                }
+            }
+            if function.is_generator || !is_u64_sized(table, function.return_ty) {
+                continue;
+            }
+            let none = Self::default();
+            let (_, plan) =
+                bit_pattern_plan(table, function, &cells, &environments, None, &none, true);
+            if plan.is_some_and(|plan| returns_tracked(function, &plan)) {
+                facts.returns.insert(function.id);
+            }
+        }
+        facts
     }
 }
 

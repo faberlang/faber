@@ -56,6 +56,7 @@ fn assert_range_types_are_padded(name: &str, source: &str, expected: &[&str]) {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_pads_policy_and_list_ranges_in_english() {
     assert_range_types_are_padded(
         "faber-type-range-spacing-en.fab",
@@ -71,6 +72,7 @@ fn format_pads_policy_and_list_ranges_in_english() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_pads_policy_and_list_ranges_in_latin() {
     assert_range_types_are_padded(
         "faber-type-range-spacing-la.fab",

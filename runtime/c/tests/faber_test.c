@@ -48,6 +48,10 @@ int main(int argc, char **argv) {
     faber_list_b8 *bits;
     int64_t index;
 
+    if (argc == 2 && strcmp(argv[1], "--nul-char-text") == 0) {
+        (void)faber_char_text(&arena, 0);
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--overflow-capacity") == 0) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
@@ -62,7 +66,7 @@ int main(int argc, char **argv) {
         faber_trap_class("runtime class test", (int)exit_class);
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
+        fprintf(stderr, "usage: faber_test [--nul-char-text | --overflow-capacity | --trap-class N]\n");
         return 2;
     }
 
@@ -245,9 +249,48 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?=x)", "", &options, &error);
-        if (translated != NULL || error == NULL || strcmp(error, "lookahead is not supported") != 0) {
+        if (translated != NULL || error == NULL || strcmp(error, "lookahead: lookahead is not supported") != 0) {
             fprintf(stderr, "FAIL regex lookahead rejection\n");
             failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?<=x)", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "lookbehind: lookbehind is not supported") != 0) {
+            fprintf(stderr, "FAIL regex lookbehind rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?:a)(?<name>b)(?P<other>c)", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "(a)(b)(c)") != 0 || error != NULL) {
+            fprintf(stderr, "FAIL regex named-group translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        {
+            static const char *const backreferences[] = {
+                "(a)\\1", "(?P<n>a)\\k<n>", "(?P<n>a)(?P=n)", "\\0", "\\012"
+            };
+            size_t i;
+            for (i = 0; i < sizeof backreferences / sizeof backreferences[0]; ++i) {
+                translated = faber_regex_scan(&arena, backreferences[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "backreference: ", 15) != 0) {
+                    fprintf(stderr, "FAIL regex backreference rejection [%s]: %s\n",
+                            backreferences[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
+        }
+        {
+            static const char *const unsupported_flags[] = {
+                "(?g)a", "(?y)a", "(?U)a+", "(?u)a", "(?-u)a"
+            };
+            size_t i;
+            for (i = 0; i < sizeof unsupported_flags / sizeof unsupported_flags[0]; ++i) {
+                translated = faber_regex_scan(&arena, unsupported_flags[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "unsupported_flag: ", 18) != 0) {
+                    fprintf(stderr, "FAIL regex unsupported-flag rejection [%s]: %s\n",
+                            unsupported_flags[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
         }
         translated = faber_regex_scan(&arena, "(?i)", "ii", &options, &error);
         if (translated != NULL || error == NULL || strcmp(error, "duplicate regex flag") != 0) {
@@ -258,6 +301,21 @@ int main(int argc, char **argv) {
         if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
             fprintf(stderr, "FAIL regex unclosed group rejection\n");
             failures++;
+        }
+        {
+            static const char *const malformed_repetitions[] = {
+                "a{2,1}", "*a", "a**", "a{100000}"
+            };
+            size_t i;
+            for (i = 0; i < sizeof malformed_repetitions / sizeof malformed_repetitions[0]; ++i) {
+                translated = faber_regex_scan(
+                    &arena, malformed_repetitions[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "syntax:", 7) != 0) {
+                    fprintf(stderr, "FAIL regex malformed repetition [%s]: %s\n",
+                            malformed_repetitions[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
         }
         {
             faber_regex *literal = faber_regex_literal(&arena, "x+", "im");

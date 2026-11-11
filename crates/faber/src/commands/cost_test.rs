@@ -445,6 +445,7 @@ fn cost_faber_binary() -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn cli_cost_json_and_min_class_on_fixture() {
     let root = tempfile::tempdir().expect("cost cli fixture root");
     let package = write_cost_fixture(root.path());

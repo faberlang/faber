@@ -30,7 +30,8 @@ The en forms writers most often need (all probed against the built binary):
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
-| `for from … at [i, j]` | `itera … apud [i, j]` | coordinate-binding walk of a tensor/matrix/list/map (binds indices; tensor rank must match) |
+| `for from a and b, range 0 ‥ n let x and y, i` | `itera ex a et b, ab 0 ‥ n sit x et y, i` | comma-separated clauses are nested loops (leftmost outermost); `and`/`et` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop |
+| `for from a and b at [i]` | `itera ex a et b apud [i]` | coordinates are clause-by-clause, outer first; lockstep sources in one clause share a coordinate set |
 | `reduce via sum from x at [i]? thread f let s { … }` | `reducta via summa ex x apud? filum f sit s { … }` | device sum reduction (see below) |
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
@@ -459,7 +460,7 @@ Banned:
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
 - `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`PARSE026`): `∴` is the compact-closure joint only (`(int a) ∴ a * 2`)
 - `while` — loops
-- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); the binder is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`) plus a name or an array/object pattern, and an optional `at [i, j]` clause (only on `for from`, over an indexed iterable) binds coordinates
+- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `and` joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. `let`/`mut` is mandatory (the `ref` binder is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`). A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`SEM044 catchall_arm`, `SEM040 missing_variants`); patterns are flat (no nesting, no guards, no range patterns)
   - Multi-subject form: `match a and b { case Circle let r and Square let s { … } case _ and _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`SEM010 discerne_subject_not_in_closed_set`).

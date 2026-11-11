@@ -246,6 +246,7 @@ impl Emitter<'_> {
             let name = self.scope.claim(&prefixed_binding_name(kind, raw));
             let line = format!("{};", self.declare(class, &name, true)?);
             self.line(out, &line);
+            self.mutable_defs.insert(local.def_id);
             self.locals.insert(
                 local.def_id,
                 Local {
@@ -274,6 +275,9 @@ impl Emitter<'_> {
             value.text
         );
         self.line(out, &line);
+        if local.mutable {
+            self.mutable_defs.insert(local.def_id);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -338,15 +342,27 @@ impl Emitter<'_> {
         out: &mut String,
         expr: &HirExpression,
     ) -> Result<(), CodegenError> {
+        if self.discard_binding_exprs.contains(&expr.id) {
+            let value = self.expr(expr)?;
+            let line = if value.value == Value::Void {
+                format!("{};", value.text)
+            } else {
+                format!("(void){};", value.text)
+            };
+            self.line(out, &line);
+            return Ok(());
+        }
         match &expr.kind {
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
-            HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..) => {
-                let call = self.expr(expr)?;
-                let line = if call.value == Value::Void {
-                    format!("{};", call.text)
+            HirExpressionKind::Call(..)
+            | HirExpressionKind::MethodCall(..)
+            | HirExpressionKind::Conversio { .. } => {
+                let value = self.expr(expr)?;
+                let line = if value.value == Value::Void {
+                    format!("{};", value.text)
                 } else {
-                    format!("(void){};", call.text)
+                    format!("(void){};", value.text)
                 };
                 self.line(out, &line);
                 Ok(())
@@ -935,6 +951,11 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        // WHY: a mutable binder's C cell is writable, so a closure capturing it
+        // must be refused like any other mutable capture, not copied at creation.
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         let result = self.block(out, body);
         self.loops -= 1;
@@ -1011,6 +1032,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         let result = self.block(out, body);
         self.loops -= 1;
@@ -1068,8 +1092,20 @@ impl Emitter<'_> {
                 mutable,
             );
         }
+        if let Value::Text = list.value {
+            return self.itera_text(
+                out,
+                coordinates,
+                (binding, binding_name),
+                &list,
+                body,
+                mutable,
+            );
+        }
         let Value::List(elem) = list.value else {
-            return Err(unsupported("iteration over a value that is not a list"));
+            return Err(unsupported(
+                "iteration over a value that is not a list or text",
+            ));
         };
         let Some(kind) = self.names.binding_kind(binding) else {
             return Err(unsupported(
@@ -1108,6 +1144,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinates.first().copied() {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -1139,6 +1178,94 @@ impl Emitter<'_> {
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        Ok(())
+    }
+
+    /// Walk Unicode scalar values in counted UTF-8 text. The runtime decoder advances by a
+    /// complete UTF-8 sequence and yields one 32-bit scalar for each iteration.
+    fn itera_text(
+        &mut self,
+        out: &mut String,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        text: &Operand,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        if coordinates.len() > 1 {
+            return Err(unsupported("text iteration with several coordinates"));
+        }
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        self.need_class(Ty::Char);
+        let source = format!("faber_t{}", self.temps);
+        let cursor = format!("faber_p{}", self.temps);
+        let character = format!("faber_c{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(out, &format!("const char *const {source} = {};", text.text));
+        self.line(out, &format!("const char *{cursor} = {source};"));
+        if coordinates.is_empty() {
+            self.line(out, &format!("for (; *{cursor} != '\\0';) {{"));
+        } else {
+            self.line(out, &format!("int64_t {index} = 0;"));
+            self.line(out, &format!("for (; *{cursor} != '\\0'; {index}++) {{"));
+        }
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("uint32_t {character} = faber_text_next(&{cursor});"),
+        );
+        self.line(
+            out,
+            &format!("{} = {character};", self.declare(Ty::Char, &name, mutable)?),
+        );
+        if let Some((coordinate, coordinate_name)) = coordinates.first().copied() {
+            let Some(coordinate_kind) = self.names.binding_kind(coordinate) else {
+                return Err(unsupported(
+                    "loop coordinate the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(coordinate_name);
+            let coordinate_c = self
+                .scope
+                .claim(&prefixed_binding_name(coordinate_kind, raw));
+            let declaration = self.declare(Ty::Int, &coordinate_c, false)?;
+            self.line(out, &format!("{declaration} = {index};"));
+            self.locals.insert(
+                coordinate,
+                Local {
+                    name: coordinate_c,
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: Ty::Char,
+                constant: None,
+            },
+        );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
+        self.loops += 1;
+        self.block(out, body)?;
+        self.loops -= 1;
+        self.depth -= 1;
         self.line(out, "}");
         self.depth -= 1;
         self.line(out, "}");
@@ -1247,6 +1374,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
@@ -1328,6 +1458,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinate {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -1472,6 +1605,9 @@ impl Emitter<'_> {
                     constant: None,
                 },
             );
+            if mutable {
+                self.mutable_defs.insert(*binding);
+            }
         }
         if let Some((position, position_name)) = coordinate {
             let Some(kind) = self.names.binding_kind(*position) else {
@@ -1812,11 +1948,21 @@ impl Emitter<'_> {
                     Ty::Bits(width) => Some(width),
                     _ => None,
                 });
+            let char_value = arg
+                .ty
+                .and_then(|ty| classify(self.types, ty).ok())
+                .is_some_and(|class| class == Ty::Char);
             let (spec, text) = if let Some(width) = bits_width {
                 self.support.need_ints();
                 (
                     bits_display_spec(width),
                     format!("({}){}", int_width_of_bits(width).c_type(), value.text),
+                )
+            } else if char_value {
+                self.support.need(Helper::TextAlloc);
+                (
+                    "%s",
+                    format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
                 )
             } else {
                 match value.value {
@@ -1865,6 +2011,7 @@ impl Emitter<'_> {
                         ("%s", self.vector_show(&value, element, width)?)
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Record(_) => return Err(unsupported("printing a structural record")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (
                         "%s",

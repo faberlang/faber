@@ -131,7 +131,7 @@ glyph = "?"
 codepoint = "U+003F"
 unicode_name = "QUESTION MARK"
 role = "access"
-claiming_slots = ["optional_suffix"]
+claiming_slots = ["optional_suffix", "name_slot"]
 
 [[glyphs]]
 glyph = "@"
@@ -1046,7 +1046,7 @@ statement_core := importa_decl | binding_decl | functio_decl | genus_decl | impl
                | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt
                | ex_stmt | probandum_decl | proba_stmt | block_stmt
                | inc_dec_stmt | expr_stmt
-binding_decl   := fixum_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
+binding_decl   := fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
 expr_stmt      := expression
 block_stmt     := '{' statement* '}'
 # `const_init` (D8.10, st1 R4): the initializer of an `=` binding is either the
@@ -1110,9 +1110,15 @@ insere_expr    := 'insere' STRING
 # marker covers the whole cell, so the type slot is `concrete_type`; whether
 # the members are reference types is a semantic rule (`SEM008
 # scalar_access_marker`, `nested_access_marker`), not a grammar one.
-fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+# Operator ruling 2026-11-02: `_` fills a type slot; `?` fills a positional
+# name slot and never stands in for `_`. A name hole is permitted only in the
+# write-once `sit` declaration, parameter, array-pattern, and loop-binder slots
+# below. In particular, `varia`, `de`, and `fixum` name slots remain identifiers.
+name_slot      := IDENTIFIER | '?'
+fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init)
+varia_decl      := 'varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
 figendum_decl := ('figendum' | 'variandum') type_annotation IDENTIFIER '←' expression
-sit_decl      := ('sit' 'magnitudo' IDENTIFIER '←' expression) | ('sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern '←' expression
 object_destruct := ('sit' | 'varia') object_pattern '←' expression
@@ -1167,7 +1173,7 @@ call_type_args  := '<' call_type_arg (',' call_type_arg)* '>'
 call_type_arg   := type_annotation | call_size_arg
 call_size_arg   := NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
 dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-parameter    := 'ceteri'? 'axis'? type_annotation IDENTIFIER 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
+parameter    := 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
 func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER
 callable_posture := 'fiet' | 'fiunt' | 'fient'
 return_clause := '→' type_annotation
@@ -1180,7 +1186,7 @@ clausura_signature := (clausura_param | '(' clausura_params? ')') return_clause?
 fac_block := 'fac' fac_modifier? block_stmt cape_clause?
 clausura_legacy_expr := 'clausura' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
 clausura_params := clausura_param (',' clausura_param)*
-clausura_param  := type_annotation IDENTIFIER
+clausura_param  := type_annotation name_slot
 
 genus_decl    := 'genus' IDENTIFIER generic_params? ('implet' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
 genus_member  := annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
@@ -1429,9 +1435,9 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # Each clause is one loop level: a comma opens the next level inward, outermost first.
 # `et` (en `and`) joins same-clause sources; `apud` coordinates and binders
 # follow clause groups. `de` remains unary; range-source joins are refused by name.
-itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
 itera_clause := ('ex' | 'ab') expression ('et' expression)*
-itera_binding := array_pattern | object_pattern | IDENTIFIER (('et' IDENTIFIER) | (',' IDENTIFIER))*
+itera_binding := array_pattern | object_pattern | name_slot (('et' name_slot) | (',' name_slot))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
 # the `iuncta` key, in addition to the tensor/matrix axis coordinates above.
@@ -1789,7 +1795,7 @@ capta_expr := 'capta' block_stmt
 object_pattern  := '{' pattern_property (',' pattern_property)* '}'
 pattern_property := 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
 array_pattern   := '[' array_pattern_element (',' array_pattern_element)* ']'
-array_pattern_element := '_' | 'ceteri'? IDENTIFIER
+array_pattern_element := '?' | 'ceteri'? name_slot
 
 nota_stmt := ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
 

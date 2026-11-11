@@ -94,6 +94,7 @@ fn manifest_rejects_incomplete_size_grid_and_unsafe_package_paths() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn fake_processes_run_in_rotating_interleaved_order() {
     let participants = vec![
         "baseline".to_owned(),

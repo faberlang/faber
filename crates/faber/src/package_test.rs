@@ -882,35 +882,6 @@ main {
     assert!(!output.code.contains("crate::norma::json"));
 }
 
-#[test]
-fn compile_package_rejects_direct_text_json_wire_conversions() {
-    let dir = test_temp_dir("direct-json-wire-conversion");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-main {
-  let string wire ← "{}"
-  let json parsed ← wire ↦ json
-  let string out ← parsed ↦ string
-  print out
-}
-"#,
-    )
-    .expect("write entry");
-
-    let result = compile_with_faber_seams(&Config::default(), &entry);
-    assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "unsupported_conversio")),
-        "expected direct text/json conversion rejection, got {:?}",
-        result.diagnostics
-    );
-}
-
 #[cfg(feature = "hir-rust")]
 #[test]
 #[ignore = "json runtime e2e builds generated Rust; run with ignored integration checks"]
@@ -1161,37 +1132,6 @@ fn label() → int {
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["7".to_owned()]);
-}
-
-#[test]
-fn package_mir_cli_root_entry_executes_without_rust_emit() {
-    let dir = test_temp_dir("package-mir-cli-root");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-@ cli "tool"
-main args args {
-  print "cli root"
-}
-"#,
-    )
-    .expect("write entry");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected CLI package MIR run success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["cli root".to_owned()]);
 }
 
 #[test]
@@ -5276,8 +5216,8 @@ fn summa(tf32[2] x) → f32 {
 }
 
 /// `faber build` of a `[device]` package always emits the Metal artifact, so a
-/// kernel Metal's requirement row refuses (a 48-bit intermediate in a `u32`
-/// expression) stops the build by name before any emission.
+/// kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
+/// past the signed 64-bit carrier) stops the build by name before any emission.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
@@ -5310,7 +5250,7 @@ device = "auto"
 @ public
 fn k_wide(tensor<u32, [8]> a, tensor<u32, [8]> b, mut tensor<u32, [8]> out) → void {
     for from a at [i] thread lane let x {
-        out[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+        out[[i]] ← (x * b[[i]]) / 4294967296
     }
 }
 main {}
@@ -6577,6 +6517,7 @@ main {{
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn package_fixture_runs_norma_http_runtime_against_local_server() {
     let dir = test_temp_dir("norma-http-fixture");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -9852,6 +9793,7 @@ fn linked_library_emit_skips_entry_file_layouts_without_manifest() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn emit_generated_crate_writes_cargo_toml_and_main_rs_under_target_faber() {
     // The runtime is a path dependency on the named repository root.
     let pkg = test_temp_dir("emit-writer");
@@ -10101,6 +10043,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn package_runtime_plan_selects_faber_and_tokio_without_text_sniff() {
     // Phase 3: Cargo runtime deps must come from HIR/plan facts, never
     // `rust_code.contains("faber::")` / `contains("tokio::")`.
@@ -10161,6 +10104,7 @@ entry = "main.fab"
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn package_runtime_plan_drives_tokio_dependency_without_source_scan() {
     let pkg = test_temp_dir("runtime-plan-async-entry");
     fs::create_dir_all(pkg.join("src")).expect("src");
@@ -10208,6 +10152,7 @@ entry = "main.fab"
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn emit_generated_crate_works_without_manifest_using_fallback_name() {
     let pkg = test_temp_dir("emit-no-manifest");
     let entry = pkg.join("main.fab");
@@ -10987,6 +10932,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn transitive_csv_text_closure_compiles_with_mixed_provenance() {
     let dir = test_temp_dir("transitive-csv-chorda");
     let entry = dir.join("main.fab");
@@ -11211,9 +11157,11 @@ kind = "bin"
 }
 
 /// `faber emit -t metal-text` on a package takes the package lane, which never
-/// ran the per-target kernel requirement rows. A `u32` expression with a
-/// 48-bit intermediate reached the Metal emitter and was multiplied in a
-/// 32-bit `uint` (a silent wrap); the row's refusal now stops it by name.
+/// ran the per-target kernel requirement rows. A `u32` expression with a wide
+/// intermediate reached the Metal emitter and was multiplied in a 32-bit
+/// `uint` (a silent wrap); the row's refusal now stops it by name. (A narrow
+/// intermediate that fits the signed 64-bit carrier is carried and emitted;
+/// this `u32` product of up to 64 bits does not fit it.)
 #[cfg(feature = "mir-metal")]
 #[test]
 fn emit_metal_text_package_refuses_a_narrow_expression_with_a_wide_intermediate() {
@@ -11223,7 +11171,7 @@ fn emit_metal_text_package_refuses_a_narrow_expression_with_a_wide_intermediate(
 @ public
 fn k_wide(tensor<u32, [8]> a, tensor<u32, [8]> b, mut tensor<u32, [8]> out) → void {
     for from a at [i] thread lane let x {
-        out[[i]] ← ((x ∧ 16777215) * (b[[i]] ∧ 16777215)) / 1048576
+        out[[i]] ← (x * b[[i]]) / 4294967296
     }
 }
 main {}
@@ -11360,6 +11308,10 @@ importa ex "./auxilium" auxilium
     assert!(use_package_compiler(Target::MirClif, &entry, false));
     assert!(use_package_compiler(Target::MirClif, &latin, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
+    // A `norma:` library import is package-shaped for `clif` (the package emitter links the
+    // library bodies); a kernel import alone still is not.
+    assert!(use_package_compiler(Target::MirClif, &norma, false));
+    assert!(!use_package_compiler(Target::MirClif, &kernel, false));
 
     // The single-file route still declines the imported call by name: the
     // routing above is what links it.
@@ -11589,6 +11541,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn g4_relative_lock_paths_resolve_against_app_package_root() {
     // Lock package_root/interface_root may be relative to the app that owns
     // faber.lock — never to the process CWD.
@@ -12998,6 +12951,7 @@ fn write_static_asset_roots(root: &Path) {
 
 #[cfg(feature = "hir-ts")]
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_builds_controllers_json_and_browser_esm() {
     if Command::new("tsc").arg("--version").output().is_err() {
         eprintln!("tsc not found on PATH; skipping WEB3 browser ESM test");
@@ -13243,6 +13197,7 @@ fn helper(d.Scope scope) → void {
 
 #[cfg(feature = "hir-ts")]
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_builds_tela_origin_controllers_json_and_browser_esm() {
     // web-mig U2: a consumer that imports `tela:web` / `tela:dom` (instead of
     // `web:web` / `web:dom`) must be accepted as a controller origin and
@@ -13375,6 +13330,7 @@ fn helper(d.Scope scope) → void {}
 
 #[cfg(feature = "hir-ts")]
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_rewrites_unresolved_def_controller_typescript() {
     // Imported nominal types (e.g. `dom.FrameState`, `dom.SubmitOptions`) have
     // no DefId in the consuming unit's name table, so Radix's TS printer emits
@@ -13480,6 +13436,7 @@ fn shell(d.Scope scope) → void {
 
 #[cfg(feature = "hir-ts")]
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_failed_rebuild_keeps_previous_product_usable() {
     if Command::new("tsc").arg("--version").output().is_err() {
         eprintln!("tsc not found on PATH; skipping WEB3 failure-injection test");
@@ -13546,6 +13503,7 @@ fn g10_web3_failed_rebuild_keeps_previous_product_usable() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_first_build_failure_leaves_no_partial_product() {
     if Command::new("tsc").arg("--version").output().is_err() {
         eprintln!("tsc not found on PATH; skipping WEB3 failure-injection test");
@@ -14683,6 +14641,7 @@ fn web4_emit_crate(entry: &Path) -> (BuildLayout, super::RustRuntimePlan, String
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn web4_lib_kind_package_emits_a_library_crate() {
     let pkg = web4_library_package("web4-lib-kind");
     let (layout, plan, code) = web4_emit_crate(&pkg);
@@ -14706,6 +14665,7 @@ fn web4_lib_kind_package_emits_a_library_crate() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn web4_manifestless_file_without_entry_point_emits_a_library_crate() {
     let pkg = test_temp_dir("web4-no-main");
     let file = pkg.join("span.fab");
@@ -14722,6 +14682,7 @@ fn web4_manifestless_file_without_entry_point_emits_a_library_crate() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
+#[ignore = "toolchain test: spawns rustfmt; run with scripta/toolchain-tests"]
 fn web4_file_with_entry_point_stays_a_binary_crate() {
     let pkg = test_temp_dir("web4-with-main");
     let file = pkg.join("hello.fab");

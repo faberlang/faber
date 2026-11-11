@@ -9,7 +9,8 @@
 //! `RADIX_*` names and are not counted.
 //!
 //! Scanned set — every non-test `src` tree of every workspace member, found
-//! through `cargo metadata`, not a hand-maintained crate list. Harness paths
+//! from the workspace manifests ([`radix_hygiene::workspace_members`]), not a
+//! hand-maintained crate list. Harness paths
 //! (`tests`, `test_support`, `*_test.rs`, `golden.rs`, `crates/corpus-matrix`)
 //! are exempt through [`radix_hygiene::is_env_harness_path`]. The budget is 0:
 //! the list of reads only ever shrinks, and a new read is a failure, not a
@@ -17,7 +18,6 @@
 
 use radix_hygiene::{ScanConfig, collect_production_files, scan_tool_env_reads};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,35 +29,10 @@ fn workspace() -> PathBuf {
 
 /// The `src` directory of every workspace member.
 fn member_source_roots(workspace: &Path) -> Vec<PathBuf> {
-    let output = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(workspace)
-        .output()
-        .expect("run cargo metadata to discover workspace members");
-    assert!(
-        output.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("parse cargo metadata JSON");
-    let members: std::collections::HashSet<&str> = metadata["workspace_members"]
-        .as_array()
-        .expect("cargo metadata workspace_members array")
-        .iter()
-        .map(|id| id.as_str().expect("workspace member package ID"))
-        .collect();
-    metadata["packages"]
-        .as_array()
-        .expect("cargo metadata packages array")
-        .iter()
-        .filter(|package| members.contains(package["id"].as_str().expect("package ID")))
-        .map(|package| {
-            Path::new(package["manifest_path"].as_str().expect("manifest path"))
-                .parent()
-                .expect("package manifest directory")
-                .join("src")
-        })
+    radix_hygiene::workspace_members(workspace)
+        .expect("read the workspace members from the manifests")
+        .into_iter()
+        .map(|member| member.dir.join("src"))
         .collect()
 }
 

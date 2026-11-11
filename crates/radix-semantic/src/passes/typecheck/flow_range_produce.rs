@@ -22,11 +22,12 @@
 //! relation for the access consumers. Unknown forms yield an unbounded interval or `None`,
 //! never an invented bound or a diagnostic.
 //!
-//! Call classification consults the intrinsic registry; unresolved/user calls are not assumed
-//! read-only. Seeding mutates facts and binding-name metadata; axis queries can normalize index
-//! state and intern terms. Ordinary range queries are read-only except for inference resolution's
-//! internal bookkeeping. This module performs no file or process I/O. Scope exit and effect
-//! invalidation remain the callers' responsibility, using `release_range_binders` and `control`.
+//! Call classification consults the intrinsic registry and resolves reader-locale surface names
+//! through the active pack; unresolved/user calls are not assumed read-only. Seeding mutates facts
+//! and binding-name metadata; axis queries can normalize index state and intern terms. Ordinary
+//! range queries are read-only except for inference resolution's internal bookkeeping. This module
+//! performs no file or process I/O. Scope exit and effect invalidation remain the callers'
+//! responsibility, using `release_range_binders` and `control`.
 
 use radix_hir::{HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
@@ -35,6 +36,13 @@ use super::control::{FactKey, LeafRefinement};
 use super::flow_range::{AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, axis_bound};
 
 use super::{DefId, IndexExpr, IndexId, Primitive, Symbol, Type, TypeChecker, TypeId};
+
+/// Unchecked loop bodies retain reader spellings; checked HIR carries registry identities.
+#[derive(Clone, Copy)]
+enum IntrinsicName {
+    Surface(Symbol),
+    Canonical(Symbol),
+}
 
 /// Keep declared/value-range and finite-arithmetic endpoints within `[-2^62, 2^62]`.
 /// Reject an out-of-envelope endpoint without diagnosing overflow or constraining the carrier's
@@ -224,7 +232,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::MethodCall(receiver, name, _, args, _) = &expr.kind else {
             return None;
         };
-        let entry = self.read_only_entry(receiver, *name, args.len())?;
+        let entry = self.read_only_entry(receiver, IntrinsicName::Surface(*name), args.len())?;
         match entry.return_kind {
             IntrinsicReturnKind::SameAsReceiver => self.builtin_families(receiver),
             IntrinsicReturnKind::ArrayInner => Some(vec![IntrinsicReceiver::Lista]),
@@ -234,51 +242,75 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The registry row of a call that only reads: the catalog does not mark it
-    /// as mutating its receiver and it takes no closure (a closure argument runs
-    /// arbitrary code). Also excludes higher-order list MIR operations. `None` means no
-    /// proven read-only registry row, including missing interner/family/arity information;
-    /// it does not establish that an ordinary method actually writes.
+    /// Resolve a read-only registry row in the spelling domain the caller supplies.
+    /// Only unchecked surfaces go through the reader pack: checked HIR names have already
+    /// been canonicalized and must not be translated again. Missing metadata fails closed;
+    /// mutating, closure-taking and higher-order methods never receive the exemption.
     fn read_only_entry(
         &self,
         receiver: &HirExpression,
-        name: Symbol,
+        name: IntrinsicName,
         arg_count: usize,
     ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
         use radix_intrinsics::IntrinsicParamKind as Param;
         let interner = self.interner?;
-        let method = interner.resolve(name);
-        let entry = self
-            .builtin_families(receiver)?
+        let (name, locale_pack) = match name {
+            IntrinsicName::Surface(name) => (
+                name,
+                self.locale_pack.filter(|pack| pack.metadata.id != "la"),
+            ),
+            IntrinsicName::Canonical(name) => (name, None),
+        };
+        let spelling = interner.resolve(name);
+        self.builtin_families(receiver)?
             .into_iter()
-            .find_map(|family| radix_intrinsics::lookup_method(family, method, arg_count))?;
-        let closure_taking = entry.params.iter().any(|param| {
-            matches!(
-                param,
-                Param::Predicate
-                    | Param::Mapper
-                    | Param::Reducer
-                    | Param::Accumulator
-                    | Param::TextusOrReplacer
-            )
-        });
-        (!radix_intrinsics::is_mutating_receiver(entry)
-            && !radix_intrinsics::mir_is_higher_order_lista(entry)
-            && !closure_taking)
-            .then_some(entry)
+            .find_map(|family| {
+                let method = match locale_pack {
+                    Some(pack) => pack.intrinsic_canonical(family, spelling)?,
+                    None => spelling,
+                };
+                let entry = radix_intrinsics::lookup_method(family, method, arg_count)?;
+                let closure_taking = entry.params.iter().any(|param| {
+                    matches!(
+                        param,
+                        Param::Predicate
+                            | Param::Mapper
+                            | Param::Reducer
+                            | Param::Accumulator
+                            | Param::TextusOrReplacer
+                    )
+                });
+                (!radix_intrinsics::is_mutating_receiver(entry)
+                    && !radix_intrinsics::mir_is_higher_order_lista(entry)
+                    && !closure_taking)
+                    .then_some(entry)
+            })
     }
 
-    /// A registry intrinsic that only reads cannot write any list, so it ends
-    /// no interval fact (`longitudo`, `apud`, `sectio`, ...). This classifies only the outer
-    /// call: effects from evaluating its receiver and arguments must still be checked normally.
-    /// `false` asks the caller to use conservative invalidation, not emit a diagnostic.
+    /// Classify a checked, canonical method call. This covers only the outer call: receiver
+    /// and argument effects must still be checked normally. A miss requests conservative
+    /// invalidation, not a diagnostic or a reader-locale fallback.
     pub(super) fn is_read_only_intrinsic_call(
         &self,
         receiver: &HirExpression,
         name: Symbol,
         arg_count: usize,
     ) -> bool {
-        self.read_only_entry(receiver, name, arg_count).is_some()
+        self.read_only_entry(receiver, IntrinsicName::Canonical(name), arg_count)
+            .is_some()
+    }
+
+    /// Classify an unchecked loop-body call using its family-scoped reader surface.
+    /// Latin and packless analysis use registry names directly. This does not authorize
+    /// wrong-locale spellings or make unresolved/user methods read-only.
+    pub(super) fn is_read_only_intrinsic_surface_call(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        arg_count: usize,
+    ) -> bool {
+        self.read_only_entry(receiver, IntrinsicName::Surface(name), arg_count)
+            .is_some()
     }
 
     /// A `numerus` or sized integer with no `wrapping`/`saturating` policy: a

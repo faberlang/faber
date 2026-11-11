@@ -11,7 +11,39 @@ unsafe extern "C" fn open_conversation(arena: *const c_void) -> i32 {
             i64::try_from(route.len()).unwrap_or(0),
         )
     };
-    if handle > 0 { 0 } else { 1 }
+    i32::from(handle <= 0)
+}
+
+unsafe extern "C" fn trap_on_empty_list(arena: *const c_void) -> i32 {
+    let list = faber_rt_clif::__faber_clif_v1_list_new(arena.cast::<Arena>());
+    unsafe {
+        faber_rt_clif::__faber_clif_v1_list_get(arena.cast::<Arena>(), list, 0);
+    }
+    0
+}
+
+#[test]
+fn trap_stderr_child() {
+    if std::env::var_os("FABER_CLIF_TRAP_STDERR_CHILD").is_none() {
+        return;
+    }
+
+    // SAFETY: the callback exercises the emitted entry's arena argument and
+    // exits from the runtime's checked list access before it can return.
+    unsafe { run_program(Vec::new(), trap_on_empty_list) };
+    panic!("an out-of-bounds list access must terminate the process");
+}
+
+#[test]
+fn runtime_trap_flushes_stderr_before_process_exit() {
+    let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "trap_stderr_child", "--nocapture"])
+        .env("FABER_CLIF_TRAP_STDERR_CHILD", "1")
+        .output()
+        .expect("spawn trap child");
+
+    assert_eq!(child.status.code(), Some(70));
+    assert_eq!(child.stderr, b"error: array index out of bounds\n");
 }
 
 #[test]

@@ -117,6 +117,15 @@ impl Parser {
         // annotation form's marker rides.
         let mut head_annotation: Option<Annotation> = None;
 
+        if matches!(self.peek().kind, TokenKind::Ident(_))
+            && let Some(error) = self.wrong_locale_statement_keyword_error()
+        {
+            // Keep the ordinary identifier syntax for recovery and syntax-only tools.
+            // The diagnostic still prevents successful compilation; it never claims
+            // the foreign spelling as a keyword on this reader surface.
+            self.errors.push(error);
+        }
+
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
 
@@ -240,6 +249,110 @@ impl Parser {
             leading_trivia,
             trailing_comment,
         })
+    }
+
+    /// Build a locale-sealing diagnostic when a foreign keyword occupies statement-head syntax.
+    ///
+    /// Keywords remain ordinary identifiers outside their grammar positions. This gate therefore
+    /// runs only at a statement boundary and requires a following token shape that cannot be a
+    /// normal expression using the identifier by itself (a call such as `functio()` remains valid).
+    fn wrong_locale_statement_keyword_error(&self) -> Option<ParseError> {
+        if !self.wrong_locale_keyword_hints {
+            return None;
+        }
+        let TokenKind::Ident(symbol) = self.peek().kind else {
+            return None;
+        };
+        let source = self.interner.resolve(symbol);
+        if self.reader_keyword_latin_keys.contains_key(source) {
+            return None;
+        }
+        let expected = self.reader_keyword_surfaces.get(source)?;
+        let spec = lookup_keyword_spec(source)?;
+        let identity = spec.token_kind.as_ref()?;
+        let KeywordScope::Contextual(owners) = spec.scope else {
+            return None;
+        };
+        let statement_keyword = owners.iter().any(|owner| {
+            matches!(
+                owner,
+                KeywordOwner::DeclarationIntroducer
+                    | KeywordOwner::ControlFlow
+                    | KeywordOwner::StatementIntroducer
+                    | KeywordOwner::ScribeStatement
+            )
+        });
+        if !statement_keyword {
+            return None;
+        }
+
+        let looks_like_statement = if identity == &TokenKind::Functio {
+            self.same_line_through(2)
+                && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                && self.peek_at(2).kind == TokenKind::LParen
+        } else if matches!(
+            identity,
+            TokenKind::Sit | TokenKind::Varia | TokenKind::Fixum
+        ) {
+            self.same_line_through(3)
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(_) | TokenKind::Underscore(_)
+                )
+                && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                && matches!(
+                    self.peek_at(3).kind,
+                    TokenKind::Assign
+                        | TokenKind::ConversioAssign
+                        | TokenKind::AwaitAssign
+                        | TokenKind::Eq
+                )
+        } else {
+            // `name { ... }` can be a construction expression, not a keyword head.
+            // Leave that ambiguous shape to ordinary name/type resolution.
+            self.same_line_through(1)
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(_)
+                        | TokenKind::Integer(_)
+                        | TokenKind::BigInteger(_)
+                        | TokenKind::Float(_)
+                        | TokenKind::FloatText { .. }
+                        | TokenKind::String(_)
+                        | TokenKind::AsciiString(_)
+                        | TokenKind::BacktickString(_)
+                        | TokenKind::OctetiString(_)
+                        | TokenKind::RegexString(_)
+                        | TokenKind::Underscore(_)
+                )
+        };
+        if !looks_like_statement {
+            return None;
+        }
+
+        Some(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
+                .with_arg("issue", "wrong_locale_keyword")
+                .with_arg("recovery", "identifier")
+                .with_arg("keyword", source)
+                .with_arg("expected", expected.clone()),
+        )
+    }
+
+    /// Whether a lookahead token is on the same physical line as the current token.
+    fn same_line_through(&self, offset: usize) -> bool {
+        let start = self
+            .non_trivia_indices
+            .partition_point(|&index| index < self.pos);
+        let Some(&first) = self.non_trivia_indices.get(start) else {
+            return false;
+        };
+        let Some(&last) = self.non_trivia_indices.get(start + offset) else {
+            return false;
+        };
+        !self.tokens[first..last]
+            .iter()
+            .any(|token| token.kind == TokenKind::Newline)
     }
 
     /// Attach an annotation stack to the following statement, preserving trivia on both sides.
@@ -386,6 +499,11 @@ impl Parser {
         allow_compile_time: bool,
     ) -> Result<StmtKind, ParseError> {
         let (mut ty, binding) = self.parse_typed_binding(keyword)?;
+        if (mutability == AstMutability::Mutable || allow_compile_time)
+            && let BindingPattern::NameHole(span) = &binding
+        {
+            return Err(Self::expected_issue_error("expected_identifier", *span));
+        }
 
         let mut compile_time = false;
         let (init, await_form) = if self.eat(&TokenKind::Assign) {
@@ -856,7 +974,15 @@ impl Parser {
                     .with_arg("issue", "size_is_write_once"),
             );
         }
-        let name = self.parse_ident()?;
+        let name = if self.check(&TokenKind::Question) && !allow_static {
+            let span = self.advance().span;
+            Ident {
+                name: self.interner.intern("?"),
+                span,
+            }
+        } else {
+            self.parse_ident()?
+        };
         let is_static = if self.eat(&TokenKind::Eq) {
             if !allow_static {
                 return Err(
@@ -969,7 +1095,10 @@ impl Parser {
         // Static `=` belongs only to `const size`; a deferred let receives a
         // named initializer diagnostic rather than falling through as a type.
         if self.check_keyword_ident(TokenKind::Magnitudo)
-            && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::Ident(_) | TokenKind::Question
+            )
         {
             return self.parse_size_decl(AstMutability::Immutable, false, keyword);
         }
@@ -1011,6 +1140,11 @@ impl Parser {
             return self.parse_object_binding_pattern();
         }
 
+        if matches!(self.peek().kind, TokenKind::Question) {
+            let span = self.advance().span;
+            return Ok(BindingPattern::NameHole(span));
+        }
+
         if let TokenKind::Underscore(_) = self.peek().kind {
             let span = self.peek().span;
             self.advance();
@@ -1042,7 +1176,9 @@ impl Parser {
                 break;
             }
 
-            let element = if let TokenKind::Underscore(_) = self.peek().kind {
+            let element = if matches!(self.peek().kind, TokenKind::Question) {
+                BindingPattern::NameHole(self.advance().span)
+            } else if let TokenKind::Underscore(_) = self.peek().kind {
                 let span = self.peek().span;
                 self.advance();
                 BindingPattern::Wildcard(span)
@@ -1451,7 +1587,15 @@ impl Parser {
             let axis = self.parse_axis_marker();
             let ty = self.parse_type()?;
 
-            let name = self.parse_param_name()?;
+            let name = if self.check(&TokenKind::Question) {
+                let span = self.advance().span;
+                Ident {
+                    name: self.interner.intern("?"),
+                    span,
+                }
+            } else {
+                self.parse_param_name()?
+            };
             self.note_value_binding(&name);
 
             let sponte = self.parse_post_name_marker();
@@ -1469,6 +1613,11 @@ impl Parser {
             } else {
                 None
             };
+
+            if self.interner.resolve(name.name) == "?" && (ty.mode.is_some() || alias.is_some()) {
+                self.errors
+                    .push(Self::expected_issue_error("expected_identifier", name.span));
+            }
 
             let span = start.merge(self.previous_span());
             params.push(Param {

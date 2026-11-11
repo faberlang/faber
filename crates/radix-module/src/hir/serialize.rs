@@ -315,6 +315,7 @@ fn kernel_requirements_wire(
             .map(|kernel| KernelRequirementWire {
                 def_id: kernel.def_id,
                 name: kernel.name.clone(),
+                carried_intermediates: kernel.carried_intermediates.clone(),
                 target_reports: kernel
                     .target_reports
                     .iter()
@@ -457,11 +458,11 @@ fn kernel_requirement_failure_wire(
         Live::TensorEdgePolicyDeferred { span } => {
             KernelRequirementFailureWire::TensorEdgePolicyDeferred { span: *span }
         }
+        Live::CheckedStoreLoweringUnsupported { span, width } => {
+            KernelRequirementFailureWire::CheckedStoreLoweringUnsupported { span: *span, width: *width }
+        }
         Live::SaturatingLoweringDeferred { span, width } => {
             KernelRequirementFailureWire::SaturatingLoweringDeferred { span: *span, width: *width }
-        }
-        Live::OptionFRequired { span, width } => {
-            KernelRequirementFailureWire::OptionFRequired { span: *span, width: *width }
         }
     }
 }

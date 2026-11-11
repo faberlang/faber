@@ -1,0 +1,21 @@
++++ toml
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "cast_expr", "conversio_expr", "expression", "literal", "nota_stmt"]
+term = "tensor"
+kind = "type"
+category = "tensor"
+canonical = false
+summary = "Rank-one and rank-two boolean tensors print locale boolean words."
+locale = "en"
+
++++ faber
+main {
+    let list<bool> values ← [true, false, false, true]
+    let tensor<bool, [4]> row ← values ↦ tensor<bool, [4]>
+    let tensor<bool, [2, 2]> grid ← values ↦ tensor<bool, [2, 2]>
+    print row
+    print grid
+}
+
++++ text stdout
+[true, false, false, true]
+[true, false, false, true]

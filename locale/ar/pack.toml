@@ -794,6 +794,10 @@ help = "أضف تعبير شرط"
 message = "مطلوبة كتلة '{block}' أو جسم '{ergo}'"
 help = "أضف '{block}' أو قدم عبارة واحدة باستخدام '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "مطلوبة كتلة '{block}' أو جسم '{ergo}'"
+help = "أضف '{block}' أو قدم عبارة واحدة باستخدام '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ للإغلاقات المدمجة فقط؛ استخدم {ergo} لجسم عبارة واحدة"
 help = "استخدم '{ergo}' لجسم عبارة واحدة، أو غلف الجسم بأقواس"
@@ -857,6 +861,10 @@ help = "اكتب التلميح كجملة via بعد الهدف: `{lista}<b8, {
 [diagnostics.PARSE030.issues.expected_expression]
 message = "تعبير مطلوب"
 help = "قدم تعبيرا صالحا في هذا الموضع"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "الكلمة المفتاحية '{keyword}' غير معرّفة على سطح القارئ هذا"
+help = "استخدم '{expected}' للغة القارئ الخاصة بهذا الملف"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "صيغة {ad} التعبيرية يجب ألا تحتوي على كتلة"
@@ -1635,8 +1643,8 @@ message = "f64 غير مدعوم في نواة nucleum"
 help = "استخدم f32 لقيم النواة العائمة"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "التخزين بعرض {width} قد يسبب فخا داخل نواة nucleum"
-help = "أثبت أن التخزين ضمن المدى أو استخدم خلية wrapping أو saturating"
+message = "لا يمكن أن يتسع التخزين بعرض {width} داخل نواة nucleum: لا توجد قيمة ينتجها تتسع"
+help = "كل تنفيذ لهذا التخزين سيسبب فخا؛ غيّر القيمة، أو خزّن في خلية أعرض أو wrapping أو saturating"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "لا يجوز أن تحتوي منطقة '{fac} {machina}' على '{fac} {machina}' أخرى"
@@ -4742,9 +4750,6 @@ help = "استخدم مصدر de واحدًا؛ لا تجمع de مع عبارا
 message = "مجموعات روابط التكرار لا تطابق عدد العبارات"
 help = "اكتب مجموعة روابط مفصولة بفواصل لكل عبارة حلقة"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "العبارات المتداخلة في الحلقة غير مدعومة بعد"
-help = "استخدم عبارة حلقة واحدة في الوقت الحالي"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "لا يمكن إثبات تساوي أطوال مصادر السير المتزامن"
@@ -4754,13 +4759,61 @@ help = "استخدم مصادر ذات أطوال متساوية معروفة س
 message = "لا تدعم الخرائط والمجموعات كمصادر للسير المتزامن"
 help = "استخدم مصادر القوائم الموصولة بـ {et}"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "لا يمكن لعبارة {ex} المتزامنة مزج نطاق مع مصادر قابلة للتكرار"
 help = "استخدم عبارة نطاق {ab} أو مصادر قابلة للتكرار فقط مع {ex}"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "لا يمكن لعبارة النطاق {ab} وصل المصادر باستخدام {et}"
 help = "اكتب كل نطاق في عبارة مستقلة بعد فاصلة"
+
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "نمط رابط التكرار غير مدعوم"
+help = "استخدم اسمًا بسيطًا لكل مصدر نطاق أو تزامن؛ يعمل التفكيك في حلقة ذات مصدر واحد"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "يتطلب تكرار filum مصدرًا واحدًا"
+help = "استخدم {filum} مع حلقة ذات مصدر واحد"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "نمط رابط التكرار المتزامن غير مدعوم"
+help = "اربط اسمًا بسيطًا واحدًا بكل مصدر متزامن"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "يتطلب {apud} مصدر تكرار مفهرسًا"
+help = "استخدم مصدرًا يوفر فهرسة الإحداثيات"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "مصدر التكرار غير قابل للتكرار"
+help = "استخدم مجموعة أو نطاقًا أو مصدرًا قابلًا للتكرار"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "يقبل التكرار المتزامن إحداثيًا مشتركًا واحدًا كحد أقصى"
+help = "استخدم إحداثيًا مشتركًا واحدًا على الأكثر مع {apud}"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "أطوال مصادر التكرار المتزامن مختلفة"
+help = "استخدم مصادر ذات أطوال متساوية"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "عدد روابط التكرار المتزامن لا يطابق عدد المصادر"
+help = "اربط اسمًا واحدًا بكل مصدر متزامن"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "مصدر التكرار المتزامن ليس قائمة"
+help = "استخدم مصادر قائمة في التكرار المتزامن"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "رابط امتداد النطاق يحجب ربطًا آخر"
+help = "أعد تسمية الرابط كي لا يطابق اسمًا مستخدمًا في حد النطاق"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "يمزج تكرار النطاق مصادر نطاق وغير نطاق"
+help = "استخدم نطاقات فقط بعد {ab}، أو استخدم {ex} لمصادر القوائم"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "عدد روابط النطاق لا يطابق عدد المصادر"
+help = "اربط اسمًا واحدًا بكل مصدر نطاق"
 
 [diagnostics.ENGINE001]
 message = 'يعمل على مفسّر MIR (بطيء): {detail}'

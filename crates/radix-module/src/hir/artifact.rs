@@ -545,6 +545,7 @@ fn map_kernel_requirements(
                 def_id: kernel.def_id,
                 name: kernel.name,
                 tier: radix_hir::KernelTier::Default,
+                carried_intermediates: kernel.carried_intermediates,
                 target_reports: kernel
                     .target_reports
                     .into_iter()
@@ -683,11 +684,11 @@ fn map_kernel_requirement_failure(
         radix_hir_fhir::KernelRequirementFailureWire::TensorEdgePolicyDeferred { span } => {
             Live::TensorEdgePolicyDeferred { span }
         }
+        radix_hir_fhir::KernelRequirementFailureWire::CheckedStoreLoweringUnsupported { span, width } => {
+            Live::CheckedStoreLoweringUnsupported { span, width }
+        }
         radix_hir_fhir::KernelRequirementFailureWire::SaturatingLoweringDeferred { span, width } => {
             Live::SaturatingLoweringDeferred { span, width }
-        }
-        radix_hir_fhir::KernelRequirementFailureWire::OptionFRequired { span, width } => {
-            Live::OptionFRequired { span, width }
         }
     }
 }

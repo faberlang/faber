@@ -152,10 +152,12 @@ impl Parser {
     }
 
     /// Report the two legal statement-body introducers without consuming the unexpected token.
+    /// `ergo` is carried as the active reader-pack spelling for localized rendering.
     fn missing_block_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
             .with_arg("block", "{ ... }")
-            .with_arg("ergo", "ergo")
+            .with_arg("ergo", self.keyword_surface("ergo"))
+            .with_arg("issue", "block_absent")
     }
 
     /// Distinguish a closure joint in statement position from a missing brace.
@@ -277,7 +279,18 @@ impl Parser {
         };
 
         let mutability_span = self.current_span();
-        let mutability = self.parse_binder_mutability()?;
+        let has_mutability_word = matches!(
+            self.peek().kind,
+            TokenKind::Ident(_) | TokenKind::Fixum | TokenKind::De
+        ) && (self.check_keyword_ident(TokenKind::Sit)
+            || self.check_keyword_ident(TokenKind::Varia)
+            || self.check_keyword_ident(TokenKind::Fixum)
+            || self.check_keyword_ident(TokenKind::De));
+        let mutability = if has_mutability_word {
+            self.parse_binder_mutability()?
+        } else {
+            AstMutability::Immutable
+        };
         // English spells the mutable form as `let mut`; consume the second
         // particle only on this itera head so other binder constructs retain
         // their established grammar.
@@ -309,6 +322,14 @@ impl Parser {
             }
         }
         let bindings = binder_groups;
+        if mutability == AstMutability::Mutable
+            && let Some(span) = bindings.iter().flatten().find_map(|binding| match binding {
+                BindingPattern::NameHole(span) => Some(*span),
+                _ => None,
+            })
+        {
+            return Err(Self::expected_issue_error("expected_identifier", span));
+        }
 
         for clause in &clauses {
             for source in &clause.sources {
@@ -1375,6 +1396,11 @@ impl Parser {
 
     /// Build a statement expectation at the current token without changing parser state.
     fn expected_statement_error(&self, issue: &'static str) -> ParseError {
+        if issue == "itera_mode"
+            && let Some(error) = self.wrong_locale_keyword_error()
+        {
+            return error;
+        }
         Self::expected_statement_error_at(issue, self.current_span())
     }
 

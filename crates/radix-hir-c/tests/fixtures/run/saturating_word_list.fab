@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+category = "list"
+summary = "constructs, appends, indexes, clamps stores, iterates and sums a saturating word list"
+
++++ faber
+main {
+    mut list<saturating<u8>> xs ← []
+    xs.append(300 ↦ saturating<u8>)
+    xs.append(10 ↦ saturating<u8>)
+    xs[0] ← xs[0] + xs[1] - 128
+    xs[1] ← xs[1] - 128
+    for from xs let x {
+        print x
+    }
+    print xs.length()
+    print xs.sum()
+}
+
++++ text stdout
+137
+0
+2
+137

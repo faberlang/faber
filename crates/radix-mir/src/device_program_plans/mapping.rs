@@ -178,6 +178,43 @@ pub fn kernel_plan_for_function_with_limit(
             storage_buffer_limit_error(buffer_count, limit).message,
         ));
     }
+    if let Some(plan) = crate::shared_gemv::shared_input_gemv_plan(function, validation) {
+        let expected = crate::shared_gemv::signature(function, validation, None);
+        if expected.as_ref().is_some_and(|s| {
+            s.workgroup == signature.workgroup
+                && s.dispatch_size == signature.dispatch_size
+                && s.resources_by_binding()
+                    .map(|r| {
+                        (
+                            r.group,
+                            r.role,
+                            r.kind,
+                            r.binding,
+                            r.access,
+                            r.element_ty,
+                            r.element_count,
+                            r.source_local,
+                        )
+                    })
+                    .eq(signature.resources_by_binding().map(|r| {
+                        (
+                            r.group,
+                            r.role,
+                            r.kind,
+                            r.binding,
+                            r.access,
+                            r.element_ty,
+                            r.element_count,
+                            r.source_local,
+                        )
+                    }))
+        }) {
+            return Ok(Some(CollectionKernelPlan::SharedInputGemv(plan)));
+        }
+        return Err(PlanMappingError::mapping(
+            "shared-input GEMV signature disagrees with its typed body",
+        ));
+    }
     if let Some(plan) =
         scan_plan(function, signature, validation).map_err(PlanMappingError::mapping)?
     {

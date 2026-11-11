@@ -69,14 +69,14 @@ pub const UNROLL_BUDGET: usize = 64;
 
 // Diagnostic cause values are shared by classification and nested-error propagation. Keep the
 // first refusal stable rather than replacing it with a generic failure of the enclosing loop.
-const CAUSA_BUDGET: &str = "budget";
-const CAUSA_IMPURE: &str = "impure";
-const CAUSA_UNSUPPORTED_CONTROL: &str = "unsupported_control";
-const CAUSA_NOT_CONCRETE: &str = "not_concrete";
-const CAUSA_IN_REGION_MASK: &str = "in_region_mask";
-const CAUSA_NAN_UNSAFE: &str = "nan_unsafe";
-const CAUSA_UNMASKED_EXIT: &str = "unmasked_exit";
-const CAUSA_DEFER_COORDINATES: &str = "defer_coordinates";
+const REASON_BUDGET: &str = "budget";
+const REASON_IMPURE: &str = "impure";
+const REASON_UNSUPPORTED_CONTROL: &str = "unsupported_control";
+const REASON_NOT_CONCRETE: &str = "not_concrete";
+const REASON_IN_REGION_MASK: &str = "in_region_mask";
+const REASON_NAN_UNSAFE: &str = "nan_unsafe";
+const REASON_UNMASKED_EXIT: &str = "unmasked_exit";
+const REASON_DEFER_COORDINATES: &str = "defer_coordinates";
 
 /// Expand eligible loops in concrete, top-level AIR functions in place.
 ///
@@ -408,7 +408,7 @@ fn rewrite_block(
                     emitted_lanes,
                     body_multiplicity,
                 );
-                if let Some(causa) = first_decline_causa(&nested_errors) {
+                if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
                     errors.push(decline(ready.span, causa));
                     index += 1;
@@ -486,7 +486,7 @@ fn rewrite_block(
                     emitted_lanes,
                     body_multiplicity,
                 );
-                if let Some(causa) = first_decline_causa(&nested_errors) {
+                if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
                     block.expr = Some(expr);
                     errors.push(decline(ready.span, causa));
@@ -515,7 +515,7 @@ fn rewrite_block(
 ///
 /// `None` means no diagnostic has a `causa` argument, not necessarily that `errors` is empty.
 /// All diagnostics produced by this module's `decline` helper carry that argument.
-fn first_decline_causa(errors: &[SemanticError]) -> Option<&str> {
+fn first_decline_reason(errors: &[SemanticError]) -> Option<&str> {
     errors.iter().find_map(|error| {
         error
             .args
@@ -1216,7 +1216,7 @@ fn classify_itera_expr(
         )),
         HirIteraMode::De => Some(UnrollPlan::Decline {
             span: expr.span,
-            causa: CAUSA_NOT_CONCRETE,
+            causa: REASON_NOT_CONCRETE,
         }),
     }
 }
@@ -1241,7 +1241,7 @@ fn classify_ab_loop(
     let Some(values) = concrete_range_values(source) else {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_NOT_CONCRETE,
+            causa: REASON_NOT_CONCRETE,
         };
     };
     let lane_count = values.len();
@@ -1249,13 +1249,13 @@ fn classify_ab_loop(
     if charge > UNROLL_BUDGET.saturating_sub(*emitted_lanes) {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_BUDGET,
+            causa: REASON_BUDGET,
         };
     }
     if has_runtime_len_guard(body, index_def) {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_IN_REGION_MASK,
+            causa: REASON_IN_REGION_MASK,
         };
     }
     if let Some(causa) = mask.decline() {
@@ -1315,7 +1315,7 @@ fn classify_ex_loop(
     let Some(source_ty) = source.ty else {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_NOT_CONCRETE,
+            causa: REASON_NOT_CONCRETE,
         };
     };
     let (_, source_ty) = types.peel_access_marker(source_ty);
@@ -1332,20 +1332,20 @@ fn classify_ex_loop(
         let Some(lane_count) = bounded_capacity(source_ty, types) else {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_NOT_CONCRETE,
+                causa: REASON_NOT_CONCRETE,
             };
         };
         if static_length(source, interner, fullness, types) != Some(lane_count) {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_NOT_CONCRETE,
+                causa: REASON_NOT_CONCRETE,
             };
         }
         let charge = lane_count.saturating_mul(multiplicity);
         if charge > UNROLL_BUDGET.saturating_sub(*emitted_lanes) {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_BUDGET,
+                causa: REASON_BUDGET,
             };
         }
         if let Some(causa) = mask.decline() {
@@ -1384,7 +1384,7 @@ fn classify_ex_loop(
     let Type::Tensor(element_ty, shape) = types.get(source_ty) else {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_NOT_CONCRETE,
+            causa: REASON_NOT_CONCRETE,
         };
     };
 
@@ -1394,13 +1394,13 @@ fn classify_ex_loop(
         let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_NOT_CONCRETE,
+                causa: REASON_NOT_CONCRETE,
             };
         };
         if dims.len() > 1 {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_DEFER_COORDINATES,
+                causa: REASON_DEFER_COORDINATES,
             };
         }
     }
@@ -1425,7 +1425,7 @@ fn classify_ex_loop(
             let IndexExpr::Literal(value) = types.get_index(*shape) else {
                 return UnrollPlan::Decline {
                     span,
-                    causa: CAUSA_NOT_CONCRETE,
+                    causa: REASON_NOT_CONCRETE,
                 };
             };
             return match usize::try_from(*value) {
@@ -1448,14 +1448,14 @@ fn classify_ex_loop(
                 ),
                 Err(_) => UnrollPlan::Decline {
                     span,
-                    causa: CAUSA_BUDGET,
+                    causa: REASON_BUDGET,
                 },
             };
         };
         if dims.len() != 1 || !matches!(types.get_index(dims[0]), IndexExpr::Literal(_)) {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_NOT_CONCRETE,
+                causa: REASON_NOT_CONCRETE,
             };
         }
         match concrete_dims(types) {
@@ -1463,7 +1463,7 @@ fn classify_ex_loop(
             None => {
                 return UnrollPlan::Decline {
                     span,
-                    causa: CAUSA_BUDGET,
+                    causa: REASON_BUDGET,
                 };
             }
         }
@@ -1472,7 +1472,7 @@ fn classify_ex_loop(
         if coordinates.len() != rank_of(types.get_index(*shape)) {
             return UnrollPlan::Decline {
                 span,
-                causa: CAUSA_NOT_CONCRETE,
+                causa: REASON_NOT_CONCRETE,
             };
         }
         match concrete_dims(types) {
@@ -1480,7 +1480,7 @@ fn classify_ex_loop(
             None => {
                 return UnrollPlan::Decline {
                     span,
-                    causa: CAUSA_NOT_CONCRETE,
+                    causa: REASON_NOT_CONCRETE,
                 };
             }
         }
@@ -1492,7 +1492,7 @@ fn classify_ex_loop(
     else {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_BUDGET,
+            causa: REASON_BUDGET,
         };
     };
 
@@ -1516,10 +1516,20 @@ fn classify_ex_loop(
         );
     }
 
+    // Reject oversized coordinate grids before allocating their per-lane tuples. The ready
+    // helper repeats this check, but coordinate recipes must not materialize a huge table first.
+    let charge = lane_count.saturating_mul(multiplicity);
+    if charge > UNROLL_BUDGET.saturating_sub(*emitted_lanes) {
+        return UnrollPlan::Decline {
+            span,
+            causa: REASON_BUDGET,
+        };
+    }
+
     // Flat positions enumerate the Cartesian grid; decomposing from the final axis makes
     // the first coordinate vary slowest. A zero extent makes lane_count zero, so the
-    // remainder/division operations are never reached with a zero divisor. This table is
-    // materialized before classify_ex_tensor_ready checks the expansion budget.
+    // remainder/division operations are never reached with a zero divisor. The budget check
+    // above bounds this table to at most `UNROLL_BUDGET` entries.
     let coordinate_defs = coordinates.iter().map(|(def, _)| *def).collect();
     let mut lane_coordinates = Vec::with_capacity(lane_count);
     for lane in 0..lane_count {
@@ -1588,7 +1598,7 @@ fn classify_ex_tensor_ready(
     if charge > UNROLL_BUDGET.saturating_sub(*emitted_lanes) {
         return UnrollPlan::Decline {
             span,
-            causa: CAUSA_BUDGET,
+            causa: REASON_BUDGET,
         };
     }
     if let Some(causa) = mask.decline() {
@@ -1842,7 +1852,7 @@ impl BodyDecline<'_> {
         let root = self.at_loop_body_root;
         self.at_loop_body_root = false;
         if block.breakable.is_some() {
-            self.reject(CAUSA_UNSUPPORTED_CONTROL);
+            self.reject(REASON_UNSUPPORTED_CONTROL);
         }
         for stmt in &block.statements {
             self.at_loop_body_root = root;
@@ -1866,8 +1876,8 @@ impl BodyDecline<'_> {
             | HirStatementKind::ReddeFilum(_)
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
-            | HirStatementKind::Custodi(_) => self.reject(CAUSA_UNSUPPORTED_CONTROL),
-            HirStatementKind::Tacet | HirStatementKind::IncDec(_) => self.reject(CAUSA_IMPURE),
+            | HirStatementKind::Custodi(_) => self.reject(REASON_UNSUPPORTED_CONTROL),
+            HirStatementKind::Tacet | HirStatementKind::IncDec(_) => self.reject(REASON_IMPURE),
             HirStatementKind::Expr(expr) => self.scan_expr(expr, true),
         }
     }
@@ -1888,7 +1898,7 @@ impl BodyDecline<'_> {
                 else_block,
             } => {
                 if then_catch.is_some() {
-                    self.reject(CAUSA_UNSUPPORTED_CONTROL);
+                    self.reject(REASON_UNSUPPORTED_CONTROL);
                 }
                 self.scan_expr(cond, false);
                 let saved = self.at_loop_body_root;
@@ -1913,16 +1923,16 @@ impl BodyDecline<'_> {
             HirExpressionKind::Loop(_)
             | HirExpressionKind::Dum(_, _)
             | HirExpressionKind::Discerne { .. }
-            | HirExpressionKind::Itera { .. } => self.reject(CAUSA_UNSUPPORTED_CONTROL),
+            | HirExpressionKind::Itera { .. } => self.reject(REASON_UNSUPPORTED_CONTROL),
             HirExpressionKind::Call(callee, _, args, _) => {
                 if !matches!(&callee.kind, HirExpressionKind::Path(def) if self.lanes.lane_for(*def) == Some(RadixLane::Air))
                 {
-                    self.reject(CAUSA_IMPURE);
+                    self.reject(REASON_IMPURE);
                 }
                 self.scan_expr(callee, false);
                 for arg in args {
                     if arg.name.is_some() || arg.spread {
-                        self.reject(CAUSA_IMPURE);
+                        self.reject(REASON_IMPURE);
                     }
                     self.scan_expr(&arg.expr, false);
                 }
@@ -1930,12 +1940,12 @@ impl BodyDecline<'_> {
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 let name = self.interner.resolve(*method);
                 if !is_allowed_tensor_intrinsic(name) {
-                    self.reject(CAUSA_IMPURE);
+                    self.reject(REASON_IMPURE);
                 }
                 self.scan_expr(receiver, false);
                 for arg in args {
                     if arg.name.is_some() || arg.spread {
-                        self.reject(CAUSA_IMPURE);
+                        self.reject(REASON_IMPURE);
                     }
                     self.scan_expr(&arg.expr, false);
                 }
@@ -1957,7 +1967,7 @@ impl BodyDecline<'_> {
             | HirExpressionKind::Gradient { .. }
             | HirExpressionKind::OptionalChain(_, _)
             | HirExpressionKind::NonNull(_, _)
-            | HirExpressionKind::Handled { .. } => self.reject(CAUSA_IMPURE),
+            | HirExpressionKind::Handled { .. } => self.reject(REASON_IMPURE),
             HirExpressionKind::Panic(_) | HirExpressionKind::Throw(_) => {
                 walk_expr(self, expr);
             }
@@ -1969,7 +1979,7 @@ impl BodyDecline<'_> {
                         | HirExpressionKind::Assign(_, _)
                 ) =>
             {
-                self.reject(CAUSA_IMPURE);
+                self.reject(REASON_IMPURE);
             }
             _ => walk_expr(self, expr),
         }
@@ -1984,12 +1994,12 @@ impl BodyDecline<'_> {
         match &lhs.kind {
             HirExpressionKind::Path(def) => {
                 if *def == self.index_def || !self.same_block_locals.contains(def) {
-                    self.reject(CAUSA_IMPURE);
+                    self.reject(REASON_IMPURE);
                 } else if !self.at_loop_body_root {
-                    self.reject(CAUSA_UNSUPPORTED_CONTROL);
+                    self.reject(REASON_UNSUPPORTED_CONTROL);
                 }
             }
-            _ => self.reject(CAUSA_IMPURE),
+            _ => self.reject(REASON_IMPURE),
         }
         self.scan_expr(rhs, false);
     }
@@ -2508,16 +2518,16 @@ impl MaskAnalysis {
     /// Without candidate mask parameters, only in-region construction triggers a refusal.
     fn decline(&self) -> Option<&'static str> {
         if self.in_region_mask {
-            return Some(CAUSA_IN_REGION_MASK);
+            return Some(REASON_IN_REGION_MASK);
         }
         if self.mask_defs.is_empty() {
             return None;
         }
         if self.nan_unsafe {
-            return Some(CAUSA_NAN_UNSAFE);
+            return Some(REASON_NAN_UNSAFE);
         }
         if self.unmasked_exit {
-            return Some(CAUSA_UNMASKED_EXIT);
+            return Some(REASON_UNMASKED_EXIT);
         }
         None
     }
