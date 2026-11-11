@@ -184,6 +184,7 @@ fn device_section_builder(
     } else {
         None
     };
+    let detected_arch = super::device::detected_ptx_target(false);
     let section = super::device::device_section_for_program(
         &program,
         &semantics,
@@ -192,7 +193,7 @@ fn device_section_builder(
         &super::device::DeviceSectionBuild {
             selection,
             inputs: &device_inputs,
-            ptx_target: super::device::ptx_target_for(None),
+            ptx_target: super::device::ptx_target_for(detected_arch.as_deref()),
             cuda_libdevice: cuda_libdevice.as_deref(),
             amd_device_libs: amd_device_libs.as_deref(),
             repeating_steps: step_count,
