@@ -616,7 +616,10 @@ fn run_bound_clif_jit_on_device(
         Route::Explicit { .. } => None,
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
-    let genus = genus_cell_specs(validated, &targets);
+    let specs = DispatchValueSpecs {
+        genus: genus_cell_specs(validated, &targets),
+        vectors: vector_param_specs(validated, &targets),
+    };
     install(
         Rc::clone(&dispatcher.dispatcher),
         args.to_vec(),
@@ -624,7 +627,7 @@ fn run_bound_clif_jit_on_device(
         input.to_path_buf(),
         route.rendering().clone(),
         stats_reporter,
-        genus,
+        specs,
     );
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
@@ -984,10 +987,8 @@ struct BridgeState {
     /// The `(expected, actual)` element counts of the latest flat list that did not fill its
     /// tensor shape, read back by generated code to word the conversion failure.
     flat_failure: Option<(usize, usize)>,
-    /// By-value struct (genus) parameters of dispatch targets, keyed by function id and non-lane
-    /// parameter position; a `None` slot is a non-struct parameter. A `TAG_STRUCT` cell with no
-    /// spec (or a spec the run route could not build) traps naming the bridge.
-    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+    /// Dispatch-value metadata for genus and register-vector arguments.
+    value_specs: DispatchValueSpecs,
     /// Optional receipt reporter for the completed JIT-host device session.
     stats_reporter: Option<JitStatsReporter>,
 }
@@ -1002,15 +1003,30 @@ struct GenusCellSpec {
     fields: Vec<(radix::module::lexer::Symbol, i32)>,
 }
 
+/// The scalar lane tag and fixed width of a by-value vector dispatch parameter.
+struct VectorParamSpec {
+    /// Runtime tag carried by each packed lane cell.
+    lane_tag: i32,
+    /// Declared lane count.
+    lanes: usize,
+}
+
+#[derive(Default)]
+struct DispatchValueSpecs {
+    /// By-value struct parameters keyed by function id and non-lane parameter position.
+    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+    /// By-value register-vector parameters keyed by function id and non-lane parameter position.
+    vectors: std::collections::BTreeMap<u32, Vec<Option<VectorParamSpec>>>,
+}
+
 /// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
 /// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
 fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
     let tag = match table.get(ty.semantic_id()) {
-        Type::Alias(_, _) => return None,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => abi::TAG_FLOAT,
-        Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
+        | Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
         Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
             abi::TAG_INT
         }
@@ -1018,7 +1034,7 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
         Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
         _ => return None,
     };
-    Some(tag as i32)
+    i32::try_from(tag).ok()
 }
 
 /// Collect the by-value struct parameters of every dispatch target. A struct whose fields are
@@ -1033,7 +1049,7 @@ fn genus_cell_specs(
     let context = validated.validation();
     let table = context.types.as_table();
     let mut specs = std::collections::BTreeMap::new();
-    for function in validated.program().functions.iter() {
+    for function in &validated.program().functions {
         if !targets.contains(&function.id) {
             continue;
         }
@@ -1073,20 +1089,64 @@ fn genus_cell_specs(
     specs
 }
 
+/// Collect by-value vector parameter layouts for dispatch targets. Unsupported lane types or
+/// dynamic widths have no metadata, so a matching list-tag call fails closed at the bridge.
+fn vector_param_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+) -> std::collections::BTreeMap<u32, Vec<Option<VectorParamSpec>>> {
+    use radix_mir::MirParamMode;
+    use radix_types::{IndexExpr, Type};
+    let table = validated.validation().types.as_table();
+    let mut specs = std::collections::BTreeMap::new();
+    for function in &validated.program().functions {
+        if !targets.contains(&function.id) {
+            continue;
+        }
+        let params = function
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::Lane)
+            .collect::<Vec<_>>();
+        let mut row = Vec::with_capacity(params.len());
+        let mut any = false;
+        for param in params {
+            let spec = match table.get(param.ty.semantic_id()) {
+                Type::Vector(element, width) => {
+                    let lanes = match table.get_index(*width) {
+                        IndexExpr::Literal(count) => usize::try_from(*count).ok(),
+                        _ => None,
+                    };
+                    lanes
+                        .zip(genus_field_tag(MirType::semantic(*element), table))
+                        .map(|(lanes, lane_tag)| VectorParamSpec { lane_tag, lanes })
+                }
+                _ => None,
+            };
+            any |= spec.is_some();
+            row.push(spec);
+        }
+        if any {
+            specs.insert(function.id.0, row);
+        }
+    }
+    specs
+}
+
 thread_local! {
     /// Installed by [`install`] before the JIT image runs; taken back by [`clear`].
     static BRIDGE: RefCell<Option<BridgeState>> = const { RefCell::new(None) };
 }
 
 /// Install the bridge for a run; a previous install is replaced wholesale.
-pub(crate) fn install(
+fn install(
     dispatcher: Rc<RefCell<SessionKernelDispatcher>>,
     args: Vec<String>,
     report: bool,
     input: PathBuf,
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
-    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+    specs: DispatchValueSpecs,
 ) {
     install_bridge(
         Some(dispatcher),
@@ -1095,7 +1155,7 @@ pub(crate) fn install(
         input,
         rendering,
         stats_reporter,
-        genus,
+        specs,
     );
 }
 
@@ -1108,7 +1168,7 @@ fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRen
         input,
         rendering,
         None,
-        Default::default(),
+        DispatchValueSpecs::default(),
     );
 }
 
@@ -1119,7 +1179,7 @@ fn install_bridge(
     input: PathBuf,
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
-    genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+    specs: DispatchValueSpecs,
 ) {
     BRIDGE.with(|bridge| {
         *bridge.borrow_mut() = Some(BridgeState {
@@ -1131,7 +1191,7 @@ fn install_bridge(
             input,
             rendering,
             flat_failure: None,
-            genus,
+            value_specs: specs,
             stats_reporter,
         });
     });
@@ -2843,6 +2903,51 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
     }
 }
 
+fn dispatch_argument_value(
+    arena: &Arena,
+    state: &BridgeState,
+    function: MirFunctionId,
+    index: usize,
+    tag: i32,
+    bits: i64,
+) -> Value {
+    if tag == i32::try_from(abi::TAG_STRUCT).expect("tag fits i32") {
+        let spec = state
+            .value_specs
+            .genus
+            .get(&function.0)
+            .and_then(|row| row.get(index))
+            .and_then(|slot| slot.as_ref())
+            .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
+        return genus_struct_value(arena, spec, bits);
+    }
+    if tag == i32::try_from(abi::TAG_LIST).expect("tag fits i32")
+        && let Some(spec) = state
+            .value_specs
+            .vectors
+            .get(&function.0)
+            .and_then(|row| row.get(index))
+            .and_then(|slot| slot.as_ref())
+    {
+        // SAFETY: the call's argument list owns this vector lane list for the dispatch.
+        let cells = unsafe { list_cells(arena, bits as *mut List) };
+        if cells.len() != spec.lanes {
+            trap(arena, "device bridge vector lane count");
+        }
+        let lanes = cells
+            .into_iter()
+            .map(|(lane_tag, lane_bits)| {
+                if lane_tag != spec.lane_tag {
+                    trap(arena, "device bridge vector lane tag");
+                }
+                cell_value(arena, state, lane_tag, lane_bits)
+            })
+            .collect();
+        return Value::Vector(Rc::new(RefCell::new(lanes)));
+    }
+    cell_value(arena, state, tag, bits)
+}
+
 /// Route one call through the kernel dispatcher and collect the result cells.
 ///
 /// # Safety
@@ -2867,19 +2972,11 @@ unsafe extern "C" fn device_call(
             .map(|(_, bits)| *bits)
             .collect::<Vec<_>>();
         collect_if_due(arena, state, &named);
-        let genus_row = state.genus.get(&function.0);
         let mut values = cells
             .into_iter()
             .enumerate()
             .map(|(index, (tag, bits))| {
-                if tag == abi::TAG_STRUCT as i32 {
-                    let spec = genus_row
-                        .and_then(|row| row.get(index))
-                        .and_then(|slot| slot.as_ref())
-                        .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
-                    return genus_struct_value(arena, spec, bits);
-                }
-                cell_value(arena, state, tag, bits)
+                dispatch_argument_value(arena, state, function, index, tag, bits)
             })
             .collect::<Vec<Value>>();
         let Some(dispatcher) = state.dispatcher.as_ref() else {
@@ -2949,7 +3046,10 @@ unsafe extern "C" fn device_try_call(
         collect_if_due(arena, state, &named);
         let mut values = cells
             .into_iter()
-            .map(|(tag, bits)| cell_value(arena, state, tag, bits))
+            .enumerate()
+            .map(|(index, (tag, bits))| {
+                dispatch_argument_value(arena, state, function, index, tag, bits)
+            })
             .collect::<Vec<_>>();
         let Some(dispatcher) = state.dispatcher.clone() else {
             trap(arena, "kernel dispatch without a device session");

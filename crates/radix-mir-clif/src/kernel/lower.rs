@@ -32,9 +32,9 @@ use radix_lexer::Interner;
 use radix_lexer::Symbol;
 use radix_mir::{
     MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor,
-    MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall,
-    MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
-    MirValueKind, visit::MirVisitor as _,
+    MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
+    MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValue,
+    MirValueId, MirValueKind, visit::MirVisitor as _,
 };
 use radix_types::{MirMathFunction, NumericWidth, Primitive, Type as SemanticType, TypeTable};
 
@@ -1156,6 +1156,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             && let Some(binding) = self.tensor_binding_of(place)
         {
             let owned = owned_binding(binding);
+            // Only indexed tensor writes have a writable scratch binding. Packed vector
+            // parameters are read-only inputs; admitting VectorLane here would write through
+            // their null scratch pointer instead of a private output buffer.
             let operand = place.projections[0]
                 .index_operand()
                 .ok_or("kernel tensor projection")?
@@ -3354,11 +3357,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             && let Some(binding) = self.tensor_binding_of(place)
         {
             let owned = owned_binding(binding);
-            let operand = place.projections[0]
-                .index_operand()
-                .ok_or("kernel tensor projection")?
-                .clone();
-            let index = self.eval_int_operand(&operand)?;
+            let index = self.tensor_projection_index(&place.projections[0])?;
             return Ok(self.load_tensor_cell(&owned, index));
         }
         if !place.projections.is_empty() {
@@ -3366,6 +3365,20 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
         let key = Self::slot_key(place);
         self.use_slot(key)
+    }
+
+    fn tensor_projection_index(&mut self, projection: &MirProjection) -> Result<Value, String> {
+        match projection {
+            MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) => {
+                self.eval_int_operand(operand)
+            }
+            // Register-vector accesses are literal lanes, stored contiguously in
+            // the packed CPU parameter ABI just like tensor cells.
+            MirProjection::VectorLane(lane) => {
+                Ok(self.builder.ins().iconst(types::I64, i64::from(*lane)))
+            }
+            _ => Err("kernel tensor projection".to_owned()),
+        }
     }
 
     fn eval_int_operand(&mut self, operand: &MirOperand) -> Result<Value, String> {
