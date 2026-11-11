@@ -1,0 +1,38 @@
++++ toml
+term = "json"
+kind = "conversio"
+grammar = [
+  "fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import",
+  "genus_decl", "genus_member", "field_decl", "annotation", "annotation_sugar", "braced_annotation", "annotation_name",
+  "incipit_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument",
+  "conversio_expr", "inline_default", "typed_constructor", "field_list", "field_init", "field_key",
+  "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "extract_field", "expression", "literal", "nota_stmt",
+  "fixum_decl", "json_literal", "json_member", "json_value", "json_object", "json_array", "json_string", "json_number",
+  "equality", "equality_tail", "comparison", "format_expr"
+]
+category = "conversion"
+canonical = false
+summary = "A JSON-decoded floating-point field keeps its float tag for display and structural equality."
+syntax = "<json-expression> ↦ <genus-type>"
+related = ["↦", "json", "≡"]
+locale = "en"
+
++++ faber
+import from "norma:json" json
+
+@ json
+class Measurement {
+    mut f64 ratio
+}
+
+main {
+    let json doc ← json.parse(«{"ratio":1.5}»)
+    let Measurement decoded ← doc ↦ Measurement
+    let Measurement expected ← Measurement { ratio = 1.5 }
+    print decoded
+    print decoded ≡ expected
+}
+
++++ text stdout
+Measurement { ratio = 1.5 }
+true

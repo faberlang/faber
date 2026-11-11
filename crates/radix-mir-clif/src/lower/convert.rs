@@ -1995,7 +1995,7 @@ impl FunctionLower<'_, '_> {
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
-                Ok((bits, int_tag, failure))
+                Ok((bits, float_tag, failure))
             }
             Type::Primitive(Primitive::Bivalens) => {
                 let bool_tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
