@@ -5250,13 +5250,14 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
     FABER_TENSOR_LIFT(NAME, ELEM, mul, a * b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, div, a / b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, rdiv, b / a)                                        \
-    /* Row-major matrix product; each output cell accumulates its inner terms in  \
-     * ascending order, and the row-wise loop order keeps the reads sequential. */   \
+    /* Row-major matrix product; each dot accumulates in f64 and rounds once to \
+     * ELEM. The row-wise loop order keeps input reads sequential. */                  \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul(             \
         faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) {      \
         faber_tensor_##NAME result;                                                   \
         int64_t shape[2];                                                             \
         size_t rows, inner, columns, i, k, j;                                         \
+        double *accum = NULL;                                                         \
         if (left.storage->rank != 2 || right.storage->rank != 2 ||                    \
             left.storage->shape[1] != right.storage->shape[0]) {                      \
             faber_trap("tensor matrix product shapes do not agree");                  \
@@ -5267,16 +5268,32 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
         shape[0] = left.storage->shape[0];                                            \
         shape[1] = right.storage->shape[1];                                           \
         result = faber_tensor_##NAME##_empty_shape(2, shape);                         \
+        if (columns != 0) {                                                           \
+            if (columns > SIZE_MAX / sizeof(*accum)) {                                \
+                faber_trap("tensor element count overflow");                         \
+            }                                                                         \
+            accum = malloc(columns * sizeof(*accum));                                \
+            if (accum == NULL) {                                                      \
+                faber_trap("out of memory");                                         \
+            }                                                                         \
+        }                                                                             \
         for (i = 0; i < rows; i++) {                                                  \
             ELEM *out = result.storage->data + i * columns;                           \
+            for (j = 0; j < columns; j++) {                                           \
+                accum[j] = 0.0;                                                       \
+            }                                                                         \
             for (k = 0; k < inner; k++) {                                             \
                 ELEM a = left.storage->data[i * inner + k];                           \
                 const ELEM *row = right.storage->data + k * columns;                  \
                 for (j = 0; j < columns; j++) {                                       \
-                    out[j] += a * row[j];                                             \
+                    accum[j] += (double)a * (double)row[j];                           \
                 }                                                                     \
             }                                                                         \
+            for (j = 0; j < columns; j++) {                                           \
+                out[j] = (ELEM)accum[j];                                              \
+            }                                                                         \
         }                                                                             \
+        free(accum);                                                                  \
         FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
         return result;                                                                \
     }
