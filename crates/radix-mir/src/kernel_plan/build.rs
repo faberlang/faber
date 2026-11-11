@@ -674,9 +674,14 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
+                    // Ranks 3-4 fold leading head axes into rows; the causal
+                    // matrix is the trailing two axes (row = query, col = key).
+                    if !(2..=4).contains(&typed_dims.len()) {
+                        return None;
+                    }
                     let dims = runtime_rowop_dims(signature, function, op)?;
-                    let rows = literal_dim_or_zero(typed_dims.first().copied()?);
-                    let cols = literal_dim_or_zero(typed_dims.get(1).copied()?);
+                    let rows = literal_dim_or_zero(typed_dims[typed_dims.len() - 2]);
+                    let cols = literal_dim_or_zero(typed_dims[typed_dims.len() - 1]);
                     return Some(CollectionKernelPlan::CausalMaskedSoftmax(
                         CausalMaskedSoftmaxPlan { dims, rows, cols },
                     ));
@@ -1823,14 +1828,16 @@ pub(crate) fn transformer_recipe_shape_typed(
             Some((dims, axis))
         }
         MirCollectionOp::TensorCausalMaskedSoftmax => {
-            // The causal masked-row softmax consumes a rank-2 score matrix.
+            // The causal masked-row softmax consumes a score matrix, or (ranks 3-4)
+            // a batch of them over leading head axes; the last axis is the row.
             let args =
                 transformer_statement_args(function, MirCollectionOp::TensorCausalMaskedSoftmax)?;
             let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
-            if dims.len() != 2 {
+            if !(2..=4).contains(&dims.len()) {
                 return None;
             }
-            Some((dims, 1))
+            let axis = (dims.len() - 1) as u64;
+            Some((dims, axis))
         }
         _ => None,
     }
