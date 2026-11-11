@@ -7,18 +7,22 @@
 //! to `faber_cli::package::cmd_run_clif_jit`; this lane never interprets as a fallback.
 //!
 //! Each applicable case reads its goldens and stdin fixture, then runs this binary at the supplied
-//! executable path with the case's working directory and run timeout. At most four children run
-//! concurrently; rows are buffered and restored to input order. This module creates no workspace
-//! or object files, but the child reads compiler inputs and the executed program may have effects.
-//! A case with file oracles gets a fresh output directory per run: its `{file:<path>}` arguments
-//! resolve inside it, and a passing run is then checked against the oracles' SHA-256 digests,
-//! exactly as on the runner lane.
+//! executable path with the case's working directory and run timeout. The lane normally invokes
+//! `--target clif-jit`; a case pinned to an `ENGINE001`/`ENGINE002` refusal uses the default run
+//! route, which attempts the same native engine and reports its named refusal instead of the
+//! explicit target's code-generation diagnostic. `--device cpu` keeps both routes deterministic and
+//! does not require a host GPU. At most four children run concurrently; rows are buffered and
+//! restored to input order. This module creates no workspace or object files, but the child reads
+//! compiler inputs and the executed program may have effects. A case with file oracles gets a
+//! fresh output directory per run: its `{file:<path>}` arguments resolve inside it, and a passing
+//! run is then checked against the oracles' SHA-256 digests, exactly as on the runner lane.
 //!
 //! A closing stderr sentinel is treated as a compile refusal, not as executed program output.
 //! A refusal is a failure unless the case's known-results pin is a diagnostic `known-fail` whose
 //! fragment the refusal carries (or a tested rejection); run-output pins cannot be satisfied by a
-//! refusal. An `ENGINE001`/`ENGINE002` interpreter refusal is judged the same way, never passed. Otherwise the parent's runner judges compare the captured
-//! result. Fixture, launch, and timeout errors fail their case rather than aborting the suite.
+//! refusal. An `ENGINE001`/`ENGINE002` interpreter refusal is judged the same way, never passed.
+//! Otherwise the parent's runner judges compare the captured result. Fixture, launch, and timeout
+//! errors fail their case rather than aborting the suite.
 //! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
@@ -37,8 +41,7 @@ mod clif_jit_test;
 /// Closing stderr line emitted by the explicit JIT command's compile-decline path.
 ///
 /// This is a text convention, not a structured diagnostic or reserved program-output channel.
-/// Detection does not consult the exit status or prove that compilation, rather than the program,
-/// produced the line; see `refused_at_compile`. Configuration errors need not carry it.
+/// ENGINE refusals are identified by their catalog code and unavailable exit status instead.
 const REFUSAL_SENTINEL: &str = "compilation failed";
 
 /// Execute resolved cases with the current binary and print ordered case and summary rows.
@@ -135,21 +138,30 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
     }
 }
 
-/// Build arguments for explicit JIT execution, adding `--` only when program arguments exist.
+/// Build arguments for the clif-jit corpus lane, adding `--` only when program arguments exist.
 ///
-/// Pin the in-process JIT to the CPU device session so this corpus leg is deterministic and does
-/// not require a host GPU. It still compiles the host half with Cranelift and dispatches kernels
-/// through the clif-jit bridge. A pinned `device_mode` is forwarded as `--device-mode`, as the
-/// runner lane does; per-case program arguments follow, with any `{file:<path>}` oracle
-/// placeholder resolved inside `output_dir`.
+/// Pin the JIT to the CPU device so this corpus leg is deterministic and does not require a host
+/// GPU. A case whose known-failure diagnostic names ENGINE001 or ENGINE002 uses the default engine
+/// route: it makes the same native attempt, but names an interpreter refusal with the corresponding
+/// ENGINE diagnostic. All other cases use the explicit `clif-jit` command. A pinned `device_mode`
+/// is forwarded as `--device-mode`, as the runner lane does; program arguments follow, with any
+/// `{file:<path>}` oracle placeholder resolved inside `output_dir`.
 fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
-    let mut args = vec![
-        "run".to_owned(),
-        "--target".to_owned(),
-        "clif-jit".to_owned(),
-        "--device".to_owned(),
-        "cpu".to_owned(),
-    ];
+    let engine_refusal_pin = matches!(&case.target.outcome, super::Outcome::KnownFail)
+        && case.target.phase.as_deref() == Some("run")
+        && case.target.failure_kind.is_none()
+        && case
+            .target
+            .diagnostic_contains
+            .as_deref()
+            .is_some_and(|fragment| {
+                fragment.contains("ENGINE001") || fragment.contains("ENGINE002")
+            });
+    let mut args = vec!["run".to_owned()];
+    if !engine_refusal_pin {
+        args.extend(["--target".to_owned(), "clif-jit".to_owned()]);
+    }
+    args.extend(["--device".to_owned(), "cpu".to_owned()]);
     super::append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {
@@ -159,17 +171,20 @@ fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     args
 }
 
-/// Recognize the refusal convention by the last nonblank stderr line, with whitespace trimmed.
-///
-/// Lossy UTF-8 decoding keeps arbitrary child output inspectable. Earlier sentinel occurrences do
-/// not count. No exit-code or diagnostic-identity check distinguishes a program printing that same
-/// closing line from the command's compile-decline path.
+/// Recognize either an explicit JIT compile-decline sentinel or the named host/lane engine
+/// refusal. The engine diagnostic must be an error line and carry the unavailable exit status;
+/// this avoids mistaking program output that happens to contain the same text for a refusal.
 fn refused_at_compile(output: &Output) -> bool {
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .last()
-        .is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut engine_refusal = false;
+    let mut last_line = None;
+    for line in stderr.lines().filter(|line| !line.trim().is_empty()) {
+        engine_refusal |= output.status.code() == Some(69)
+            && (line.starts_with("error[ENGINE001:refused]")
+                || line.starts_with("error[ENGINE002:refused]"));
+        last_line = Some(line);
+    }
+    engine_refusal || last_line.is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
 }
 
 /// Describe a refusal using the first stderr line beginning exactly with `error`.
@@ -189,14 +204,14 @@ fn refusal_reason(output: &Output) -> String {
 ///
 /// Not-applicable cases touch no fixtures and start no child. Applicable cases take both optional
 /// goldens from their sections and open optional stdin before launch; an unreadable stdin fixture
-/// produces a failing row. The
-/// single child runs in `Case::dir` under `Case::timeout`, including compilation time, and absent
-/// stdin becomes a null stream. The row records argv, cwd, optional numeric exit code, and timings
+/// produces a failing row. The single child makes one native JIT attempt in either explicit or
+/// default-engine mode; this lane never retries on the interpreter. It runs in `Case::dir` under
+/// `Case::timeout`, including compilation time, and absent stdin becomes a null stream. The row records argv, cwd, optional numeric exit code, and timings
 /// when those stages complete; early harness errors carry total time only.
 ///
-/// A sentinel-marked refusal goes to `judge_refusal`; all other results use the parent's pass or
-/// known-failure judge. Sharing those judges does not include the runner lane's library-shaped
-/// `check --lower` retry: this lane always judges the one explicit JIT attempt.
+/// A refusal goes to `judge_refusal`; all other results use the parent's pass or known-failure
+/// judge. Sharing those judges does not include the runner lane's library-shaped `check --lower`
+/// retry: this lane always makes only one native JIT attempt.
 fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
