@@ -7,6 +7,7 @@ summary = "A wrapping<u64> operand does not wrap a plain-typed product: its exac
 syntax = "value * 3"
 related = ["wrapping<u64>", "numerus-overflow", "numerus"]
 locale = "en"
+no_expected = "traps-by-design"
 
 [case.expect]
 exit = 70
