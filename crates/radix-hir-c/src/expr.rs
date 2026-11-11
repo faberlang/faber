@@ -36,7 +36,7 @@
 use crate::Emitter;
 use crate::error::unsupported;
 use crate::genus::Shape;
-use crate::helpers::Helper;
+use crate::helpers::{Helper, ListOp};
 use crate::items::Omission;
 use crate::leaf_routes;
 use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
@@ -779,7 +779,7 @@ impl Emitter<'_> {
 
     /// Emit the regex operations implemented by the C POSIX matcher.
     ///
-    /// The C runtime supports only `matches` and `find`; capture access and the
+    /// The C runtime supports `matches`, `find`, and `split`; captures and the
     /// rest of the regex surface remain named refusals. Regex patterns are
     /// translated by the shared C dialect scanner before reaching POSIX ERE.
     fn regex_method(
@@ -804,6 +804,9 @@ impl Emitter<'_> {
             radix_intrinsics::IntrinsicMirKind::Collection(
                 radix_types::MirCollectionOp::RegexFind,
             ) => radix_types::MirCollectionOp::RegexFind,
+            radix_intrinsics::IntrinsicMirKind::Collection(
+                radix_types::MirCollectionOp::RegexSplit,
+            ) => radix_types::MirCollectionOp::RegexSplit,
             _ => {
                 return Err(unsupported(
                     "regex operation requiring an unsupported matcher feature",
@@ -855,6 +858,22 @@ impl Emitter<'_> {
                 .with_effect(effect);
                 value.stored = Some(Ty::Opt(Inner::Match));
                 Ok(value)
+            }
+            radix_types::MirCollectionOp::RegexSplit => {
+                if entry.return_kind != radix_intrinsics::IntrinsicReturnKind::TextusArray {
+                    return Err(unsupported("regex split return type"));
+                }
+                self.need_class(Ty::List(Elem::Text));
+                self.support.need(Helper::List(Elem::Text, ListOp::New));
+                self.support.need(Helper::List(Elem::Text, ListOp::Push));
+                Ok(Operand::new(
+                    wrap(
+                        &prelude,
+                        &format!("faber_regex_split(faber_a, {pattern}, {text})"),
+                    ),
+                    Value::List(Elem::Text),
+                )
+                .with_effect(effect))
             }
             _ => Err(unsupported(
                 "regex operation requiring an unsupported matcher feature",

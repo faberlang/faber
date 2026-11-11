@@ -57,7 +57,7 @@ main {
 }
 
 #[test]
-fn regex_matching_and_match_text_emit_runtime_calls() {
+fn regex_matching_finding_and_split_emit_runtime_calls() {
     let code = program(
         "regex_matching.fab",
         &inline(
@@ -66,20 +66,24 @@ fn regex_matching_and_match_text_emit_runtime_calls() {
     print digits.matches("order 42")
     let _ found ← digits.find("order 42")
     print found!.text()
+    let list<string> pieces ← digits.split("order 42")
+    print pieces
 }"#,
         ),
     );
     assert!(code.contains("faber_regex_matches("), "{code}");
     assert!(code.contains("faber_regex_find(faber_a,"), "{code}");
+    assert!(code.contains("faber_regex_split(faber_a,"), "{code}");
 }
 
 #[test]
 fn unsupported_regex_methods_remain_refused_by_name() {
     let construct = "regex operation requiring an unsupported matcher feature";
-    for (name, source) in [(
-        "regex_split.fab",
-        "main { let list<string> pieces ← regex /,/.split(\"a,b\") }",
-    )] {
-        assert_eq!(rejected_construct(name, source), construct);
-    }
+    assert_eq!(
+        rejected_construct(
+            "regex_replace.fab",
+            "main { let string replaced ← regex /,/.replace(\"a,b\", \"-\") }",
+        ),
+        construct
+    );
 }
