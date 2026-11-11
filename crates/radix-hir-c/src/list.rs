@@ -211,7 +211,7 @@ impl Emitter<'_> {
         elements: &[HirArrayElement],
     ) -> Result<Operand, CodegenError> {
         let elem = self.list_elem(expr)?;
-        self.list_literal_with_elem(expr, elements, elem)
+        self.list_literal_with_elem(expr, elements, elem, false)
     }
 
     /// Build a literal with the destination element representation supplied by an ascription.
@@ -222,10 +222,11 @@ impl Emitter<'_> {
         expr: &HirExpression,
         elements: &[HirArrayElement],
         elem: Elem,
+        force_growable: bool,
     ) -> Result<Operand, CodegenError> {
         if elements.is_empty() {
             self.support.need(Helper::List(elem, ListOp::New));
-            let text = if self.is_fixed(expr) {
+            let text = if !force_growable && self.is_fixed(expr) {
                 let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
                 let Some(capacity) = capacity else {
                     return Err(unsupported("bounded list with a capacity not known here"));
@@ -265,7 +266,7 @@ impl Emitter<'_> {
         // length: the spare cells hold typed zero and a later push may grow to
         // `N`. An inferred literal's capacity is its own length, and a list
         // with no capacity is the growable carrier.
-        let capacity = if self.is_fixed(expr) {
+        let capacity = if !force_growable && self.is_fixed(expr) {
             expr.ty.and_then(|ty| self.list_capacity(ty))
         } else {
             None
@@ -277,7 +278,7 @@ impl Emitter<'_> {
                 count = operands.len(),
                 t = self.elem_c_type(elem)?,
             ),
-            None if self.is_fixed(expr) => format!(
+            None if !force_growable && self.is_fixed(expr) => format!(
                 "faber_list_{n}_of_fixed(faber_a, {count}, ({t}[]){{{items}}})",
                 n = self.elem_suffix(elem)?,
                 count = operands.len(),

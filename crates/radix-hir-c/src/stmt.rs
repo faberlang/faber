@@ -259,11 +259,7 @@ impl Emitter<'_> {
         };
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
-                let before = self.unbounded_literals;
-                self.unbounded_literals = before || !self.is_bounded_type(ty);
-                let value = self.list_literal_with_elem(init, elements, elem);
-                self.unbounded_literals = before;
-                value?
+                self.list_literal_with_elem(init, elements, elem, !self.is_bounded_type(ty))?
             } else {
                 self.expr(init)?
             };

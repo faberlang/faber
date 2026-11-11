@@ -683,10 +683,12 @@ impl Emitter<'_> {
                 return self.vector_literal(elements, element, width);
             }
             if let Ty::List(elem) = class {
-                let before = self.unbounded_literals;
-                self.unbounded_literals = before || !self.is_bounded_type(target);
-                let value = self.list_literal_with_elem(source, elements, elem);
-                self.unbounded_literals = before;
+                let value = self.list_literal_with_elem(
+                    source,
+                    elements,
+                    elem,
+                    !self.is_bounded_type(target),
+                );
                 return value;
             }
         }
