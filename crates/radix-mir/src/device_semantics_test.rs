@@ -72,6 +72,70 @@ fn identical_order_hazards_from_distinct_callers_keep_separate_scopes() {
 }
 
 #[test]
+fn context_free_regions_honor_compatible_orders_from_multiple_callers() {
+    let launches = [LaunchId(1), LaunchId(2), LaunchId(3)];
+    let semantics = DeviceSemantics {
+        roots: launches.to_vec(),
+        ordering_dependencies: vec![
+            LaunchOrderDependency {
+                caller: MirFunctionId(10),
+                before: LaunchId(3),
+                after: LaunchId(2),
+            },
+            LaunchOrderDependency {
+                caller: MirFunctionId(11),
+                before: LaunchId(2),
+                after: LaunchId(1),
+            },
+        ],
+        ..DeviceSemantics::default()
+    };
+    let regions = semantics.derive_prepared_regions(&launches);
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].launches, [LaunchId(3), LaunchId(2), LaunchId(1)]);
+    semantics
+        .validate_regions(&launches, &regions)
+        .expect("compatible caller orders can share a context-free schedule");
+    let reversed = vec![PreparedRegion {
+        id: RegionId(0),
+        launches: launches.to_vec(),
+    }];
+    assert!(matches!(
+        semantics.validate_regions(&launches, &reversed),
+        Err(DeviceProgramError::RegionOrderViolation { .. })
+    ));
+}
+
+#[test]
+fn caller_regions_reject_a_mixed_value_and_host_order_cycle() {
+    let launches = [LaunchId(1), LaunchId(2)];
+    let caller = MirFunctionId(10);
+    let edge = DependencyEdge {
+        producer: LaunchId(2),
+        consumer: LaunchId(1),
+        buffer: BufferId(1),
+        version: 1,
+    };
+    let semantics = DeviceSemantics {
+        dependencies: vec![edge],
+        ordering_dependencies: vec![LaunchOrderDependency {
+            caller,
+            before: LaunchId(1),
+            after: LaunchId(2),
+        }],
+        ..DeviceSemantics::default()
+    };
+    let regions = semantics.derive_prepared_regions_for_caller(caller, &launches);
+    assert!(
+        matches!(
+            semantics.validate_regions_for_caller(caller, &launches, &regions),
+            Err(DeviceProgramError::RegionValueOrderViolation { edge: actual }) if actual == edge
+        ),
+        "cyclic residue cannot pass by checking only its satisfied host-order edge"
+    );
+}
+
+#[test]
 fn same_name_same_shape_values_with_distinct_origins_do_not_alias() {
     // Two unrelated values with the SAME name and SAME shape but different
     // carried origins are distinct: identity is by origin, never by name or

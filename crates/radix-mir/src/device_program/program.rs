@@ -289,17 +289,18 @@ impl DeviceProgram {
         // Access, initialization, observation lifetime, and output coverage are independent
         // declarations; a writable role is not evidence for any of the other obligations.
         self.validate_resource_axes(semantics)?;
-        // Region derivation must respect real dependency connectivity and readback boundaries,
-        // rather than inventing groups from adjacent kernel declarations.
-        let regions = semantics.derive_prepared_regions(&launches);
-        semantics.validate_regions(&launches, &regions)?;
         // Host-order hazards retain their caller identity. A union of individually valid host
         // schedules may cycle, so validate the region order separately in every caller scope.
+        // The flat launch vector is an inventory, not an execution schedule for that union.
         let callers: std::collections::BTreeSet<_> = semantics
             .ordering_dependencies
             .iter()
             .map(|edge| edge.caller)
             .collect();
+        if callers.is_empty() {
+            let regions = semantics.derive_prepared_regions(&launches);
+            semantics.validate_regions(&launches, &regions)?;
+        }
         for caller in callers {
             let scoped = semantics.derive_prepared_regions_for_caller(caller, &launches);
             semantics.validate_regions_for_caller(caller, &launches, &scoped)?;

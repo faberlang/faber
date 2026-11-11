@@ -453,6 +453,11 @@ pub enum DeviceProgramError {
     ///
     /// - `region`: Prepared-region ID whose launch members do not form one connected group.
     RegionMembersDisconnected { region: RegionId },
+    /// A prepared schedule places a value consumer before its producer.
+    RegionValueOrderViolation {
+        /// Value-flow edge whose precedence is reversed.
+        edge: DependencyEdge,
+    },
     /// A prepared schedule violates a retained host-call order hazard.
     RegionOrderViolation {
         /// Host function whose call-site order establishes the precedence.
@@ -780,6 +785,11 @@ impl fmt::Display for DeviceProgramError {
             Self::RegionMembersDisconnected { region } => write!(
                 f,
                 "prepared submission region {region} has members that are not path-connected through the carried dependency graph — a candidate group spanning disconnected launches fails closed (prepared submission regions rule 1)"
+            ),
+            Self::RegionValueOrderViolation { edge } => write!(
+                f,
+                "prepared region order places consumer {} before value producer {}",
+                edge.consumer, edge.producer
             ),
             Self::RegionOrderViolation {
                 caller,

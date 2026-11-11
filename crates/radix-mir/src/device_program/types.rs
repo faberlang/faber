@@ -608,11 +608,11 @@ pub struct DeviceProgram {
     /// Kernel declarations in stable declaration order; must be nonempty for base validation.
     /// Unlaunched declarations are permitted and still checked for resource consistency.
     pub kernels: Vec<KernelUnit>,
-    /// Launch occurrences; the constructor provides a stable order satisfying value-flow and
-    /// compatible host-order precedences. If caller-scoped order facts form a cycle when unioned,
-    /// it deterministically linearizes an acyclic subset. Base validation requires a nonempty list
-    /// with unique IDs and in-range kernel indices. The semantic dependency graph is separate;
-    /// row adjacency never implies a dependency.
+    /// Launch occurrences; the constructor provides a stable order satisfying value-flow and,
+    /// when there is one caller scope, its host-order precedences. Multiple callers' independent
+    /// schedules must be derived from their scoped semantic dependencies, not this flat inventory.
+    /// Base validation requires a nonempty list with unique IDs and in-range kernel indices.
+    /// Row adjacency never implies a dependency.
     pub launches: Vec<LaunchUnit>,
     /// Program execution-lifetime regime.
     pub lifetime: DeviceProgramLifetime,

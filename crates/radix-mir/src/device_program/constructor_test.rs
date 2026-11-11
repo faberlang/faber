@@ -1727,7 +1727,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
     assert_eq!(
         launches.iter().map(|launch| launch.id).collect::<Vec<_>>(),
         vec![LaunchId(1), LaunchId(2), LaunchId(3)],
-        "the linear launch vector uses a deterministic acyclic subset"
+        "the flat launch inventory is not any caller's execution schedule"
     );
     let semantics = DeviceSemantics {
         roots: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
@@ -1743,7 +1743,7 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
             id: crate::device_program::RegionId(0),
             launches: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
         }],
-        "the order-only cycle still connects the three launches into a usable region"
+        "the cyclic union retains connectivity, but is not a usable execution schedule"
     );
     for (caller, scope_launches, expected) in [
         (
@@ -1788,9 +1788,19 @@ fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
         )
     ));
     let regions = semantics.derive_prepared_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)]);
-    semantics
-        .validate_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)], &regions)
-        .expect("context-free partition validates; each execution schedule is validated by caller scope");
+    assert!(
+        matches!(
+            semantics.validate_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)], &regions),
+            Err(
+                crate::device_program::DeviceProgramError::RegionOrderViolation {
+                    caller: MirFunctionId(12),
+                    before: LaunchId(3),
+                    after: LaunchId(1),
+                }
+            )
+        ),
+        "the context-free union must not pass as an execution schedule by dropping h's order"
+    );
 }
 
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`

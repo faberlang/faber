@@ -1896,15 +1896,13 @@ fn value_origin(
 /// cannot produce that read's value and adds no value-flow edge; a corresponding host-order
 /// constraint still preserves the read before the overwrite. Missing host evidence leaves the
 /// candidate value flow in place. Opposing order within one caller prevents that caller's
-/// unopposed-order witness, while a separate caller can supply its own witness. Host-order edges
-/// that would close a cycle after unioning distinct callers remain semantic order facts but are
-/// omitted from this single serialized launch ordering.
+/// unopposed-order witness, while a separate caller can supply its own witness. Orders from
+/// multiple callers remain scoped semantic facts, not a single flat launch schedule.
 ///
 /// # Errors
-/// A cycle in retained value-flow edges fails closed; host-order-only union cycles are resolved by
-/// omitting the edge that would close the serialized launch-order cycle. Return a raw cycle for the
-/// caller to turn into a [`DependencyCycleWitness`]. This does not mean that the source host loop
-/// cannot terminate.
+/// A cycle in retained precedences fails closed. Orders from distinct callers are validated in
+/// their own region scopes rather than unioned here. Return a raw cycle for the caller to turn
+/// into a [`DependencyCycleWitness`]. This does not mean that a source host loop cannot terminate.
 pub(super) fn dependency_ordered_launches(
     program: &DeviceProgram,
     excluded_buffers: &[BufferId],
@@ -1939,9 +1937,7 @@ pub(super) fn dependency_ordered_launches(
         .collect();
     if caller_scopes.len() <= 1 {
         for dependency in &host_order_dependencies {
-            if !ordering_path_exists(&ordering_edges, dependency.after, dependency.before) {
-                ordering_edges.insert((dependency.before, dependency.after));
-            }
+            ordering_edges.insert((dependency.before, dependency.after));
         }
     }
     let mut indegree: BTreeMap<LaunchId, usize> = BTreeMap::new();
@@ -2031,29 +2027,6 @@ pub(super) fn retained_host_order_dependencies(
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-/// Whether `from` can already reach `to` in the linear launch-order constraints.
-fn ordering_path_exists(
-    edges: &BTreeSet<(LaunchId, LaunchId)>,
-    from: LaunchId,
-    to: LaunchId,
-) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![from];
-    while let Some(current) = pending.pop() {
-        if current == to {
-            return true;
-        }
-        if seen.insert(current) {
-            pending.extend(
-                edges
-                    .iter()
-                    .filter_map(|&(producer, consumer)| (producer == current).then_some(consumer)),
-            );
-        }
-    }
-    false
 }
 
 /// Return directed candidate pairs for host ordering, indexed by buffer identity.
