@@ -1853,15 +1853,28 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
     );
     assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
     assert!(
-        refusal
-            .stderr
-            .contains("shader function `bad` was not admitted to the device"),
+        has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
         "{refusal:?}"
     );
+
+    // The subprocess exposes rendered stderr only. Pin the refusal contract through its
+    // structured producer arguments, not through renderer prose.
+    let reason = faber_cli::engine_route::HostFallback::KernelHostDeclined(
+        "shader function `bad` was not admitted to the device: kernel `bad` has no device kernel: device function body stores to more than one output parameter in subchain 0 of 1 and cannot decompose (a subchain kernel has one output parameter)".to_owned(),
+    );
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
+    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostic.issue(), Some("refused"));
     assert!(
-        refusal.stderr.contains("more than one output parameter"),
-        "{refusal:?}"
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| { arg.name == "detail" && arg.value == reason.detail() })
     );
+    assert!(diagnostic.args.iter().any(|arg| {
+        arg.name == faber_cli::exit_status::CLASS_ARG
+            && arg.value == faber_cli::exit_status::CLASS_UNAVAILABLE
+    }));
 }
 
 /// A generic kernel whose body writes with `⇇` and lives in another module of the package is
