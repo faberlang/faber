@@ -61,6 +61,14 @@ static faber_text regex_test_replacer(faber_arena *arena, void *environment,
     return faber_match_named(arena, match->regex, match, "val");
 }
 
+static faber_text regex_counting_replacer(faber_arena *arena, void *environment,
+                                          faber_match *match) {
+    int *count = environment;
+    (void)match;
+    ++*count;
+    return faber_text_make(arena, "-", 1, 1);
+}
+
 int main(int argc, char **argv) {
     faber_arena arena = {0};
     char buffer[41];
@@ -493,15 +501,24 @@ int main(int argc, char **argv) {
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=(?P<val>[0-9]+)", "");
         faber_regex *disjoint_alternatives = faber_regex_literal(&arena, "(a)|(b)", "");
+        faber_regex *stars = faber_regex_literal(&arena, "a*", "");
+        int callback_count = 0;
         faber_text replaced = faber_regex_replace(&arena, literal, "ab cd", "$1");
         faber_text disjoint = faber_regex_replace(&arena, disjoint_alternatives, "ab", "x");
         faber_text empties = faber_regex_replace(&arena, empty, "ab", "-");
+        faber_text terminal = faber_regex_replace(&arena, stars, "aa", "-");
         faber_text closure = faber_regex_replace_each(
             &arena, named, "x=1 yy=22",
             (faber_fn){(void (*)(void))regex_test_replacer, NULL});
+        faber_text terminal_closure = faber_regex_replace_each(
+            &arena, stars, "aa",
+            (faber_fn){(void (*)(void))regex_counting_replacer, &callback_count});
         check_text("regex literal replacement", replaced, "$1 $1");
         check_text("regex disjoint alternatives remain supported", disjoint, "xx");
         check_text("regex empty replacement", empties, "-a-b-");
+        check_text("regex terminal empty replacement suppression", terminal, "-");
+        check_text("regex callback terminal empty replacement suppression", terminal_closure, "-");
+        check_int("regex callback terminal empty invocation suppression", callback_count, 1);
         check_text("regex callback and named captures", closure, "1 22");
     }
 

@@ -1200,7 +1200,8 @@ static inline faber_text faber_regex_replace(faber_arena *arena, const faber_reg
         }
         start = search + (size_t)groups[0].rm_so;
         end = search + (size_t)groups[0].rm_eo;
-        if (start == end && previous_nonempty && start < length) {
+        if (start == end && previous_nonempty) {
+            if (start == length) break;
             search = start + faber_utf8_step((const unsigned char *)input + start);
             previous_nonempty = false;
             continue;
@@ -1253,7 +1254,8 @@ static inline faber_text faber_regex_replace_each(faber_arena *arena, const fabe
         }
         start = search + (size_t)groups[0].rm_so;
         end = search + (size_t)groups[0].rm_eo;
-        if (start == end && previous_nonempty && start < length) {
+        if (start == end && previous_nonempty) {
+            if (start == length) break;
             search = start + faber_utf8_step((const unsigned char *)input + start);
             previous_nonempty = false;
             continue;
