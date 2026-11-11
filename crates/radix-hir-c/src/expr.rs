@@ -2238,7 +2238,7 @@ impl Emitter<'_> {
             // `|de ad be ef|`: a byte-buffer literal. The front end already
             // validated the hex payload, so the bytes decode here and are
             // stored faithfully as a fresh byte list.
-            HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
+            HirLiteral::Octeti(symbol) => self.bytes_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
             HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
