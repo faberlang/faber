@@ -2584,27 +2584,68 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
                 Ok((bits, tag, failure))
             }
-            Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Littera) => {
+            Type::Primitive(Primitive::Textus) => {
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, bits) = payload(self, text_tag)?;
-                // A character has no empty default, so it fails when absent under both
-                // policies; text takes an empty text handle under the valor policy.
-                let character = matches!(
-                    resolve(self.state.input.types, field_ty),
-                    Type::Primitive(Primitive::Littera),
-                );
+                // A missing text takes an empty default under the valor policy.
                 let empty = self.text_literal(b"")?;
                 let empty = self.element_bits_unpinned(empty, Rep::Text);
-                let bits = if character || json_origin {
+                let bits = if json_origin {
                     bits
                 } else {
                     self.builder.ins().select(absent, empty, bits)
                 };
                 let mut failure = wrong_kind(self, present);
-                if character || json_origin {
+                if json_origin {
                     failure = self.builder.ins().bor(absent, failure);
                 }
                 Ok((bits, text_tag, failure))
+            }
+            Type::Primitive(Primitive::Ascii) => {
+                let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                let (present, payload_bits) = payload(self, text_tag)?;
+                let empty = self.text_literal(b"")?;
+                let empty = self.element_bits_unpinned(empty, Rep::Text);
+                // Runtime text handles are valid UTF-8. Encoding then requesting strict ASCII
+                // decoding rejects every non-ASCII scalar without inspecting only the first one.
+                // Substitute a valid empty handle before the calls on absent/wrong-kind fields.
+                let bits = self.builder.ins().select(present, payload_bits, empty);
+                let width = self.builder.ins().iconst(types::I32, 8);
+                let encoded = self
+                    .call_runtime(&abi::TEXT_ENCODE, &[bits, width])?
+                    .ok_or_else(|| Decline::new("struct ascii encoding result"))?;
+                let mode = self.builder.ins().iconst(types::I32, 1);
+                let decoded = self
+                    .call_runtime(&abi::LIST_DECODE, &[encoded, mode])?
+                    .ok_or_else(|| Decline::new("struct ascii validation result"))?;
+                let invalid = self.builder.ins().icmp(IntCC::Equal, decoded, zero_bits);
+                let invalid = self.builder.ins().band(invalid, present);
+                let mut failure = wrong_kind(self, present);
+                failure = self.builder.ins().bor(failure, invalid);
+                if json_origin {
+                    failure = self.builder.ins().bor(absent, failure);
+                }
+                Ok((bits, text_tag, failure))
+            }
+            Type::Primitive(Primitive::Littera) => {
+                let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                let (present, payload_bits) = payload(self, text_tag)?;
+                let empty = self.text_literal(b"")?;
+                let empty = self.element_bits_unpinned(empty, Rep::Text);
+                // `char_from_text` dereferences its argument, so never pass the null payload from
+                // an absent entry or the payload bits of a wrong-kind box.
+                let bits = self.builder.ins().select(present, payload_bits, empty);
+                let checked = self
+                    .call_runtime(&abi::CHAR_FROM_TEXT, &[bits])?
+                    .ok_or_else(|| Decline::new("struct character validation result"))?;
+                let invalid = self.builder.ins().icmp(IntCC::Equal, checked, zero_bits);
+                let invalid = self.builder.ins().band(invalid, present);
+                let mut failure = wrong_kind(self, present);
+                failure = self.builder.ins().bor(failure, invalid);
+                // A character has no empty default, and is missing under both policies.
+                failure = self.builder.ins().bor(absent, failure);
+                let char_tag = self.builder.ins().iconst(types::I32, abi::TAG_CHAR);
+                Ok((bits, char_tag, failure))
             }
             Type::Struct(inner) => {
                 let inner = *inner;

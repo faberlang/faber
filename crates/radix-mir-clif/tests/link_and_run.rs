@@ -224,6 +224,16 @@ fn block(id: u32, statements: Vec<MirStatement>, kind: MirTerminatorKind) -> Mir
     }
 }
 
+fn local(id: u32, ty: MirType) -> MirLocal {
+    MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    }
+}
+
 fn temp(id: u32, ty: MirType) -> MirTemp {
     MirTemp {
         id: MirTempId(id),
@@ -2333,4 +2343,131 @@ fn host_tensor_object_prints_dense_cells() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
         assert!(output.stderr.is_empty(), "{name}: {output:?}");
     }
+}
+
+/// JSON struct extraction must apply the target field's scalar invariants, not just its box tag.
+/// Invalid ASCII and character payloads take the conversion recovery; valid non-ASCII
+/// single-scalar characters remain accepted.
+#[test]
+fn json_struct_decode_validates_ascii_and_character_fields() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let json = MirType::semantic(types.primitive(Primitive::Json));
+    let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
+    let character = MirType::semantic(types.primitive(Primitive::Littera));
+    let definition = DefId(73);
+    let record = MirType::semantic(types.intern(Type::Struct(definition)));
+    let mut interner = Interner::new();
+    let ascii_field = interner.intern("ascii");
+    let character_field = interner.intern("character");
+    let fallback_ascii = interner.intern("fallback");
+    let fallback_character = interner.intern("!");
+
+    let cases = [("Plain", "é"), ("é", "x"), ("A", ""), ("A", "ab")];
+    let mut locals = vec![local(0, record)];
+    let mut statements = vec![statement(MirStatementKind::Construct {
+        destination: MirPlace::local(MirLocalId(0)),
+        aggregate: MirAggregate {
+            kind: MirAggregateKind::Struct(definition),
+            ty: record,
+            fields: MirAggregateFields::Named(vec![
+                MirNamedOperand {
+                    name: ascii_field,
+                    value: MirOperand::Constant(MirConstant::Ascii(fallback_ascii)),
+                },
+                MirNamedOperand {
+                    name: character_field,
+                    value: MirOperand::Constant(MirConstant::String(fallback_character)),
+                },
+            ]),
+        },
+    })];
+
+    for (index, (ascii_value, character_value)) in cases.into_iter().enumerate() {
+        let input_id = u32::try_from(index * 2 + 1).expect("local id");
+        let output_id = input_id + 1;
+        let input = MirLocalId(input_id);
+        let output = MirLocalId(output_id);
+        locals.push(local(input_id, json));
+        locals.push(local(output_id, record));
+
+        let ascii_key = interner.intern("ascii");
+        let character_key = interner.intern("character");
+        let ascii_value = interner.intern(ascii_value);
+        let character_value = interner.intern(character_value);
+        statements.push(statement(MirStatementKind::Construct {
+            destination: MirPlace::local(input),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: json,
+                fields: MirAggregateFields::Keyed(vec![
+                    MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(ascii_key)),
+                        value: MirOperand::Constant(MirConstant::String(ascii_value)),
+                    },
+                    MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(character_key)),
+                        value: MirOperand::Constant(MirConstant::String(character_value)),
+                    },
+                ]),
+            },
+        }));
+        statements.push(statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(output)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: json,
+                    target_ty: record,
+                    params: Vec::new(),
+                    recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(input))],
+                return_ty: record,
+            },
+        }));
+        for field in [ascii_field, character_field] {
+            statements.push(nota(
+                MirOperand::Place(MirPlace {
+                    base: MirPlaceBase::Local(output),
+                    projections: vec![MirProjection::Field(field)],
+                }),
+                vacuum,
+            ));
+        }
+    }
+    program.functions[1].locals = locals;
+    program.functions[1].blocks[0].statements.extend(statements);
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs
+        .order
+        .insert(definition, vec![ascii_field, character_field]);
+    structs.fields.insert(
+        definition,
+        [(ascii_field, ascii), (character_field, character)]
+            .into_iter()
+            .collect(),
+    );
+    structs.names.insert(definition, "ScalarFields".to_owned());
+
+    let output = build_and_run_with_structs(
+        "json-scalar-fields",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        output.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3628800\n1.5\ntrue\nPlain\né\nfallback\n!\nfallback\n!\nfallback\n!\n",
+    );
 }
