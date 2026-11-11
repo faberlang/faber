@@ -486,13 +486,13 @@ pub struct LaunchId(pub u32);
 
 /// One launch occurrence selecting a kernel declaration by index.
 ///
-/// The constructor orders launch rows over retained value-flow and host-order precedences. If
-/// caller-scoped host orders form a cycle when unioned, the serialized list uses a deterministic
-/// acyclic subset; its enumeration is not the graph: adjacency does not create an edge, and
-/// independent launches need no relative execution order. Precedences live in
-/// `crate::device_semantics::DeviceSemantics`; registry writer/reader pairs are only candidates.
-/// Base program validation checks indices and unique IDs, not graph ordering. Each occurrence uses
-/// the selected [`KernelUnit`]'s static geometry.
+/// The constructor orders launch rows over retained value-flow precedences and, when there is one
+/// caller scope, its host-order precedences. Different callers may have incompatible local orders;
+/// their facts remain separately available in `DeviceSemantics`, and scoped region/scheduling
+/// consumers must select the relevant caller. Enumeration is not itself a dependency graph:
+/// adjacency never creates an edge. Registry writer/reader pairs are candidates only. Base program
+/// validation checks indices and unique IDs, not graph ordering. Each occurrence uses the selected
+/// [`KernelUnit`]'s static geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchUnit {
     /// Program-unique launch id.
@@ -614,11 +614,11 @@ pub struct DeviceProgram {
     /// Kernel declarations in stable declaration order; must be nonempty for base validation.
     /// Unlaunched declarations are permitted and still checked for resource consistency.
     pub kernels: Vec<KernelUnit>,
-    /// Launch occurrences; the constructor provides a stable order satisfying value-flow and
-    /// compatible host-order precedences. If caller-scoped order facts form a cycle when unioned,
-    /// it deterministically linearizes an acyclic subset. Base validation requires a nonempty list
-    /// with unique IDs and in-range kernel indices. The semantic dependency graph is separate;
-    /// row adjacency never implies a dependency.
+    /// Launch occurrences; the constructor provides a stable order satisfying value-flow and,
+    /// when there is one caller scope, its host-order precedences. Multiple callers' independent
+    /// schedules must be derived from their scoped semantic dependencies, not this flat inventory.
+    /// Base validation requires a nonempty list with unique IDs and in-range kernel indices.
+    /// Row adjacency never implies a dependency.
     pub launches: Vec<LaunchUnit>,
     /// Program execution-lifetime regime.
     pub lifetime: DeviceProgramLifetime,
