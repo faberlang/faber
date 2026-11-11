@@ -900,6 +900,10 @@ mod namespace_type_arg_link_tests;
 mod imported_failable_call_tests;
 
 #[cfg(test)]
+#[path = "imported_function_value_test.rs"]
+mod imported_function_value_tests;
+
+#[cfg(test)]
 #[path = "imported_optional_default_test.rs"]
 mod imported_optional_default_tests;
 

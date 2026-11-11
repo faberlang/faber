@@ -318,6 +318,24 @@ incipit { nota mod.later("x") }"#,
 }
 
 #[test]
+fn namespace_function_used_as_a_value_keeps_its_imported_signature() {
+    let result = analyze_import(
+        r#"importa ex "./mod" mod
+functio apply((textus) → textus f) → textus {
+    redde f("x")
+}
+incipit { nota apply(mod.now) }"#,
+        Vec::new(),
+    );
+    assert!(
+        result.is_ok(),
+        "namespace function value should typecheck: {:?}",
+        result.diagnostics
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+}
+
+#[test]
 fn namespace_function_used_as_a_value_is_refused() {
     let result = analyze_import(
         r#"importa ex "./mod" mod
