@@ -49,6 +49,34 @@ fn assert_invalid_comment_placement(result: &crate::ParseResult, comment_text: &
 // ── Invalid positions ──
 
 #[test]
+fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
+    use radix_syntax::{ClausuraBody, ExprKind, StmtKind, Trivia};
+
+    let source = "sit _ f ← textus.mappata(textus s → numerus ⇥ ParseError ∴ fac { redde 0 }\n# handler comment\ncape err { redde 0 })";
+    let result = parse_source(source);
+    assert!(result.success(), "{:?}", result.errors);
+    assert_eq!(invalid_placement_count(&result), 0);
+
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected closure binding");
+    };
+    let ExprKind::Call(call) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected mapper call");
+    };
+    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+        panic!("expected closure argument");
+    };
+    let ClausuraBody::Fac(fac) = &closure.body else {
+        panic!("expected fac closure body");
+    };
+    let catch = fac.catch.as_ref().expect("catch continuation");
+    assert!(catch.leading_trivia.iter().any(
+        |item| matches!(item, Trivia::CommentLine(comment) if result.interner.resolve(comment.text) == " handler comment")
+    ));
+}
+
+#[test]
 fn comment_between_annotations_is_invalid() {
     let source = "@ publica\n# between\n@ cli \"tool\"\nfunctio f() → vacuum { }\n";
     let result = parse_source(source);

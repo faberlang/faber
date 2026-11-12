@@ -1,8 +1,6 @@
-//! `faber format` keeps the blank lines the author wrote between statements and
-//! between top-level items, collapses a run of them to one, and writes none at
-//! the start of a block, at the start of the program, or before a closing brace.
-//! A run of blank lines before a comment also collapses to one; blank lines
-//! after the final comment of a run stay as written.
+//! `faber format` collapses authored runs of blank lines, adds exactly one empty line around
+//! block statements and nested declarations, and writes none at block edges. Continuations remain
+//! attached to their block, with a leading comment owning the separator above the comment.
 //!
 //! These run the exact in-process canonical pipeline (`format_session` +
 //! `reemit_faber` + `formatted_source_for_write`), so they need no built binary.
@@ -76,6 +74,84 @@ main {
     print add(x, y)
 }
 ";
+
+#[test]
+fn block_statements_gain_one_empty_line_on_each_sibling_edge() {
+    let source = "main {\n    let int start ← 0\n    if true { print 1 }\n    print 2\n    while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 } while false\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
+    let expected = "main {\n    let int start ← 0\n\n    if true {\n        print 1\n    }\n\n    print 2\n\n    while false {\n        print 3\n    }\n\n    for range 0 ‥ 0 let i {\n        print i\n    }\n\n    do {\n        print 4\n    } while false\n\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n\n    print 8\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn consecutive_block_statements_have_exactly_one_separator() {
+    let source = "main {\n    if true { print 1 }\n\n\n    if false { print 2 }\n    do { print 3 } while false\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n\n    do {\n        print 3\n    } while false\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn comments_belong_to_blocks_and_the_separator_moves_above_them() {
+    let source = "main {\n    let int start ← 0\n\n\n    # leading conditional comment\n\n    if true { print 1 }\n    print 2\n}\n";
+    let expected = "main {\n    let int start ← 0\n\n    # leading conditional comment\n    if true {\n        print 1\n    }\n\n    print 2\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() {
+    let source = "main {\n    if true { print 1 }\n    elif false { print 2 }\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 } while false\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n\n    do {\n        print 5\n    } while false\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+
+    let commented = "main {\n    let int start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 } while false\n}\n";
+    let formatted = format_idempotent(commented);
+    assert!(
+        formatted.contains("    }\n\n    # elif continuation comment\n    elif false {"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("    }\n\n    # else continuation comment\n    else {"),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn comments_on_catch_and_do_while_continuations_stay_above_the_keyword() {
+    let source = "main {\n    do { print 1 }\n    # catch continuation comment\n    catch err { print err }\n    if true { print 3 }\n    # conditional catch comment\n    catch caught { print caught }\n    do { print 2 }\n    # do-while continuation comment\n    while false\n}\n";
+    let expected = "main {\n    do {\n        print 1\n    }\n\n    # catch continuation comment\n    catch err {\n        print err\n    }\n\n    if true {\n        print 3\n    }\n\n    # conditional catch comment\n    catch caught {\n        print caught\n    }\n\n    do {\n        print 2\n    }\n\n    # do-while continuation comment\n    while false\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn match_statements_are_blocks_but_value_conditionals_stay_inline() {
+    let source = "union Choice {\n    A {\n        int n\n    },\n    B\n}\n\nmain {\n    let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {\n        case A let n { print n }\n        case B { print 2 }\n    }\n    let int number ← true ✓ 1 ✗ 2\n    print number\n}\n";
+    let formatted = format_idempotent(source);
+    assert!(
+        formatted.contains("let Choice first ← variant A { n = 1 } ∷ Choice\n\n    match first {"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("}\n\n    let int number ← true ✓ 1 ✗ 2"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("let int number ← true ✓ 1 ✗ 2\n    print number"),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn nested_method_declarations_are_separated_without_block_edge_blanks() {
+    let source = "class Box {\n    mut int value = 0\n    fn first() → int { return self.value }\n    fn second() → int { return self.value }\n}\n";
+    let expected = "class Box {\n    mut int value = 0\n\n    fn first() → int {\n        return self.value\n    }\n\n    fn second() → int {\n        return self.value\n    }\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn ordinary_statement_spacing_is_only_collapsed_not_inserted() {
+    let source = "main {\n    let int a ← 1\n\n\n    let int b ← 2\n    print a + b\n}\n";
+    let expected = "main {\n    let int a ← 1\n\n    let int b ← 2\n    print a + b\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
 
 #[test]
 fn authored_blank_lines_survive_and_runs_collapse_to_one() {

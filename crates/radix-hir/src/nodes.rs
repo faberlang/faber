@@ -3184,6 +3184,10 @@ pub enum HirTriviaOwnerKind {
 
     /// The file's `regio` declaration (module doc owner).
     Region,
+
+    /// Trivia attached to a continuation keyword (`elif` / `else`, `catch`, or do-while `while`)
+    /// rather than to its preceding body or following branch.
+    Continuation,
 }
 
 /// Back-reference from a presentation owner to the semantic node it annotates.

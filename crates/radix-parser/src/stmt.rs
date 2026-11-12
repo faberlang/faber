@@ -743,7 +743,9 @@ impl Parser {
         let body = self.parse_block()?;
         let catch = self.try_parse_cape_stmt()?;
 
-        let while_ = if self.eat_keyword_ident(TokenKind::Dum) {
+        let (while_leading_trivia, while_) = if self.check_keyword_ident(TokenKind::Dum) {
+            let leading_trivia = self.parse_leading_trivia();
+            self.expect_keyword_ident(TokenKind::Dum)?;
             if !allow_while {
                 return Err(self.invalid_expression_error("closure_fac_body_dum"));
             }
@@ -759,15 +761,16 @@ impl Parser {
                 )
                 .with_arg("issue", "fac_cape_after_dum"));
             }
-            Some(Box::new(cond))
+            (leading_trivia, Some(Box::new(cond)))
         } else {
-            None
+            (Vec::new(), None)
         };
 
         Ok(FacStmt {
             modifier,
             body,
             catch,
+            while_leading_trivia,
             while_,
         })
     }
@@ -1442,9 +1445,11 @@ impl Parser {
     /// follows; once `cape` is consumed, a missing binding or braced body returns an error.
     /// The stored span starts at the binding, not at `cape`, and ends after the handler body.
     fn try_parse_cape_stmt(&mut self) -> Result<Option<CapeClause>, ParseError> {
-        if !self.eat_keyword_ident(TokenKind::Cape) {
+        if !self.check_keyword_ident(TokenKind::Cape) {
             return Ok(None);
         }
+        let leading_trivia = self.parse_leading_trivia();
+        self.expect_keyword_ident(TokenKind::Cape)?;
 
         let start = self.current_span();
         let binding = self.parse_ident()?;
@@ -1452,6 +1457,7 @@ impl Parser {
         let span = start.merge(self.previous_span());
 
         Ok(Some(CapeClause {
+            leading_trivia,
             binding,
             body,
             span,

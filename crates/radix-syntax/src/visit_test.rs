@@ -368,6 +368,7 @@ fn walk_si_walks_catch_binding_and_body() {
         cond: Box::new(lit_expr(0)),
         then: IfBody::Block(test_block()),
         catch: Some(CapeClause {
+            leading_trivia: vec![],
             binding: test_ident(1),
             body: test_block(),
             span: Span::new(0, 1),
@@ -611,10 +612,12 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
                 modifier: crate::FacModifier::None,
                 body: test_block(),
                 catch: Some(CapeClause {
+                    leading_trivia: vec![],
                     binding: test_ident(1),
                     body: test_block(),
                     span: Span::new(0, 1),
                 }),
+                while_leading_trivia: vec![],
                 while_: None,
             }),
         })),

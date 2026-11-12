@@ -100,7 +100,7 @@ Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 
 
 `fmir-bin` is not a build target. `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
-`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Formatting keeps the blank lines you wrote between statements (at any block depth) and between top-level items, and a run of several becomes one; it writes none right after an opening `{`, directly before a closing `}`, or at the start of the program. Blank lines before a comment are kept as written.
+`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one. The retracted `finally` form is not parsed.
 
 ## Package Style
 
