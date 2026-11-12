@@ -1020,16 +1020,6 @@ impl FunctionLower<'_, '_> {
                 let input = self.call_runtime(symbol, &[])?;
                 self.define_result(destination, input, Rep::Opt)
             }
-            MirIntrinsic::ReadAll => {
-                let ([], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("read_all shape"));
-                };
-                // Reading stdin is an observable host effect; deliver any pending device work
-                // before crossing into the runtime, as the MIR runner does.
-                self.device_barrier()?;
-                let text = self.call_runtime(&abi::READ_ALL, &[])?;
-                self.define_result(destination, text, Rep::Opt)
-            }
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {
                     return Err(Decline::new("diagnostic arity"));

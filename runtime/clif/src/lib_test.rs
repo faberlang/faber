@@ -308,7 +308,10 @@ fn read_all_preserves_every_byte_and_distinguishes_empty_input() {
         (&b"first\nsecond\n"[..], "first\nsecond\n"),
     ] {
         let mut input = std::io::Cursor::new(bytes);
-        assert_eq!(read_all_from(&mut input).unwrap().as_deref(), Some(expected));
+        assert_eq!(
+            read_all_from(&mut input).unwrap().as_deref(),
+            Some(expected)
+        );
     }
     let mut empty = std::io::Cursor::new(b"");
     assert_eq!(read_all_from(&mut empty).unwrap(), None);
