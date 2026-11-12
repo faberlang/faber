@@ -224,6 +224,8 @@ impl FunctionLower<'_, '_> {
             Ok(value)
         } else if have == Rep::Int && want == Rep::Dec {
             self.decimal_operand(value, have, true)
+        } else if have == Rep::Int && want == Rep::Float {
+            Ok(self.builder.ins().fcvt_from_sint(types::F64, value))
         } else if have == Rep::Int && want == Rep::Inf {
             self.inf_operand(value, have)
         } else if want == Rep::Opt && have != Rep::Unit {
