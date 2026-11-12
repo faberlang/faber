@@ -551,6 +551,7 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
+            HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
             HirExpressionKind::Array(elements) => {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
@@ -1095,7 +1096,7 @@ impl Emitter<'_> {
                 return Err(unsupported("named or spread argument"));
             }
             let class = classify(self.types, param.ty)?;
-            let shared = matches!(class, Ty::List(_) | Ty::Genus(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
                     return Err(unsupported(
@@ -1345,15 +1346,34 @@ impl Emitter<'_> {
                 if param.optional {
                     return Err(unsupported("imported function with an optional parameter"));
                 }
-                let class = match param.mode {
-                    radix_types::SemanticParamMode::Ref
-                    | radix_types::SemanticParamMode::MutRef => {
-                        crate::ty::classify_ref(self.types, param.ty)?.ok_or_else(|| {
-                            unsupported("borrowed parameter without a scalar class")
-                        })?
-                    }
-                    _ => classify(self.types, param.ty)?,
+                let borrowed = matches!(
+                    param.mode,
+                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
+                );
+                let pointee = if borrowed {
+                    crate::ty::classify_ref(self.types, param.ty)?
+                } else {
+                    None
                 };
+                let class = match pointee {
+                    Some(class) => class,
+                    None => classify(self.types, param.ty)?,
+                };
+                if borrowed
+                    && pointee.is_none()
+                    && !matches!(
+                        class,
+                        Ty::List(_)
+                            | Ty::Tensor(_)
+                            | Ty::Text
+                            | Ty::Regex
+                            | Ty::Match
+                            | Ty::Genus(_)
+                            | Ty::Opt(Inner::Genus(_))
+                    )
+                {
+                    return Err(unsupported("borrowed parameter without a scalar class"));
+                }
                 if crate::ty::mentions_genus(class) {
                     return Err(unsupported(
                         "imported function with a genus-typed parameter",
@@ -1361,10 +1381,7 @@ impl Emitter<'_> {
                 }
                 self.need_class(class);
                 params.push(class);
-                Ok(matches!(
-                    param.mode,
-                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
-                ))
+                Ok(pointee.is_some())
             })
             .collect::<Result<Vec<bool>, CodegenError>>()?;
         let ret = import
@@ -1526,7 +1543,7 @@ impl Emitter<'_> {
         expr: Option<&HirExpression>,
         marker: Option<radix_hir::HirArgMarker>,
     ) -> Result<Operand, CodegenError> {
-        let shared = matches!(param, Ty::List(_) | Ty::Genus(_));
+        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match marker {
             // Lists and genera already alias through their pointer representation; scalars
             // require a pointer parameter to expose the caller's cell. `copy_value` only
