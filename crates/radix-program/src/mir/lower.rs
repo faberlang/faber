@@ -2296,6 +2296,17 @@ fn remap_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Sym
     remap_optional_symbol(Some(symbol), source, target).unwrap_or(symbol)
 }
 
+/// Re-intern literal payload text (string, ascii, byte and regex contents, templates, string
+/// keys) byte for byte. Payloads are data, not identifiers, so they skip the NFKC normalization
+/// identifier interning applies (`…` would become `...`).
+///
+/// # Panics
+///
+/// Panics through `Interner::resolve` when `symbol` is outside `source`.
+fn remap_payload_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
+    target.intern_raw(source.resolve(symbol))
+}
+
 /// Copy an admitted initializer/default expression into a caller's symbol and type arenas.
 ///
 /// Preserve expression IDs and spans, import optional expression types, and recursively carry
@@ -2443,7 +2454,7 @@ fn transplant_expr(
                 )?);
             }
             HirExpressionKind::Scriptum(
-                remap_symbol(*template, source_interner, entry_interner),
+                remap_payload_symbol(*template, source_interner, entry_interner),
                 transplanted,
             )
         }
@@ -2503,7 +2514,7 @@ fn transplant_expr(
                                 ))
                             }
                             radix_module::hir::HirObjectKey::String(symbol) => {
-                                radix_module::hir::HirObjectKey::String(remap_symbol(
+                                radix_module::hir::HirObjectKey::String(remap_payload_symbol(
                                     *symbol,
                                     source_interner,
                                     entry_interner,
@@ -2693,20 +2704,26 @@ fn transplant_literal(
     entry_interner: &mut Interner,
 ) -> HirLiteral {
     match literal {
-        HirLiteral::String(symbol) => {
-            HirLiteral::String(remap_symbol(*symbol, source_interner, entry_interner))
-        }
-        HirLiteral::Ascii(symbol) => {
-            HirLiteral::Ascii(remap_symbol(*symbol, source_interner, entry_interner))
-        }
-        HirLiteral::Octeti(symbol) => {
-            HirLiteral::Octeti(remap_symbol(*symbol, source_interner, entry_interner))
-        }
+        HirLiteral::String(symbol) => HirLiteral::String(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Ascii(symbol) => HirLiteral::Ascii(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Octeti(symbol) => HirLiteral::Octeti(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
         HirLiteral::Regex(pattern, flags) => HirLiteral::Regex(
-            remap_symbol(*pattern, source_interner, entry_interner),
+            remap_payload_symbol(*pattern, source_interner, entry_interner),
             flags
                 .as_ref()
-                .map(|flags| remap_symbol(*flags, source_interner, entry_interner)),
+                .map(|flags| remap_payload_symbol(*flags, source_interner, entry_interner)),
         ),
         HirLiteral::Int(value) => HirLiteral::Int(*value),
         // Canonical integer digits are owned text, not an interner symbol.
