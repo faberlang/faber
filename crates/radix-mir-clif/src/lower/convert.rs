@@ -1414,9 +1414,10 @@ impl FunctionLower<'_, '_> {
     /// Unbox an open-data handle into a map variable, routing a tag mismatch as conversion failure.
     ///
     /// The caller must establish an open-data source and map destination. The payload tag is
-    /// checked, but key/value types are not checked per entry. A null source fails the tag test
-    /// and yields zero payload bits from `OPT_BITS_OR`; recovery or `raise` handles it just like
-    /// other tag mismatches, without dereferencing those bits as a map on the failed path.
+    /// checked, but key/value types are not checked per entry. `OPT_BITS_OR` returns payload bits
+    /// for every tag, so the bits are replaced with null unless the map tag matches before
+    /// `DYN_MAP` is called. A null source also supplies zero bits; recovery or `raise` handles
+    /// either mismatch without interpreting another tag's payload as a map pointer.
     ///
     /// # Errors
     ///
@@ -1443,8 +1444,11 @@ impl FunctionLower<'_, '_> {
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, no_payload])?
             .ok_or_else(|| Decline::new("map payload result"))?;
+        // `OPT_BITS_OR` extracts payloads independently of their tag. A boxed scalar such as 7
+        // would therefore become an invalid Map pointer if passed directly to `DYN_MAP`.
+        let map_bits = self.builder.ins().select(not_map, no_payload, bits);
         let map = self
-            .call_runtime(&abi::DYN_MAP, &[bits])?
+            .call_runtime(&abi::DYN_MAP, &[map_bits])?
             .ok_or_else(|| Decline::new("map payload conversion result"))?;
         let zero_map = self.builder.ins().iconst(types::I64, 0);
         let null_map = self.builder.ins().icmp(IntCC::Equal, map, zero_map);

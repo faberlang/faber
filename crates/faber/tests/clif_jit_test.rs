@@ -1112,6 +1112,23 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
+#[test]
+fn clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "valor_scalar_to_map_recovery",
+        "main {\n    let value scalar ← 7 ↦ value\n    mut map<string, int> fallback ← empty\n    fallback.put(\"fallback\", 11)\n    let map<string, int> recovered ← scalar ↦ map<string, int> ⊥ fallback\n    print recovered.get(\"fallback\") coalesce 0\n}\n",
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "runner: {}", runner.stderr);
+    assert_eq!(runner.stdout, "11\n");
+
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(jit.status, Some(0), "CLIF JIT: {}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+}
+
 /// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
 /// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
