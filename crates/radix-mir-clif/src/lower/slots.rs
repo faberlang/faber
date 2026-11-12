@@ -476,6 +476,7 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,

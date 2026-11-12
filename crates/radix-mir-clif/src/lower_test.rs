@@ -633,6 +633,68 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
 }
 
 #[test]
+fn tensor_index_projection_uses_the_device_bridge() {
+    let mut types = TypeTable::new();
+    let element_id = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, shape)));
+    let element = MirType::semantic(element_id);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let index = MirOperand::Constant(MirConstant::Int(2));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor), local(1, element)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::ProvenIndex(index)],
+                        })),
+                        ty: element,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let object = lower_program(&input).expect("rank-one tensor index projection lowers");
+    assert!(names(&object, crate::abi::device::TENSOR_GET.name));
+}
+
+#[test]
 fn byte_list_to_value_uses_the_dynamic_box_runtime() {
     let mut types = TypeTable::new();
     let byte = types.bits(BitsWidth::B8);

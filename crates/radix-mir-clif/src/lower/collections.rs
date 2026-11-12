@@ -2395,6 +2395,33 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::LIST_GET, &[current, lane])?
             }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
+                if current_rep == Rep::Tensor =>
+            {
+                let Type::Tensor(element, _) = resolve(self.state.input.types, ty.semantic_id())
+                else {
+                    return Err(Decline::new("index of a non-tensor"));
+                };
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("tensor index representation"));
+                }
+                let coordinates = self
+                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .ok_or_else(|| Decline::new("tensor coordinate list"))?;
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+                self.call_runtime(&abi::LIST_PUSH, &[coordinates, tag, index])?;
+                let bits = self
+                    .call_runtime(&abi::device::TENSOR_GET, &[current, coordinates])?
+                    .ok_or_else(|| Decline::new("tensor projection result"))?;
+                let bits =
+                    if rep_of(self.state.input.types, MirType::semantic(*element))? == Rep::Dec {
+                        self.decimal_operand(bits, Rep::Int, true)?
+                    } else {
+                        bits
+                    };
+                Some(bits)
+            }
+            MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Map =>
             {
                 let (key_ty, value_ty) = self.map_types(ty)?;
