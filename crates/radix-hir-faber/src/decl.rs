@@ -240,39 +240,34 @@ impl super::FaberCodegen<'_> {
 
     /// Append a canonical import declaration without resolving or loading its path.
     ///
-    /// Only public visibility gets an explicit word. Selective members retain source order;
-    /// a missing or identity alias prints just the exported name. In the nonselective form,
-    /// `alias == Some(name)` encodes `* ut name`, while `None` prints a bare name. This helper
-    /// assumes lowering supplied a valid item list and does not reject empty lists. Upstream
-    /// qualification in `radix-semantic::passes::import_target` must reject target-native
-    /// imports before this path; `import.target` is not consulted here. The path must already
-    /// be quote-safe source text: it is wrapped in double quotes without escape reconstruction.
-    /// The caller handles annotations; this helper ends the line.
+    /// Selective imports use the existing flat object-pattern shape; ordinary imports emit one
+    /// module binding per source binding, omitting an explicit `sit` when the binding equals the
+    /// parser's path-derived default. The caller handles annotations; each emitted declaration
+    /// ends with a newline. Target-native imports are rejected upstream by
+    /// `radix-semantic::passes::import_target`.
     fn write_import_item(
         &self,
         import: &HirImport,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        writer.write(surface.keyword(TokenKind::Importa));
-        writer.write(" ");
-        writer.write(surface.keyword(TokenKind::Ex));
-        writer.write(" ");
-        self.write_symbol_literal(import.path, writer);
-        // Without `publica`, imports are private by default. Explicit import
-        // `privata` is not accepted, so only the non-default tier is emitted.
-        if import.visibility == radix_syntax::Visibility::Publica {
+        let write_head = |writer: &mut CodeWriter| {
+            writer.write(surface.keyword(TokenKind::Importa));
             writer.write(" ");
-            writer.write(surface.keyword(TokenKind::Publica));
-        }
+            writer.write(surface.keyword(TokenKind::Ex));
+            writer.write(" ");
+            self.write_symbol_literal(import.path, writer);
+            if import.visibility == radix_syntax::Visibility::Publica {
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Publica));
+            }
+        };
+
+        write_head(writer);
         if import.selective {
-            // `name` is the exported spelling (source order preserved),
-            // `alias` the caller-owned local. An explicit identity
-            // alias collapses to the bare exported name: the member
-            // list is not a namespace form, so the `* ut` wildcard
-            // shape never applies here.
             writer.write(" ");
-            writer.write(surface.keyword(TokenKind::Fixum));
+            writer.write(surface.keyword(TokenKind::Sit));
+            writer.write(" {");
             for (idx, item) in import.items.iter().enumerate() {
                 if idx > 0 {
                     writer.write(",");
@@ -286,29 +281,64 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(alias));
                 }
             }
+            if !import.items.is_empty() {
+                writer.write(" ");
+            }
+            writer.write("}");
             writer.newline();
             return;
         }
-        for item in &import.items {
-            writer.write(" ");
-            let name = self.symbol_to_string(item.name);
-            if item.alias == Some(item.name) {
-                writer.write("* ");
-                writer.write(surface.keyword(TokenKind::Ut));
-                writer.write(" ");
-                writer.write(&name);
-            } else if let Some(alias) = item.alias {
-                let alias = self.symbol_to_string(alias);
-                writer.write(&name);
-                writer.write(" ");
-                writer.write(surface.keyword(TokenKind::Ut));
-                writer.write(" ");
-                writer.write(&alias);
-            } else {
-                writer.write(&name);
+
+        let default_name = self.default_import_binding_name(import.path);
+        if let Some(first) = import.items.first() {
+            let local = first.alias.unwrap_or(first.name);
+            if import.items.len() > 1
+                && import
+                    .items
+                    .iter()
+                    .all(|item| item.alias.unwrap_or(item.name) == local)
+            {
+                if default_name.as_deref() != Some(self.interner.resolve(local)) {
+                    writer.write(" ");
+                    writer.write(surface.keyword(TokenKind::Sit));
+                    writer.write(" ");
+                    writer.write(&self.symbol_to_string(local));
+                }
+                writer.newline();
+                return;
             }
         }
-        writer.newline();
+        for (idx, item) in import.items.iter().enumerate() {
+            if idx > 0 {
+                writer.newline();
+                write_head(writer);
+            }
+            let local = item.alias.unwrap_or(item.name);
+            if default_name.as_deref() != Some(self.interner.resolve(local)) {
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Sit));
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(local));
+            }
+            writer.newline();
+        }
+        if import.items.is_empty() {
+            writer.newline();
+        }
+    }
+
+    /// Reproduce the parser's path-segment default convention for canonical source output. HIR
+    /// keeps the effective local binding, but not whether it was explicitly written; equality
+    /// with this name is therefore the canonical signal to omit the redundant marker.
+    fn default_import_binding_name(&self, path: Symbol) -> Option<String> {
+        let path = self.interner.resolve(path);
+        let segment = path
+            .rsplit('/')
+            .next()?
+            .rsplit(':')
+            .next()?
+            .trim_end_matches(".fab");
+        (!segment.is_empty()).then(|| segment.to_owned())
     }
 
     /// Append a function or synthetic test declaration, but not its annotation run.

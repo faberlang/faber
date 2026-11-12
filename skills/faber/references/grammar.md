@@ -346,7 +346,7 @@ nothing else. There is no more
 Imports:
 
 ```fab
-import from "norma:console" const print
+import from "norma:console" let { print }
 
 main {
     print("hello")
@@ -357,12 +357,12 @@ main {
 Other import shapes (they need their packages, or a sibling module, to exist):
 
 ```text
-import from "norma:console" console
+import from "norma:console" let console
 import from "norma:text"                       # binds `text`; no marker means no re-export
 import { from = "norma:json/solve", as = solve_mod }
 import from "./types" public User              # `public` re-exports a sibling module
-import from "norma:console" const write_partial as output
-import from "norma:fs" const write_file as out_file, write_bytes as out_bytes
+import from "norma:console" let { write_partial as output }
+import from "norma:fs" let { write_file as out_file, write_bytes as out_bytes }
 ```
 
 External packages and sibling modules must resolve. `import from "faber:*"` is script-only and not a package import, and the kernel namespace supplies no host-library modules: use the matching `norma:*` library.
