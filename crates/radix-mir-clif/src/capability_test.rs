@@ -306,6 +306,13 @@ fn sparse_tensor_type_names_its_clif_policy_refusal() {
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "sparse tensor");
     assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "sparse values use the host tensor bridge: {verdict:?}"
+    );
 }
 
 #[test]

@@ -540,6 +540,22 @@ pub(crate) fn bytes_tensor_conversion(
     })
 }
 
+/// Dense/sparse representation changes share the runner's tensor cell, not a copy.
+/// Only matching element types and shapes are representation-only conversions.
+pub(crate) fn tensor_representation_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    match (resolve(table, source), resolve(table, target)) {
+        (Type::Tensor(from, from_shape), Type::Sparsa(to, to_shape))
+        | (Type::Sparsa(from, from_shape), Type::Tensor(to, to_shape)) => {
+            table.equals(*from, *to) && table.index_equals(*from_shape, *to_shape)
+        }
+        _ => false,
+    }
+}
+
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
 ///
 /// The cells are the tensor's logical cells in row-major order, copied unchanged; a list of any

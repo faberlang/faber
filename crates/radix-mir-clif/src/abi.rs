@@ -1704,6 +1704,21 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Runtime rank (number of axes), without materializing a shape list: (handle) -> rank.
+    /// JIT bridge only.
+    pub const TENSOR_RANK: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_rank",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Count numeric nonzero cells in a sparse tensor's logical backing: (handle) -> count.
+    /// Both signs of floating zero count as zero. Uses the runner's shared tensor carrier;
+    /// residency failures propagate before a result is returned. JIT bridge only.
+    pub const SPARSE_NONZERO_COUNT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_sparse_nonzero_count",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// The empty tensor: () -> handle. The aggregate construction form carries
     /// no elements by construction (the interpreter admits only vacua), so this
     /// is the whole construction surface.

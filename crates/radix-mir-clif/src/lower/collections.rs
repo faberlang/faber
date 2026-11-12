@@ -2177,7 +2177,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn tensor_element_type(&self, operand: &MirOperand) -> Lowered<TypeId> {
         let ty = self.operand_type(operand)?;
         match self.state.input.types.get(ty.semantic_id()) {
-            Type::Tensor(element, _) => Ok(*element),
+            Type::Tensor(element, _) | Type::Sparsa(element, _) => Ok(*element),
             _ => Err(Decline::new("tensor operand type")),
         }
     }
@@ -2356,6 +2356,38 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
                 Ok(())
             }
+            MirCollectionOp::SparseDensify => {
+                let [receiver] = args else {
+                    return Err(Decline::new("sparse densify arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("sparse densify receiver"));
+                }
+                self.finish_collection(destination, (Some(handle), rep))
+            }
+            MirCollectionOp::SparseNonzeroCount => {
+                let [receiver] = args else {
+                    return Err(Decline::new("sparse nonzero-count arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("sparse nonzero-count receiver"));
+                }
+                let count = self.call_runtime(&abi::device::SPARSE_NONZERO_COUNT, &[handle])?;
+                self.finish_collection(destination, (count, Rep::Int))
+            }
+            MirCollectionOp::TensorRank => {
+                let [receiver] = args else {
+                    return Err(Decline::new("tensor rank arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor rank receiver"));
+                }
+                let rank = self.call_runtime(&abi::device::TENSOR_RANK, &[handle])?;
+                self.finish_collection(destination, (rank, Rep::Int))
+            }
             MirCollectionOp::TensorShape => {
                 let ([receiver], Some(destination)) = (args, destination) else {
                     return Err(Decline::new("tensor shape shape"));
@@ -2418,7 +2450,7 @@ impl FunctionLower<'_, '_> {
                     .expect("tensor create returns a handle");
                 self.define_result(destination, Some(handle), Rep::Tensor)
             }
-            MirCollectionOp::TensorGet => {
+            MirCollectionOp::TensorGet | MirCollectionOp::SparseGet => {
                 let [receiver, index] = args else {
                     return Err(Decline::new("tensor get arity"));
                 };
@@ -2462,7 +2494,7 @@ impl FunctionLower<'_, '_> {
                 };
                 self.define_result(destination, Some(value), rep)
             }
-            MirCollectionOp::TensorSet => {
+            MirCollectionOp::TensorSet | MirCollectionOp::SparseSet => {
                 let [receiver, index, value] = args else {
                     return Err(Decline::new("tensor set arity"));
                 };

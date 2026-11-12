@@ -485,6 +485,11 @@ impl<'a> ClifCapability<'a> {
             Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
             }
+            Type::Sparsa(element, _) if self.device.is_some() => {
+                crate::lower::tensor_kind_code(self.types, *element)
+                    .is_none()
+                    .then(|| Gap::Policy("sparse tensor element".to_owned()))
+            }
             Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
@@ -729,13 +734,10 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::Interval { .. }
             | MirAggregateKind::Vector => None,
             // A dense tensor construct carries no elements (the interpreter admits
-            // only the empty form); the bridge serves it. Sparse and matrix
-            // construction have no bridge carrier.
-            MirAggregateKind::Tensor => {
+            // only the empty form); the bridge serves it. Sparse empties use
+            // the same carrier, filled with zero at their declared shape.
+            MirAggregateKind::Tensor | MirAggregateKind::SparseTensor => {
                 (self.device.is_none()).then(|| Gap::Policy("device construction".to_owned()))
-            }
-            MirAggregateKind::SparseTensor => {
-                Some(Gap::Policy("sparse tensor construction".to_owned()))
             }
             MirAggregateKind::Matrix => Some(Gap::Policy("device construction".to_owned())),
         }
@@ -1382,6 +1384,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorRank
+                        | MirCollectionOp::SparseGet
+                        | MirCollectionOp::SparseSet
+                        | MirCollectionOp::SparseDensify
+                        | MirCollectionOp::SparseNonzeroCount
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
@@ -1391,6 +1398,13 @@ impl MirVisitor for ClifCapability<'_> {
                 &call.intrinsic,
                 MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && crate::lower::tensor_representation_conversion(
+                    self.types,
+                    conversion.source_ty.semantic_id(),
+                    conversion.target_ty.semantic_id(),
+                ))
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::flat_tensor_conversion(
                         self.types,

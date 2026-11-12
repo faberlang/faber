@@ -793,19 +793,19 @@ fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
         let tensor_parameter = function.params.iter().any(|parameter| {
             matches!(
                 types.get(parameter.ty.semantic_id()),
-                radix_types::Type::Tensor(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
             )
         });
         let tensor_local = function.locals.iter().any(|local| {
             matches!(
                 types.get(local.ty.semantic_id()),
-                radix_types::Type::Tensor(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
             )
         });
         let tensor_temp = function.temps.iter().any(|temp| {
             matches!(
                 types.get(temp.ty.semantic_id()),
-                radix_types::Type::Tensor(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
             )
         });
         tensor_parameter
@@ -817,7 +817,11 @@ fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
                     .iter()
                     .any(|statement| match &statement.kind {
                         radix_mir::MirStatementKind::Construct { aggregate, .. } => {
-                            aggregate.kind == radix_mir::MirAggregateKind::Tensor
+                            matches!(
+                                aggregate.kind,
+                                radix_mir::MirAggregateKind::Tensor
+                                    | radix_mir::MirAggregateKind::SparseTensor
+                            )
                         }
                         radix_mir::MirStatementKind::RuntimeCall { call, .. } => matches!(
                             call.intrinsic,
@@ -1230,7 +1234,12 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
+        (
+            device::SPARSE_NONZERO_COUNT.name,
+            sparse_nonzero_count as *const u8,
+        ),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
+        (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
@@ -2195,6 +2204,48 @@ unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> 
             }
             DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
         }
+    })
+}
+
+/// Read the runtime rank without allocating a shape list.
+///
+/// # Safety
+///
+/// `handle` names a live tensor in the bridge registry.
+unsafe extern "C" fn tensor_rank(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        lookup_tensor(arena, state, handle).borrow().shape.len() as i64
+    })
+}
+
+/// Count the logical numeric cells exactly as SparseNonzeroCount on the runner does.
+/// No representation conversion or per-coordinate runtime call is needed.
+///
+/// # Safety
+///
+/// `handle` names a live tensor in the bridge registry.
+unsafe extern "C" fn sparse_nonzero_count(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        values.iter().fold(0_i64, |count, value| {
+            count
+                + match value {
+                    Value::Int(value) => i64::from(*value != 0),
+                    Value::Float(value) => i64::from(*value != 0.0),
+                    _ => trap(arena, "sparse nonzero-count element is not numeric"),
+                }
+        })
     })
 }
 
