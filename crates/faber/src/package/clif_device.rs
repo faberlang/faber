@@ -1338,6 +1338,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             device::TENSOR_ROWS.name,
             tensor_rows::tensor_rows as *const u8,
         ),
+        (device::TENSOR_WHOLE_EQ.name, tensor_whole_eq as *const u8),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
@@ -2972,12 +2973,15 @@ unsafe extern "C" fn tensor_arithmetic(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 3..=8) {
+    if !matches!(op, 3..=12) {
         trap(arena, "device bridge tensor lift operator");
+    }
+    if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
+        trap(arena, "tensor math requires a floating element type");
     }
     with_bridge(arena, move |state| {
         let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = if op == 5 {
+        let right = if matches!(op, 5 | 9 | 10) {
             LiftOperand::Scalar(Value::Int(0))
         } else {
             lift_operand(arena, state, right_tag, right_bits)
@@ -3014,7 +3018,23 @@ unsafe extern "C" fn tensor_arithmetic(
                 trap(arena, "tensor lift has no tensor operand")
             }
         };
-        let float_domain = float_lifted(&left) || float_lifted(&right);
+        if matches!(op, 11 | 12) {
+            let left_values = lift_values(&left, count);
+            let right_values = lift_values(&right, count);
+            let data = (0..count)
+                .map(|index| {
+                    let equal = left_values[index] == right_values[index];
+                    Value::Bool(if op == 11 { equal } else { !equal })
+                })
+                .collect();
+            collect_if_due(arena, state, &extra);
+            return match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+                Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+                Ok(_) => trap(arena, "tensor comparison result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+        }
+        let float_domain = matches!(op, 9 | 10) || float_lifted(&left) || float_lifted(&right);
         // True division converts the operands directly, just like mixed float arithmetic.
         // In particular, keep the full unsigned magnitude without per-cell result wrappers.
         let data: Vec<Value> = if float_domain || op == 6 {
@@ -3043,7 +3063,9 @@ unsafe extern "C" fn tensor_arithmetic(
                         }
                         5 => -a,
                         7 => tensor_float_extremum(a, b, true),
-                        _ => tensor_float_extremum(a, b, false),
+                        8 => tensor_float_extremum(a, b, false),
+                        9 => a.sqrt(),
+                        _ => a.cbrt(),
                     };
                     lift_result_value(arena, kind_code, Some(value), None)
                 })
@@ -3100,6 +3122,13 @@ fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
         a < b
     };
     if pick_left { a } else { b }
+}
+
+fn lift_values(operand: &LiftOperand, count: usize) -> Vec<Value> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value.clone(); count],
+        LiftOperand::Tensor { values, .. } => values.clone(),
+    }
 }
 
 /// Whether a lift operand carries float values.
@@ -3363,6 +3392,39 @@ fn duplicate_tensor_value(source: &Tensor) -> Result<Value, radix_mir_runner::Ru
         return Err(error);
     }
     Ok(copied)
+}
+
+/// Compare tensor shape and all logical cells with value equality.
+///
+/// # Safety
+///
+/// Both handles name live tensors in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_whole_eq(arena: *const Arena, left: i64, right: i64) -> i8 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let left = lookup_tensor(arena, state, left);
+        let right = lookup_tensor(arena, state, right);
+        let left_borrow = left.borrow();
+        let right_borrow = right.borrow();
+        if left_borrow.shape != right_borrow.shape {
+            return 0;
+        }
+        let Some(left_values) = left_borrow.logical_values() else {
+            match left_borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor equality layout is invalid"),
+            }
+        };
+        let Some(right_values) = right_borrow.logical_values() else {
+            match right_borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor equality layout is invalid"),
+            }
+        };
+        i8::from(left_values == right_values)
+    })
 }
 
 /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent

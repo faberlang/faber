@@ -235,6 +235,11 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar(operand)?;
         match rep {
             Rep::Float => Ok(value),
+            Rep::Dec => {
+                let wide = self.builder.ins().iconst(types::I32, 0);
+                self.call_runtime(&abi::DEC_TO_FLOAT, &[value, wide])?
+                    .ok_or_else(|| Decline::new("decimal approximate conversion"))
+            }
             Rep::Int => Ok(self.builder.ins().fcvt_from_sint(types::F64, value)),
             _ => Err(Decline::new("approximate operand")),
         }
@@ -284,6 +289,9 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Int {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+            }
+            if self.u64_sized_operand(operand) && self.is_wide(value) {
+                return Ok((self.u64_pattern(value)?, rep));
             }
             return Ok((self.narrow(value)?, rep));
         }

@@ -1645,6 +1645,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorNeg
                         | MirCollectionOp::TensorMatMul
                 )
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                    radix_types::MirMathFunction::Sqrt | radix_types::MirMathFunction::Cbrt,
+                ))
             ) || (matches!(
                 self.types
                     .get(self.resolve_alias(call.return_ty.semantic_id())),
@@ -1655,7 +1660,9 @@ impl MirVisitor for ClifCapability<'_> {
             )) || matches!(
                 &call.intrinsic,
                 MirIntrinsic::TensorLift(
-                    MirLiftOp::Add
+                    MirLiftOp::WholeEq
+                        | MirLiftOp::WholeNotEq
+                        | MirLiftOp::Add
                         | MirLiftOp::Sub
                         | MirLiftOp::Mul
                         | MirLiftOp::Div
@@ -1664,6 +1671,8 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirLiftOp::TrueDiv
                         | MirLiftOp::Max
                         | MirLiftOp::Min
+                        | MirLiftOp::Eq
+                        | MirLiftOp::NotEq
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()

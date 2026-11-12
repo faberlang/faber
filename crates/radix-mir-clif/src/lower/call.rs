@@ -1125,6 +1125,10 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                function
+                @ (radix_types::MirMathFunction::Sqrt | radix_types::MirMathFunction::Cbrt),
+            )) => self.tensor_math(destination, *function, call, &call.args),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
             }
@@ -1157,6 +1161,9 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
+            MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
+                self.tensor_whole_eq(destination, *op, &call.args)
+            }
             MirIntrinsic::TensorLift(
                 op @ (MirLiftOp::Add
                 | MirLiftOp::Sub
@@ -1166,7 +1173,9 @@ impl FunctionLower<'_, '_> {
                 | MirLiftOp::Neg
                 | MirLiftOp::TrueDiv
                 | MirLiftOp::Max
-                | MirLiftOp::Min),
+                | MirLiftOp::Min
+                | MirLiftOp::Eq
+                | MirLiftOp::NotEq),
             ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {

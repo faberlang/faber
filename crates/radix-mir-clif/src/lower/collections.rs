@@ -451,7 +451,7 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::ScalarMath(function), Rep::Float | Rep::Int) => {
                 self.collection_scalar_math(destination, handle, rep, function)
             }
-            (MirCollectionOp::Approximate, Rep::Float | Rep::Int) => {
+            (MirCollectionOp::Approximate, Rep::Float | Rep::Int | Rep::Dec) => {
                 self.collection_approximate_scalar(destination, args)
             }
             (MirCollectionOp::Atan2, Rep::Float) => {
@@ -2515,6 +2515,19 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         match op {
+            MirCollectionOp::TensorTranspose => {
+                let [receiver] = args else {
+                    return Err(Decline::new("tensor transpose arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor transpose receiver"));
+                }
+                let transposed = self
+                    .call_runtime(&abi::device::TENSOR_TRANSPOSE, &[handle])?
+                    .ok_or_else(|| Decline::new("tensor transpose result"))?;
+                self.finish_collection(destination, (Some(transposed), Rep::Tensor))
+            }
             MirCollectionOp::TensorCopyInto => {
                 let [destination, source] = args else {
                     return Err(Decline::new("tensor copy-into arity"));
@@ -2540,7 +2553,6 @@ impl FunctionLower<'_, '_> {
             }
             MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorExpand
-            | MirCollectionOp::TensorTranspose
             | MirCollectionOp::TensorMaterialize => {
                 let Some(receiver) = args.first() else {
                     return Err(Decline::new("tensor view arity"));
@@ -3086,6 +3098,70 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Tensor)
     }
 
+    /// Lower whole-tensor equality, whose result is one scalar boolean.
+    pub(super) fn tensor_whole_eq(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirLiftOp,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left, right] = args else {
+            return Err(Decline::new("whole tensor equality arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("whole tensor equality without destination"));
+        };
+        let (left, left_rep) = self.scalar(left)?;
+        let (right, right_rep) = self.scalar(right)?;
+        if left_rep != Rep::Tensor || right_rep != Rep::Tensor {
+            return Err(Decline::new("whole tensor equality operands"));
+        }
+        let equal = self
+            .call_runtime(&abi::device::TENSOR_WHOLE_EQ, &[left, right])?
+            .ok_or_else(|| Decline::new("whole tensor equality result"))?;
+        let result = if op == MirLiftOp::WholeNotEq {
+            let zero = self.builder.ins().iconst(types::I8, 0);
+            self.builder.ins().icmp(IntCC::Equal, equal, zero)
+        } else {
+            equal
+        };
+        self.define_result(destination, Some(result), Rep::Bool)
+    }
+
+    /// Lower the unary floating tensor square/cube root through the arithmetic bridge.
+    pub(super) fn tensor_math(
+        &mut self,
+        destination: Option<&MirPlace>,
+        function: MirMathFunction,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let op = match function {
+            MirMathFunction::Sqrt => 9,
+            MirMathFunction::Cbrt => 10,
+            _ => return Err(Decline::new("tensor math function")),
+        };
+        let [operand] = args else {
+            return Err(Decline::new("tensor math arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor math without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let (tag, bits) = self.tensor_lift_cell(operand)?;
+        let zero_tag = self.builder.ins().iconst(types::I32, 0);
+        let zero_bits = self.builder.ins().iconst(types::I64, 0);
+        let op = self.builder.ins().iconst(types::I64, op);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self
+            .call_runtime(
+                &abi::device::TENSOR_ARITHMETIC,
+                &[op, tag, bits, zero_tag, zero_bits, kind],
+            )?
+            .ok_or_else(|| Decline::new("tensor math result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
     /// Apply one elementwise lift operator over a tensor and a tensor or
     /// broadcast scalar through the tensor ABI. Operands cross as tagged
     /// cells: a tensor carries its handle, a scalar its numeric carrier.
@@ -3115,6 +3191,8 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::TrueDiv => 6,
             MirLiftOp::Max => 7,
             MirLiftOp::Min => 8,
+            MirLiftOp::Eq => 11,
+            MirLiftOp::NotEq => 12,
             _ => return Err(Decline::new("tensor lift operator")),
         };
         // Only legacy arithmetic methods preserve unrounded intermediates.

@@ -1797,7 +1797,7 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// host storage, not device byte widths; lowering applies scalar store rounding and the
 /// device transport owns the packed wire layout.
 pub mod device {
-    use super::{F64, I32, I64, Ptr, RuntimeSymbol};
+    use super::{F64, I8, I32, I64, Ptr, RuntimeSymbol};
 
     /// Dense backing kind code: IEEE binary32 read as a widened float.
     pub const DENSE_KIND_F32: i64 = 0;
@@ -2184,7 +2184,8 @@ pub mod device {
     };
     /// Embedder-only extended arithmetic uses a separate entry so admitted add/subtract/multiply loops
     /// remain unchanged. Codes: 3 floor divide, 4 floor remainder, 5 negate,
-    /// 6 true divide, 7 maximum, 8 minimum; cells follow the lift ABI above.
+    /// 6 true divide, 7 maximum, 8 minimum, 9 square root, 10 cube root,
+    /// 11 element equality, 12 element inequality; cells follow the lift ABI above.
     pub const TENSOR_ARITHMETIC: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_arithmetic",
         params: &[I64, I32, I64, I32, I64, I64],
@@ -2198,6 +2199,13 @@ pub mod device {
         name: "__faber_clif_v1_tensor_matmul",
         params: &[I64, I64, I64],
         ret: Some(I64),
+    };
+
+    /// Compare two complete tensor values: equal shape and elementwise value equality.
+    pub const TENSOR_WHOLE_EQ: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_whole_eq",
+        params: &[I64, I64],
+        ret: Some(I8),
     };
 
     /// Store an integer tensor under a new declared element width, checking every final cell:
