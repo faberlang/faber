@@ -295,6 +295,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
         | Type::Cursor(element)
         | Type::Queue(element) => {
             rep_of(table, MirType::semantic(*element))?;
@@ -322,6 +323,18 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         ) => Ok(Rep::Opt),
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        Type::RangedInt { width, lo, hi, .. }
+            if width.integer_range().is_some()
+                && i64::try_from(*lo).is_ok()
+                && i64::try_from(*hi).is_ok()
+                && hi
+                    .checked_sub(*lo)
+                    .and_then(|span| span.checked_add(1))
+                    .and_then(|span| i64::try_from(span).ok())
+                    .is_some() =>
+        {
+            Ok(Rep::Int)
+        }
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::I8
             | NumericWidth::I16
