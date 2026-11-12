@@ -1993,6 +1993,9 @@ impl FunctionLower<'_, '_> {
                 let from_int = self.builder.ins().fcvt_from_sint(types::F64, int_bits);
                 let from_int = self.element_bits_unpinned(from_int, Rep::Float);
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
+                let float_value = self.element_value(bits, Rep::Float);
+                let float_value = self.round_float_cell(float_value, MirType::semantic(field_ty));
+                let bits = self.element_bits_unpinned(float_value, Rep::Float);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
                 Ok((bits, int_tag, failure))
