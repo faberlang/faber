@@ -144,3 +144,103 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
         b"[0.100097656, 256.0, 1.0, 1.015625, -0.100097656, 0.30078125, 0.0, 0.0, inf, -inf, NaN, -0.0]\n[0.100097656, 1.0, 1.015625]\n2.1157227\n[0.100097656, 0.100097656, 0.100097656]\n[0.100097656, 1.0, 1.015625]\n[256.0, 256.0, 256.0]\n"
     );
 }
+
+/// Run even the two check-only exempla: native execution must agree with the runner,
+/// not just make the corpus's typecheck expectation pass.
+#[test]
+fn sparse_tensor_corpus_cases_execute_with_runner_parity() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "reference/type/sparsa/access.fab",
+        "reference/type/sparsa/conversio.fab",
+        "reference/type/sparsa/sparsa-edge.fab",
+        "reference/type/sparsa/sugar.fab",
+        "behavior/tensor/dense-tensor-to-sparsa-and-back-preserves-shape-and-nonzero-count/main.fab",
+        "behavior/tensor/sparsa-sugar-typechecks-with-intrinsics/main.fab",
+        "behavior/empty-dense/empty-sparse-tensor-keeps-its-all-zero-shape/main.fab",
+        "behavior/lista-tensor-conversio/sparse-tensor-conversio-typechecks-both-directions/main.fab",
+        "reference/smoke/sparsa/sparsa-codegen-smoke.fab",
+    ] {
+        let path = root.join("corpus").join(case);
+        let reference = faber()
+            .args(["run", "--device", "reference"])
+            .arg(&path)
+            .output()
+            .expect("run sparse reference");
+        let jit = faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&path)
+            .output()
+            .expect("run sparse JIT");
+        let status = if case.ends_with("sparsa-edge.fab") {
+            70
+        } else {
+            0
+        };
+        assert_eq!(
+            reference.status.code(),
+            Some(status),
+            "{case}: {reference:?}"
+        );
+        assert_eq!(jit.status.code(), Some(status), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, reference.stdout, "{case}: sparse stdout");
+        if status == 70 {
+            for output in [&jit, &reference] {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("tensor ponde invalid index"),
+                    "{case}: {output:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("sparse.fab");
+    fs::write(
+        &path,
+        r#"main {
+    mut sf32[3] grid ← empty
+    let tf32[3] dense ← grid ↦ tensor<f32, [3]>
+    let tf32[3] densified ← grid.densify()
+    grid.set([1], 4.0)
+    mut sf32[3] independent ← copy grid
+    independent.set([1], 7.0)
+    print dense.flatten(), densified.flatten(), independent.get([1]), grid.get([1])
+    grid.set([0], -0.0)
+    grid.set([1], 0.0)
+    print grid.count_nonzero(), independent.count_nonzero()
+    mut ti32[3] original ← empty
+    let si32[3] sparse ← original ↦ sparse<i32, [3]>
+    original[2] ← -9
+    print sparse.get([2]), sparse.count_nonzero()
+    let sf32[2, 0, 3] zero ← empty
+    let tf32[2, 0, 3] zero_dense ← zero.densify()
+    print zero.shape(), zero.length(), zero_dense.rank(), zero.count_nonzero()
+    let sf32[] scalar ← empty
+    let tf32[] scalar_dense ← scalar.densify()
+    print scalar.shape(), scalar.length(), scalar_dense.rank(), scalar.count_nonzero()
+}
+"#,
+    )
+    .expect("write sparse alias program");
+    let reference = faber()
+        .args(["run", "--device", "reference"])
+        .arg(&path)
+        .output()
+        .expect("run sparse reference");
+    let jit = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&path)
+        .output()
+        .expect("run sparse JIT");
+    assert!(reference.status.success(), "reference: {reference:?}");
+    assert!(jit.status.success(), "JIT: {jit:?}");
+    assert_eq!(jit.stdout, reference.stdout);
+    assert_eq!(
+        jit.stdout,
+        b"[0.0, 4.0, 0.0] [0.0, 4.0, 0.0] 7.0 4.0\n0 1\n-9 1\n[2, 0, 3] 0 3 0\n[] 1 0 0\n"
+    );
+}

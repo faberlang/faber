@@ -62,6 +62,20 @@ impl FunctionLower<'_, '_> {
             };
             return self.tensor_to_list(destination, argument, element);
         }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && super::tensor_representation_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (handle, rep) = self.scalar(argument)?;
+            if rep != Rep::Tensor {
+                return Err(Decline::new("tensor representation source"));
+            }
+            return self.finish_collection(destination, (Some(handle), rep));
+        }
         if shape.is_some() {
             return Err(Decline::new("conversion shape operand"));
         }

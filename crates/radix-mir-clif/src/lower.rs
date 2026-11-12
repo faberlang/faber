@@ -71,8 +71,8 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_representation_conversion, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -348,14 +348,15 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
-        // the interpreter's construction does. Matrix, sparse and atomic device values have
-        // no bridge carrier and keep falling through.
+        // the interpreter's construction does. Sparse tensors use the same scalar-cell
+        // carrier as the runner; matrix and atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
+        Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
         _ => Err(Decline::new("non-scalar value")),
     }
 }
@@ -1027,9 +1028,10 @@ impl FunctionLower<'_, '_> {
                     self.construct_environment(destination, id, aggregate)
                 }
                 MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
-                MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
-                    Err(Decline::new("aggregate construction"))
+                MirAggregateKind::SparseTensor => {
+                    self.construct_sparse_tensor(destination, aggregate)
                 }
+                MirAggregateKind::Matrix => Err(Decline::new("aggregate construction")),
             },
         }
     }
