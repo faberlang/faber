@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "package"
 canonical = true
 summary = "Imports names from another module or package source."
-syntax = "importa ex <source> [publica] (<name> [ut <alias>] | * ut <alias>)"
+syntax = "importa ex <source> [publica] [sit <name> | sit { <member> [ut <alias>], … }]"
 aliases = ["import"]
 related = ["ex", "publica", "ut"]
 locale = "en"
@@ -31,8 +31,8 @@ locale = "en"
 # importa ex relative path; an absent marker does not re-export.
 #
 # GRAMMAR:
-#   importa ex "<path>" <name> [ut <alias>]
-#   importa ex "<path>" publica <name>   (re-export)
+#   importa ex "<path>" sit <name>
+#   importa ex "<path>" publica sit <name> (re-export)
 #
 # Requires module layout: importa/importa.fab imports from importa/auxilium.fab.
 # Harness compiles single files in isolation — sibling resolution needs package
@@ -43,7 +43,7 @@ locale = "en"
 #
 # BACKEND: Rust/Go e2e whitelist — single-file compile cannot resolve sibling.
 
-import from "./auxilium" auxilium
+import from "./auxilium" let auxilium
 
 main {
     print auxilium.saluta("Marcus")

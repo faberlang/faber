@@ -160,6 +160,25 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         argument: &MirOperand,
     ) -> Lowered<()> {
+        if conversion.store.is_none()
+            && let Some((inner, plan)) = super::optional_numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (optional, rep) = self.scalar(argument)?;
+            if rep != Rep::Opt {
+                return Err(Decline::new("optional numeric conversion source"));
+            }
+            let value = self
+                .call_runtime(&abi::OPT_BITS, &[optional])?
+                .ok_or_else(|| Decline::new("optional numeric payload"))?;
+            let mut unwrapped = conversion.clone();
+            unwrapped.source_ty = MirType::semantic(inner);
+            let (variable, _) = self.place_slot(destination)?;
+            return self.numeric_convert(plan, &unwrapped, value, variable);
+        }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Bits(BitsWidth::B64)

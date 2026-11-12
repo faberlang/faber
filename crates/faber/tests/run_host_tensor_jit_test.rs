@@ -250,6 +250,7 @@ fn extended_tensor_arithmetic_corpus_matches_reference() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for case in [
         "corpus/reference/operator-group/store-rule/store-rule-midexpr.fab",
+        "corpus/reference/operator-group/tensor/float-width-rounding.fab",
         "corpus/behavior/tensor-lift/integer-division-and-remainder-floor-per-element/main.fab",
         "corpus/behavior/tensor-lift/mixed-integer-widths-take-the-range-rule-between-tensors/main.fab",
     ] {

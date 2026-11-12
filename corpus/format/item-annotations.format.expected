@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 @ public
-import from "norma:console" console
+import from "norma:console"
 
 @ public
 fn exported_fn() → int {

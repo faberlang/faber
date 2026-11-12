@@ -72,8 +72,9 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, sequence_conversion, tensor_array_conversion, tensor_integer_store,
-    tensor_representation_conversion, u64_to_trapping_int, wrapping_u64_to_u64,
+    numeric_conversion, optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_integer_store, tensor_representation_conversion, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -299,7 +300,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::Cursor(element)
-        | Type::Queue(element) => {
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }

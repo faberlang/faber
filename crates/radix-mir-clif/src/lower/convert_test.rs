@@ -134,8 +134,8 @@ fn float_text_and_bool_pairs() {
     // The u64 range exceeds the signed carrier: declined, not approximated.
     assert!(!f.supported(float, u64_));
     assert!(!f.supported(text, u64_));
-    // Float and text sources never feed a policy word here.
-    assert!(!f.supported(float, wrapping_unsigned_byte));
+    // Floating-point values round first, then wrapping policy is applied to the integer result.
+    assert!(f.supported(float, wrapping_unsigned_byte));
     assert!(!f.supported(int, text));
 }
 

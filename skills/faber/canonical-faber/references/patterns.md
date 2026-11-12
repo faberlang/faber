@@ -812,15 +812,15 @@ non-preferred · Evidence: Norma style is one concern per import path; `lib/norm
 
 ```text
 # ✗ importing the broad facade and qualifying through it
-import from "triga:geometry" geometry
+import from "triga:geometry" let geometry
 let attr ← geometry.BufferAttribute { … }
 
 # ✓ import the leaf that owns the concern
-import from "triga:geometry/attribute" attribute
+import from "triga:geometry/attribute" let attribute
 let attr ← attribute.BufferAttribute { … }
 ```
 
-Aliasing: the alias is an optional trailing `as name` (`import from "triga:graph/object" object as graph_object`); the bare last-segment alias (`import from "triga:graph/object" object`) also works. An `as` alias is a free choice for disambiguation, not a compiler workaround.
+Aliasing: `let name` chooses a module's local binding (`import from "triga:graph/object" let graph_object`); without it, the path-derived default name is used. The former trailing `as name` spellings remain accepted for one migration window.
 
 ## file-header-charter
 

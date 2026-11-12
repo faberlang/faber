@@ -695,39 +695,30 @@ It is also the **module doc anchor** (D7.3, D7.6): the comment block directly ab
 
 ### Imports
 
-
-Example:
+Canonical source-string imports use the module's path-derived default name or introduce a chosen binding with `sit`; selective members use the ordinary flat object-pattern shape:
 
 ```fab
-importa ex "hono" Hono
-importa ex "hono" Context
-# No marker: no re-export.
+importa ex "hono" sit Hono
 importa ex "norma:chorda"
 importa { ex = "norma:json/solve", ut = solve_mod }
-importa ex "norma:consolum" consolum
+importa ex "norma:consolum" sit consolum
 # Kernel manifest glob.
-importa ex "faber:*" faber
-importa ex "lodash" * ut _
-# Re-export.
-importa ex "./types" publica User
+importa ex "faber:*" sit faber
 # Selective imports (values and types).
-importa ex "norma:consolum" fixum dic ut output
+importa ex "norma:consolum" sit { dic ut output, funde ut output_bytes }
 ```
+
+`importa ex "path"` binds the module under its default name; `importa ex "path" sit name` chooses the module binding. A name that equals the default may be omitted. The brace form binds exported members into local bindings; an `ut` alias changes only the local name. The parser accepts the older unmarked name, `NAME ut X`, `* ut X`, and `fixum` member-selector tails for one migration window; formatting writes the canonical `sit` forms.
 
 A record import needs its `ex = "…"` source (`missing_import_source`), and `omnia` cannot be combined with `nomen` or `ut` (`mixed_wildcard_and_named_import`).
 
 The five record field names are reader-pack keywords like the rest of the surface: the `en` reader spells `ex`, `visibilitas`, `nomen`, `ut` and `omnia` as `from`, `visibility`, `name`, `as` and `all` (`import { from = "norma:text", name = text, as = t }`), and every other pack spells them with its own words. A field word from another locale is `PARSE050 wrong_locale_import_field`, not `unknown_import_field`.
 
-The `privata` import marker was removed (VM-U3); an import without a marker
-does not re-export, and `publica` is the re-export marker. Missing named binding
-defaults to the
-last import path segment when it is a valid, non-conflicting identifier. If the
-inferred name is invalid or collides with an existing top-level binding, spell an
-explicit `nomen` or `ut` binding.
+The `privata` import marker was removed (VM-U3); an import without a marker does not re-export, and `publica` is the re-export marker. Missing named binding defaults to the last import path segment when it is a valid, non-conflicting identifier. If the inferred name is invalid or collides with an existing top-level binding, use `sit` with an explicit module binding.
 
-**Selective imports** create ordinary immutable local bindings: `importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes` imports one exported member per `fixum` local. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list. The current parser tolerates one trailing comma after the final member; the canonical spine keeps every comma required.
+**Selective imports** create ordinary immutable local bindings. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list.
 
-`importa ex "faber:*" faber` is kernel-specific sugar: the glob lives
+`importa ex "faber:*" sit faber` is kernel-specific sugar: the glob lives
 inside the import path string and expands the released binary's kernel manifest
 into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not create a runtime aggregate value.
 

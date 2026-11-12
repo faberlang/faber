@@ -1740,6 +1740,28 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     );
 }
 
+/// Print one tuple line with the program's localized tuple word.
+///
+/// # Safety
+///
+/// `tuple` is a live runtime list used as a tuple carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_tuple(
+    _arena: *const Arena,
+    stream: i32,
+    tuple: *const List,
+    dynamic: i32,
+) {
+    emit(
+        stream,
+        &format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(tuple) }, dynamic != 0)
+        ),
+    );
+}
+
 /// Render a list as text.
 ///
 /// # Safety

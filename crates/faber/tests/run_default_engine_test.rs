@@ -221,6 +221,7 @@ fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
                 .expect("stats JSON");
         assert_eq!(stats["device"]["runtime"]["cpu_launch_count"], launches);
         assert_eq!(stats["device"]["runtime"]["gpu_launch_count"], 0);
+        assert_device_phase_clocks(&stats);
         let work = &stats["device"]["runtime"]["cpu_partitions"]["work"];
         assert_eq!(work["native_evaluations"], launches);
         assert_eq!(work["evaluator_invocations"], launches);
@@ -307,6 +308,34 @@ fn scalar_alias_genus_fields_cross_the_jit_device_bridge() {
             .expect("stats JSON");
     assert_eq!(stats["device"]["runtime"]["gpu_launch_count"], 1);
     assert_eq!(stats["device"]["runtime"]["cpu_launch_count"], 0);
+    assert_device_phase_clocks(&stats);
+}
+
+#[cfg(feature = "device-runtime")]
+fn assert_device_phase_clocks(stats: &serde_json::Value) {
+    let device = &stats["device"];
+    for phase in [
+        "admit_ns",
+        "prepare_ns",
+        "image_build_ns",
+        "module_compile_ns",
+        "host_compile_ns",
+        "execution_ns",
+        "launch_plan_ns",
+        "launch_submit_ns",
+    ] {
+        assert!(
+            device[phase].as_u64().expect("measured phase") > 0,
+            "{phase}: {device}"
+        );
+    }
+    let plan = device["launch_plan_ns"].as_u64().expect("planning clock");
+    let submit = device["launch_submit_ns"]
+        .as_u64()
+        .expect("submission clock");
+    let encode = device["host_encode_ns"].as_u64().expect("encode clock");
+    assert!(plan + submit <= encode, "disjoint subwindows: {device}");
+    assert!(encode <= device["execution_ns"].as_u64().expect("execution clock"));
 }
 
 #[test]
