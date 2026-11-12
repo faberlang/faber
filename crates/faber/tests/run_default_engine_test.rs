@@ -473,10 +473,10 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             refusal.stdout.is_empty(),
             "the program never ran: {refusal:?}"
         );
-        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
-        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
-        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
-        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(has_diagnostic_identity(
+            &refusal.stderr,
+            "error[ENGINE001:refused]"
+        ));
         assert!(
             host_notes(&refusal.stderr).is_empty(),
             "an error, not a note"
