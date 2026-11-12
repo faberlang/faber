@@ -4,9 +4,10 @@ category = "simulation"
 
 +++ faber
 # Route smoke for the schelling-nd simulation: the 8 x 8, seed 42, 30%
-# fixture workload through the package's own driver and kernels, pinned
-# cell for cell against the independent Python oracle. All three routes
-# (reference, cpu, metal) print this transcript byte-identically.
+# fixture workload plus a 4 x 4 event-wise tip-distance regression through
+# the package's own driver and kernels, pinned cell for cell against the
+# independent Python oracle. All three routes (reference, cpu, metal) print
+# this transcript byte-identically.
 #
 #   faber run --device reference corpus/simulations/schelling-nd/smoke
 #   faber run --device cpu --threads 4 corpus/simulations/schelling-nd/smoke
@@ -16,6 +17,10 @@ import from "§schelling/sim" sim
 
 main {
     sim.run(2, 8, 0, 0, 3, 42, 20)
+    # Cell 12 flips twice in round zero, at tip distances 1 and 2.
+    # The event-wise mean is 4/3; multiplying the flip count by the last
+    # destination's distance would incorrectly report 5/3.
+    sim.run(2, 4, 0, 0, 4, 17, 12)
 }
 
 +++ text stdout
@@ -43,3 +48,25 @@ board,[2, 2, 1, 0, 1, 1, 2, 2]
 board,[2, 2, 1, 1, 1, 1, 2, 2]
 board,[2, 2, 1, 1, 1, 2, 2, 2]
 board,[2, 2, 2, 1, 1, 2, 2, 2]
+params,2,4,16,14,8,0,17
+memory,16,776,4
+init,8
+flips,0,3
+round,0,5
+flips,1,0
+round,1,1
+flips,2,0
+round,2,0
+stop,3,0
+metrics_like,60.0,96.0,0.625,7.0
+metrics_pairs,12,48
+metrics_moves,6,6,6,0.75
+metrics_blocks,2,4
+metrics_casc,1.5,3
+metrics_flips,0.5,1.3333333333333333
+block_max,7
+boardhash,1173305135
+board,[1, 1, 0, 2]
+board,[1, 1, 2, 2]
+board,[1, 1, 2, 2]
+board,[0, 1, 2, 2]

@@ -226,7 +226,7 @@ def simulate(d, L, seed, mode, radius, num_in, cap):
         moved = 0
         base = r * A
         flip_mark = defaultdict(int)
-        flip_from = {}
+        flip_dist_sum = defaultdict(int)
         for k in range(A):
             agent = visit[k]
             x = pos[agent]
@@ -280,7 +280,7 @@ def simulate(d, L, seed, mode, radius, num_in, cap):
                     if sat_c[y] == 1.0:
                         cid_c[y] = mcid
                         flip_mark[y] += 1
-                        flip_from[y] = t
+                        flip_dist_sum[y] += torus_chebyshev(y, t, L, d)
             for y in touched:
                 b = who[y]
                 if b is None:
@@ -294,7 +294,7 @@ def simulate(d, L, seed, mode, radius, num_in, cap):
         flips_round = 0
         for i, cnt in flip_mark.items():
             flips_round += cnt
-            tip_dist_sum += torus_chebyshev(i, flip_from[i], L, d) * cnt
+            tip_dist_sum += flip_dist_sum[i]
             tip_dist_cnt += cnt
         lines.append("flips,%d,%d" % (r, flips_round))
         total_flips += flips_round
