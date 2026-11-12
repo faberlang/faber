@@ -611,7 +611,17 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
             is_generator: false,
         })
     };
-    for op in [MirLiftOp::Add, MirLiftOp::Sub, MirLiftOp::Mul] {
+    for op in [
+        MirLiftOp::Add,
+        MirLiftOp::Sub,
+        MirLiftOp::Mul,
+        MirLiftOp::Div,
+        MirLiftOp::Mod,
+        MirLiftOp::Neg,
+        MirLiftOp::TrueDiv,
+        MirLiftOp::Max,
+        MirLiftOp::Min,
+    ] {
         let program = lift(op);
         let plain = classify_with_types(&program, &types);
         assert!(
@@ -626,7 +636,7 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
         assert!(routed.is_capable(), "route admits {op:?}: {routed:?}");
     }
 
-    let program = lift(MirLiftOp::Div);
+    let program = lift(MirLiftOp::Not);
     let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
     assert!(
         routed

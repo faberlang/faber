@@ -502,6 +502,8 @@ pub struct Record {
     name: *const u8,
     variant: bool,
     fields: ArenaBuf<(*const u8, i32, i64)>,
+    /// Canonical field indexes in first-write order, used for literal display order.
+    display_order: ArenaBuf<usize>,
 }
 
 /// # Safety
@@ -586,7 +588,7 @@ fn list_text_in(list: &List, dynamic: bool) -> String {
 fn record_text_in(record: &Record, dynamic: bool) -> String {
     let name = text_str(unsafe { text_bytes(record.name) }).into_owned();
     if record.fields.is_empty() {
-        return if dynamic {
+        return if dynamic || name.is_empty() {
             "{}".to_owned()
         } else if record.variant {
             name
@@ -595,9 +597,11 @@ fn record_text_in(record: &Record, dynamic: bool) -> String {
         };
     }
     let parts: Vec<String> = record
-        .fields
+        .display_order
+        .as_slice()
         .iter()
-        .map(|&(field, tag, bits)| {
+        .filter_map(|&index| record.fields.get(index))
+        .map(|(field, tag, bits)| {
             let field = text_str(unsafe { text_bytes(field) });
             if dynamic {
                 format!("{field:?}: {}", element_text_in(tag, bits, true))
@@ -608,6 +612,8 @@ fn record_text_in(record: &Record, dynamic: bool) -> String {
         .collect();
     if dynamic {
         format!("{{{}}}", parts.join(", "))
+    } else if name.is_empty() {
+        format!("{{ {} }}", parts.join(", "))
     } else {
         format!("{name} {{ {} }}", parts.join(", "))
     }
@@ -666,6 +672,7 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                 name: source.name,
                 variant: source.variant,
                 fields: ArenaBuf::from_slice(arena, &fields),
+                display_order: ArenaBuf::from_slice(arena, source.display_order.as_slice()),
             }) as i64
         }
         _ => bits,
@@ -1217,6 +1224,7 @@ pub unsafe extern "C" fn __faber_clif_v1_record_new(
         name,
         variant: variant != 0,
         fields: ArenaBuf::new(),
+        display_order: ArenaBuf::new(),
     })
 }
 
@@ -1262,6 +1270,9 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
     let index = usize::try_from(index).unwrap_or(0);
     if record.fields.len() <= index {
         record.fields.resize(arena, index + 1, (field, 0, 0));
+    }
+    if record.fields.get(index).is_some_and(|(_, tag, _)| tag == 0) {
+        record.display_order.push(arena, index);
     }
     record.fields.set(index, (field, tag, bits));
 }
@@ -3095,6 +3106,30 @@ fn f64_to_f32_bits(value: f64) -> u32 {
     }
 }
 
+/// Convert a signed integer to its nearest-even binary64 representation.
+fn i64_to_f64(value: i64) -> f64 {
+    let sign = u64::from(value.is_negative()) << 63;
+    let magnitude = value.unsigned_abs();
+    if magnitude == 0 {
+        return f64::from_bits(sign);
+    }
+
+    let mut exponent = magnitude.ilog2();
+    let mut significand = if exponent > 52 {
+        round_shift_right_even(magnitude, exponent - 52)
+    } else {
+        magnitude << (52 - exponent)
+    };
+    if significand == 1_u64 << 53 {
+        significand >>= 1;
+        exponent += 1;
+    }
+
+    let encoded_exponent = u64::from(exponent + 1023) << 52;
+    let fraction = significand & 0x000f_ffff_ffff_ffff;
+    f64::from_bits(sign | encoded_exponent | fraction)
+}
+
 /// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
 ///
 /// # Safety
@@ -3744,11 +3779,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
         };
         let cell = match (kind, tag) {
             (0, TAG_INT) => (TAG_INT, bits),
-            // WHY: the integer cell is stored into a float element here, and width limits apply
-            // only at the store, so the narrowing is the semantic operation.
             (1, TAG_INT) => {
-                #[allow(clippy::cast_precision_loss)]
-                let float = bits as f64;
+                let float = i64_to_f64(bits);
                 (TAG_FLOAT, float.to_bits().cast_signed())
             }
             (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
@@ -3766,8 +3798,7 @@ fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (0, TAG_INT) => Some((TAG_INT, bits)),
         (1, TAG_INT) => {
-            #[allow(clippy::cast_precision_loss)]
-            let float = bits as f64;
+            let float = i64_to_f64(bits);
             Some((TAG_FLOAT, float.to_bits().cast_signed()))
         }
         (1, tag) if is_float_tag(tag) => Some((TAG_FLOAT, bits)),
@@ -3786,7 +3817,8 @@ fn dyn_cell(tag: i32, bits: i64) -> Option<(i32, i64)> {
     }
 }
 
-/// Unwrap the values of a raw map carrier into a fresh typed-map payload.
+/// Unwrap a map's stored open-data cells and optionally widen numeric values to floats.
+/// `value_kind` 1 accepts integers and floats, widening integers; other values preserve tags.
 ///
 /// # Safety
 ///
@@ -3795,19 +3827,29 @@ fn dyn_cell(tag: i32, bits: i64) -> Option<(i32, i64)> {
 pub unsafe extern "C" fn __faber_clif_v1_dyn_map(
     arena: *const Arena,
     source: *const Map,
+    value_kind: i32,
 ) -> *mut Map {
     let Some(source) = (unsafe { source.as_ref() }) else {
         return std::ptr::null_mut();
     };
     let mut entries = Vec::with_capacity(source.entries.len());
     for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
-        let (value_tag, value_bits) = if value_tag == TAG_OPT {
+        let value = if value_tag == TAG_OPT {
             match unsafe { (value_bits as *const Present).as_ref() } {
-                Some(present) => (present.tag, present.bits),
-                None => (TAG_OPT, 0),
+                Some(present) => Some((present.tag, present.bits)),
+                None => Some((TAG_OPT, 0)),
             }
         } else {
-            (value_tag, value_bits)
+            Some((value_tag, value_bits))
+        };
+        let Some((value_tag, value_bits)) = value.and_then(|(tag, bits)| {
+            if value_kind == 1 {
+                dyn_scalar_cell(value_kind, tag, bits)
+            } else {
+                Some((tag, bits))
+            }
+        }) else {
+            return std::ptr::null_mut();
         };
         entries.push((key_tag, key_bits, value_tag, value_bits));
     }

@@ -40,6 +40,10 @@ impl FunctionLower<'_, '_> {
         let tag = self.cell_tag_value(rep, cell_ty)?;
         let bits = self.element_bits(value, rep);
         match last {
+            MirProjection::MatrixCell { row, column } => {
+                let index = self.matrix_cell_index(container_ty, *row, *column)?;
+                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+            }
             MirProjection::VectorLane(lane) => {
                 if handle_rep != Rep::List {
                     return Err(Decline::new("lane of a non-vector"));
@@ -106,7 +110,9 @@ impl FunctionLower<'_, '_> {
                 let name = self.text_literal(name.as_bytes())?;
                 self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
             }
-            _ => return Err(Decline::new(format!("place projection {last:?} write"))),
+            MirProjection::ClosureCapture { .. } => {
+                return Err(Decline::new(format!("place projection {last:?} write")));
+            }
         }
         Ok(())
     }

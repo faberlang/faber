@@ -612,10 +612,10 @@ pub(crate) fn tensor_array_conversion(
     (resolve(table, *from) == resolve(table, *to)).then_some(*to)
 }
 
-/// The element of a flat list read as a tensor of the same element with literal extents:
-/// `list<E> ↦ tensor<E, [d0, d1, …]>`.
+/// The element of a flat list or row-major register matrix read as a tensor of the same
+/// element with literal extents: `list<E> | matrix<E, shape> ↦ tensor<E, dims>`.
 ///
-/// The list must fill the shape exactly; a count mismatch is the conversion's recoverable
+/// The carrier must fill the shape exactly; a count mismatch is the conversion's recoverable
 /// failure. A tensor of another element would convert each cell, and one without literal extents
 /// infers its shape from the list, so neither takes this route.
 pub(crate) fn flat_tensor_conversion(
@@ -623,7 +623,8 @@ pub(crate) fn flat_tensor_conversion(
     source: TypeId,
     target: TypeId,
 ) -> Option<TypeId> {
-    let (Type::Array(from) | Type::BoundedArray { element: from, .. }) = resolve(table, source)
+    let (Type::Array(from) | Type::BoundedArray { element: from, .. } | Type::Matrix(from, _)) =
+        resolve(table, source)
     else {
         return None;
     };
@@ -633,6 +634,32 @@ pub(crate) fn flat_tensor_conversion(
     (resolve(table, *from) == resolve(table, *to)
         && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
+}
+
+/// Classify an integer tensor's implicit element store, not an explicit numeric conversion.
+/// An implicit store retains the source shape (the target may be an unshaped element-policy
+/// template). Float rounding, decimal policies, and wrapping/saturating destinations must not
+/// silently take this trapping path.
+pub(crate) fn tensor_integer_store(
+    table: &TypeTable,
+    conversion: &MirConversion,
+) -> Option<NumericWidth> {
+    conversion.store.as_ref()?;
+    let (Type::Tensor(from, _), Type::Tensor(to, _)) = (
+        resolve(table, conversion.source_ty.semantic_id()),
+        resolve(table, conversion.target_ty.semantic_id()),
+    ) else {
+        return None;
+    };
+    let width = |element| match resolve(table, element) {
+        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
+            Some(*width)
+        }
+        _ => None,
+    };
+    width(*from)?;
+    width(*to)
 }
 
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
@@ -1443,8 +1470,20 @@ impl FunctionLower<'_, '_> {
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, no_payload])?
             .ok_or_else(|| Decline::new("map payload result"))?;
+        let value_kind = match resolve(self.state.input.types, conversion.target_ty.semantic_id()) {
+            Type::Map(_, value) | Type::Ledger(_, value)
+                if matches!(
+                    resolve(self.state.input.types, *value),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) =>
+            {
+                1
+            }
+            _ => 0,
+        };
+        let value_kind = self.builder.ins().iconst(types::I32, value_kind);
         let map = self
-            .call_runtime(&abi::DYN_MAP, &[bits])?
+            .call_runtime(&abi::DYN_MAP, &[bits, value_kind])?
             .ok_or_else(|| Decline::new("map payload conversion result"))?;
         let zero_map = self.builder.ins().iconst(types::I64, 0);
         let null_map = self.builder.ins().icmp(IntCC::Equal, map, zero_map);
@@ -2529,8 +2568,16 @@ impl FunctionLower<'_, '_> {
                 i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
             );
             let radix = self.builder.ins().iconst(types::I32, radix);
+            let pack_symbol = if matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+            ) {
+                &abi::INF_PACK
+            } else {
+                &abi::TEXT_PACK
+            };
             let packed = self
-                .call_runtime(&abi::TEXT_PACK, &[value, width, radix])?
+                .call_runtime(pack_symbol, &[value, width, radix])?
                 .ok_or_else(|| Decline::new("pack result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::Equal, packed, zero);
@@ -2643,7 +2690,7 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
-                // BF16 uses its own store width; F16 still uses the existing F32 round trip.
+                // Each narrow format rounds at its declared width before it reaches the f64 carrier.
                 (self.round_float_width(value, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),
