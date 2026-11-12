@@ -19,8 +19,9 @@ impl FunctionLower<'_, '_> {
         let (cells, environments) = closure::construction_slots(function);
         self.cells = cells;
         // The exact-value plan for `b64 ↦ u64` conversions: its slots stay `I128`, so a pattern
-        // above `i64::MAX` is never narrowed. A slot that cannot be declared wide voids the plan,
-        // and the conversion declines.
+        // above `i64::MAX` is never narrowed. Saturating `u64` locals and temporaries also use
+        // `I128` slots, preserving the full clamp endpoint `u64::MAX`. A slot that cannot be
+        // declared wide voids the bit-pattern plan, and that conversion declines.
         let environment_local = environment
             .as_ref()
             .map(|environment| environment.environment_local);
@@ -87,7 +88,15 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
+            let saturating_u64 = matches!(
+                resolve(table, declared.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            );
             if bit_plan.contains(&slot)
+                || (saturating_u64
+                    && !parameter_locals.contains(&local.id)
+                    && !self.cells.contains(&slot)
+                    && !env_slot)
                 || (unsigned_literal_slots.contains(&slot)
                     && !self.cells.contains(&slot)
                     && !env_slot)
@@ -132,7 +141,13 @@ impl FunctionLower<'_, '_> {
             .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
-            if (wide_temps.contains(&temp.id) || unsigned_literal_slots.contains(&slot))
+            let saturating_u64 = matches!(
+                resolve(table, temp.ty.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            );
+            if (wide_temps.contains(&temp.id)
+                || unsigned_literal_slots.contains(&slot)
+                || saturating_u64)
                 && !self.cells.contains(&slot)
                 && !environments.contains(&slot)
             {
