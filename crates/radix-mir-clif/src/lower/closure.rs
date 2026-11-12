@@ -519,6 +519,24 @@ impl FunctionLower<'_, '_> {
             })
             .ok_or_else(|| Decline::new("unknown closure capture"))
     }
+
+    /// The interned spelling of the capture at `position`, the field name its
+    /// environment record was built with (see `construct_environment`).
+    pub(super) fn capture_name(
+        &self,
+        id: MirClosureEnvironmentId,
+        position: usize,
+    ) -> Lowered<String> {
+        let capture = self
+            .state
+            .input
+            .structs
+            .environments
+            .get(&id)
+            .and_then(|environment| environment.captures.get(position))
+            .ok_or_else(|| Decline::new("unknown closure capture"))?;
+        Ok(self.state.input.interner.resolve(capture.name).to_owned())
+    }
 }
 
 /// Collect whole destination slots constructed as `(shared cells, closure environments)`.

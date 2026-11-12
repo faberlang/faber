@@ -1,12 +1,13 @@
 //! Write-back of projected MIR places through their runtime aggregate handles.
 //!
-//! Mutable call arguments use this path after a callee returns its copy-out cell.
+//! Mutable call arguments use this path after a callee returns its copy-out cell,
+//! including a `mut` argument that names a by-value closure capture.
 //! `FunctionLower` owns all slot/type facts and runtime imports; this module only
 //! emits updates for projections whose carrier and runtime operation are known.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirPlace, MirProjection, Rep,
-    Value, abi, types,
+    Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirCaptureMode, MirPlace,
+    MirProjection, Rep, Value, abi, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -108,8 +109,27 @@ impl FunctionLower<'_, '_> {
                 let name = self.text_literal(name.as_bytes())?;
                 self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
             }
-            MirProjection::ClosureCapture { .. } => {
-                return Err(Decline::new(format!("place projection {last:?} write")));
+            MirProjection::ClosureCapture {
+                environment,
+                source,
+            } => {
+                // A by-value capture is a slot of the closure's environment record,
+                // written like a genus field. A shared capture's slot holds its cell,
+                // which writes reach through the trailing SharedCell projection.
+                if handle_rep != Rep::Record {
+                    return Err(Decline::new("capture of a non-environment"));
+                }
+                let (position, _, mode) = self.capture_slot(*environment, *source)?;
+                if mode == MirCaptureMode::Shared {
+                    return Err(Decline::new("write over a shared capture's cell"));
+                }
+                let name = self.capture_name(*environment, position)?;
+                let position = self.builder.ins().iconst(
+                    types::I64,
+                    i64::try_from(position).map_err(|_| Decline::new("capture index"))?,
+                );
+                let name = self.text_literal(name.as_bytes())?;
+                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
             }
         }
         Ok(())

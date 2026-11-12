@@ -24,8 +24,8 @@
 //! emits no diagnostics, and cannot fail.
 
 use crate::nodes::{
-    HirBlock, HirExpression, HirExpressionKind, HirLocal, HirModule, HirParam, HirStatement,
-    HirStatementKind,
+    HirArgMarker, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirLocal, HirModule,
+    HirParam, HirStatement, HirStatementKind,
 };
 use crate::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use handroll::{FxHashMap, FxHashSet};
@@ -176,6 +176,15 @@ impl CaptureCollector {
         }
     }
 
+    /// Classify each `mut` argument's place like an assignment target.
+    fn note_mut_args(&mut self, args: &[HirCallArg]) {
+        for arg in args {
+            if arg.marker == Some(HirArgMarker::Mut) {
+                self.note_rebind(&arg.expr);
+            }
+        }
+    }
+
     /// Walk a closure's parameters and body one nesting level deeper. The
     /// caller returns without the default expression walk, so these nodes
     /// are visited exactly once.
@@ -226,10 +235,17 @@ impl HirVisitor for CaptureCollector {
             | HirExpressionKind::ConversioAssign { target, .. } => {
                 self.note_rebind(target);
             }
+            // A `mut` argument is a store to its place: the callee's copy-out
+            // is written back, so a bare name rebinds and a field or index
+            // place mutates the root content, as for an assignment target.
+            HirExpressionKind::Call(_, _, args, ..) => self.note_mut_args(args),
             // Conservative: every method call counts as a content mutation
             // of its receiver, because the walk does not consult
             // per-method effects.
-            HirExpressionKind::MethodCall(receiver, ..) => self.note_content_mutation(receiver),
+            HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
+                self.note_content_mutation(receiver);
+                self.note_mut_args(args);
+            }
             // The `⇇` target and the `⇜` sink are mutated in place; their
             // operands stay reads.
             HirExpressionKind::CopyInto { target, .. } => self.note_content_mutation(target),
