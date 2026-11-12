@@ -514,10 +514,65 @@ fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
                 .map(|(_, bits)| f64::from_bits(bits as u64))
                 .collect();
             let expected = [f64::from(1.0_f32 / 3.0), 1.0];
-            i32::from(values != expected)
+            let kind = with_bridge(arena, |state| {
+                lookup_tensor(arena, state, result).borrow().data.kind()
+            });
+            i32::from(values != expected || kind != Some(DenseKind::F32))
         };
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn floating_result_cells_round_only_f32_and_keep_ieee_values() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        for value in [
+            1.0 / 3.0,
+            0.0,
+            -0.0,
+            f64::from(f32::from_bits(1)),
+            f64::from(f32::from_bits(1)) / 2.0,
+            f64::from(f32::MAX) * 2.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            for kind in [device::DENSE_KIND_F32, device::DENSE_KIND_F64] {
+                let Value::Float(actual) = lift_result_value(arena, kind, Some(value), None) else {
+                    return 1;
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let expected = if kind == device::DENSE_KIND_F32 {
+                    f64::from(value as f32)
+                } else {
+                    value
+                };
+                if actual.to_bits() != expected.to_bits() && !(actual.is_nan() && expected.is_nan())
+                {
+                    return 2;
+                }
+                let tensor = lift_result_tensor(
+                    arena,
+                    vec![Value::Float(actual)],
+                    kind_from_code(arena, kind),
+                    vec![1],
+                );
+                let Some(Value::Float(stored)) = tensor.borrow().value_at(0) else {
+                    return 3;
+                };
+                if stored.to_bits() != expected.to_bits() && !(stored.is_nan() && expected.is_nan())
+                {
+                    return 4;
+                }
+            }
+        }
+        let empty = lift_result_tensor(arena, Vec::new(), DenseKind::F32, vec![0]);
+        i32::from(empty.borrow().data.kind() != Some(DenseKind::F32))
     }
     // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);

@@ -2396,6 +2396,33 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
     }
 }
 
+/// Publish cells whose result-width policy has already been applied by `lift_result_value`.
+/// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
+/// a full scan, while keeping an inexact result boxed would violate the declared width.
+#[allow(clippy::cast_possible_truncation)]
+fn lift_result_tensor(arena: &Arena, data: Vec<Value>, kind: DenseKind, shape: Vec<i64>) -> Tensor {
+    if kind == DenseKind::F32 {
+        let values = data
+            .into_iter()
+            .map(|value| match value {
+                Value::Float(value) => value as f32,
+                _ => trap(arena, "tensor lift element type mismatch"),
+            })
+            .collect();
+        let tensor = TensorValue::try_contiguous_typed(
+            radix_mir_runner::dense::DenseStorage::F32(values),
+            shape,
+        )
+        .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+        return Rc::new(RefCell::new(tensor));
+    }
+    match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor,
+        Ok(_) => trap(arena, "tensor lift result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}
+
 /// Store an integer tensor under a declared element policy. The source remains unchanged;
 /// every finished cell is checked before fresh backing is published to generated code.
 ///
@@ -2560,11 +2587,8 @@ unsafe extern "C" fn tensor_lift(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor lift result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
@@ -2692,11 +2716,8 @@ unsafe extern "C" fn tensor_arithmetic(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor lift result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
@@ -2963,11 +2984,8 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
             shape.push(rows);
             shape.push(columns);
         }
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor matmul result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
