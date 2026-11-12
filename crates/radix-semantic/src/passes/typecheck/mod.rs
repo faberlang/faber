@@ -543,6 +543,10 @@ pub(crate) struct TypeChecker<'a> {
     /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`. Shares the no-overflow requirement above.
     next_synthetic_def: u32,
 
+    /// Authored types for discard-binding initializer expressions. Name-hole and wildcard
+    /// declarations retain no local HIR node, so type checking consults this side table when
+    /// visiting the expression statement that evaluates their initializer.
+    discard_binding_types: FxHashMap<HirId, TypeId>,
     /// Store position of the expression about to be checked;
     /// consumed by the next `check_expr_with_expected` so only that node, not
     /// its operands, is treated as landing in the slot.
@@ -999,6 +1003,12 @@ pub(crate) fn typecheck_with_config(
         checker
             .compile_time_locals
             .extend(presentation.compile_time_locals.iter().copied());
+        checker.discard_binding_types.extend(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .filter_map(|discard| discard.ty.map(|ty| (discard.expr_id, ty))),
+        );
         checker
             .glyph_ids
             .extend(presentation.glyph_ids.iter().copied());
@@ -1097,6 +1107,7 @@ impl<'a> TypeChecker<'a> {
             current_generic_bounds: FxHashMap::default(),
             next_hir_id: u32::MAX / 2,
             next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
+            discard_binding_types: FxHashMap::default(),
             pending_store: None,
             current_store_expr: None,
             word_ring: FxHashMap::default(),

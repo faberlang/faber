@@ -147,6 +147,15 @@ impl FunctionLower<'_, '_> {
         narrow: i64,
         dynamic: bool,
     ) -> Lowered<Value> {
+        if let Ok(ty) = self.operand_type(operand)
+            && matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::Matrix(..)
+            )
+        {
+            let rows = self.matrix_rows(value, ty)?;
+            return self.render_text_in(rows, Rep::List, narrow, dynamic);
+        }
         if rep == Rep::Int && self.u64_sized_operand(operand) {
             let exact = if self.is_wide(value) {
                 value
@@ -323,6 +332,13 @@ impl FunctionLower<'_, '_> {
                 let value = if rep == Rep::Tensor {
                     let element = self.tensor_element_type(argument)?;
                     self.dense_tensor_list(value, element)?
+                } else if let Ok(ty) = self.operand_type(argument)
+                    && matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Matrix(..)
+                    )
+                {
+                    self.matrix_rows(value, ty)?
                 } else {
                     value
                 };

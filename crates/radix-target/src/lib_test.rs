@@ -313,9 +313,9 @@ fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
 }
 
 #[test]
-fn clif_admits_ranged_list_carriers_without_admitting_ranged_integer_stores() {
+fn clif_admits_ranged_integer_stores_and_list_carriers() {
     assert!(Target::MirClif.lowers_ranged_list());
-    assert!(!Target::MirClif.lowers_ranged_int());
+    assert!(Target::MirClif.lowers_ranged_int());
 }
 
 #[test]
@@ -345,6 +345,14 @@ fn import_words_name_source_languages_only() {
     assert_eq!(Target::nearest_import_word("🦀"), Some("c"));
     assert_eq!(Target::nearest_import_word("zzzzzzzz"), None);
     assert_eq!(Target::nearest_import_word(&"x".repeat(100_000)), None);
+}
+
+#[test]
+fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
+    assert!(Target::MirClif.lowers_ranged_int());
+    assert!(Target::MirClif.lowers_ranged_list());
+    assert!(!Target::MirMetal.lowers_ranged_int());
+    assert!(!Target::MirMetal.lowers_ranged_list());
 }
 
 #[test]

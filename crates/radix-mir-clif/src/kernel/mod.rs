@@ -45,6 +45,8 @@ mod lower_tests;
 pub enum CellCodec {
     /// One 0/1 byte.
     Bool,
+    /// Bfloat16 cell, widened exactly on load.
+    Bf16,
     /// Binary32 cell.
     F32,
     /// Binary64 cell.
@@ -70,6 +72,7 @@ impl CellCodec {
         match self {
             Self::Bool | Self::F32 | Self::I32 | Self::U32 => 4,
             Self::F64 | Self::I64 | Self::U64 => 8,
+            Self::Bf16 => 2,
             Self::I8 | Self::U8 => 1,
         }
     }
@@ -206,3 +209,7 @@ pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernel
 #[cfg(test)]
 #[path = "matmul_test.rs"]
 mod matmul_tests;
+
+#[cfg(test)]
+#[path = "collective_test.rs"]
+mod collective_tests;

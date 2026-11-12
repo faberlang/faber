@@ -985,18 +985,40 @@ impl FunctionLower<'_, '_> {
         destination: Option<&MirPlace>,
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
+        if let MirIntrinsic::Collection(op) = call.intrinsic
+            && let Some(receiver) = call.args.first()
+            && let Ok(ty) = self.operand_type(receiver)
+            && matches!(
+                super::resolve(self.state.input.types, ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && matches!(
+                op,
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
+            )
+        {
+            return self.matrix_collection(destination, op, call);
+        }
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),
-            MirIntrinsic::ReadLine => {
+            MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("read_line shape"));
+                    return Err(Decline::new("stdin read shape"));
                 };
                 // Reading stdin is an observable host effect; deliver any pending device work
                 // before crossing into the runtime, as the MIR runner does.
                 self.device_barrier()?;
-                let line = self.call_runtime(&abi::READ_LINE, &[])?;
-                self.define_result(destination, line, Rep::Opt)
+                let symbol = if matches!(call.intrinsic, MirIntrinsic::ReadAll) {
+                    &abi::READ_ALL
+                } else {
+                    &abi::READ_LINE
+                };
+                let input = self.call_runtime(symbol, &[])?;
+                self.define_result(destination, input, Rep::Opt)
             }
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {
@@ -1070,8 +1092,29 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
-                | MirCollectionOp::TensorShape),
+                | MirCollectionOp::TensorReshape
+                | MirCollectionOp::TensorMaterialize
+                | MirCollectionOp::TensorShape
+                | MirCollectionOp::TensorRank
+                | MirCollectionOp::SparseGet
+                | MirCollectionOp::SparseSet
+                | MirCollectionOp::SparseDensify
+                | MirCollectionOp::SparseNonzeroCount),
             ) => self.tensor_collection(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::Maximum | MirCollectionOp::Minimum),
+            ) if matches!(
+                super::resolve(self.state.input.types, call.return_ty.semantic_id()),
+                Type::Tensor(..)
+            ) =>
+            {
+                let lift = if *op == MirCollectionOp::Maximum {
+                    MirLiftOp::Max
+                } else {
+                    MirLiftOp::Min
+                };
+                self.tensor_lift(destination, lift, call, &call.args)
+            }
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
             }
@@ -1087,9 +1130,17 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
-            MirIntrinsic::TensorLift(op @ (MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)) => {
-                self.tensor_lift(destination, *op, call, &call.args)
-            }
+            MirIntrinsic::TensorLift(
+                op @ (MirLiftOp::Add
+                | MirLiftOp::Sub
+                | MirLiftOp::Mul
+                | MirLiftOp::Div
+                | MirLiftOp::Mod
+                | MirLiftOp::Neg
+                | MirLiftOp::TrueDiv
+                | MirLiftOp::Max
+                | MirLiftOp::Min),
+            ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.tensor_shape_size(destination, expression, &call.args)

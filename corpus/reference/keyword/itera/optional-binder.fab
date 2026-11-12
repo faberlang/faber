@@ -1,0 +1,63 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "json_literal", "json_member", "typed_constructor", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Discard loop values or bind them without the optional let word across every loop-head shape."
+syntax = "for from <source> [let <binder>] { ... }"
+related = ["ex", "de", "apud"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# optional loop binder — `let` and the entire binder series are optional.
+# =============================================================================
+#
+# What this teaches:
+#   • a loop may discard every source value by opening its body immediately
+#   • when names are needed, `let` may be omitted for ordinary, range,
+#     lockstep, and comma-nested heads alike
+#   • a comma-nested head still provides its complete binder groups at once
+#
+# See also: ex, de, apud
+# =============================================================================
+
+main {
+    let list<int> values ← [2, 3]
+    mut int total ← 0
+
+    for from values {
+        total ← total + 1
+    }
+    for range 0 ‥ 3 {
+        total ← total + 1
+    }
+    for from values and values {
+        total ← total + 1
+    }
+    for from values, range 0 ‥ 2 {
+        total ← total + 1
+    }
+    let map<string, string> people ← { "a": "A", "b": "B" }
+    for ref people {
+        total ← total + 1
+    }
+    for from values value {
+        total ← total + value
+    }
+    for range 0 ‥ 3 index {
+        total ← total + index
+    }
+    for from values and values left and right {
+        total ← total + left + right
+    }
+    for from values, range 0 ‥ 2 value, index {
+        total ← total + value + index
+    }
+
+    print total
+}
+
++++ text stdout
+43

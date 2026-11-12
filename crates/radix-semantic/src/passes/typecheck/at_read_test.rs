@@ -15,6 +15,14 @@ fn en_pack() -> LocalePack {
 }
 
 #[test]
+fn tensor_slice_requires_a_handler_for_unproven_bounds() {
+    crate::test_support::assert_rejects_with_issue(
+        "functio f(tensor<numerus, [2]> xs, numerus end) → tensor<numerus, [2]> { redde xs.sectio(0, end) }\n",
+        "failable_call_requires_handler",
+    );
+}
+
+#[test]
 fn at_read_default_types_as_the_element_type() {
     let _ = crate::test_support::analyze_ok(
         "functio f(lista<numerus> xs) → numerus {\n    redde xs.apud(1) ⊥ 0\n}\n",
@@ -70,4 +78,30 @@ fn matrix_method_put_accepts() {
     let _ = crate::test_support::analyze_ok(
         "functio p(varia matrix<f32, [2, 2]> m) → vacuum { m.ponde([0, 1], 9.0) }\n",
     );
+}
+
+#[test]
+fn tensor_slice_literal_invalid_bounds_require_a_handler() {
+    for bounds in ["0, 5", "2, 1", "-1, 2", "0, -1"] {
+        let call = format!("xs.sectio({bounds}).magnitudines()");
+        crate::test_support::assert_rejects_with_issue(
+            &format!("functio f(tensor<numerus, [2]> xs) {{ nota {call} }}"),
+            "failable_call_requires_handler",
+        );
+        let _ = crate::test_support::analyze_ok(&format!(
+            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota {call} }} cape err {{ nota err }} }}"
+        ));
+    }
+}
+
+#[test]
+fn tensor_slice_proven_windows_need_no_handler() {
+    for bounds in ["0, 2", "2, 2", "0, 0", "0, 2, 2"] {
+        let _ = crate::test_support::analyze_ok(&format!(
+            "functio f(tensor<numerus, [2]> xs) {{ nota xs.sectio({bounds}).magnitudines() }}"
+        ));
+        let _ = crate::test_support::analyze_ok(&format!(
+            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).magnitudines() }} cape err {{ nota err }} }}"
+        ));
+    }
 }

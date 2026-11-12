@@ -484,22 +484,22 @@ impl Target {
 
     /// Whether shared emission gates admit ranged integer store policies for this target.
     ///
-    /// True for Faber re-emission, Rust, and the interpreter: the first preserves the refinement,
-    /// while execution paths apply it at stores. Other targets are refused by the shared type
-    /// gate so a range cannot silently become a bare integer width. This flag does not inspect
-    /// a type table or validate bounds, stores, or compiled-in availability.
+    /// True for Faber re-emission, Rust, the interpreter, and Cranelift JIT: the first
+    /// preserves the refinement, while execution paths apply it at stores. Other targets are
+    /// refused by the shared type gate so a range cannot silently become a bare integer width.
+    /// This flag does not inspect a type table or validate bounds, stores, or compiled-in
+    /// availability.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        self.is_faber_execution_target()
+        self.is_faber_execution_target() || self == Self::MirClif
     }
 
     /// Whether shared emission gates admit list length refinements for this target.
     ///
-    /// Uses the same Faber/Rust/interpreter policy group as [`Target::lowers_ranged_int`], plus
-    /// the Cranelift JIT's list carrier. Length refinements belong at construction and mutation
-    /// boundaries; unsupported targets are gated to prevent erasing the range into a plain list.
-    /// This lookup does not check a concrete length or guarantee that a given list operation can
-    /// be emitted.
+    /// Faber re-emission, Rust, the interpreter, and Cranelift JIT admit them. Length
+    /// refinements belong at construction and mutation boundaries; unsupported targets are gated
+    /// to prevent erasing the range into a plain list. This lookup does not check a concrete
+    /// length or guarantee that a given list operation can be emitted.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
         self.is_faber_execution_target() || self == Self::MirClif

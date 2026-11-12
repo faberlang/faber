@@ -60,6 +60,75 @@ pub(crate) unsafe fn as_i64(handle: *const u8) -> Option<i64> {
     unsafe { big(handle) }.to_i64()
 }
 
+/// A non-negative unbounded integer as fixed-width, zero-padded digits.
+/// Returns null when the value is negative, too wide, or the radix is unsupported.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_pack(
+    arena: *const super::Arena,
+    value: *const u8,
+    width: i64,
+    radix: i32,
+) -> *const u8 {
+    let value = unsafe { big(value) };
+    if value.is_negative() {
+        return std::ptr::null();
+    }
+    let radix = match radix {
+        16 => Radix::Hex,
+        8 => Radix::Oct,
+        2 => Radix::Bin,
+        _ => return std::ptr::null(),
+    };
+    let digits = value.to_string_radix(radix);
+    let width = usize::try_from(width).unwrap_or(0);
+    if digits.len() > width {
+        return std::ptr::null();
+    }
+    super::text_new(arena, format!("{digits:0>width$}").as_bytes())
+}
+
+/// A finite float rounded to an integral binary value using the conversion mode.
+fn rounded_float_integer(value: f64, mode: i32) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
+    }
+    Some(match mode {
+        0 => value.floor(),
+        1 => value.ceil(),
+        2 => {
+            let lower = value.floor();
+            let fraction = value - lower;
+            if fraction < 0.5 {
+                lower
+            } else if fraction > 0.5 || lower.rem_euclid(2.0) != 0.0 {
+                lower + 1.0
+            } else {
+                lower
+            }
+        }
+        _ => value.trunc(),
+    })
+}
+
+/// A finite float rounded to an unbounded integer; non-finite values set a conversion status.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_inf_from_float(
+    arena: *const super::Arena,
+    value: f64,
+    mode: i32,
+) -> *const u8 {
+    let Some(value) = rounded_float_integer(value, mode) else {
+        super::PARSE_STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
+        return std::ptr::null();
+    };
+    let Ok(integer) = Magnus::from_f64(value) else {
+        super::PARSE_STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
+        return std::ptr::null();
+    };
+    super::PARSE_STATUS.store(0, std::sync::atomic::Ordering::Relaxed);
+    make(arena, integer)
+}
+
 /// An inf from an `i64`.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_inf_int(arena: *const super::Arena, value: i64) -> *const u8 {
@@ -264,5 +333,21 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_unbox(
         }
         Some(present) if present.tag == super::TAG_INF => present.bits as *const u8,
         _ => std::ptr::null(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rounded_float_integer;
+
+    #[test]
+    fn float_to_inf_rounding_modes_match_signed_ties_and_fractions() {
+        assert_eq!(rounded_float_integer(-2.5, 0), Some(-3.0));
+        assert_eq!(rounded_float_integer(-2.5, 1), Some(-2.0));
+        assert_eq!(rounded_float_integer(-2.5, 2), Some(-2.0));
+        assert_eq!(rounded_float_integer(-2.5, 3), Some(-2.0));
+        assert_eq!(rounded_float_integer(3.5, 2), Some(4.0));
+        assert_eq!(rounded_float_integer(4.5, 2), Some(4.0));
+        assert_eq!(rounded_float_integer(f64::INFINITY, 2), None);
     }
 }

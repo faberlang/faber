@@ -1090,18 +1090,25 @@ impl Emitter<'_> {
 
     /// Whether an annotation needs no C representation.
     ///
-    /// Visibility family names in English and Latin are accepted in every emission route.
-    /// Semantic access checks belong to earlier passes; package linkage uses the caller's
-    /// resolved export facts, not these markers. Every other family returns `false`;
-    /// arguments are not inspected here. Authored family spellings survive in some HIR
-    /// annotations, so both locale spellings are matched.
+    /// Visibility and kernel-role family names are accepted in every emission route. Kernel
+    /// execution is represented by `HirFunction::is_kernel`; this C target lowers the supported
+    /// host-callable subset directly instead of treating the annotation as an attribute. Semantic
+    /// access checks belong to earlier passes; package linkage uses the caller's resolved export
+    /// facts, not these markers. Every other family returns `false`; arguments are not inspected.
     ///
     /// # Panics
     /// Panics if the family symbol is outside the name catalog's interner.
     pub(crate) fn ignorable_annotation(&self, annotation: &radix_hir::HirAnnotation) -> bool {
         matches!(
             self.names.resolve_symbol(annotation.family),
-            "private" | "internal" | "privata" | "interna" | "public" | "publica"
+            "private"
+                | "internal"
+                | "privata"
+                | "interna"
+                | "public"
+                | "publica"
+                | "kernel"
+                | "nucleum"
         )
     }
 

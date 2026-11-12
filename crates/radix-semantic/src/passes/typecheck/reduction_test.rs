@@ -3,6 +3,33 @@
 use crate::test_support::assert_accepts;
 
 #[test]
+fn identity_coalesce_diagnostic_is_emitted_for_reproduction() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_target::Target;
+
+    let source = r#"@ kernel
+fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← reduce via sum from src at [i, j] thread lane let v { return v } coalesce 0.0
+}
+main {}
+"#;
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English locale pack"),
+    );
+    let fixture = analyze_source_with_config(source, config);
+    let error = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|error| error.issue() == Some("reducta_identity_not_applicable"))
+        .expect("identity-bearing reduction rejects coalesce");
+    assert_eq!(error.issue(), Some("reducta_identity_not_applicable"));
+}
+
+#[test]
 fn thread_admits_partial_literal_and_generic_extents() {
     assert_accepts(
         r"
