@@ -1755,6 +1755,24 @@ fn dynamic_map_conversion_checks_keys_and_values_without_mutating_the_source() {
         &[(TAG_TEXT, key, TAG_FLOAT, 7.0_f64.to_bits().cast_signed())]
     );
     assert_eq!(unsafe { &*source }.entries[0].2, TAG_OPT);
+    let dynamic = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_OPT) };
+    assert!(!dynamic.is_null());
+    assert_eq!(
+        unsafe { &*dynamic }.entries.as_slice(),
+        &[(TAG_TEXT, key, TAG_INT, 7)]
+    );
+    let absent_key = text_new(arena, b"absent") as i64;
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, absent_key, TAG_OPT, 0) };
+    let dynamic = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_OPT) };
+    assert!(!dynamic.is_null());
+    assert_eq!(
+        unsafe { &*dynamic }.entries.as_slice(),
+        &[
+            (TAG_TEXT, key, TAG_INT, 7),
+            (TAG_TEXT, absent_key, TAG_OPT, 0)
+        ]
+    );
+    assert!(unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_INT) }.is_null());
     assert!(
         unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_INT, TAG_FLOAT) }.is_null()
     );
