@@ -140,6 +140,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_text_len),
         sym!(root, __faber_clif_v1_text_map),
         sym!(root, __faber_clif_v1_text_pack),
+        sym!(inf, __faber_clif_v1_inf_pack),
         sym!(root, __faber_clif_v1_text_parse_bool),
         sym!(root, __faber_clif_v1_text_range),
         sym!(root, __faber_clif_v1_text_replace),

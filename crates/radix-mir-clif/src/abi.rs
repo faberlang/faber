@@ -1088,6 +1088,12 @@ pub const TEXT_PACK: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
+/// An unbounded integer as fixed-width zero-padded digits in radix 2, 8 or 16.
+pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_pack",
+    params: &[Ptr, I64, I32],
+    ret: Some(Ptr),
+};
 /// A list of unit patterns to text: mode 8, 16 or 32 decodes UTF-8, UTF-16 or
 /// UTF-32, mode 1 narrows bytes to ascii. Null when the list is malformed.
 pub const LIST_DECODE: RuntimeSymbol = RuntimeSymbol {
@@ -1262,10 +1268,11 @@ pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// Unwrap stored open-data cells in a raw map carrier: (map) -> fresh map or null.
+/// Unwrap the values of a raw map carrier into a fresh typed-map payload; kind 1 widens integer
+/// values to floats. Returns null when a requested scalar widening finds an incompatible value.
 pub const DYN_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_map",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -2215,6 +2222,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REWIDTH,
     TEXT_ENCODE,
     TEXT_PACK,
+    INF_PACK,
     LIST_DECODE,
     UNION_HAS_TAG,
     UNION_IS_STRUCT,

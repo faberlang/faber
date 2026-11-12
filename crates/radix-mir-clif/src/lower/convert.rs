@@ -1443,8 +1443,20 @@ impl FunctionLower<'_, '_> {
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, no_payload])?
             .ok_or_else(|| Decline::new("map payload result"))?;
+        let value_kind = match resolve(self.state.input.types, conversion.target_ty.semantic_id()) {
+            Type::Map(_, value) | Type::Ledger(_, value)
+                if matches!(
+                    resolve(self.state.input.types, *value),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) =>
+            {
+                1
+            }
+            _ => 0,
+        };
+        let value_kind = self.builder.ins().iconst(types::I32, value_kind);
         let map = self
-            .call_runtime(&abi::DYN_MAP, &[bits])?
+            .call_runtime(&abi::DYN_MAP, &[bits, value_kind])?
             .ok_or_else(|| Decline::new("map payload conversion result"))?;
         let zero_map = self.builder.ins().iconst(types::I64, 0);
         let null_map = self.builder.ins().icmp(IntCC::Equal, map, zero_map);
@@ -2529,8 +2541,16 @@ impl FunctionLower<'_, '_> {
                 i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
             );
             let radix = self.builder.ins().iconst(types::I32, radix);
+            let pack_symbol = if matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+            ) {
+                &abi::INF_PACK
+            } else {
+                &abi::TEXT_PACK
+            };
             let packed = self
-                .call_runtime(&abi::TEXT_PACK, &[value, width, radix])?
+                .call_runtime(pack_symbol, &[value, width, radix])?
                 .ok_or_else(|| Decline::new("pack result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::Equal, packed, zero);
@@ -2643,7 +2663,7 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
-                // BF16 uses its own store width; F16 still uses the existing F32 round trip.
+                // Each narrow format rounds at its declared width before it reaches the f64 carrier.
                 (self.round_float_width(value, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),

@@ -266,13 +266,13 @@ impl FunctionLower<'_, '_> {
         let record = self
             .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
             .ok_or_else(|| Decline::new("record new result"))?;
-        for (position, (field, field_ty)) in fields.iter().enumerate() {
-            let Some(item) = supplied
+        for item in supplied {
+            let field = self.state.input.interner.resolve(item.name);
+            let (position, (_, field_ty)) = fields
                 .iter()
-                .find(|item| self.state.input.interner.resolve(item.name) == field.as_str())
-            else {
-                return Err(Decline::new("record field without a value"));
-            };
+                .enumerate()
+                .find(|(_, (name, _))| name == field)
+                .ok_or_else(|| Decline::new("record field missing from type"))?;
             let field_ty = MirType::semantic(*field_ty);
             let (value, rep) = self.element_operand(&item.value, field_ty)?;
             let position = self.builder.ins().iconst(
