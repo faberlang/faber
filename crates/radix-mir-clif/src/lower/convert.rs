@@ -2041,9 +2041,10 @@ impl FunctionLower<'_, '_> {
     ///
     /// `absent` is the entry's null test. Integer fields accept integer payloads (with range
     /// checks for narrow widths), float fields accept integer or float payloads, and text,
-    /// boolean, optional, instant, nested-record and supported list fields use their matching
-    /// open-data carriers. Missing scalar fields use the origin's default policy; missing nested
-    /// records, characters, and instants fail because they have no natural default.
+    /// boolean, instant, nested-record and supported list fields use their matching open-data
+    /// carriers. Nullable fields recursively decode their non-null payload and box the converted
+    /// cell. Missing scalar fields use the origin's default policy; missing nested records,
+    /// characters, and instants fail because they have no natural default.
     fn struct_decode_field(
         &mut self,
         entry: Value,
@@ -2081,18 +2082,15 @@ impl FunctionLower<'_, '_> {
             }
         };
         if let Some(inner) = self.state.input.types.nullable_inner(field_ty) {
-            let inner_rep = rep_of(self.state.input.types, MirType::semantic(inner))?;
-            let inner_tag = self.builder.ins().iconst(
-                types::I32,
-                Self::cell_tag(self.state.input.types, inner_rep, MirType::semantic(inner))?,
-            );
-            let present = self
-                .call_runtime(&abi::UNION_HAS_TAG, &[entry, inner_tag])?
-                .ok_or_else(|| Decline::new("optional field tag result"))?;
-            let present = self.builder.ins().icmp(IntCC::NotEqual, present, zero8);
-            let wrong = wrong_kind(self, present);
+            let (inner_bits, inner_tag, inner_failed) =
+                self.struct_decode_field(entry, absent, inner, json_origin, depth, defaults)?;
+            let boxed = self
+                .call_runtime(&abi::OPT_SOME, &[inner_tag, inner_bits])?
+                .ok_or_else(|| Decline::new("optional field payload box"))?;
+            let bits = self.builder.ins().select(absent, zero_bits, boxed);
+            let failed = self.builder.ins().band(inner_failed, not_absent);
             let tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
-            return Ok((entry, tag, wrong));
+            return Ok((bits, tag, failed));
         }
         // Instant fields use the same RFC3339 wire as scalar `valor ↦ instans`; a missing value
         // has no natural default, and malformed or non-text payloads fail the containing record.
