@@ -1740,6 +1740,28 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     );
 }
 
+/// Print one tuple line with the program's localized tuple word.
+///
+/// # Safety
+///
+/// `tuple` is a live runtime list used as a tuple carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_tuple(
+    _arena: *const Arena,
+    stream: i32,
+    tuple: *const List,
+    dynamic: i32,
+) {
+    emit(
+        stream,
+        &format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(tuple) }, dynamic != 0)
+        ),
+    );
+}
+
 /// Render a list as text.
 ///
 /// # Safety
@@ -1802,7 +1824,8 @@ pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Prese
     })
 }
 
-/// Read all remaining bytes, preserving every newline and distinguishing an empty EOF from data.
+/// Read all remaining stdin bytes through EOF as UTF-8 text, preserving newlines and returning
+/// none only when the stream contains no bytes.
 fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
     let mut input = String::new();
     if reader.read_to_string(&mut input)? == 0 {
@@ -1812,7 +1835,7 @@ fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
     }
 }
 
-/// Read all remaining standard input as optional text; EOF before any bytes is none.
+/// Read all standard input through EOF as an optional text value; empty input is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_read_all(arena: *const Arena) -> *const Present {
     let input = read_all_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {

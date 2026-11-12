@@ -1051,6 +1051,16 @@ impl FunctionLower<'_, '_> {
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
                 self.define_result(destination, letters, Rep::List)
             }
+            MirIntrinsic::Sermo(MirSermoOp::ViewMeus | MirSermoOp::ViewTuus) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo directional view shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo directional view receiver"));
+                }
+                self.define_result(destination, Some(handle), Rep::Record)
+            }
             MirIntrinsic::Sermo(MirSermoOp::DrainCursor) => {
                 let ([cursor], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("cursor drain shape"));
@@ -1222,7 +1232,20 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
         let handle = self.call_runtime(&abi::SERMO_OPEN, &[route, length])?;
-        self.define_result(destination, handle, Rep::Record)
+        let handle = handle.ok_or_else(|| Decline::new("sermo open result"))?;
+        let no_route = self.builder.ins().iconst(types::I64, 0);
+        let unavailable = self.builder.ins().icmp(IntCC::Equal, handle, no_route);
+        let fail = self.builder.create_block();
+        self.builder.set_cold_block(fail);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(unavailable, fail, &[], next, &[]);
+        self.builder.switch_to_block(fail);
+        let message = self.text_literal(
+            format!("sermo route {text} before runner provider runtime").as_bytes(),
+        )?;
+        self.abort_with(message)?;
+        self.builder.switch_to_block(next);
+        self.define_result(destination, Some(handle), Rep::Record)
     }
 
     /// Select nil/integer/boxed-data opener; other carriers decline.
