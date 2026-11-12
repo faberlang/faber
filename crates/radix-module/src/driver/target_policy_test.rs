@@ -1,6 +1,7 @@
-//! Tests for target-specific policy: unsupported construct detection and no-op warnings.
+//! Tests for target-policy traversal and target-specific driver behavior.
 //!
-//! Contract: each target rejects syntax it cannot represent; supported syntax passes without target diagnostics.
+//! Contract: target policy refuses only syntax it cannot represent; supported syntax reaches its
+//! owning semantic or emitter checks without target diagnostics.
 
 use super::*;
 use crate::lexer::lex_with_locale_pack;
@@ -155,58 +156,17 @@ implendum SourceContract {
     assert!(errors.is_empty(), "Rust fient declarations should pass: {errors:?}");
 }
 
-// ── Go unsupported construct detection ───────────────────────────────────────
-
 #[test]
-fn go_empty_program_has_no_unsupported_errors() {
-    let (program, interner) = parse_program("");
-    let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
-    assert!(errors.is_empty(), "empty program should have no Go unsupported errors");
-}
-
-#[test]
-fn go_simple_function_has_no_unsupported_errors() {
-    let (program, interner) = parse_program("functio f() → vacuum { tacet }\n");
-    let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
-    assert!(errors.is_empty(), "simple function should have no Go unsupported errors");
-}
-
-#[test]
-fn go_do_handles_properly() {
-    let (program, interner) = parse_program("functio f() → vacuum { fac { tacet } cape err { tacet } }\n");
-    let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
-    assert!(errors.is_empty(), "fac/cape should not produce Go errors");
-}
-
-#[test]
-fn go_async_generator_declaration_fails_closed_until_async_cursor_backend_lands() {
-    let (program, interner) = parse_program("functio stream() fient → numerus { cede 1 }\n");
-    let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.issue() == Some("go_target_async_stream_unsupported")),
-        "expected Go async-stream unsupported error, got: {errors:?}"
+fn go_async_streams_are_not_refused_by_syntax_target_policy() {
+    let (program, _) = parse_program("functio stream() fient → numerus { cede 1 }\n");
+    let mut diagnostics = Vec::new();
+    super::super::collect_target_policy_diagnostics(
+        super::super::Target::HirGo,
+        &program,
+        "test.fab",
+        &mut diagnostics,
     );
-}
-
-/// U3: the fail-closed async-stream policy applies uniformly across every
-/// declaration surface — class methods and interface methods reject with the
-/// same `go_target_async_stream_unsupported` diagnostic as free functions.
-#[test]
-fn go_async_generator_class_and_interface_methods_fail_closed() {
-    let (program, interner) = parse_program(
-        "genus Genus {\n  functio stream() fient → numerus { cede 1 }\n}\nimplendum Virtus {\n  functio stream() fient → numerus\n}\n",
-    );
-    let errors = collect_go_unsupported_errors(&program, "test.fab", &interner);
-    let issues = errors
-        .iter()
-        .filter(|e| e.issue() == Some("go_target_async_stream_unsupported"))
-        .count();
-    assert_eq!(
-        issues, 2,
-        "class method and interface method must both reject async streams, got: {errors:?}"
-    );
+    assert!(diagnostics.is_empty(), "Go fient must reach its emitter: {diagnostics:?}");
 }
 
 #[test]
