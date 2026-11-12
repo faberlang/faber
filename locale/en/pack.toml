@@ -1430,6 +1430,10 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 message = "a range needs both ends"
 help = "write both ends with spaces: `0 ‥ 8` or `0 … 7`; ∞ or -∞ for an open end"
 
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` is not a nullable type suffix; write `{replacement}`"
+help = "nullable types use the union form `{replacement}`"
+
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
 help = "reduce the iuncta arity to 16 or fewer, or declare a class for more fields"
