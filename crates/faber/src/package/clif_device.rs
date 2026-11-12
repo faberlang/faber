@@ -2398,7 +2398,7 @@ fn value_as_int(arena: &Arena, value: &Value) -> i128 {
 }
 
 /// Build one result cell value under the result kind, applying the store width.
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i128>) -> Value {
     let overflow =
         move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
@@ -2406,7 +2406,13 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
     match kind {
         device::DENSE_KIND_F32 | device::DENSE_KIND_F64 => {
             let value = float.or_else(|| int.map(|wide| wide as f64));
-            Value::Float(value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch")))
+            let value = value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
+            let value = if kind == device::DENSE_KIND_F32 {
+                f64::from(value as f32)
+            } else {
+                value
+            };
+            Value::Float(value)
         }
         device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
             let (low, high, name) = match kind {
@@ -2444,6 +2450,33 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
             Err(_) => overflow(),
         },
         _ => trap(arena, "tensor lift element type mismatch"),
+    }
+}
+
+/// Publish cells whose result-width policy has already been applied by `lift_result_value`.
+/// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
+/// a full scan, while keeping an inexact result boxed would violate the declared width.
+#[allow(clippy::cast_possible_truncation)]
+fn lift_result_tensor(arena: &Arena, data: Vec<Value>, kind: DenseKind, shape: Vec<i64>) -> Tensor {
+    if kind == DenseKind::F32 {
+        let values = data
+            .into_iter()
+            .map(|value| match value {
+                Value::Float(value) => value as f32,
+                _ => trap(arena, "tensor lift element type mismatch"),
+            })
+            .collect();
+        let tensor = TensorValue::try_contiguous_typed(
+            radix_mir_runner::dense::DenseStorage::F32(values),
+            shape,
+        )
+        .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+        return Rc::new(RefCell::new(tensor));
+    }
+    match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor,
+        Ok(_) => trap(arena, "tensor lift result carrier"),
+        Err(error) => trap(arena, &error.message),
     }
 }
 
@@ -2611,11 +2644,8 @@ unsafe extern "C" fn tensor_lift(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor lift result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
@@ -2746,11 +2776,8 @@ unsafe extern "C" fn tensor_arithmetic(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor lift result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
@@ -3020,11 +3047,8 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
             shape.push(rows);
             shape.push(columns);
         }
-        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor matmul result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
     })
 }
 
