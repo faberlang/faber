@@ -47,7 +47,7 @@ fn parse_ok_en(source: &str) -> ParseResult {
     let result = parse(lex_with_locale_pack(source, &LoopHeadEnPack));
     assert!(
         result.success(),
-        "expected English loop parse, got {:?}",
+        "expected English loop parse for {source}, got {:?}",
         result.errors
     );
     result
@@ -128,12 +128,60 @@ fn parses_parenthesized_boolean_source_without_consuming_and_as_separator() {
 
 #[test]
 fn english_head_uses_from_range_and_clause_binder_groups() {
-    let result = parse_ok_en("for from xs and ys, range 0‥n let x and y, i { }");
+    let result = parse_ok_en("for from xs and ys, range 0‥n x and y, i { }");
     let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 2);
     assert_eq!(stmt.clauses[0].sources.len(), 2);
+    assert_eq!(
+        stmt.bindings.iter().map(Vec::len).collect::<Vec<_>>(),
+        [2, 1]
+    );
+}
+
+#[test]
+fn empty_constructor_loop_sources_are_parenthesized_before_the_body_brace() {
+    let result = parse_ok_en("for from (Empty {}) value { }");
+    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera");
+    };
+    assert!(matches!(
+        stmt.clauses[0].sources[0].kind,
+        ExprKind::Paren(_)
+    ));
+}
+
+#[test]
+fn a_binderless_head_discards_every_source_and_opens_the_body_at_its_brace() {
+    for (source, expected_group_sizes) in [
+        ("for from xs { }", vec![1]),
+        ("for range 0‥n { }", vec![1]),
+        ("for from xs and ys { }", vec![2]),
+        ("for ref map { }", vec![1]),
+        ("for from xs, range 0‥n { }", vec![1, 1]),
+    ] {
+        let result = parse_ok_en(source);
+        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected itera for {source}");
+        };
+        assert_eq!(
+            stmt.bindings.iter().map(Vec::len).collect::<Vec<_>>(),
+            expected_group_sizes,
+            "wrong implicit discard shape for {source}"
+        );
+        assert!(
+            stmt.bindings
+                .iter()
+                .flatten()
+                .all(|binding| matches!(binding, BindingPattern::NameHole(_)))
+        );
+    }
+
+    let latin = parse_ok_la("itera ex xs et ys, ab 0‥n { tacet }");
+    let StmtKind::Itera(stmt) = &latin.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected Latin itera");
+    };
     assert_eq!(
         stmt.bindings.iter().map(Vec::len).collect::<Vec<_>>(),
         [2, 1]

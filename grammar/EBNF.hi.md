@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)*
 # [146] itera_binding
@@ -2537,7 +2537,7 @@ prefer sugar. Choose per module or file.
 
 
 - `जबतक` = while
-- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable; the write-once `बैठा`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
+- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable; the write-once `बैठा`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
 - In an `दोहराओ ... धागा` lane body, `लौटाओ धागा` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `लौटाओ` stays forbidden there; `लौटाओ धागा` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `जारी` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `प्रति`).** The bounds alone pick the
