@@ -33,6 +33,15 @@ fn id(tf32[2, 2] a) → tf32[2, 2] {
 fn id_copy(copy tf32[2, 2] a) → tf32[2, 2] {
     return a
 }
+
+fn list_first(ref list<int> selected, ref list<int> ignored) → ref list<int> {
+    return selected
+}
+
+fn mut_list_read(mut list<int> target, list<int> view) → void {
+    target.append(9)
+    print view.length()
+}
 ";
 
 /// The fixtures are written in the English surface.
@@ -248,6 +257,25 @@ fn call_result_alias_chains_through_a_bind_alias() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut tf32[2, 2] viaid ← id(alias)\n    mut_ref(mut g, viaid)",
         "shared_borrow_conflict",
+    );
+}
+
+#[test]
+fn returned_list_alias_is_limited_to_the_parameter_that_is_returned() {
+    let found = errors(
+        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut ys, result)",
+    );
+    assert!(
+        found.is_empty(),
+        "unreturned list argument must not alias result: {found:?}"
+    );
+}
+
+#[test]
+fn returned_list_still_conflicts_with_its_actual_source() {
+    assert_rejects(
+        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
+        "use_while_mutably_borrowed",
     );
 }
 
