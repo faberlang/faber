@@ -470,21 +470,20 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // The explicit JIT on the CPU device refuses the whole-tensor `addita` kernel by name: it
-    // has no native lane executor and is never run on the interpreted lane engine.
+    // Whole-tensor addition now has a compiled CPU body; the explicit device route
+    // must succeed without an interpreter admission note.
     let jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
     );
-    assert_eq!(jit.status, Some(69), "{:?}", jit.stderr);
+    assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[ENGINE002:refused]")
-            && jit.stderr.contains("`addita`"),
-        "{}",
-        jit.stderr
-    );
+    assert!(lane_notes(&jit.stderr).is_empty(), "{}", jit.stderr);
+    assert!(!has_diagnostic_identity(
+        &jit.stderr,
+        "error[ENGINE002:refused]"
+    ));
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 
@@ -1502,29 +1501,25 @@ main args args {
 /// reference route runs it on the interpreter by request.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn a_kernel_the_native_lane_compiler_declines_is_refused_by_name() {
+fn a_whole_tensor_scale_runs_natively_and_matches_the_reference() {
     let package = root().join("corpus/simulations/swarm-decimal/smoke");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert!(host_notes(&oracle.stderr).is_empty() && lane_notes(&oracle.stderr).is_empty());
 
-    let refused = outcome(
+    let native = outcome(
         faber()
             .args(["run", "--device", "cpu", "--threads", "2"])
             .arg(&package),
     );
-    assert_eq!(refused.status, Some(69), "{refused:?}");
-    assert!(refused.stdout.is_empty(), "the program never ran");
-    assert!(
-        lane_notes(&refused.stderr).is_empty(),
-        "a refusal, not a note"
-    );
-    assert!(
-        has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
-            && refused.stderr.contains("scale_into"),
-        "{}",
-        refused.stderr
-    );
+    assert_eq!(native.status, Some(0), "{native:?}");
+    assert_eq!(native.stdout, oracle.stdout);
+    assert_eq!(native.stdout, b"98.0\n");
+    assert!(lane_notes(&native.stderr).is_empty(), "{native:?}");
+    assert!(!has_diagnostic_identity(
+        &native.stderr,
+        "error[ENGINE002:refused]"
+    ));
 }
 
 /// A whole-tensor `.softmax()` kernel has no native CPU lane executor (the lane compiler declines

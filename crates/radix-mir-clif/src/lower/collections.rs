@@ -2405,6 +2405,31 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
                 Ok(())
             }
+            MirCollectionOp::TensorReshape | MirCollectionOp::TensorMaterialize => {
+                let Some(receiver) = args.first() else {
+                    return Err(Decline::new("tensor view arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor view receiver"));
+                }
+                let result = if op == MirCollectionOp::TensorReshape {
+                    let [_, shape] = args else {
+                        return Err(Decline::new("tensor reshape arity"));
+                    };
+                    let (shape, rep) = self.scalar(shape)?;
+                    if rep != Rep::List {
+                        return Err(Decline::new("tensor reshape shape"));
+                    }
+                    self.call_runtime(&abi::device::TENSOR_RESHAPE, &[handle, shape])?
+                } else {
+                    if args.len() != 1 {
+                        return Err(Decline::new("tensor materialize arity"));
+                    }
+                    self.call_runtime(&abi::device::TENSOR_MATERIALIZE, &[handle])?
+                };
+                self.finish_collection(destination, (result, Rep::Tensor))
+            }
             MirCollectionOp::SparseDensify => {
                 let [receiver] = args else {
                     return Err(Decline::new("sparse densify arity"));
