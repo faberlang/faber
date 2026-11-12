@@ -100,6 +100,19 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
         )))
 }
 
+/// A decimal/other-radix text parsed into a full-range `u64` exact carrier.
+fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    conversion.store.is_none()
+        && matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Textus)
+        )
+        && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )
+}
+
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
 fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
     conversion.store.is_none()
@@ -426,7 +439,9 @@ pub(super) fn bit_pattern_destinations(
                     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
                         continue;
                     };
-                    if (bits_to_u64(table, conversion) || wrapping_u64_to_u64(table, conversion))
+                    if (bits_to_u64(table, conversion)
+                        || wrapping_u64_to_u64(table, conversion)
+                        || text_to_u64(table, conversion))
                         && !track(destination)
                     {
                         return None;
