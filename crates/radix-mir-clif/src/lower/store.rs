@@ -606,7 +606,7 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
         if rep == Rep::Inf && slot_rep == Rep::Int {
-            return self.inf_int_store(site, conversion.target_ty, value, variable);
+            return self.inf_int_store(site, conversion.target_ty, value, variable, destination);
         }
         if rep == Rep::Int && slot_rep == Rep::Inf {
             let big = self.inf_operand(value, rep)?;
@@ -642,6 +642,56 @@ impl FunctionLower<'_, '_> {
         }
         let stored = match (rep, slot_rep) {
             (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value, wide_slot)?,
+            (Rep::Int, Rep::Float) => {
+                let unsigned = matches!(
+                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                        | Type::ModularWord(NumericWidth::U64)
+                        | Type::SaturatingWord(NumericWidth::U64)
+                        | Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                );
+                let float = if unsigned {
+                    let integer = if self.is_wide(value) {
+                        self.builder.ins().ireduce(types::I64, value)
+                    } else {
+                        value
+                    };
+                    self.builder.ins().fcvt_from_uint(types::F64, integer)
+                } else {
+                    let integer = if self.is_wide(value) {
+                        self.narrow(value)?
+                    } else {
+                        value
+                    };
+                    self.builder.ins().fcvt_from_sint(types::F64, integer)
+                };
+                self.round_float_cell(float, conversion.target_ty)?
+            }
+            (Rep::Bits(from), Rep::Int) => {
+                let mask = self.builder.ins().iconst(
+                    types::I64,
+                    if from == BitsWidth::B64 {
+                        -1
+                    } else {
+                        (1_i64 << from.bits()) - 1
+                    },
+                );
+                self.builder.ins().band(value, mask)
+            }
+            (Rep::Int, Rep::Bits(to)) => {
+                let mask = self.builder.ins().iconst(
+                    types::I64,
+                    if to == BitsWidth::B64 {
+                        -1
+                    } else {
+                        (1_i64 << to.bits()) - 1
+                    },
+                );
+                self.builder.ins().band(value, mask)
+            }
             (Rep::Float, Rep::Float) => {
                 // Typed stores enforce declared precision.
                 let stored = self.round_float_cell(value, conversion.target_ty)?;
@@ -660,7 +710,8 @@ impl FunctionLower<'_, '_> {
             | (Rep::Map, Rep::Map)
             | (Rep::Set, Rep::Set)
             | (Rep::Func, Rep::Func)
-            | (Rep::Tuple, Rep::Tuple) => value,
+            | (Rep::Tuple, Rep::Tuple)
+            | (Rep::Tensor, Rep::Tensor) => value,
             (Rep::Bits(from), Rep::Bits(to)) if from == to => value,
             _ => return Err(Decline::new("conversion between representations")),
         };
@@ -732,26 +783,41 @@ impl FunctionLower<'_, '_> {
         target: MirType,
         value: Value,
         variable: Variable,
+        destination: &MirPlace,
     ) -> Lowered<()> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
             _ => return Err(Decline::new("inf store into a non-trapping integer slot")),
         };
-        let Some((low, high)) = width.integer_range() else {
-            return Err(Decline::new("inf store into an unbounded integer slot"));
+        let (converted, status) = if width == NumericWidth::U64 {
+            let converted = self
+                .call_runtime(&abi::INF_TO_U64, &[value])?
+                .ok_or_else(|| Decline::new("inf unsigned integer store result"))?;
+            (converted, self.parse_status()?)
+        } else {
+            let Some((low, high)) = width.integer_range() else {
+                return Err(Decline::new("inf store into an unbounded integer slot"));
+            };
+            let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
+            let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
+            let low = self.builder.ins().iconst(types::I64, low);
+            let high = self.builder.ins().iconst(types::I64, high);
+            let converted = self
+                .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+                .ok_or_else(|| Decline::new("inf integer store result"))?;
+            (converted, self.parse_status()?)
         };
-        let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
-        let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
-        let low = self.builder.ins().iconst(types::I64, low);
-        let high = self.builder.ins().iconst(types::I64, high);
-        let converted = self
-            .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
-            .ok_or_else(|| Decline::new("inf integer store result"))?;
-        let status = self.parse_status()?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
         self.trap_inf_store_if(failed, value, site, width)?;
+        let converted = if width == NumericWidth::U64
+            && self.wide_slots.contains(&Self::base_slot(destination))
+        {
+            self.builder.ins().uextend(types::I128, converted)
+        } else {
+            converted
+        };
         self.builder.def_var(variable, converted);
         Ok(())
     }

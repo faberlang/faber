@@ -1404,6 +1404,13 @@ pub const INF_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
     params: &[F64, I32],
     ret: Some(Ptr),
 };
+/// Exact conversion of a decimal by rounding mode 0 floor, 1 ceil, 2 half-even or 3 trunc.
+/// Failure returns null and sets [`PARSE_STATUS`] to 5.
+pub const INF_FROM_DEC: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_dec",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
 /// An exact 128-bit intermediate (low, high) as an `inf` handle.
 pub const INF_WIDE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_wide",
@@ -1417,7 +1424,7 @@ pub const INF_DIGITS: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor),
-/// or 5 `<<` (exact unbounded left shift).
+/// 5 `&`, 6 `|`, or 7 `^`.
 /// Allocates an exact unbounded result; a zero divisor traps.
 pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
@@ -1510,6 +1517,12 @@ pub const INF_TO_FLOAT: RuntimeSymbol = RuntimeSymbol {
 pub const INF_TO_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_to_int",
     params: &[Ptr, I64, I64],
+    ret: Some(I64),
+};
+/// An inf in the exact unsigned 64-bit range; status 0 means success and 6 means out of range.
+pub const INF_TO_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_u64",
+    params: &[Ptr],
     ret: Some(I64),
 };
 /// An inf as open data (a plain integer payload when it fits `i64`).
@@ -2535,6 +2548,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAP_SCALAR_CONVERT,
     INF_INT,
     INF_FROM_FLOAT,
+    INF_FROM_DEC,
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,
@@ -2552,6 +2566,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     INF_FROM_BYTES,
     INF_TO_FLOAT,
     INF_TO_INT,
+    INF_TO_U64,
     INF_BOX,
     INF_UNBOX,
     INS_PARSE,

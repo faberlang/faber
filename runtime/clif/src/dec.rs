@@ -9,6 +9,7 @@
 //! `i64` carrier). An exact result that is a scale-8 `i64` carrier is returned
 //! as one, so a handle is the same value whatever computed it.
 
+use super::magnus::Magnus;
 use super::{exact_trap, exit_trap, flush, text_new};
 use crate::arena::ArenaPointer;
 use radix_runtime_contract::trap::TrapKind;
@@ -667,6 +668,49 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_to_float(
     }
 }
 
+/// Round the exact decimal before either a bounded or an unbounded integer conversion.
+fn rounded_integer(carrier: i128, scale: u32, mode: i32) -> Option<i128> {
+    let divisor = pow10(scale)?;
+    match mode {
+        2 => round_half_even_quotient(carrier, divisor),
+        3 => carrier.checked_div(divisor),
+        _ => carrier.checked_div(divisor).and_then(|quotient| {
+            if carrier.checked_rem(divisor)? == 0 {
+                return Some(quotient);
+            }
+            // The truncated quotient sits toward zero; the exact value is above
+            // it for a positive result and below it for a negative one.
+            match (mode, carrier < 0) {
+                (1, false) => quotient.checked_add(1),
+                (0, true) => quotient.checked_sub(1),
+                _ => Some(quotient),
+            }
+        }),
+    }
+}
+
+/// A decimal rounded to an unbounded integer without narrowing its exact intermediate to i64.
+/// Mode codes are 0 floor, 1 ceil, 2 half-even and 3 truncation.
+/// Null with status 5 signals a rounding failure.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_from_dec(
+    arena: *const super::Arena,
+    value: *const u8,
+    mode: i32,
+) -> *const u8 {
+    let (carrier, scale) = unsafe { parts(value) };
+    let Some(integer) = rounded_integer(carrier, scale, mode) else {
+        set_status(5);
+        return std::ptr::null();
+    };
+    set_status(0);
+    arena.put_drop(Magnus::from_i128(integer)).cast::<u8>()
+}
+
 /// A decimal rounded to an integer in `[low, high]`: `mode` 0 floor, 1 ceil,
 /// 2 half-even, 3 toward zero. Status 4 (out of range) or 5 (failed) and 0
 /// returned when it does not fit.
@@ -683,27 +727,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_to_int(
     high: i64,
 ) -> i64 {
     let (carrier, scale) = unsafe { parts(value) };
-    let Some(divisor) = pow10(scale) else {
-        set_status(5);
-        return 0;
-    };
-    let rounded = match mode {
-        2 => round_half_even_quotient(carrier, divisor),
-        3 => carrier.checked_div(divisor),
-        _ => carrier.checked_div(divisor).and_then(|quotient| {
-            if carrier.checked_rem(divisor)? == 0 {
-                return Some(quotient);
-            }
-            // The truncated quotient sits toward zero; the exact value is above
-            // it for a positive result and below it for a negative one.
-            match (mode, carrier < 0) {
-                (1, false) => quotient.checked_add(1),
-                (0, true) => quotient.checked_sub(1),
-                _ => Some(quotient),
-            }
-        }),
-    };
-    let Some(rounded) = rounded else {
+    let Some(rounded) = rounded_integer(carrier, scale, mode) else {
         set_status(5);
         return 0;
     };

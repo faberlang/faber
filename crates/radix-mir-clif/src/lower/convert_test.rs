@@ -602,8 +602,23 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     assert!(f.supported(value, text));
     assert!(f.supported(value, float));
     // A 64-bit unsigned cell reaches beyond the carrier.
-    assert!(!f.supported(inf, u64_));
+    assert!(f.supported(inf, u64_));
     assert!(!f.supported(value, u64_));
+}
+
+#[test]
+fn unbounded_numeric_conversions_cover_float_decimal_and_identity_rows() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let float = f.primitive(Primitive::Fractus);
+    let narrow_float = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    assert!(f.supported(float, inf));
+    assert!(f.supported(decimal, inf));
+    assert!(f.supported(inf, inf));
+    assert!(f.supported(inf, decimal));
+    assert!(f.supported(inf, float));
+    assert!(f.supported(inf, narrow_float));
 }
 
 fn ty(types: &TypeTable, primitive: Primitive) -> MirType {

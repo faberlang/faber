@@ -1,9 +1,9 @@
 //! Optional values: wrapping, coercion, coalescing, option operations and option chains.
 
 use super::{
-    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee, MirOperand,
-    MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of, resolve,
-    types,
+    BitsWidth, BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee,
+    MirOperand, MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of,
+    resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -220,10 +220,16 @@ impl FunctionLower<'_, '_> {
             )
         {
             Ok(value)
-        } else if have == Rep::Int && want == Rep::Dec {
-            self.decimal_operand(value, have, true)
         } else if have == Rep::Int && want == Rep::Float {
             Ok(self.builder.ins().fcvt_from_sint(types::F64, value))
+        } else if matches!(
+            (have, want),
+            (Rep::Int, Rep::Bits(BitsWidth::B8)) | (Rep::Bits(BitsWidth::B8), Rep::Int)
+        ) {
+            let mask = self.builder.ins().iconst(types::I64, 0xff);
+            Ok(self.builder.ins().band(value, mask))
+        } else if have == Rep::Int && want == Rep::Dec {
+            self.decimal_operand(value, have, true)
         } else if have == Rep::Int && want == Rep::Inf {
             self.inf_operand(value, have)
         } else if want == Rep::Opt && have != Rep::Unit {

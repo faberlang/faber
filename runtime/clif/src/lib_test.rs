@@ -158,7 +158,7 @@ fn inf_left_shift_accepts_unbounded_shift_counts() {
     let arena = crate::test_arena_ptr();
     let base = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"2")) };
     let shift = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"100")) };
-    let shifted = unsafe { inf::__faber_clif_v1_inf_binary(arena, base, shift, 5) };
+    let shifted = unsafe { inf::__faber_clif_v1_inf_shift(arena, base, shift, 0) };
     assert_eq!(
         unsafe { inf::text(shifted) },
         "2535301200456458802993406410752"
@@ -172,12 +172,12 @@ fn inf_list_sum_is_exact_and_handles_empty_input() {
     let large = unsafe {
         inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1267650600228229401496703205376"))
     };
-    let items = [(TAG_INF, one as i64), (TAG_INF, large as i64)];
+    let items = [(TAG_INT, 2), (TAG_INF, one as i64), (TAG_INF, large as i64)];
     let list = list_new_from(arena, &items);
     let total = unsafe { inf::__faber_clif_v1_list_sum_inf(arena, list) };
     assert_eq!(
         unsafe { inf::text(total) },
-        "1267650600228229401496703205377"
+        "1267650600228229401496703205379"
     );
 
     let empty = list_new_from(arena, &[]);
@@ -645,6 +645,45 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
         let text = __faber_clif_v1_text_from_i64(crate::test_arena_ptr(), value);
         assert_eq!(unsafe { text_bytes(text) }, expected.as_bytes());
     }
+}
+
+#[test]
+fn inf_bitwise_and_wide_conversions_remain_exact() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let large = integer("18446744073709551616");
+    let minus_one = integer("-1");
+    for (operation, expected) in [
+        (5, "18446744073709551616"),
+        (6, "-1"),
+        (7, "-18446744073709551617"),
+    ] {
+        let result = unsafe { inf::__faber_clif_v1_inf_binary(arena, large, minus_one, operation) };
+        assert_eq!(unsafe { inf::text(result) }, expected);
+    }
+
+    let maximum = integer("18446744073709551615");
+    assert_eq!(
+        u64::from_ne_bytes(
+            unsafe { inf::__faber_clif_v1_inf_to_u64(arena, maximum) }.to_ne_bytes()
+        ),
+        u64::MAX
+    );
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(unsafe { inf::__faber_clif_v1_inf_to_u64(arena, large) }, 0);
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 6);
+
+    let decimal = arena
+        .put(dec::Dec {
+            carrier: (1_i128 << 64) * 10 + 5,
+            scale: 1,
+        })
+        .cast::<u8>();
+    let rounded = unsafe { dec::__faber_clif_v1_inf_from_dec(arena, decimal, 3) };
+    assert_eq!(unsafe { inf::text(rounded) }, "18446744073709551616");
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]

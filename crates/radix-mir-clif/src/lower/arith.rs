@@ -193,8 +193,9 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mul => Some(2),
             MirBinOp::Div => Some(3),
             MirBinOp::Mod => Some(4),
-            MirBinOp::Shl => Some(5),
-            MirBinOp::Shr => Some(6),
+            MirBinOp::BitAnd => Some(5),
+            MirBinOp::BitOr => Some(6),
+            MirBinOp::BitXor => Some(7),
             _ => None,
         };
         if let Some(code) = arithmetic {
@@ -652,6 +653,20 @@ impl FunctionLower<'_, '_> {
                 .call_runtime(&abi::device::TENSOR_MAP, &[value, operation, kind])?
                 .ok_or_else(|| Decline::new("tensor exp result"))?;
             return Ok((result, Rep::Tensor));
+        }
+        if rep == Rep::Inf && op == MirUnOp::BitNot {
+            let negative = self
+                .call_runtime(&abi::INF_NEG, &[value])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            let one_value = self.builder.ins().iconst(types::I64, 1);
+            let one = self
+                .call_runtime(&abi::INF_INT, &[one_value])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            let subtract = self.builder.ins().iconst(types::I32, 1);
+            let inverted = self
+                .call_runtime(&abi::INF_BINARY, &[negative, one, subtract])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            return Ok((inverted, Rep::Inf));
         }
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;

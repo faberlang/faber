@@ -301,7 +301,10 @@ pub(crate) fn numeric_conversion(
         | (Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
         | (Num::Text, Num::Regex)
-        | (Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Dec, Num::Inf | Num::Dec)
+        | (
+            Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Dec | Num::Inf,
+            Num::Inf | Num::Dec,
+        )
         | (
             Num::Float(_)
             | Num::PolicyFloat(..)
@@ -320,15 +323,13 @@ pub(crate) fn numeric_conversion(
         {
             true
         }
-        (Num::Text | Num::Inf | Num::Dyn, Num::Int(to)) => {
-            to.policy == IntPolicy::Trap && carrier_exact(to)
-        }
+        (Num::Text | Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Float(_) | Num::PolicyFloat(..), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
             IntPolicy::Wrap | IntPolicy::Saturate => true,
         },
-        (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
+        (Num::Inf | Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // Decimal, open-data, instant and unbounded-integer targets take an
         // integer only when its trapping cell fits the carrier.
         (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => {
@@ -1140,7 +1141,8 @@ impl FunctionLower<'_, '_> {
             let source_rep = rep_of(self.state.input.types, MirType::semantic(*inner))?;
             self.element_value(bits, source_rep)
         };
-        let (converted, numeric_failure) = self.numeric_value(plan, conversion, payload)?;
+        let wide = self.wide_slots.contains(&Self::base_slot(destination));
+        let (converted, numeric_failure) = self.numeric_value(plan, conversion, payload, wide)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let absent = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
         let (failed, failure) = match numeric_failure {
@@ -1203,7 +1205,7 @@ impl FunctionLower<'_, '_> {
             }
             _ => None,
         };
-        let (converted, failed) = self.numeric_value(plan, conversion, value)?;
+        let (converted, failed) = self.numeric_value(plan, conversion, value, wide)?;
         let want = match plan.target {
             Num::Int(_) => Rep::Int,
             Num::Float(_) | Num::PolicyFloat(..) => Rep::Float,
@@ -3079,7 +3081,11 @@ impl FunctionLower<'_, '_> {
         plan: Plan,
         conversion: &MirConversion,
         value: Value,
+        wide: bool,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        if plan.source == Num::Inf && plan.target == Num::Inf {
+            return Ok((value, None));
+        }
         if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
             return self.int_to_int(from, to, value);
         }
@@ -3131,7 +3137,8 @@ impl FunctionLower<'_, '_> {
                 (float, None)
             }
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
-            (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
+            (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to, wide)?,
+            (Num::Inf, Num::Dec) => self.convert_inf_dec(value)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
             (Num::Dyn, Num::Inf) => self.convert_dyn_inf(value)?,
             (Num::Int(_), Num::Dec) => self.decimal_in(&abi::DEC_FROM_INT, value)?,
@@ -3432,33 +3439,26 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Round a scale-8 decimal into its exact `i64` carrier, then widen it to `inf`.
+    /// Round an exact decimal by its conversion clause directly into an unbounded integer.
     fn convert_dec_inf(
         &mut self,
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        Ok({
-            let mode = match self.rounding_mode_or(&conversion.params, Rounding::HalfEven) {
-                Rounding::Floor => 0,
-                Rounding::Ceil => 1,
-                Rounding::HalfEven => 2,
-                Rounding::Trunc => 3,
-            };
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            let low = self.builder.ins().iconst(types::I64, i64::MIN);
-            let high = self.builder.ins().iconst(types::I64, i64::MAX);
-            let rounded = self
-                .call_runtime(&abi::DEC_TO_INT, &[value, mode, low, high])?
-                .ok_or_else(|| Decline::new("decimal inf integer result"))?;
-            let status = self.parse_status()?;
-            let zero = self.builder.ins().iconst(types::I32, 0);
-            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-            let integer = self
-                .call_runtime(&abi::INF_INT, &[rounded])?
-                .ok_or_else(|| Decline::new("inf result"))?;
-            (integer, Some((failed, Failure::Code(status))))
-        })
+        let mode = match self.rounding_mode_or(&conversion.params, Rounding::HalfEven) {
+            Rounding::Floor => 0,
+            Rounding::Ceil => 1,
+            Rounding::HalfEven => 2,
+            Rounding::Trunc => 3,
+        };
+        let mode = self.builder.ins().iconst(types::I32, mode);
+        let big = self
+            .call_runtime(&abi::INF_FROM_DEC, &[value, mode])?
+            .ok_or_else(|| Decline::new("decimal inf result"))?;
+        let status = self.parse_status()?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+        Ok((big, Some((failed, Failure::Code(status)))))
     }
 
     /// Allocate an unbounded-integer handle from a signed carrier, with no range failure.
@@ -3476,6 +3476,20 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Convert an integer-valued inf to a stored decimal; overflow and parse failures are recoverable.
+    fn convert_inf_dec(&mut self, value: Value) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let text = self
+            .call_runtime(&abi::INF_TEXT, &[value])?
+            .ok_or_else(|| Decline::new("inf text result"))?;
+        let decimal = self
+            .call_runtime(&abi::DEC_FROM_TEXT, &[text])?
+            .ok_or_else(|| Decline::new("decimal result"))?;
+        let status = self.parse_status()?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+        Ok((decimal, Some((failed, Failure::Code(status)))))
+    }
+
     /// Narrow an unbounded integer under target bounds, reading failure from runtime status.
     ///
     /// Capture status immediately after conversion, before another status-setting call.
@@ -3483,14 +3497,29 @@ impl FunctionLower<'_, '_> {
         &mut self,
         value: Value,
         to: IntKind,
+        wide: bool,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
-            let low = self.builder.ins().iconst(types::I64, to.low);
-            let high = self.builder.ins().iconst(types::I64, to.high);
-            let integer = self
-                .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
-                .ok_or_else(|| Decline::new("inf integer result"))?;
-            let status = self.parse_status()?;
+            let (integer, status) = if to.width == NumericWidth::U64 {
+                let integer = self
+                    .call_runtime(&abi::INF_TO_U64, &[value])?
+                    .ok_or_else(|| Decline::new("inf unsigned integer result"))?;
+                let status = self.parse_status()?;
+                let integer = if wide {
+                    self.builder.ins().uextend(types::I128, integer)
+                } else {
+                    integer
+                };
+                (integer, status)
+            } else {
+                let low = self.builder.ins().iconst(types::I64, to.low);
+                let high = self.builder.ins().iconst(types::I64, to.high);
+                let integer = self
+                    .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+                    .ok_or_else(|| Decline::new("inf integer result"))?;
+                let status = self.parse_status()?;
+                (integer, status)
+            };
             let zero = self.builder.ins().iconst(types::I32, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
             (integer, Some((failed, Failure::Code(status))))
