@@ -3095,6 +3095,30 @@ fn f64_to_f32_bits(value: f64) -> u32 {
     }
 }
 
+/// Convert a signed integer to its nearest-even binary64 representation.
+fn i64_to_f64(value: i64) -> f64 {
+    let sign = u64::from(value.is_negative()) << 63;
+    let magnitude = value.unsigned_abs();
+    if magnitude == 0 {
+        return f64::from_bits(sign);
+    }
+
+    let mut exponent = magnitude.ilog2();
+    let mut significand = if exponent > 52 {
+        round_shift_right_even(magnitude, exponent - 52)
+    } else {
+        magnitude << (52 - exponent)
+    };
+    if significand == 1_u64 << 53 {
+        significand >>= 1;
+        exponent += 1;
+    }
+
+    let encoded_exponent = u64::from(exponent + 1023) << 52;
+    let fraction = significand & 0x000f_ffff_ffff_ffff;
+    f64::from_bits(sign | encoded_exponent | fraction)
+}
+
 /// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
 ///
 /// # Safety
@@ -3744,11 +3768,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
         };
         let cell = match (kind, tag) {
             (0, TAG_INT) => (TAG_INT, bits),
-            // WHY: the integer cell is stored into a float element here, and width limits apply
-            // only at the store, so the narrowing is the semantic operation.
             (1, TAG_INT) => {
-                #[allow(clippy::cast_precision_loss)]
-                let float = bits as f64;
+                let float = i64_to_f64(bits);
                 (TAG_FLOAT, float.to_bits().cast_signed())
             }
             (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
@@ -3766,8 +3787,7 @@ fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (0, TAG_INT) => Some((TAG_INT, bits)),
         (1, TAG_INT) => {
-            #[allow(clippy::cast_precision_loss)]
-            let float = bits as f64;
+            let float = i64_to_f64(bits);
             Some((TAG_FLOAT, float.to_bits().cast_signed()))
         }
         (1, tag) if is_float_tag(tag) => Some((TAG_FLOAT, bits)),

@@ -22,6 +22,44 @@ fn list_encode_bytes_does_not_suppress_cast_lints() {
 }
 
 #[test]
+fn dyn_scalar_cell_does_not_suppress_cast_precision_loss() {
+    let source = include_str!("lib.rs");
+    let helper_start = source
+        .find("fn dyn_scalar_cell(")
+        .expect("dynamic scalar helper declaration exists");
+    let helper_end = source[helper_start..]
+        .find("\n/// Read one list cell")
+        .map(|offset| helper_start + offset)
+        .expect("dynamic cell helper documentation follows");
+    let helper = &source[helper_start..helper_end];
+
+    assert!(
+        !helper.contains("#[allow") && !helper.contains("clippy::cast_precision_loss"),
+        "integer widening must not suppress cast-precision lints"
+    );
+}
+
+#[test]
+fn dynamic_scalar_cells_widen_integers_with_nearest_even_rounding() {
+    let cases: [(i64, f64); 8] = [
+        (0, 0.0),
+        (-1, -1.0),
+        (9_007_199_254_740_993, 9_007_199_254_740_992.0),
+        (9_007_199_254_740_995, 9_007_199_254_740_996.0),
+        (-9_007_199_254_740_993, -9_007_199_254_740_992.0),
+        (-9_007_199_254_740_995, -9_007_199_254_740_996.0),
+        (i64::MIN, -9_223_372_036_854_775_808.0),
+        (i64::MAX, 9_223_372_036_854_775_808.0),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(
+            dyn_scalar_cell(1, TAG_INT, value),
+            Some((TAG_FLOAT, expected.to_bits().cast_signed()))
+        );
+    }
+}
+
+#[test]
 fn f64_to_f32_bits_rounds_nearest_even_at_binary32_boundaries() {
     assert_eq!(f64_to_f32_bits(1.0), 1.0_f32.to_bits());
     assert_eq!(f64_to_f32_bits(1.0 + 2.0_f64.powi(-24)), 1.0_f32.to_bits());
