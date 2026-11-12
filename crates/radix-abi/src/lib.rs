@@ -574,6 +574,20 @@ abi_string_family! {
         SYMBOL_FORMAT_I64_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64_i64",
         // Release host-owned resources associated with one opaque sermo stream handle.
         SYMBOL_SERMO_RELEASE_STORAGE = "__faber_rt_v1_sermo_release_storage",
+        // `(extent: u64, chunk_entry: ptr, typed_arguments: ptr, result: ptr) -> void`.
+        // Synchronous parallel dispatch of native chunks. The chunk entry is
+        // `void(u64 first, u64 end, ptr typed_arguments, ptr result)`; it must
+        // keep reads on launch snapshots and writes disjoint between chunks.
+        SYMBOL_NATIVE_LANES = "__faber_rt_v1_native_lanes",
+        // `(ctx, bindings: ptr, count: u64) -> ptr_result`: validate dense numeric
+        // tensor bindings, retain launch-start reads, and stage private outputs.
+        SYMBOL_NATIVE_TENSORS_PREPARE = "__faber_rt_v1_native_tensors_prepare",
+        // `(invocation, ordinal: u64, read_out: ptr, write_out: ptr) -> status`.
+        // Resolve typed data pointers once per chunk, never per element.
+        SYMBOL_NATIVE_TENSORS_DATA = "__faber_rt_v1_native_tensors_data",
+        // `(ctx, invocation, status: i32) -> status`: consume a joined launch;
+        // publish all staged outputs only on success, otherwise discard them.
+        SYMBOL_NATIVE_TENSORS_FINISH = "__faber_rt_v1_native_tensors_finish",
     }
 }
 
