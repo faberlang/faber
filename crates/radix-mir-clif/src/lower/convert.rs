@@ -949,6 +949,8 @@ type SequenceValue = (Value, Option<(Value, Failure)>, Rep);
 
 impl FunctionLower<'_, '_> {
     /// Unwrap an optional scalar, convert its payload, and treat absence as conversion failure.
+    /// Open-data optionals use the dynamic box itself as their nullable carrier, so they must not
+    /// be unwrapped as an additional `Present` layer.
     pub(super) fn optional_numeric_convert(
         &mut self,
         destination: &MirPlace,
@@ -961,19 +963,28 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let absent = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
-        let bits = self
-            .call_runtime(&abi::OPT_BITS, &[boxed])?
-            .ok_or_else(|| Decline::new("optional conversion payload"))?;
         let Type::Option(inner) =
             resolve(self.state.input.types, conversion.source_ty.semantic_id())
         else {
             return Err(Decline::new("optional conversion source"));
         };
-        let source_rep = rep_of(self.state.input.types, MirType::semantic(*inner))?;
-        let payload = self.element_value(bits, source_rep);
+        let dynamic = matches!(
+            resolve(self.state.input.types, *inner),
+            Type::Primitive(Primitive::Json | Primitive::Valor)
+        );
+        let payload = if dynamic {
+            boxed
+        } else {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let bits = self
+                .call_runtime(&abi::OPT_BITS_OR, &[boxed, zero])?
+                .ok_or_else(|| Decline::new("optional conversion payload"))?;
+            let source_rep = rep_of(self.state.input.types, MirType::semantic(*inner))?;
+            self.element_value(bits, source_rep)
+        };
         let (converted, numeric_failure) = self.numeric_value(plan, conversion, payload)?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let absent = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
         let (failed, failure) = match numeric_failure {
             Some((numeric_failed, failure)) => {
                 (self.builder.ins().bor(absent, numeric_failed), failure)
@@ -986,6 +997,7 @@ impl FunctionLower<'_, '_> {
         let want = match plan.target {
             Num::Int(_) => Rep::Int,
             Num::Float(_) => Rep::Float,
+            Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
             _ => return Err(Decline::new("optional numeric conversion target")),
