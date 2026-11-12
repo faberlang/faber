@@ -86,8 +86,8 @@ fn convert_resolves_norma_console_import_and_rechecks_output() {
         let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
         assert!(
             converted.contains(match locale {
-                "la" => "importa ex \"norma:console\" fixum print",
-                "zh-Hans" => "导入 取自 \"norma:console\" 常量 print",
+                "la" => "importa ex \"norma:console\" sit { print }",
+                "zh-Hans" => "导入 取自 \"norma:console\" 设 { print }",
                 _ => unreachable!("only the target locales above are tested"),
             }),
             "conversion to {locale} must retain the built-in import:\n{converted}"

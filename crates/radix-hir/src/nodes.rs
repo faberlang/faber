@@ -1093,7 +1093,7 @@ pub struct HirImport {
     /// Named items introduced by the import.
     pub items: Vec<HirImportItem>,
 
-    /// Selective import (`importa ex "…" fixum member [ut local], …`).
+    /// Selective import (`importa ex "…" sit { member [ut local], … }`).
     ///
     /// When true, `items` are ordered caller-owned value bindings (functions
     /// and consts), not namespace members: `name` is the exported spelling and

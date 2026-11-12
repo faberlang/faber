@@ -29,6 +29,7 @@ impl KeywordSurface for LatinSurface {
             TokenKind::Si => "si",
             TokenKind::Sin => "sin",
             TokenKind::Ergo => "ergo",
+            TokenKind::Sit => "sit",
             TokenKind::Fixum => "fixum",
             TokenKind::Cape => "cape",
             TokenKind::Fac => "fac",
@@ -1371,9 +1372,9 @@ fn closure_params_preserve_sponte_and_defaults() {
 // ── Emitter convert-defect regressions (VM-U3 / gradus S1) ──────────────
 
 #[test]
-fn import_privata_emits_no_visibility_keyword() {
-    // Canonical import emission writes no visibility keyword for the
-    // non-public tier; `faber convert` output must re-parse.
+fn import_default_binding_omits_the_name() {
+    // Canonical import emission writes no visibility or binding marker when
+    // the import uses the path-derived default module name.
     let mut interner = Interner::new();
     let path_sym = interner.intern("gradus:dtype");
     let name = interner.intern("dtype");
@@ -1409,9 +1410,45 @@ fn import_privata_emits_no_visibility_keyword() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert_eq!(
         code.trim(),
-        r#"importa ex "gradus:dtype" dtype"#,
-        "import must emit without a visibility keyword"
+        r#"importa ex "gradus:dtype""#,
+        "the default module binding is omitted"
     );
+}
+
+#[test]
+fn import_nondefault_binding_emits_let_name() {
+    let mut interner = Interner::new();
+    let path = interner.intern("gradus:dtype");
+    let chosen = interner.intern("chosen");
+    let import = HirImport {
+        path,
+        visibility: radix_syntax::Visibility::Privata,
+        items: vec![HirImportItem {
+            def_id: DefId(1),
+            name: chosen,
+            alias: None,
+        }],
+        selective: false,
+        target: None,
+    };
+    let program = HirModule {
+        items: vec![HirItem {
+            annotations: Vec::new(),
+            id: HirId(0),
+            def_id: DefId(radix_types::USER_DEF_ID_BASE),
+            kind: HirItemKind::Import(import),
+            span: span(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let code = generate_faber(
+        &program,
+        &mut FaberCodegen::new(&TypeTable::new(), &interner),
+    );
+    assert_eq!(code.trim(), r#"importa ex "gradus:dtype" sit chosen"#);
 }
 
 /// Reader-locale surface that localizes the selective-import keywords so the
@@ -1424,6 +1461,7 @@ impl KeywordSurface for LocaleSurface {
             TokenKind::Importa => "import",
             TokenKind::Ex => "from",
             TokenKind::Publica => "public",
+            TokenKind::Sit => "let",
             TokenKind::Fixum => "const",
             TokenKind::Ut => "as",
             _ => LatinSurface.keyword(kind),
@@ -1480,10 +1518,9 @@ fn selective_import_program(interner: &mut Interner, publica: bool) -> HirModule
 }
 
 #[test]
-fn selective_import_emits_ordered_fixum_member_list() {
-    // EOT-2W: canonical selective re-emission keeps `fixum` and the ordered
-    // member/alias list (`dic ut output, funde`), never the namespace item
-    // shape and never the `* ut` wildcard spelling.
+fn selective_import_emits_ordered_braced_pattern() {
+    // Selective members retain source order and are emitted with the ordinary
+    // object-pattern binding shape, never the retired const-selector form.
     let mut interner = Interner::new();
     let program = selective_import_program(&mut interner, false);
     let types = TypeTable::new();
@@ -1491,13 +1528,13 @@ fn selective_import_emits_ordered_fixum_member_list() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert_eq!(
         code.trim(),
-        r#"importa ex "norma:consolum" fixum dic ut output, funde"#,
-        "selective import must re-emit the ordered fixum member list"
+        r#"importa ex "norma:consolum" sit { dic ut output, funde }"#,
+        "selective import must re-emit the ordered braced binding pattern"
     );
 }
 
 #[test]
-fn selective_import_publica_emits_visibility_before_fixum() {
+fn selective_import_publica_emits_visibility_before_pattern() {
     let mut interner = Interner::new();
     let program = selective_import_program(&mut interner, true);
     let types = TypeTable::new();
@@ -1505,13 +1542,13 @@ fn selective_import_publica_emits_visibility_before_fixum() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert_eq!(
         code.trim(),
-        r#"importa ex "norma:consolum" publica fixum dic ut output, funde"#,
-        "selective publica import keeps the visibility tier before `fixum`"
+        r#"importa ex "norma:consolum" publica sit { dic ut output, funde }"#,
+        "public selective imports keep visibility before the binding pattern"
     );
 }
 
 #[test]
-fn selective_import_localized_surface_projects_fixum_keyword() {
+fn selective_import_localized_surface_projects_binding_words() {
     // Locale-preserving re-emission: the `fixum` marker and the alias keyword
     // project through the reader surface, while the exported member spellings
     // and the caller-owned alias stay exactly as interned.
@@ -1525,8 +1562,8 @@ fn selective_import_localized_surface_projects_fixum_keyword() {
         .code;
     assert_eq!(
         code.trim(),
-        r#"import from "norma:consolum" const dic as output, funde"#,
-        "localized selective import must keep the locale keyword spellings"
+        r#"import from "norma:consolum" let { dic as output, funde }"#,
+        "localized selective import must use the active reader surface"
     );
 }
 
@@ -1569,8 +1606,8 @@ fn selective_import_identity_alias_collapses_to_member_name() {
     let code = generate_faber(&program, &mut FaberCodegen::new(&types, &interner));
     assert_eq!(
         code.trim(),
-        r#"importa ex "pkg" fixum funde"#,
-        "identity alias must collapse; `* ut` is the namespace wildcard shape"
+        r#"importa ex "pkg" sit { funde }"#,
+        "identity alias must collapse within the braced pattern"
     );
 }
 
