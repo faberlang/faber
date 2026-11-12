@@ -880,6 +880,25 @@ impl CompositionPass<'_> {
         // finishes.
         // Argument operands and destinations already belong to the caller. Do not pass the
         // binds through Alpha: a numerically identical callee ID denotes different storage.
+        // A read-only argument must snapshot any caller local also passed to a written MutRef
+        // parameter. Bare MutRef locals alias in place; projected MutRef places write back through
+        // their base local, so conservatively treating the whole base as mutable preserves value
+        // semantics for overlapping arguments.
+        let mutref_written_locals = callee
+            .params
+            .iter()
+            .filter(|param| !is_lane_param(param))
+            .zip(site.args.iter())
+            .filter_map(|(param, arg)| {
+                if param.mode != MirParamMode::MutRef || !callee_writes_local(callee, param.local) {
+                    return None;
+                }
+                match arg {
+                    MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. }) => Some(*local),
+                    MirOperand::Place(_) | MirOperand::Temp(_) | MirOperand::Value(_) | MirOperand::Constant(_) => None,
+                }
+            })
+            .collect::<FxHashSet<_>>();
         // Arity was checked before composition; zip is not an arity check or default binding.
         let mut mut_writebacks: Vec<(MirPlace, MirLocalId, MirType)> = Vec::new();
         for (param, arg) in callee
@@ -904,6 +923,7 @@ impl CompositionPass<'_> {
                     })
                 })
                 && !callee_writes_local(callee, param.local)
+                && !mutref_written_locals.contains(&caller_local)
             {
                 alpha.locals.insert(param.local, caller_local);
                 continue;
