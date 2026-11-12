@@ -572,6 +572,94 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
 
+/// Literal binary64 oracles cover the half-even boundaries, without consulting the
+/// same conversion helper as the implementation under test.
+#[test]
+fn integer_true_division_rounds_signed_and_unsigned_cells_to_nearest_even() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-division-rounding-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let signed = radix_mir_runner::dense::DenseStorage::I64(vec![
+            i64::MIN,
+            i64::MAX,
+            -9_007_199_254_740_993,
+            -9_007_199_254_740_995,
+            9_007_199_254_740_993,
+            9_007_199_254_740_995,
+        ]);
+        let unsigned = radix_mir_runner::dense::DenseStorage::U64(vec![
+            u64::MAX,
+            9_223_372_036_854_776_831,
+            9_223_372_036_854_776_832,
+            9_223_372_036_854_776_833,
+        ]);
+        for (storage, expected) in [
+            (
+                signed,
+                vec![
+                    -4_611_686_018_427_387_904.0_f64,
+                    4_611_686_018_427_387_904.0,
+                    -4_503_599_627_370_496.0,
+                    -4_503_599_627_370_498.0,
+                    4_503_599_627_370_496.0,
+                    4_503_599_627_370_498.0,
+                ],
+            ),
+            (
+                unsigned,
+                vec![
+                    9_223_372_036_854_775_808.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_388_928.0,
+                ],
+            ),
+        ] {
+            let count = i64::try_from(expected.len()).expect("small test tensor");
+            let source = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(storage, vec![count]).expect("typed tensor"),
+            ));
+            let source = with_bridge(arena, |state| tensor_handle(state, &source));
+            for divisor in [2_i64, -2] {
+                // SAFETY: source is registered in this live arena; all ABI tags match.
+                let result = unsafe {
+                    tensor_arithmetic(
+                        arena,
+                        6,
+                        i32::try_from(abi::TAG_TENSOR).expect("tensor tag fits"),
+                        source,
+                        i32::try_from(abi::TAG_INT).expect("integer tag fits"),
+                        divisor,
+                        device::DENSE_KIND_F64,
+                    )
+                };
+                with_bridge(arena, |state| {
+                    let result = lookup_tensor(arena, state, result);
+                    for (index, expected) in expected.iter().enumerate() {
+                        let expected = if divisor < 0 { -*expected } else { *expected };
+                        let Some(Value::Float(actual)) = result.borrow().value_at(index) else {
+                            panic!("division must produce a floating cell");
+                        };
+                        assert_eq!(actual.to_bits(), expected.to_bits(), "cell {index}");
+                    }
+                });
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
 #[test]
 fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
     for maximum in [true, false] {
@@ -593,6 +681,39 @@ fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
             tensor_float_extremum(0.0, 0.0, maximum).to_bits(),
             0.0_f64.to_bits()
         );
+    }
+}
+
+#[test]
+fn tensor_extrema_keep_nonzero_ties_and_order_adjacent_values() {
+    let values = [
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1.0,
+        -f64::MIN_POSITIVE,
+        -f64::from_bits(1),
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1.0,
+        f64::from_bits(1.0_f64.to_bits() + 1),
+        f64::MAX,
+        f64::INFINITY,
+    ];
+    for &left in &values {
+        for &right in &values {
+            for maximum in [false, true] {
+                let expected = if maximum {
+                    left.max(right)
+                } else {
+                    left.min(right)
+                };
+                assert_eq!(
+                    tensor_float_extremum(left, right, maximum).to_bits(),
+                    expected.to_bits(),
+                    "left={left:?}, right={right:?}, maximum={maximum}"
+                );
+            }
+        }
     }
 }
 

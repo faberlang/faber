@@ -2624,14 +2624,22 @@ unsafe extern "C" fn tensor_arithmetic(
             }
         };
         let float_domain = float_lifted(&left) || float_lifted(&right);
-        let data: Vec<Value> = if float_domain {
+        // True division converts the operands directly, just like mixed float arithmetic.
+        // In particular, keep the full unsigned magnitude without per-cell result wrappers.
+        let data: Vec<Value> = if float_domain || op == 6 {
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
             (0..count)
                 .map(|index| {
                     let (a, b) = (left[index], right[index]);
                     let value = match op {
-                        3 | 6 => a / b,
+                        3 | 6 => {
+                            // Integer true division traps on zero; float division stays IEEE.
+                            if !float_domain && b == 0.0 {
+                                trap(arena, "numerus division failed");
+                            }
+                            a / b
+                        }
                         4 => {
                             let remainder = a % b;
                             if remainder == 0.0 {
@@ -2650,25 +2658,14 @@ unsafe extern "C" fn tensor_arithmetic(
                 })
                 .collect()
         } else {
-            let overflow =
-                || -> i128 { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
+            let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
             let left = lift_ints(arena, &left, count);
             let right = lift_ints(arena, &right, count);
             (0..count)
                 .map(|index| {
                     let (a, b) = (left[index], right[index]);
-                    if matches!(op, 3 | 4 | 6) && b == 0 {
+                    if matches!(op, 3 | 4) && b == 0 {
                         trap(arena, "numerus division failed");
-                    }
-                    if op == 6 {
-                        // Reuse the shared conversion path, including for unsigned values above i64.
-                        let as_float = |value| {
-                            let value =
-                                lift_result_value(arena, device::DENSE_KIND_F64, None, Some(value));
-                            value_as_float(arena, &value)
-                        };
-                        let quotient = as_float(a) / as_float(b);
-                        return lift_result_value(arena, kind_code, Some(quotient), None);
                     }
                     let exact = match op {
                         3 | 4 => {
@@ -2705,16 +2702,14 @@ fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
     if a.is_nan() || b.is_nan() {
         return a + b;
     }
-    let left_bits = a.to_bits();
-    let right_bits = b.to_bits();
-    // NaNs are handled above. Equal nonzero floats have identical IEEE encodings; treating both
-    // zero encodings as tied preserves the signed-zero rule without a float equality comparison.
-    let tied = left_bits == right_bits
-        || (left_bits & 0x7fff_ffff_ffff_ffff == 0 && right_bits & 0x7fff_ffff_ffff_ffff == 0);
+    // Only signed-zero ties can distinguish the two equal operands. Inclusive ordering
+    // keeps the left operand exactly when its sign is the preferred zero sign.
     let pick_left = if maximum {
-        a > b || (tied && a.is_sign_positive())
+        if a.is_sign_positive() { a >= b } else { a > b }
+    } else if a.is_sign_negative() {
+        a <= b
     } else {
-        a < b || (tied && a.is_sign_negative())
+        a < b
     };
     if pick_left { a } else { b }
 }
