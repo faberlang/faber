@@ -530,6 +530,7 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
+            HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
             HirExpressionKind::Array(elements) => {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Vector(element, width)) => {
@@ -3237,6 +3238,67 @@ impl Emitter<'_> {
             }
             _ => Err(unsupported("conversion between value classes")),
         }
+    }
+
+    /// Emit the C-supported scalar range-sum reduction. Its term is evaluated once per
+    /// range element and folded through the checked exact-integer helper, so the reduction
+    /// remains exact until an enclosing store applies its policy. Other reduction shapes
+    /// keep a named refusal rather than falling through to a generic expression diagnostic.
+    fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            coordinates,
+            group,
+            filum,
+            binding,
+            body,
+            identity,
+            mutable,
+        } = &expression.kind
+        else {
+            return Err(unsupported("reduction outside the C range-sum subset"));
+        };
+        if *op != radix_hir::HirReductionOp::Sum
+            || !coordinates.is_empty()
+            || group.is_some()
+            || filum.is_some()
+            || identity.is_some()
+        {
+            return Err(unsupported("reduction outside the C range-sum subset"));
+        }
+        let (Some(binding), Some(body)) = (*binding, body.as_ref()) else {
+            return Err(unsupported("range sum without an element body"));
+        };
+        let term = match (body.statements.as_slice(), body.expr.as_deref()) {
+            ([], Some(term)) => term,
+            ([statement], None) => match &statement.kind {
+                radix_hir::HirStatementKind::Redde(Some(term)) => term,
+                _ => return Err(unsupported("range-sum term outside a single return")),
+            },
+            _ => return Err(unsupported("range-sum term outside a single return")),
+        };
+
+        let accumulator = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let mut text = format!("(__extension__ ({{ faber_i128 {accumulator} = INT64_C(0); ");
+        self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
+            let value = emitter.expr(term)?;
+            if !value.is_integer() {
+                return Err(unsupported("range-sum term that is not an integer"));
+            }
+            emitter.line(
+                out,
+                &format!(
+                    "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
+                    value.text
+                ),
+            );
+            Ok(())
+        })?;
+        text.push_str(&accumulator);
+        text.push_str("; }))");
+        Ok(Operand::new(text, Value::Exact).with_effect(true))
     }
 
     /// Check an integer store at `width` and return that cell's widened read carrier.
