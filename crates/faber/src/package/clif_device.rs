@@ -2650,7 +2650,8 @@ unsafe extern "C" fn tensor_arithmetic(
                 })
                 .collect()
         } else {
-            let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
+            let overflow =
+                || -> i128 { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
             let left = lift_ints(arena, &left, count);
             let right = lift_ints(arena, &right, count);
             (0..count)
@@ -2660,8 +2661,13 @@ unsafe extern "C" fn tensor_arithmetic(
                         trap(arena, "numerus division failed");
                     }
                     if op == 6 {
-                        #[allow(clippy::cast_precision_loss)]
-                        let quotient = a as f64 / b as f64;
+                        // Reuse the shared conversion path, including for unsigned values above i64.
+                        let as_float = |value| {
+                            let value =
+                                lift_result_value(arena, device::DENSE_KIND_F64, None, Some(value));
+                            value_as_float(arena, &value)
+                        };
+                        let quotient = as_float(a) / as_float(b);
                         return lift_result_value(arena, kind_code, Some(quotient), None);
                     }
                     let exact = match op {
@@ -2695,15 +2701,20 @@ unsafe extern "C" fn tensor_arithmetic(
 }
 
 /// IEEE extrema propagate NaN and choose +0 for maximum and -0 for minimum.
-#[allow(clippy::float_cmp)] // IEEE extrema need exact signed-zero ties.
 fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
     if a.is_nan() || b.is_nan() {
         return a + b;
     }
+    let left_bits = a.to_bits();
+    let right_bits = b.to_bits();
+    // NaNs are handled above. Equal nonzero floats have identical IEEE encodings; treating both
+    // zero encodings as tied preserves the signed-zero rule without a float equality comparison.
+    let tied = left_bits == right_bits
+        || (left_bits & 0x7fff_ffff_ffff_ffff == 0 && right_bits & 0x7fff_ffff_ffff_ffff == 0);
     let pick_left = if maximum {
-        a > b || (a == b && a.is_sign_positive())
+        a > b || (tied && a.is_sign_positive())
     } else {
-        a < b || (a == b && a.is_sign_negative())
+        a < b || (tied && a.is_sign_negative())
     };
     if pick_left { a } else { b }
 }

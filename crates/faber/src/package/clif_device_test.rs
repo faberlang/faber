@@ -533,6 +533,29 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
             let cells = list_cells(arena, actual);
             assert_eq!(f64::from_bits(cells[0].1 as u64), -3.5);
             assert_eq!(f64::from_bits(cells[1].1 as u64), 3.5);
+            let unsigned = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_runner::dense::DenseStorage::U64(vec![u64::MAX]),
+                    vec![1],
+                )
+                .expect("typed unsigned tensor"),
+            ));
+            let unsigned = with_bridge(arena, |state| tensor_handle(state, &unsigned));
+            let result = tensor_arithmetic(
+                arena,
+                6,
+                abi::TAG_TENSOR as i32,
+                unsigned,
+                abi::TAG_INT as i32,
+                2,
+                device::DENSE_KIND_F64,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let bits = u64::from_ne_bytes(list_cells(arena, actual)[0].1.to_ne_bytes());
+            assert_eq!(
+                f64::from_bits(bits),
+                value_as_float(arena, &Value::UInt(u64::MAX)) / 2.0
+            );
             let actual = tensor_flatten(arena, source, abi::TAG_INT as i32);
             assert_eq!(
                 list_cells(arena, actual)
