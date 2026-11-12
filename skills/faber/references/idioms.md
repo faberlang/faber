@@ -116,7 +116,7 @@ Do not invent package manifest keys. Read a working package first, for example `
 
 Collection primitives (en `string`, `int`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `numerus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
 
-User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" const print`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
+User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
 `norma:db` exposes SQLite `Connection`, `Transaction` and `PreparedWrite` resources
 on the runner and generated Rust. Retained aliases share one native lease; `copy`
