@@ -91,7 +91,13 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
             table,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ))
+        ) || (matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+        ) && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )))
 }
 
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.

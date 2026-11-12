@@ -1246,9 +1246,7 @@ impl FunctionLower<'_, '_> {
                 };
                 return self.define_result(destination, Some(window), Rep::List);
             }
-            if index_rep != Rep::Int {
-                return Err(Decline::new("list index representation"));
-            }
+            let index = self.integer_index(index, index_rep)?;
             let Some(destination) = destination else {
                 return Err(Decline::new("index without destination"));
             };
@@ -2439,20 +2437,22 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("index of a non-list"));
                 }
                 let (index, index_rep) = self.scalar(index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
-                if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
-                    let cell = self
-                        .call_runtime(cell_abi, &[current, index])?
-                        .ok_or_else(|| Decline::new("typed list cell result"))?;
-                    Some(
-                        self.builder
-                            .ins()
-                            .load(types::I64, MemFlagsData::new(), cell, 0),
-                    )
+                if index_rep == Rep::Tuple {
+                    self.call_runtime(&abi::LIST_RANGE, &[current, index])?
                 } else {
-                    self.call_runtime(&abi::LIST_GET, &[current, index])?
+                    let index = self.integer_index(index, index_rep)?;
+                    if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
+                        let cell = self
+                            .call_runtime(cell_abi, &[current, index])?
+                            .ok_or_else(|| Decline::new("typed list cell result"))?;
+                        Some(
+                            self.builder
+                                .ins()
+                                .load(types::I64, MemFlagsData::new(), cell, 0),
+                        )
+                    } else {
+                        self.call_runtime(&abi::LIST_GET, &[current, index])?
+                    }
                 }
             }
             MirProjection::Field(name) => {

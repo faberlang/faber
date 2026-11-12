@@ -214,7 +214,11 @@ impl FunctionBuilder<'_> {
         let object_ty = self.types.peel_access_marker(object_ty).1;
         matches!(
             self.normalized_type(object_ty),
-            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::BoundedOcteti { .. }
+                | Type::Primitive(Primitive::Octeti)
         ) && matches!(self.normalized_type(index_ty), Type::Intervallum(..))
     }
 

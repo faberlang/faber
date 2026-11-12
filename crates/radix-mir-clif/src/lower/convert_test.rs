@@ -101,8 +101,8 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(i8_, u8_));
     assert!(f.supported(int, wrapping_signed_byte));
     assert!(f.supported(int, saturating_u8));
-    // A wrapping u64 converts to floats using its unsigned carrier interpretation; other exact
-    // consumers retain their range or word policy.
+    // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: it converts through
+    // unsigned float conversion as well as to exact integer forms; it must never sign-extend.
     let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
     let float = f.primitive(Primitive::Fractus);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
@@ -130,10 +130,12 @@ fn float_text_and_bool_pairs() {
     assert!(f.supported(text, boolean));
     assert!(f.supported(int, boolean));
     assert!(f.supported(boolean, float));
-    // The u64 range exceeds the signed carrier: declined, not approximated.
+    // The u64 range exceeds the signed carrier for float conversion, while text parsing uses
+    // a dedicated exact unsigned parser.
     assert!(!f.supported(float, u64_));
-    assert!(!f.supported(text, u64_));
-    // Floating-point values round first, then wrapping policy is applied to the integer result.
+    assert!(f.supported(text, u64_));
+    // Explicit float conversion to policy words is implemented by rounding the source before
+    // applying the target's wrap or clamp policy.
     assert!(f.supported(float, wrapping_unsigned_byte));
     assert!(!f.supported(int, text));
 }
@@ -680,4 +682,22 @@ fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
         super::tensor_float_conversion(&table, integers, other),
         None
     );
+}
+
+#[test]
+fn array_cursor_conversions_reuse_the_list_carrier() {
+    let mut f = Fixture::new();
+    let integer = f.primitive(Primitive::Numerus);
+    let array = f.types.array(integer);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(3));
+    let bounded = f.types.intern(Type::BoundedArray {
+        element: integer,
+        capacity,
+    });
+    let cursor = f.types.intern(Type::Cursor(integer));
+    let expected = Some(Seq::Copy { capacity: None });
+
+    assert_eq!(sequence_conversion(&f.types, array, cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, bounded, cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, cursor, array), expected);
 }

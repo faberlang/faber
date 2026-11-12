@@ -2997,7 +2997,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     };
     crate::program::apply_default_import_names(&mut program, &mut interner, &contract.default_import_names);
 
-    collect_target_policy_diagnostics(session.config.target, &program, name, &interner, &mut diagnostics);
+    collect_target_policy_diagnostics(session.config.target, &program, name, &mut diagnostics);
     // Recovered-parse continuation: parse-phase diagnostics must not stop the
     // pipeline before semantic analysis — the recovered items' semantic errors
     // co-report with them. Target-policy (and below, CLI) errors still stop.
@@ -3466,21 +3466,17 @@ pub(crate) fn recovered_program_items(mut program: Program, parse_error_spans: &
 }
 
 /// Apply syntax-level target restrictions before semantics; other targets add no checks here.
-fn collect_target_policy_diagnostics(
-    target: Target,
-    program: &Program,
-    name: &str,
-    interner: &Interner,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &str, diagnostics: &mut Vec<Diagnostic>) {
     match target {
-        Target::HirGo => diagnostics.extend(target_policy::collect_go_unsupported_errors(program, name, interner)),
         Target::HirRust => {
             diagnostics.extend(target_policy::collect_rust_unsupported_errors(program, name));
         }
+        // Go async streams lower through the ordinary lazy iterator emitter; awaits are
+        // synchronous materialization, so this target needs no syntax-level refusal.
         // Remaining targets have no syntax-level target-policy checks yet.
         // Listed explicitly so new Target variants force consideration here.
-        Target::HirFaber
+        Target::HirGo
+        | Target::HirFaber
         | Target::HirFhir
         | Target::MirStepper
         | Target::MirFmirBinary

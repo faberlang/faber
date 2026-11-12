@@ -2,9 +2,9 @@
 //! boxing, and the integer and decimal store checks a destination applies.
 
 use super::{
-    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
-    MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
-    Variable, abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion,
+    BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion,
+    MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode,
+    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion,
     numeric_conversion, rep_of, resolve, sequence_conversion, tensor_array_conversion,
     tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
@@ -192,7 +192,13 @@ impl FunctionLower<'_, '_> {
             let mut unwrapped = conversion.clone();
             unwrapped.source_ty = MirType::semantic(inner);
             let (variable, _) = self.place_slot(destination)?;
-            return self.numeric_convert(plan, &unwrapped, value, variable);
+            return self.numeric_convert(
+                plan,
+                &unwrapped,
+                value,
+                variable,
+                self.wide_slots.contains(&Self::base_slot(destination)),
+            );
         }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
@@ -252,6 +258,17 @@ impl FunctionLower<'_, '_> {
             return self.wide_u64_to_int_convert(conversion, value, to, variable);
         }
         let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
+        if rep == Rep::Opt
+            && let Type::Option(inner) =
+                resolve(self.state.input.types, conversion.source_ty.semantic_id())
+            && let Some(plan) = numeric_conversion(
+                self.state.input.types,
+                *inner,
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.optional_numeric_convert(destination, conversion, value, plan);
+        }
         let value = if rep == Rep::Int && target_rep != Rep::Text {
             self.conversion_source_int(conversion, value)?
         } else {
@@ -403,6 +420,56 @@ impl FunctionLower<'_, '_> {
         {
             return self.open_list_convert(conversion, value, variable);
         }
+        let dynamic_integer_collection = match (&source, &target) {
+            (Type::Array(from), Type::Array(to)) => {
+                matches!(
+                    resolve(self.state.input.types, *from),
+                    Type::Primitive(Primitive::Valor)
+                ) && matches!(
+                    resolve(self.state.input.types, *to),
+                    Type::Primitive(Primitive::Numerus)
+                )
+            }
+            (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
+                self.state.input.types.equals(*from_key, *to_key)
+                    && matches!(
+                        resolve(self.state.input.types, *from_value),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        resolve(self.state.input.types, *to_value),
+                        Type::Primitive(Primitive::Numerus)
+                    )
+            }
+            _ => false,
+        };
+        if dynamic_integer_collection && conversion.recovery.is_some() {
+            if self.recovery_region(conversion).is_some() {
+                return Err(Decline::new("lazy dynamic collection fallback"));
+            }
+            let fallback = conversion
+                .recovery
+                .as_ref()
+                .ok_or_else(|| Decline::new("dynamic collection fallback"))?;
+            let (fallback, fallback_rep) = self.scalar(fallback)?;
+            let (symbol, want) = match (&source, &target) {
+                (Type::Array(_), Type::Array(_)) if fallback_rep == Rep::List => {
+                    (&abi::DYN_LIST_INT_DEFAULT, Rep::List)
+                }
+                (Type::Map(..), Type::Map(..)) if fallback_rep == Rep::Map => {
+                    (&abi::DYN_MAP_INT_DEFAULT, Rep::Map)
+                }
+                _ => return Err(Decline::new("dynamic collection fallback representation")),
+            };
+            let converted = self
+                .call_runtime(symbol, &[value, fallback])?
+                .ok_or_else(|| Decline::new("dynamic collection conversion result"))?;
+            if slot_rep != want {
+                return Err(Decline::new("dynamic collection result representation"));
+            }
+            self.builder.def_var(variable, converted);
+            return Ok(());
+        }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -415,7 +482,13 @@ impl FunctionLower<'_, '_> {
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
         ) {
-            return self.numeric_convert(plan, conversion, value, variable);
+            return self.numeric_convert(
+                plan,
+                conversion,
+                value,
+                variable,
+                self.wide_slots.contains(&Self::base_slot(destination)),
+            );
         }
         if slot_rep != Rep::Text || rep == Rep::Unit {
             return Err(Decline::new("explicit conversion"));
@@ -489,7 +562,13 @@ impl FunctionLower<'_, '_> {
             (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value, wide_slot)?,
             (Rep::Float, Rep::Float) => {
                 // Typed stores enforce declared precision.
-                self.round_float_cell(value, conversion.target_ty)
+                let stored = self.round_float_cell(value, conversion.target_ty);
+                if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
+                    resolve(self.state.input.types, conversion.target_ty.semantic_id())
+                {
+                    self.trap_float_store_if(value, stored, site, *width)?;
+                }
+                stored
             }
             (Rep::Bool, Rep::Bool)
             | (Rep::Text, Rep::Text)
@@ -509,6 +588,58 @@ impl FunctionLower<'_, '_> {
             stored
         };
         self.define_slot(variable, stored);
+        Ok(())
+    }
+
+    /// Trap non-finite values at trapping-float stores after applying the cell's width.
+    pub(super) fn trap_float_store_if(
+        &mut self,
+        value: Value,
+        stored: Value,
+        site: &radix_hir::HirStoreSite,
+        width: NumericWidth,
+    ) -> Lowered<()> {
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, stored, stored);
+        let magnitude = self.builder.ins().fabs(stored);
+        let limit = self.builder.ins().f64const(f64::INFINITY);
+        let is_infinite = self.builder.ins().fcmp(FloatCC::Equal, magnitude, limit);
+        let failed = self.builder.ins().bor(nan, is_infinite);
+        let slot = site
+            .slot
+            .map(|slot| self.state.input.interner.resolve(slot).to_owned());
+        let suffix = radix_mir::store_trap::store_trap_suffix(
+            site,
+            slot.as_deref(),
+            width.rust_type(),
+            false,
+        );
+        let trap = self.builder.create_block();
+        self.builder.set_cold_block(trap);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(failed, trap, &[], next, &[]);
+        self.builder.switch_to_block(trap);
+        let data = self.state.string_data(suffix.as_bytes())?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+        let reference = self.runtime_ref(&abi::TRAP_FLOAT_STORE)?;
+        self.builder.ins().call(
+            reference,
+            &[
+                self.arena.expect("arena entry parameter"),
+                value,
+                pointer,
+                length,
+            ],
+        );
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(next);
         Ok(())
     }
 

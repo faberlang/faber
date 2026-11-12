@@ -363,6 +363,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Int)
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
+        Type::PolicyFloat(_, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
@@ -480,7 +481,8 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Fractus, width) if *width != NumericWidth::F64
+        Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+            if *width != NumericWidth::F64
     )
 }
 
@@ -1322,6 +1324,18 @@ impl FunctionLower<'_, '_> {
                     let literal = self.builder.ins().iconst(types::I8, i64::from(*literal));
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
                 }
+                (MirConstant::Int(literal), Rep::Dec) => {
+                    // MIR stores d64 pattern literals in their exact scale-8 carrier.
+                    let literal = self.builder.ins().iconst(types::I64, *literal);
+                    let literal = self
+                        .call_runtime(&abi::DEC_STORED, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal switch literal"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("decimal switch comparison"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
+                }
                 (MirConstant::Float(literal), Rep::Float) => {
                     let literal = self.builder.ins().f64const(*literal);
                     self.builder.ins().fcmp(FloatCC::Equal, value, literal)
@@ -1333,6 +1347,28 @@ impl FunctionLower<'_, '_> {
                     let literal = self.text_literal(text.as_bytes())?;
                     self.call_runtime(&abi::TEXT_EQ, &[value, literal])?
                         .ok_or_else(|| Decline::new("text equality result"))?
+                }
+                (MirConstant::Int(literal), Rep::Opt) => {
+                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+                    let bits = self.builder.ins().iconst(types::I64, *literal);
+                    let boxed = self
+                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
+                        .ok_or_else(|| Decline::new("union integer case"))?;
+                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
+                        .ok_or_else(|| Decline::new("union integer equality"))?
+                }
+                (MirConstant::String(symbol), Rep::Opt) => {
+                    let text = radix_lexer::textus_literal::decode_textus_literal(
+                        self.state.input.interner.resolve(*symbol),
+                    );
+                    let literal = self.text_literal(text.as_bytes())?;
+                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                    let bits = self.element_bits(literal, Rep::Text);
+                    let boxed = self
+                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
+                        .ok_or_else(|| Decline::new("union text case"))?;
+                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
+                        .ok_or_else(|| Decline::new("union text equality"))?
                 }
                 _ => return Err(Decline::new("switch case constant")),
             };

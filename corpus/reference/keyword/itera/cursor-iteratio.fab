@@ -40,8 +40,9 @@ locale = "en"
 #   Sync cursor values and collected lista of doubled results.
 #
 # BACKEND:
-#   Rust lowers `fient` through the async-cursor carrier. Go supports the
-#   `fiunt` half and reports `fient` as an explicit target gap.
+#   Rust lowers `fient` through the async-cursor carrier. Go lowers both
+#   `fiunt` and `fient` as lazy range-over-func iterators; awaits in a `fient`
+#   producer are emitted synchronously.
 
 # Multi-value sync stream function that yields values via cede
 fn grena(int n) generator → int {

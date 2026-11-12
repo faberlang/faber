@@ -3,8 +3,8 @@
 //! no interpreter frame, tensor allocation, or per-element host dispatch is involved.
 
 use super::{
-    Carrier, InstBuilder, IntCC, KernelLowerer, MemFlagsData, MirOperand, MirPlace, carrier_of,
-    cell_carrier, owned_binding, types,
+    AbiParam, Carrier, CellCodec, InstBuilder, IntCC, KernelLowerer, MemFlagsData, MirOperand,
+    MirPlace, TensorBinding, carrier_of, cell_carrier, owned_binding, types,
 };
 
 impl KernelLowerer<'_, '_> {
@@ -139,6 +139,11 @@ impl KernelLowerer<'_, '_> {
         if !cell_carrier(binding.codec).is_float() {
             return Err("kernel tensor sum requires float elements".to_owned());
         }
+        // Dense collection sums need no bucket dispatch per element. Keep the exact
+        // accumulator and one native bulk call used by the original f32 executor.
+        if binding.codec == CellCodec::F32 {
+            return self.lower_dense_f32_sum(destination, &binding);
+        }
         let grouped = self.grouped.ok_or("kernel tensor sum outside chunk")?;
         let sum = self
             .builder
@@ -204,4 +209,83 @@ impl KernelLowerer<'_, '_> {
         self.release_grouped_state();
         Ok(())
     }
+
+    fn lower_dense_f32_sum(
+        &mut self,
+        destination: &MirPlace,
+        binding: &TensorBinding,
+    ) -> Result<(), String> {
+        let ptr = self.binding_read_ptr(binding.binding);
+        let bytes = self.binding_len(binding.binding);
+        let remainder = self.builder.ins().band_imm_u(bytes, 3);
+        let invalid = self.builder.ins().icmp_imm_u(IntCC::NotEqual, remainder, 0);
+        self.branch_if(invalid, self.fatal_bounds);
+        let count = self.builder.ins().ushr_imm_u(bytes, 2);
+        let slot = self
+            .builder
+            .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                8,
+                3,
+            ));
+        let out = self.builder.ins().stack_addr(self.pointer, slot, 0);
+        let mut signature =
+            cranelift_codegen::ir::Signature::new(self.builder.func.signature.call_conv);
+        for ty in [self.pointer, types::I64, self.pointer] {
+            signature.params.push(AbiParam::new(ty));
+        }
+        signature.returns.push(AbiParam::new(types::I32));
+        let signature = self.builder.import_signature(signature);
+        let address = dense_f32_sum as *const () as usize;
+        let address = i64::from_ne_bytes(address.to_ne_bytes());
+        let callee = self.builder.ins().iconst(self.pointer, address);
+        let call = self
+            .builder
+            .ins()
+            .call_indirect(signature, callee, &[ptr, count, out]);
+        let status = self.builder.inst_results(call)[0];
+        let failed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, status, 0);
+        self.branch_if(failed, self.fatal_arithmetic);
+        let result = self
+            .builder
+            .ins()
+            .load(types::F64, MemFlagsData::new(), out, 0);
+        self.store_slot(destination, result, Carrier::Float)
+    }
+}
+
+/// Exact dense summation with no per-cell ABI or grouped-bucket overhead.
+///
+/// # Safety
+/// `input` exposes `count` native-endian f32 cells (or count is zero), and `output`
+/// exposes one writable f64 disjoint from that input.
+unsafe extern "C" fn dense_f32_sum(input: *const u8, count: usize, output: *mut f64) -> i32 {
+    let mut sum = radix_mir::ExactF64Sum::default();
+    if count != 0 {
+        if input.cast::<f32>().is_aligned() {
+            // SAFETY: alignment is checked and the caller validated the byte span.
+            let cells = unsafe { std::slice::from_raw_parts(input.cast::<f32>(), count) };
+            for cell in cells {
+                if sum.add(f64::from(*cell)).is_none() {
+                    return 1;
+                }
+            }
+        } else {
+            // Byte descriptors need not be aligned. Keep the ordinary typed-slice
+            // walk for aligned snapshots, without a per-cell alignment branch.
+            // SAFETY: [u8; 4] has alignment one and the span covers count cells.
+            let cells = unsafe { std::slice::from_raw_parts(input.cast::<[u8; 4]>(), count) };
+            for cell in cells {
+                if sum.add(f64::from(f32::from_ne_bytes(*cell))).is_none() {
+                    return 1;
+                }
+            }
+        }
+    }
+    let Some(total) = sum.total() else {
+        return 1;
+    };
+    // SAFETY: the generated caller supplies an aligned, disjoint stack slot.
+    unsafe { output.write(total) };
+    0
 }
