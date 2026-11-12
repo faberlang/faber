@@ -977,13 +977,35 @@ fn reduction_sum_reemits_source_shape() {
 }
 
 #[test]
-fn reduction_max_coalesce_parenthesizes_binary_source() {
+fn reduction_max_coalesce_is_refused_by_name() {
+    let session = latin_source_session();
+    let pack = crate::locale::latin_locale_pack();
+    let source = "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) vel 0.0\n}\n";
+    let result = reemit_faber(&session, &pack, "retired-reduction.fab", source);
+    assert!(!result.success(), "a retired clause must not re-emit");
+    assert!(result.output.is_none());
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.issue() == Some("reducta_identity_retired"))
+        .unwrap_or_else(|| panic!("missing named refusal: {:?}", result.diagnostics));
+    assert_eq!(diagnostic.code, Some("PARSE030"));
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "keyword" && arg.value == "vel")
+    );
+}
+
+#[test]
+fn reduction_max_parenthesizes_binary_source_without_a_fallback() {
     let code = assert_idempotent(
-        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) vel 0.0\n}\n",
+        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 ∪ nihil {\n    redde reducta via maxima ex (row ⊙ scale)\n}\n",
     );
     assert!(
-        code.contains("reducta via maxima ex (row ⊙ scale) vel 0.0"),
-        "extremum source must stay grouped before the vel tail:\n{code}"
+        code.contains("reducta via maxima ex (row ⊙ scale)"),
+        "extremum source must stay grouped:\n{code}"
     );
 }
 
