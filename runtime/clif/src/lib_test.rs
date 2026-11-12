@@ -5,6 +5,22 @@ fn inf_runtime_does_not_allow_possible_truncation() {
     assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
 }
 
+#[test]
+fn unsigned_integer_tag_does_not_alias_flat_tensor_tag() {
+    assert_ne!(TAG_U64, TAG_TENSOR_VALUE);
+    assert_eq!(
+        element_text(TAG_U64, u64::MAX.cast_signed()),
+        u64::MAX.to_string()
+    );
+
+    let arena = crate::test_arena_ptr();
+    let tensor_cells = list_new_from(arena, &[(TAG_INT, 1), (TAG_INT, 2)]);
+    assert_eq!(
+        element_text(TAG_TENSOR_VALUE, tensor_cells as i64),
+        "[1, 2]"
+    );
+}
+
 #[allow(clippy::cast_possible_wrap)] // runtime handles are 64-bit pointer-shaped cell payloads
 #[test]
 fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
@@ -240,6 +256,17 @@ fn list_sum_u64_preserves_values_beyond_signed_i64() {
     let list = list_new_from(arena, &items);
     let total = unsafe { __faber_clif_v1_list_sum_u64(arena, list) };
     assert_eq!(u64::from_ne_bytes(total.to_ne_bytes()), u64::MAX - 1);
+}
+
+#[test]
+fn list_sum_wide_preserves_unsigned_payloads_above_i64() {
+    let arena = crate::test_arena_ptr();
+    let items = [(TAG_INT, i64::MIN), (TAG_INT, 7)];
+    let list = list_new_from(arena, &items);
+    let mode = 1;
+    let low = unsafe { __faber_clif_v1_list_sum_wide(arena, list, mode) };
+    let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(join_wide(low, high), i128::from(1_u64 << 63) + 7);
 }
 
 #[test]

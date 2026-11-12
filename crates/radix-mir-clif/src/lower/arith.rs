@@ -370,12 +370,28 @@ impl FunctionLower<'_, '_> {
         lhs: (Value, Rep),
         rhs: (Value, Rep),
     ) -> Lowered<(Value, Rep)> {
-        let (int, float, flipped) = if lhs.1 == Rep::Int {
-            (lhs.0, rhs.0, false)
+        let (integer, float, flipped, symbol) = if lhs.1 == Rep::Inf {
+            (
+                self.inf_operand(lhs.0, lhs.1)?,
+                rhs.0,
+                false,
+                &abi::INF_FLOAT_COMPARE,
+            )
+        } else if rhs.1 == Rep::Inf {
+            (
+                self.inf_operand(rhs.0, rhs.1)?,
+                lhs.0,
+                true,
+                &abi::INF_FLOAT_COMPARE,
+            )
         } else {
-            (rhs.0, lhs.0, true)
+            let (integer, float, flipped) = if lhs.1 == Rep::Int {
+                (self.narrow(lhs.0)?, rhs.0, false)
+            } else {
+                (self.narrow(rhs.0)?, lhs.0, true)
+            };
+            (integer, float, flipped, &abi::INT_FLOAT_COMPARE)
         };
-        let int = self.narrow(int)?;
         let op = match (op, flipped) {
             (MirBinOp::Lt, true) => MirBinOp::Gt,
             (MirBinOp::Gt, true) => MirBinOp::Lt,
@@ -384,7 +400,7 @@ impl FunctionLower<'_, '_> {
             (other, _) => other,
         };
         let order = self
-            .call_runtime(&abi::INT_FLOAT_COMPARE, &[int, float])?
+            .call_runtime(symbol, &[integer, float])?
             .ok_or_else(|| Decline::new("comparison result"))?;
         self.numeric_comparison_result(op, order)
     }
@@ -839,10 +855,47 @@ impl FunctionLower<'_, '_> {
             && a_rep != Rep::Opt
             && b_rep != Rep::Opt
         {
+            if matches!(
+                op,
+                MirBinOp::Eq
+                    | MirBinOp::NotEq
+                    | MirBinOp::Lt
+                    | MirBinOp::Gt
+                    | MirBinOp::LtEq
+                    | MirBinOp::GtEq
+            ) && (a_rep == Rep::Inf || b_rep == Rep::Inf)
+            {
+                return self.inf_dec_compare(op, (a, a_rep), (b, b_rep));
+            }
             return self.dec_binary(op, (a, a_rep), (b, b_rep));
         }
         if a_rep == Rep::Ins && b_rep == Rep::Ins {
             return self.instant_compare(op, a, b);
+        }
+        if matches!(op, MirBinOp::Div | MirBinOp::Mod)
+            && [lhs, rhs].into_iter().any(|operand| {
+                self.operand_type(operand).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::ModularWord(_)
+                    )
+                })
+            })
+            && b_rep == Rep::Int
+        {
+            let zero = if self.is_wide(b) {
+                self.wide_const(0)
+            } else {
+                self.builder.ins().iconst(types::I64, 0)
+            };
+            let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+            self.trap_if(is_zero, "modulus division failed")?;
+        }
+        if matches!(
+            (a_rep, b_rep),
+            (Rep::Int | Rep::Inf, Rep::Float) | (Rep::Float, Rep::Int | Rep::Inf)
+        ) {
+            return self.int_float_compare(op, (a, a_rep), (b, b_rep));
         }
         if (a_rep == Rep::Inf || b_rep == Rep::Inf || result == Rep::Inf)
             && op != MirBinOp::Coalesce

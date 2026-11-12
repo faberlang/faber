@@ -992,6 +992,11 @@ impl FunctionLower<'_, '_> {
             i64::try_from(high).map_err(|_| Decline::new("ranged integer upper bound"))?;
         }
         let wide = self.is_wide(value);
+        let high_bound = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
+            self.wide_const(i128::from(u64::MAX))
+        } else {
+            self.bound_const(high, wide)
+        };
         match policy {
             StorePolicy::Trapping => {
                 if ranged_bounds.is_none() && width == NumericWidth::I64 && !wide {
@@ -1001,41 +1006,27 @@ impl FunctionLower<'_, '_> {
                     let bound = self.bound_const(low, wide);
                     self.builder.ins().icmp(IntCC::SignedLessThan, value, bound)
                 };
-                let outside = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
-                    let clif_limit = self.bound_const(i128::from(i64::MAX), true);
-                    let above_clif_limit =
-                        self.builder
-                            .ins()
-                            .icmp(IntCC::SignedGreaterThan, value, clif_limit);
-                    self.trap_if(
-                        above_clif_limit,
-                        "u64 value beyond 2^63 is not carried by the clif target",
-                    )?;
-                    below
-                } else if !wide && high > i128::from(i64::MAX) {
+                let outside = if !wide && high > i128::from(i64::MAX) {
+                    // Every signed i64 is below the unsigned u64 maximum.
                     below
                 } else {
-                    let bound = self.bound_const(high, wide);
-                    let above = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::SignedGreaterThan, value, bound);
+                    let above =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThan, value, high_bound);
                     self.builder.ins().bor(below, above)
                 };
                 self.trap_store_if(outside, value, site, width, ranged_type.as_deref())?;
-                self.narrow(value)
+                if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
+                    Ok(value)
+                } else {
+                    self.narrow(value)
+                }
             }
             StorePolicy::Saturating => {
                 let low_bound = self.bound_const(low, wide);
                 let raised = self.builder.ins().smax(value, low_bound);
-                let clamped = if !wide && high > i128::from(i64::MAX) {
-                    // Every signed i64 is below the unsigned u64 maximum. Avoid narrowing that
-                    // bound or interpreting the i64 input as an unsigned pattern here.
-                    raised
-                } else {
-                    let high_bound = self.bound_const(high, wide);
-                    self.builder.ins().smin(raised, high_bound)
-                };
+                let clamped = self.builder.ins().smin(raised, high_bound);
                 if keep_wide && wide {
                     Ok(clamped)
                 } else {

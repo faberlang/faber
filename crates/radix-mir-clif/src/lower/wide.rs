@@ -14,24 +14,24 @@
 //! `scalar_wide` in the parent preserves intermediates; `scalar` narrows for consumers needing
 //! `I64`.
 //!
-//! Emission updates the current function and its `narrow` provenance set, consults the `huge`
-//! literal set populated by constant lowering, and may declare runtime imports and trap-text data.
-//! The hidden arena must already be bound before runtime-call emission. Inline operations use
+//! Emission updates the current function's `narrow` provenance set and tracks known-huge unsigned
+//! literals that cannot be narrowed into mutable ABI slots. It may declare runtime imports and
+//! trap-text data. The hidden arena must already be bound before runtime-call emission. Inline
 //! explicit guards or bounds proofs; general multiplication and division use the two-half ABI in
 //! `abi.rs` and helpers in `runtime/clif/src/lib.rs`. Runtime division returns without a local
 //! range guard; see `wide_arithmetic` for that path's current limitation. A runtime high-half
 //! result uses process-global state and must be consumed before another wide call.
 //!
-//! Unsupported operations, known uncarryable constants at narrowing, and import/emission failures
-//! return `Decline` without diagnostics or rollback. Runtime checks trap when the generated program
-//! executes, not while lowering. No files are written and no tools or generated code run here.
-//! Callers abandon a declined function; the enclosing lowerer seals any blocks created by guards.
+//! Unsupported operations and import/emission failures return `Decline` without diagnostics or
+//! rollback. Runtime checks trap when the generated program executes, not while lowering. No files
+//! are written and no tools or generated code run here. Callers abandon a declined function; the
+//! enclosing lowerer seals any blocks created by guards.
 
 use handroll::FxHashSet;
 
 use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCallee,
-    MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
+    MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
     MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirStatementKind, MirTempId,
     MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind, NumericWidth, Primitive, Rep,
     RuntimeSymbol, Slot, Type, TypeTable, Value, abi, closure, rep_of, resolve, trap_text, types,
@@ -752,11 +752,10 @@ fn exact_integer_list_sum(
 /// Select function-local integer temporaries eligible to retain `I128` intermediates.
 ///
 /// A candidate has a cap type with integer representation, and every observed definition must be
-/// unprojected arithmetic, negation/bit-not, or a copy of another candidate. Calls, runtime calls,
-/// construction, projected writes, and either result of a `TryCall` remove the destination's base
-/// temporary. This scans every block, including unreachable ones, without liveness or dominance
-/// analysis. Removals iterate to a fixed point because a disqualified source invalidates its
-/// copies.
+/// unprojected arithmetic, negation/bit-not, an integer constant, an exact list sum, or a copy of
+/// another candidate. Other calls, construction, projected writes, and either result of a
+/// `TryCall` remove the destination's base temporary. Removals iterate to a fixed point because a
+/// disqualified source invalidates its copies.
 ///
 /// The returned IDs belong only to `function`; an empty set means no eligible temporaries, not a
 /// lowering failure. The parent separately excludes captured cells and environment slots before
@@ -800,6 +799,9 @@ pub(super) fn wide_temps(
                                     // is still arithmetic-only.
                                     matches!(op, MirUnOp::Neg | MirUnOp::BitNot)
                                 }
+                                MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(_) | MirConstant::UInt(_),
+                                )) => true,
                                 // A copy of another candidate keeps the chain.
                                 MirValueKind::Operand(MirOperand::Temp(source)) => {
                                     candidates.contains(source)
@@ -894,7 +896,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// CLIF `iconst` cannot directly carry an `i128` immediate. The halves preserve all bits,
     /// independent of host endianness. This accepts any `i128` without a range guard or provenance
-    /// marking; callers decide whether to require exactness or register a known-huge literal.
+    /// marking; callers decide whether to require exactness and add any needed range guard.
     pub(super) fn wide_const(&mut self, value: i128) -> Value {
         let bytes = value.to_le_bytes();
         let low = i64::from_le_bytes(std::array::from_fn(|index| bytes[index]));
@@ -930,16 +932,16 @@ impl FunctionLower<'_, '_> {
 
     /// Preserve an `I64` integer or emit checked narrowing from `I128` to `I64`.
     ///
-    /// The caller supplies a function-local integer in one of those carriers. A wide constant in
-    /// `huge` (a literal at or above `2^63`) returns `Decline`: its check could never pass. Other
-    /// wide values produce an overflow trap if sign-extending their low half would change the
-    /// value. This checks the carrier bound, not a destination's declared numeric width or store
-    /// policy.
+    /// The caller supplies a function-local integer in one of those carriers. A known unsigned
+    /// literal beyond `i64` declines here when a mutable parameter must be written back through an
+    /// `i64` ABI address; other wide values produce a runtime overflow trap if sign-extending their
+    /// low half would change the value. This checks the carrier bound, not a destination's declared
+    /// numeric width or store policy.
     ///
     /// # Errors
     ///
-    /// Returns `Decline` for a known-huge literal or trap-path emission failure. On success the
-    /// returned value has carrier `I64`; a dynamic range violation traps only when executed.
+    /// Returns `Decline` only if trap-path emission fails. A dynamic range violation traps when
+    /// executed rather than failing compilation.
     pub(super) fn narrow(&mut self, value: Value) -> Lowered<Value> {
         if !self.is_wide(value) {
             return Ok(value);
@@ -964,8 +966,9 @@ impl FunctionLower<'_, '_> {
     ///
     /// # Errors
     ///
-    /// Narrowing can return `Decline` for a known-huge literal or trap emission failure. Dynamic
-    /// narrowing overflow traps when executed, rather than failing compilation.
+    /// Narrowing declines for a known-huge literal that cannot pass through an `i64` mutable
+    /// parameter ABI, or when trap-path emission fails. Dynamic narrowing overflow traps only when
+    /// executed.
     pub(super) fn fit_int(&mut self, value: Value, wide: bool) -> Lowered<Value> {
         if wide {
             Ok(self.widen(value))
@@ -993,7 +996,11 @@ impl FunctionLower<'_, '_> {
     /// That slot is process-global, not arena-local; adjacency alone does not make interleaved or
     /// concurrent program execution safe. This helper only emits calls; it does not run the
     /// runtime.
-    fn runtime_wide(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Value> {
+    pub(super) fn runtime_wide(
+        &mut self,
+        symbol: &RuntimeSymbol,
+        args: &[Value],
+    ) -> Lowered<Value> {
         let low = self
             .call_runtime(symbol, args)?
             .ok_or_else(|| Decline::new("wide arithmetic result"))?;

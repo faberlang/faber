@@ -4,9 +4,9 @@
 use super::{
     AbiParam, AbiTy, ClType, DataDescription, DataId, Decline, FuncId, FuncRef, FunctionLower,
     InstBuilder, Linkage, Lowered, MemFlagsData, MirConstant, MirFunctionId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirType, Module, ModuleState, Primitive, Rep, RuntimeSymbol, Slot,
-    Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error, resolve, rounds_f32,
-    types,
+    MirPlaceBase, MirProjection, MirType, Module, ModuleState, NumericWidth, Primitive, Rep,
+    RuntimeSymbol, Slot, Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error,
+    resolve, rounds_f32, types,
 };
 
 /// Use the ISA pointer type for runtime pointer parameters.
@@ -637,6 +637,16 @@ impl FunctionLower<'_, '_> {
 
     /// Narrow float tags preserve runtime display/ordering width.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
+        if rep == Rep::Int
+            && matches!(
+                resolve(table, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    | Type::ModularWord(NumericWidth::U64)
+                    | Type::SaturatingWord(NumericWidth::U64)
+            )
+        {
+            return Ok(abi::TAG_U64);
+        }
         if matches!(resolve(table, ty.semantic_id()), Type::Ledger(..)) {
             return Ok(abi::TAG_LEDGER);
         }

@@ -175,7 +175,20 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_parse(
     }
 }
 
-/// `left op right` for `op` 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`, 5 `&`, 6 `|`, 7 `^`.
+/// The runner's inclusive result bit ceiling for size-checked `inf` arithmetic.
+const INF_BIT_CEILING: u64 = 1 << 31;
+/// The runner's multiplication-work ceiling in 32-bit limb products.
+const INF_MUL_WORK_CEILING: u64 = 1 << 27;
+
+fn exhausted(operation: &str) -> ! {
+    exact_trap(&format!(
+        "inf size exhausted in {operation}: the value would exceed the runner ceiling of \
+         {INF_BIT_CEILING} bits"
+    ))
+}
+
+/// `left op right` for op 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`, 5 `&`, 6 `|`,
+/// 7 `^`, 8 left shift, 9 arithmetic right shift.
 ///
 /// # Safety
 ///
@@ -189,9 +202,29 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
 ) -> *const u8 {
     let (a, b) = unsafe { (big(left), big(right)) };
     let value = match op {
-        0 => a + b,
-        1 => a - b,
-        2 => a * b,
+        0 => {
+            let value = a + b;
+            if value.exceeds_ceiling(INF_BIT_CEILING) {
+                exhausted("addition");
+            }
+            value
+        }
+        1 => {
+            let value = a - b;
+            if value.exceeds_ceiling(INF_BIT_CEILING) {
+                exhausted("subtraction");
+            }
+            value
+        }
+        2 => {
+            let limbs_a = a.bit_len().div_ceil(32);
+            let limbs_b = b.bit_len().div_ceil(32);
+            if limbs_a.saturating_mul(limbs_b) > INF_MUL_WORK_CEILING {
+                exhausted("multiplication");
+            }
+            a.mul_within(b, INF_BIT_CEILING)
+                .unwrap_or_else(|_| exhausted("multiplication"))
+        }
         3 => a
             .div_floor(b)
             .unwrap_or_else(|_| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
@@ -224,6 +257,9 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
             _ => exact_trap("inf sum element type mismatch"),
         };
         total = &total + &item;
+        if total.exceeds_ceiling(INF_BIT_CEILING) {
+            exhausted("summa");
+        }
     }
     make(arena, total)
 }
@@ -443,7 +479,6 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store_inf(
 }
 
 /// `-value`.
-///
 /// # Safety
 ///
 /// `value` came from this module.

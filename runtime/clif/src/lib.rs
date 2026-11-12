@@ -452,6 +452,7 @@ pub struct List {
 }
 
 const TAG_INT: i32 = 0;
+const TAG_U64: i32 = 23;
 const TAG_FLOAT: i32 = 1;
 /// A float cell of declared `f32` width: same payload law as [`TAG_FLOAT`],
 /// rendered at single precision.
@@ -548,6 +549,7 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         }
         TAG_FLOAT => display_fractus(float),
         TAG_FLOAT32 => display_fractus(float as f32),
+        TAG_U64 => u64::from_ne_bytes(bits.to_ne_bytes()).to_string(),
         TAG_BOOL => display_bivalens(bits != 0, tokens()).to_owned(),
         TAG_TEXT => format!("{:?}", text_str(unsafe { text_bytes(bits as *const u8) })),
         TAG_CHAR => format!(
@@ -747,7 +749,7 @@ fn map_key_hash(tag: i32, bits: i64) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     tag.hash(&mut hasher);
     match tag {
-        TAG_INT | TAG_BOOL | TAG_BITS => bits.hash(&mut hasher),
+        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => bits.hash(&mut hasher),
         tag if is_float_tag(tag) => {
             let value = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
             let normalized = if value == 0.0 { 0 } else { value.to_bits() };
@@ -1472,7 +1474,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
     let Some((tag, bits)) = list.items.get_mut(at) else {
         index_out_of_bounds(index);
     };
-    if *tag != TAG_INT {
+    if *tag != TAG_INT && *tag != TAG_U64 {
         exact_trap("list element is not i64");
     }
     bits
@@ -1662,7 +1664,8 @@ fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Ordering {
         TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) },
         TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) },
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) },
-        TAG_BITS..=7 => {
+        TAG_INT => left.cmp(&right),
+        TAG_U64 | TAG_BITS..=7 => {
             u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
         }
         TAG_LIST | TAG_TUPLE => unsafe {
@@ -2589,6 +2592,36 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
             .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
     }
     i64::from_ne_bytes(total.to_ne_bytes())
+}
+
+/// Exact sum of an integer list, returned through the low/high wide-result channel.
+/// `mode == 1` interprets each payload as an unsigned 64-bit value; other modes are signed.
+/// Every intermediate must remain in the runner's exact `i64`/`u64` carrier interval.
+///
+/// # Safety
+///
+/// `list` is a live runtime list of integer payloads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_sum_wide(
+    arena: *const Arena,
+    list: *const List,
+    mode: i32,
+) -> i64 {
+    let mut total = 0_i128;
+    for &(_, bits) in &unsafe { list_ref(list) }.items {
+        let value = if mode == 1 {
+            i128::from(u64::from_ne_bytes(bits.to_ne_bytes()))
+        } else {
+            i128::from(bits)
+        };
+        total = total.checked_add(value).unwrap_or_else(|| unsafe {
+            __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16)
+        });
+        if total < i128::from(i64::MIN) || total > i128::from(u64::MAX) {
+            unsafe { __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16) };
+        }
+    }
+    return_wide(total)
 }
 
 /// Sum of a float list.
@@ -4012,6 +4045,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         };
         let pattern = match tag {
             TAG_INT => u64::try_from(bits).ok(),
+            TAG_U64 => Some(u64::from_ne_bytes(bits.to_ne_bytes())),
             tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits.cast_unsigned()),
             _ => None,
         };
@@ -4121,6 +4155,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
 fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (0, TAG_INT) => Some((TAG_INT, bits)),
+        (0, TAG_U64) => Some((TAG_U64, bits)),
         (1, TAG_INT) => {
             let float = i64_to_f64(bits);
             Some((TAG_FLOAT, float.to_bits().cast_signed()))

@@ -4,9 +4,9 @@
 
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode,
-    MirConstant, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue,
-    MirValueKind, NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve,
-    rounds_f32, trap_text, types,
+    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind,
+    NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -43,32 +43,6 @@ impl FunctionLower<'_, '_> {
         element: MirType,
     ) -> Lowered<(Value, Rep)> {
         let rep = rep_of(self.state.input.types, element)?;
-        if matches!(
-            resolve(self.state.input.types, element.semantic_id()),
-            Type::ModularWord(NumericWidth::U64)
-        ) && matches!(operand, MirOperand::Constant(MirConstant::UInt(_)))
-        {
-            return Ok((
-                self.bits_constant(match operand {
-                    MirOperand::Constant(constant) => constant,
-                    _ => unreachable!("matched constant above"),
-                })?,
-                rep,
-            ));
-        }
-        if matches!(
-            resolve(self.state.input.types, element.semantic_id()),
-            Type::ModularWord(NumericWidth::U64)
-        ) && matches!(operand, MirOperand::Constant(MirConstant::UInt(_)))
-        {
-            return Ok((
-                self.bits_constant(match operand {
-                    MirOperand::Constant(constant) => constant,
-                    _ => unreachable!("matched constant above"),
-                })?,
-                rep,
-            ));
-        }
         if let (Rep::Bits(_), MirOperand::Constant(constant)) = (rep, operand) {
             return Ok((self.bits_constant(constant)?, rep));
         }
@@ -88,14 +62,32 @@ impl FunctionLower<'_, '_> {
             MirOperand::Constant(super::MirConstant::UInt(value)) => Some(*value as f64),
             _ => None,
         };
-        let value = if rep == Rep::Float
+        let unsigned_u64 = matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                | Type::ModularWord(NumericWidth::U64)
+                | Type::SaturatingWord(NumericWidth::U64)
+        );
+        let wrapping_u64 = matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::ModularWord(NumericWidth::U64)
+        );
+        let (value, have) = if rep == Rep::Float
             && let Some(value) = contextual_float
         {
-            self.builder.ins().f64const(value)
+            (self.builder.ins().f64const(value), Rep::Float)
+        } else if unsigned_u64 {
+            self.scalar_wide(operand)?
         } else {
-            let (value, have) = self.scalar(operand)?;
-            self.coerce(value, have, rep)?
+            self.scalar(operand)?
         };
+        let value = self.coerce(value, have, rep)?;
+        if rep == Rep::Int && unsigned_u64 && self.is_wide(value) {
+            if wrapping_u64 {
+                return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+            }
+            return Ok((self.u64_pattern(value)?, rep));
+        }
         if rep == Rep::Float {
             let value = self.round_float_cell(value, element)?;
             return Ok((value, rep));
@@ -301,7 +293,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Reject unit; narrowing traps overflow or declines huge constants. A `wrapping<u64>` keeps
+    /// Reject unit; narrowing traps on overflow. A `wrapping<u64>` keeps
     /// its raw 64-bit pattern: it is a bit pattern in the `i64` carrier, not a signed value.
     pub(super) fn scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
@@ -326,11 +318,22 @@ impl FunctionLower<'_, '_> {
             && !self.is_wide(value)
             && (self.u64_word_operand(operand)
                 || self.u64_sized_operand(operand)
+                || self.u64_saturating_operand(operand)
                 || self.pattern_param_operand(operand))
         {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
         Ok((value, rep))
+    }
+
+    /// Whether the operand is statically a `saturating<u64>` value.
+    pub(super) fn u64_saturating_operand(&self, operand: &MirOperand) -> bool {
+        self.operand_type(operand).is_ok_and(|ty| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            )
+        })
     }
 
     /// Whether the operand reads a parameter that takes an exact `u64` as its pattern.

@@ -739,6 +739,8 @@ struct FunctionLower<'f, 'a> {
     pattern_slots: handroll::FxHashSet<Slot>,
     /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
     pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Mutable-reference `u64` parameters cannot use a widened local carrier.
+    mutable_u64_params: handroll::FxHashSet<MirLocalId>,
     /// Optional-parameter locals (a bare `optional` slot some call passes none), by their
     /// declared plain type. The slot holds an optional box; an ordinary read unwraps it.
     optional_param_locals: FxHashMap<MirLocalId, MirType>,
@@ -746,9 +748,9 @@ struct FunctionLower<'f, 'a> {
     raw_optional_read: bool,
     /// Whether this function returns an exact `u64` as its pattern.
     pattern_return: bool,
-    narrow: handroll::FxHashSet<Value>,
-    /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
+    /// Unsigned constants beyond `i64`; invalid direct parameter writebacks still refuse.
     huge: handroll::FxHashSet<Value>,
+    narrow: handroll::FxHashSet<Value>,
     /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
@@ -860,6 +862,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             bit_pattern_ok: false,
             pattern_slots: handroll::FxHashSet::default(),
             pattern_params: handroll::FxHashSet::default(),
+            mutable_u64_params: handroll::FxHashSet::default(),
             optional_param_locals: FxHashMap::default(),
             raw_optional_read: false,
             pattern_return: false,
@@ -1001,18 +1004,53 @@ impl FunctionLower<'_, '_> {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
                     && self.wide_slots.contains(&Self::base_slot(place));
-                // A `wrapping<u64>` slot holds the low 64 bits of an exact wide value: the
-                // store's wrap, which the checked narrowing would refuse.
+                let target_type = self.place_type(place)?;
                 let pattern = !wide
                     && self.is_wide(computed)
                     && matches!(
-                        resolve(
-                            self.state.input.types,
-                            self.place_type(place)?.semantic_id()
-                        ),
+                        resolve(self.state.input.types, target_type.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                     );
+                let saturating_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SaturatingWord(NumericWidth::U64)
+                    );
+                let unsigned_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    );
+                let mutable_u64_parameter = unsigned_u64
+                    && matches!(
+                        &place.base,
+                        MirPlaceBase::Local(id) if self.mutable_u64_params.contains(id)
+                    );
                 if pattern {
+                    Some(self.builder.ins().ireduce(types::I64, computed))
+                } else if mutable_u64_parameter {
+                    Some(self.fit_int(computed, wide)?)
+                } else if saturating_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let raised = self.builder.ins().smax(computed, low);
+                    let clamped = self.builder.ins().smin(raised, high);
+                    Some(self.builder.ins().ireduce(types::I64, clamped))
+                } else if unsigned_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let below = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThan, computed, low);
+                    let above = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThan, computed, high);
+                    let outside = self.builder.ins().bor(below, above);
+                    self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)?;
                     Some(self.builder.ins().ireduce(types::I64, computed))
                 } else {
                     Some(self.fit_int(computed, wide)?)

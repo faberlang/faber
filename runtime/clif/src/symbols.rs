@@ -89,6 +89,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_list_sum_f64),
         sym!(root, __faber_clif_v1_list_sum_i64),
         sym!(root, __faber_clif_v1_list_sum_u64),
+        sym!(root, __faber_clif_v1_list_sum_wide),
         sym!(root, __faber_clif_v1_list_to_set),
         sym!(root, __faber_clif_v1_list_window),
         sym!(root, __faber_clif_v1_main),

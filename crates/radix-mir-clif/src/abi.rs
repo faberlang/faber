@@ -121,6 +121,8 @@ pub const TEXT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
 };
 /// Tagged-cell discriminator for a signed integer payload carried directly in 64 bits.
 pub const TAG_INT: i64 = 0;
+/// Tagged-cell discriminator for an unsigned 64-bit integer payload carried as its raw pattern.
+pub const TAG_U64: i64 = 23;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -312,6 +314,14 @@ pub const LIST_SUM_I64: RuntimeSymbol = RuntimeSymbol {
 pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_sum_u64",
     params: &[Ptr],
+    ret: Some(I64),
+};
+/// Exact sum of an integer list, returned as an `i128` through the low/high result channel.
+/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads. Intermediates outside
+/// the exact `i64`/`u64` range trap before a typed store is applied.
+pub const LIST_SUM_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_wide",
+    params: &[Ptr, I32],
     ret: Some(I64),
 };
 /// Left-to-right sum of a list of binary64 payload bits; empty returns `0.0`.
@@ -2469,6 +2479,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_GET_OPT,
     LIST_SUM_I64,
     LIST_SUM_U64,
+    LIST_SUM_WIDE,
     LIST_SUM_F64,
     LIST_EXTREMUM,
     TEXT_MAP,

@@ -3,9 +3,9 @@
 
 use super::{
     Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
-    MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase,
-    MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Primitive, Rep, Slot,
-    Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
+    MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
+    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth,
+    Primitive, Rep, Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
@@ -69,6 +69,14 @@ impl FunctionLower<'_, '_> {
             }
         }
         for (index, param) in function.params.iter().enumerate() {
+            if param.mode == MirParamMode::MutRef
+                && matches!(
+                    resolve(table, param.ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                )
+            {
+                self.mutable_u64_params.insert(param.local);
+            }
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
             }
