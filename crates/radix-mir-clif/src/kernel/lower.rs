@@ -3551,6 +3551,20 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let value = self.coerce(value, carrier, slot_carrier)?;
         let ty = self.place_type(place)?;
         let value = self.reduce_wrapping_store(value, ty);
+        let value = if matches!(
+            self.types.get(ty.semantic_id()),
+            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
+        ) {
+            let bits = self.bf16_bits(value);
+            let bits = self.builder.ins().ishl_imm_u(bits, 16);
+            let narrow = self
+                .builder
+                .ins()
+                .bitcast(types::F32, MemFlagsData::new(), bits);
+            self.builder.ins().fpromote(types::F64, narrow)
+        } else {
+            value
+        };
         self.builder.def_var(variable, value);
         Ok(())
     }
@@ -3631,6 +3645,19 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Load a typed cell from `address`, widening into the carrier.
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
         match codec {
+            CellCodec::Bf16 => {
+                let cell = self
+                    .builder
+                    .ins()
+                    .load(types::I16, MemFlagsData::new(), address, 0);
+                let bits = self.builder.ins().uextend(types::I32, cell);
+                let bits = self.builder.ins().ishl_imm_u(bits, 16);
+                let narrow = self
+                    .builder
+                    .ins()
+                    .bitcast(types::F32, MemFlagsData::new(), bits);
+                self.builder.ins().fpromote(types::F64, narrow)
+            }
             CellCodec::F32 => self
                 .builder
                 .ins()
@@ -3761,6 +3788,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.bounds_guard(index, total);
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
+            CellCodec::Bf16 => {
+                let high = self.bf16_bits(value);
+                let cell = self.builder.ins().ireduce(types::I16, high);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), cell, address, 0);
+            }
             // A binary32 cell takes the binary32 value as is: the store
             // boundary's rounding already happened when the value was made.
             CellCodec::F32 | CellCodec::F64 | CellCodec::I64 | CellCodec::U64 | CellCodec::Bool => {
@@ -3843,6 +3877,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, index, total);
         self.branch_if(out_of_range, self.fatal_bounds);
+    }
+
+    /// BF16 slot rounding, matching the CPU runner's f32 intermediate and
+    /// nearest-even high-word rounding. NaNs retain a quiet payload instead
+    /// of carrying into the infinity exponent.
+    fn bf16_bits(&mut self, value: Value) -> Value {
+        let narrow = self.builder.ins().fdemote(types::F32, value);
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), narrow);
+        let high = self.builder.ins().ushr_imm_u(bits, 16);
+        let odd = self.builder.ins().band_imm_u(high, 1);
+        let bias = self.builder.ins().iadd_imm_u(odd, 0x7fff);
+        let rounded = self.builder.ins().iadd(bits, bias);
+        let rounded = self.builder.ins().ushr_imm_u(rounded, 16);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        let quiet = self.builder.ins().bor_imm_u(high, 0x40);
+        self.builder.ins().select(nan, quiet, rounded)
     }
 
     /// Binary32 round trip of an f64 value.
@@ -4155,7 +4208,7 @@ fn is_d64(table: &TypeTable, ty: MirType) -> bool {
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
-        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::BF16)
     )
 }
 
@@ -4163,7 +4216,7 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 fn cell_carrier(codec: CellCodec) -> Carrier {
     match codec {
         CellCodec::F32 => Carrier::F32,
-        CellCodec::F64 => Carrier::Float,
+        CellCodec::Bf16 | CellCodec::F64 => Carrier::Float,
         CellCodec::Bool => Carrier::Bool,
         _ => Carrier::Int,
     }

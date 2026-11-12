@@ -572,3 +572,58 @@ fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
         );
     }
 }
+
+#[test]
+fn reshape_shares_storage_and_materialize_owns_a_logical_copy() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-view-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_runner::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0]),
+                vec![2, 2],
+            )
+            .expect("typed tensor"),
+        ));
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all lists and tensor handles remain live in this arena/registry.
+        unsafe {
+            push_cell(arena, shape, abi::TAG_INT as i32, 4);
+            let view = tensor_reshape(arena, handle, shape);
+            let copy = tensor_materialize(arena, view);
+            with_bridge(arena, |state| {
+                let view = lookup_tensor(arena, state, view);
+                let copy = lookup_tensor(arena, state, copy);
+                assert_eq!(view.borrow().shape, [4]);
+                assert_eq!(copy.borrow().shape, [4]);
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &view.borrow().data
+                ));
+                assert!(!std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &copy.borrow().data
+                ));
+                source
+                    .borrow()
+                    .set_value_at(1, Value::Float(99.0))
+                    .expect("write");
+                assert_eq!(view.borrow().value_at(1), Some(Value::Float(99.0)));
+                assert_eq!(copy.borrow().value_at(1), Some(Value::Float(2.0)));
+            });
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
