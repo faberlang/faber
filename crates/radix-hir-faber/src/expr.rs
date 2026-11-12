@@ -720,7 +720,14 @@ impl super::FaberCodegen<'_> {
                         self.write_stmts(body_stmts, names, surface, writer);
                         self.write_block_end_trivia(block, writer);
                     });
-                    writer.write("} ");
+                    writer.write("}");
+                    if self.trivia.for_continuation(cond.id).is_some() {
+                        writer.newline();
+                        writer.newline();
+                        self.write_hir_continuation_trivia(cond.id, writer);
+                    } else {
+                        writer.write(" ");
+                    }
                     writer.write(surface.contextual_keyword("dum"));
                     writer.write(" ");
                     self.write_expr(cond, names, surface, writer);
@@ -1937,6 +1944,14 @@ impl super::FaberCodegen<'_> {
             // `dum cond` is rejected on re-parse (PARSE020 `fac_cape_after_dum`).
             writer.write("}");
             writer.newline();
+            if self
+                .trivia
+                .for_continuation_def(catch.binding_def_id)
+                .is_some()
+            {
+                writer.newline();
+                self.write_cape_continuation_trivia(catch, writer);
+            }
             writer.write(surface.keyword(TokenKind::Cape));
             writer.write(" ");
             self.write_cape_block_named(
@@ -1946,7 +1961,13 @@ impl super::FaberCodegen<'_> {
                 surface,
                 writer,
             );
-            writer.write(" ");
+            if self.trivia.for_continuation(cond.id).is_some() {
+                writer.newline();
+                writer.newline();
+                self.write_hir_continuation_trivia(cond.id, writer);
+            } else {
+                writer.write(" ");
+            }
             writer.write(surface.contextual_keyword("dum"));
             writer.write(" ");
             self.write_expr(cond, names, surface, writer);
@@ -1961,7 +1982,17 @@ impl super::FaberCodegen<'_> {
             && self.accepts_attached_cape(expr)
         {
             self.write_expr(expr, names, surface, writer);
-            writer.write(" ");
+            if self
+                .trivia
+                .for_continuation_def(catch.binding_def_id)
+                .is_some()
+            {
+                writer.newline();
+                writer.newline();
+                self.write_cape_continuation_trivia(catch, writer);
+            } else {
+                writer.write(" ");
+            }
             writer.write(surface.keyword(TokenKind::Cape));
             writer.write(" ");
             self.write_cape_block_named(
@@ -1998,6 +2029,14 @@ impl super::FaberCodegen<'_> {
         });
         writer.write("}");
         writer.newline();
+        if self
+            .trivia
+            .for_continuation_def(catch.binding_def_id)
+            .is_some()
+        {
+            writer.newline();
+            self.write_cape_continuation_trivia(catch, writer);
+        }
         writer.write(surface.keyword(TokenKind::Cape));
         writer.write(" ");
         self.write_cape_block_named(

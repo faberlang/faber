@@ -566,6 +566,22 @@ impl super::FaberCodegen<'_> {
         annotation_follows: bool,
         writer: &mut CodeWriter,
     ) {
+        self.write_member_trivia_at_boundary(def_id, annotation_follows, false, false, writer);
+    }
+
+    /// Append member trivia after applying a declaration-owned block boundary.
+    ///
+    /// When a declaration needs separation, its blank line is written before the leading comment;
+    /// newline payloads before the first comment are clipped. A nested declaration's final comment
+    /// stays directly above it, while ordinary fields retain their authored post-comment spacing.
+    fn write_member_trivia_at_boundary(
+        &self,
+        def_id: DefId,
+        annotation_follows: bool,
+        trim_leading: bool,
+        trim_trailing: bool,
+        writer: &mut CodeWriter,
+    ) {
         let Some(trivia) = self.trivia.for_def(def_id) else {
             return;
         };
@@ -574,7 +590,25 @@ impl super::FaberCodegen<'_> {
         } else {
             trivia
         };
-        crate::trivia::write_leading_trivia(trivia, self.interner, writer);
+        let start = if trim_leading {
+            trivia
+                .iter()
+                .position(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+                .unwrap_or(trivia.len())
+        } else {
+            0
+        };
+        let end = if trim_trailing {
+            trivia
+                .iter()
+                .rposition(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+                .map_or(start, |last| last + 1)
+        } else {
+            trivia.len()
+        };
+        if start < end {
+            crate::trivia::write_leading_trivia(&trivia[start..end], self.interner, writer);
+        }
     }
 
     /// Keep the blank line the author left before a genus member or enum variant.
@@ -666,7 +700,13 @@ impl super::FaberCodegen<'_> {
         writer.indented(|writer| {
             for (ordinal, field) in s.fields.iter().enumerate() {
                 self.write_authored_member_blank_line(field.def_id, ordinal > 0, writer);
-                self.write_member_trivia(field.def_id, !field.annotations.is_empty(), writer);
+                self.write_member_trivia_at_boundary(
+                    field.def_id,
+                    !field.annotations.is_empty(),
+                    ordinal == 0,
+                    false,
+                    writer,
+                );
                 self.write_hir_annotations(
                     &field.annotations,
                     names,
@@ -698,14 +738,20 @@ impl super::FaberCodegen<'_> {
                 writer.newline();
             }
 
-            for method in &s.methods {
-                // Canonical member separator; when the method's trivia run owns
-                // the boundary, this separator would double the line break the
-                // run already reproduces (boundary-newline normalization).
-                if self.trivia.for_def(method.def_id).is_none() {
+            for (ordinal, method) in s.methods.iter().enumerate() {
+                // Methods are nested declarations: separate them from fields and each other,
+                // but never manufacture an empty line at the class body's opening edge.
+                let follows_member = !s.fields.is_empty() || ordinal > 0;
+                if follows_member {
                     writer.newline();
                 }
-                self.write_member_trivia(method.def_id, !method.annotations.is_empty(), writer);
+                self.write_member_trivia_at_boundary(
+                    method.def_id,
+                    !method.annotations.is_empty(),
+                    follows_member || ordinal == 0,
+                    follows_member,
+                    writer,
+                );
                 let skip_kernel_marker =
                     self.emits_kernel_head(&method.annotations, Some(method.def_id));
                 self.write_function_annotations(

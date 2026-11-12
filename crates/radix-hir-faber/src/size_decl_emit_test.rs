@@ -112,7 +112,7 @@ fn emit_statement(hir: &HirModule, interner: &Interner, types: &TypeTable) -> St
         panic!("expected a local statement");
     };
     let mut writer = CodeWriter::new();
-    FaberCodegen::new(types, interner).write_stmt(
+    FaberCodegen::new(types, interner).write_stmt_without_trivia(
         &HirStatement {
             id: HirId(3),
             kind: HirStatementKind::Local(local.clone()),
