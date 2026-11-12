@@ -73,7 +73,9 @@ fn assert_scan_host_regions(name: &str) {
             name,
         );
         assert!(
-            code.contains("declare void @__faber_prepared_region_1(i64, i32, ptr, ptr)"),
+            code.contains(
+                "define void @__faber_prepared_region_1(i64 %extent, i32 %member, ptr %arguments, ptr %result)"
+            ),
             "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
         );
         assert!(
