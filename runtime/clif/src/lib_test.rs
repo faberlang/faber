@@ -1695,3 +1695,116 @@ fn native_frame_depth_is_arena_local_and_balanced() {
     }
     assert_eq!(arena.call_depth.get(), 0);
 }
+
+#[test]
+fn unsigned_text_parsing_preserves_the_full_bit_pattern() {
+    let arena = crate::test_arena_ptr();
+    for (text, radix, expected) in [
+        ("0", 10, 0),
+        ("9223372036854775808", 10, 1_u64 << 63),
+        ("18446744073709551615", 10, u64::MAX),
+        ("ffffffffffffffff", 16, u64::MAX),
+        ("+255", 10, 255),
+    ] {
+        let text = text_new(arena, text.as_bytes());
+        let value = unsafe { __faber_clif_v1_parse_u64(arena, text, radix) };
+        assert_eq!(value.cast_unsigned(), expected);
+    }
+}
+
+#[test]
+fn dynamic_list_conversion_narrows_float_cells_and_rejects_wrong_kinds() {
+    let arena = crate::test_arena_ptr();
+    let value = 1.0 + 2.0_f64.powi(-25);
+    let list = list_new_from(arena, &[(TAG_FLOAT, value.to_bits().cast_signed())]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, list as i64) };
+    let converted =
+        unsafe { __faber_clif_v1_dyn_list_convert(arena, boxed, TAG_FLOAT32, std::ptr::null()) };
+    assert!(!converted.is_null());
+    assert_eq!(
+        unsafe { list_ref(converted) }.items.as_slice(),
+        &[(TAG_FLOAT32, 1.0_f64.to_bits().cast_signed())]
+    );
+    assert_eq!(
+        unsafe { list_ref(list) }.items[0].1,
+        value.to_bits().cast_signed()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_list_convert(arena, boxed, TAG_INT, std::ptr::null()) }
+            .is_null()
+    );
+    assert!(
+        unsafe {
+            __faber_clif_v1_dyn_list_convert(arena, std::ptr::null(), TAG_INT, std::ptr::null())
+        }
+        .is_null()
+    );
+}
+
+#[test]
+fn dynamic_map_conversion_checks_keys_and_values_without_mutating_the_source() {
+    let arena = crate::test_arena_ptr();
+    let key = text_new(arena, b"value") as i64;
+    let source = __faber_clif_v1_map_new(arena, 0);
+    let boxed_value = __faber_clif_v1_opt_some(arena, TAG_INT, 7);
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, key, TAG_OPT, boxed_value as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_FLOAT) };
+    assert!(!converted.is_null());
+    assert_eq!(
+        unsafe { &*converted }.entries.as_slice(),
+        &[(TAG_TEXT, key, TAG_FLOAT, 7.0_f64.to_bits().cast_signed())]
+    );
+    assert_eq!(unsafe { &*source }.entries[0].2, TAG_OPT);
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_INT, TAG_FLOAT) }.is_null()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_BOOL) }.is_null()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, std::ptr::null(), TAG_TEXT, TAG_INT) }
+            .is_null()
+    );
+}
+
+#[test]
+fn json_record_collections_preserve_names_and_reject_missing_or_mistyped_fields() {
+    let arena = crate::test_arena_ptr();
+    let name = text_new(arena, b"Leaf");
+    let schema = text_new(arena, b"d0000000500000005ratioratio");
+    let ratio = text_new(arena, b"ratio") as i64;
+    let source = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, ratio, TAG_INT, 2) };
+    let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, schema) };
+    assert!(!converted.is_null());
+    let (tag, bits) = unsafe { list_ref(converted) }.items[0];
+    assert_eq!(tag, TAG_STRUCT);
+    let record = unsafe { &*(bits as *const Record) };
+    assert_eq!(unsafe { text_bytes(record.name) }, b"Leaf");
+    assert_eq!(record.fields[0].1, TAG_FLOAT);
+    assert_eq!(record.fields[0].2, 2.0_f64.to_bits().cast_signed());
+
+    let key = text_new(arena, b"k") as i64;
+    let index = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, index, TAG_TEXT, key, TAG_MAP, source as i64) };
+    let index = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, index as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, schema) };
+    assert!(!converted.is_null());
+    assert_eq!(unsafe { &*converted }.entries[0].0, TAG_TEXT);
+    assert_eq!(unsafe { &*converted }.entries[0].1, key);
+    assert_eq!(unsafe { &*converted }.entries[0].2, TAG_STRUCT);
+
+    let missing = text_new(arena, b"d0000000700000007missingmissing");
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, missing) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, missing) }.is_null());
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, ratio, TAG_BOOL, 1) };
+    let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+    let index = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, index, TAG_TEXT, key, TAG_MAP, source as i64) };
+    let index = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, index as i64) };
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, schema) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, schema) }.is_null());
+}

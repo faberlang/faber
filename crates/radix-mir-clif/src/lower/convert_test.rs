@@ -1136,3 +1136,32 @@ fn queue_and_stack_conversions_reuse_the_list_carrier() {
         );
     }
 }
+
+#[test]
+fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    for (primitive, width, byte_width, float) in [
+        (Primitive::Numerus, NumericWidth::I8, 1, false),
+        (Primitive::Numerus, NumericWidth::U8, 1, false),
+        (Primitive::Numerus, NumericWidth::I16, 2, false),
+        (Primitive::Numerus, NumericWidth::U16, 2, false),
+        (Primitive::Numerus, NumericWidth::I32, 4, false),
+        (Primitive::Fractus, NumericWidth::F32, 4, true),
+        (Primitive::Fractus, NumericWidth::F64, 8, true),
+    ] {
+        let element = table.sized_numeric(primitive, width);
+        let tensor = table.intern(Type::Tensor(element, shape));
+        let plan = super::tensor_bytes_conversion(&table, tensor, bytes).expect("byte codec");
+        assert_eq!(plan.element, element);
+        assert_eq!(plan.bytes, byte_width);
+        assert_eq!(plan.float, float);
+        assert_eq!(plan.wide, byte_width > 1);
+    }
+    let bf16 = table.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let tensor = table.intern(Type::Tensor(bf16, shape));
+    assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+}
+
