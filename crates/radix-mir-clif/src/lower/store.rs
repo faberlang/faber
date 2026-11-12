@@ -644,7 +644,7 @@ impl FunctionLower<'_, '_> {
             (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value, wide_slot)?,
             (Rep::Float, Rep::Float) => {
                 // Typed stores enforce declared precision.
-                let stored = self.round_float_cell(value, conversion.target_ty);
+                let stored = self.round_float_cell(value, conversion.target_ty)?;
                 if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
                     resolve(self.state.input.types, conversion.target_ty.semantic_id())
                 {

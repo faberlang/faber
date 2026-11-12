@@ -2184,6 +2184,66 @@ fn register_matrix_construct_read_write_and_copy_lower_without_a_device() {
 }
 
 #[test]
+fn f16_value_conversion_uses_binary16_runtime_helpers() {
+    let mut types = TypeTable::new();
+    let source_ty = ty(&types, Primitive::Fractus);
+    let target_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, source_ty), local(1, target_ty)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(
+                            65536.0,
+                        ))),
+                        ty: source_ty,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                target_ty,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("binary16 conversion lowers through runtime format conversion");
+    for symbol in [crate::abi::F16_TO_BITS.name, crate::abi::F16_FROM_BITS.name] {
+        assert!(names(&object.bytes, symbol), "missing {symbol}");
+    }
+}
+
+#[test]
 fn matrix_float_conversion_checks_shape_and_rounds_cells_with_valid_control_flow() {
     let mut types = TypeTable::new();
     let float = ty(&types, Primitive::Fractus);

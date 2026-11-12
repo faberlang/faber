@@ -34,7 +34,7 @@ impl FunctionLower<'_, '_> {
             self.read_projected(&container)?
         };
         let value = if rep == Rep::Float {
-            self.round_float_cell(value, cell_ty)
+            self.round_float_cell(value, cell_ty)?
         } else {
             value
         };

@@ -1206,7 +1206,7 @@ impl FunctionLower<'_, '_> {
             }
         }?;
         let (computed, rep) = match (computed, rep) {
-            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)), rep),
+            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)?), rep),
             other => other,
         };
         Ok((computed, rep))

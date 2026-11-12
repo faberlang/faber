@@ -2571,7 +2571,8 @@ impl FunctionLower<'_, '_> {
                 let from_int = self.element_bits_unpinned(from_int, Rep::Float);
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
                 let float_value = self.element_value(bits, Rep::Float);
-                let float_value = self.round_float_cell(float_value, MirType::semantic(field_ty));
+                let float_value =
+                    self.round_float_cell(float_value, MirType::semantic(field_ty))?;
                 let bits = self.element_bits_unpinned(float_value, Rep::Float);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
@@ -3086,7 +3087,7 @@ impl FunctionLower<'_, '_> {
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
                 // Each narrow format rounds at its declared width before it reaches the f64 carrier.
-                (self.round_float_width(value, width), None)
+                (self.round_float_width(value, width)?, None)
             }
             (Num::Nil, Num::Dyn) => (value, None),
             (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value)?,
@@ -3139,7 +3140,7 @@ impl FunctionLower<'_, '_> {
                 let (parsed, failure) = self.convert_text_float(value)?;
                 // Parsing produces f64 first; any narrowing is a separate round trip through
                 // f32 here, rather than a parse directly into the target's format.
-                (self.round_float_width(parsed, width), failure)
+                (self.round_float_width(parsed, width)?, failure)
             }
             (Num::Int(_), Num::Bool) => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -3159,7 +3160,7 @@ impl FunctionLower<'_, '_> {
             // All explicit conversions land in the f64 carrier. Reapply the target precision
             // before enforcing its policy, including int/bool/runtime conversions that did not
             // perform their own narrow-width round trip.
-            converted = self.round_float_width(converted, width);
+            converted = self.round_float_width(converted, width)?;
             if policy == FloatPolicy::Trapping {
                 let policy_failed = self.trapping_float_failure(converted);
                 failed = Some(match failed {
