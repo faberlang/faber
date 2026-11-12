@@ -31,10 +31,10 @@ use handroll::FxHashSet;
 
 use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCallee,
-    MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace,
-    MirPlaceBase, MirProgram, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
-    MirValueId, MirValueKind, NumericWidth, Primitive, Rep, RuntimeSymbol, Slot, Type, TypeTable,
-    Value, abi, closure, rep_of, resolve, trap_text, types,
+    MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind, NumericWidth, Primitive, Rep,
+    RuntimeSymbol, Slot, Type, TypeTable, Value, abi, closure, rep_of, resolve, trap_text, types,
 };
 
 /// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
@@ -91,7 +91,13 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
             table,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ))
+        ) || (matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+        ) && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )))
 }
 
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
@@ -681,6 +687,53 @@ fn is_comparison(op: MirBinOp) -> bool {
     )
 }
 
+/// Recognize a list-of-`int` sum whose exact result can flow to a checked store.
+fn exact_integer_list_sum(
+    table: &TypeTable,
+    function: &MirFunction,
+    call: &radix_mir::MirRuntimeCall,
+) -> bool {
+    if !matches!(
+        call.intrinsic,
+        MirIntrinsic::Collection(MirCollectionOp::Sum)
+    ) || !cap_int(table, call.return_ty)
+    {
+        return false;
+    }
+    let Some(MirOperand::Place(place)) = call.args.first() else {
+        return false;
+    };
+    let source = match place.base {
+        MirPlaceBase::Local(id) => function
+            .locals
+            .iter()
+            .find(|local| local.id == id)
+            .map(|local| local.ty),
+        MirPlaceBase::Temp(id) => function
+            .temps
+            .iter()
+            .find(|temp| temp.id == id)
+            .map(|temp| temp.ty),
+    };
+    let Some(source) = source else {
+        return false;
+    };
+    let element = match resolve(table, source.semantic_id()) {
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => *element,
+        _ => return false,
+    };
+    matches!(
+        resolve(table, element),
+        Type::Primitive(Primitive::Numerus) | Type::ModularWord(NumericWidth::U64)
+    )
+}
+
 /// Select function-local integer temporaries eligible to retain `I128` intermediates.
 ///
 /// A candidate has a cap type with integer representation, and every observed definition must be
@@ -746,14 +799,23 @@ pub(super) fn wide_temps(
                             removed.push(id);
                         }
                     }
-                    MirStatementKind::Call { destination, .. }
-                    | MirStatementKind::RuntimeCall { destination, .. } => {
-                        // A `b64 ↦ u64` conversion defines its temporary as an exact value.
+                    MirStatementKind::Call { destination, .. } => {
                         removed.extend(
                             destination
                                 .as_ref()
                                 .and_then(temp_of)
                                 .filter(|id| !bit_pattern_dests.contains(id)),
+                        );
+                    }
+                    MirStatementKind::RuntimeCall { destination, call } => {
+                        // Exact integer-list sums remain wide until a subsequent typed store
+                        // applies the declaration's checked overflow diagnostic.
+                        let exact_sum = exact_integer_list_sum(table, function, call);
+                        removed.extend(
+                            destination
+                                .as_ref()
+                                .and_then(temp_of)
+                                .filter(|id| !bit_pattern_dests.contains(id) && !exact_sum),
                         );
                     }
                     MirStatementKind::Construct { destination, .. } => {

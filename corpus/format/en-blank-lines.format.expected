@@ -19,11 +19,13 @@ fn run(int n) → int {
     else {
         total ← 9
     }
+
     while total ≺ 10 {
         total ← total + 1
 
         print total
     }
+
     return total
 }
 

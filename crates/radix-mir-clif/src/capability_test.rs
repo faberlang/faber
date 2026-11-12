@@ -196,13 +196,14 @@ fn letter_is_capable_and_a_map_of_letters_names_gap() {
 fn gaps_keep_storage_order() {
     let mut types = TypeTable::new();
     let numerus_id = types.primitive(Primitive::Numerus);
-    let queue = MirType::semantic(types.intern(radix_types::Type::Stack(numerus_id)));
+    let nested = types.intern(radix_types::Type::Atomic(numerus_id));
+    let stack = MirType::semantic(types.intern(radix_types::Type::Stack(nested)));
     let policy = MirType::semantic(types.intern(radix_types::Type::PolicyFloat(
         radix_types::FloatPolicy::Trapping,
         radix_types::NumericWidth::F64,
     )));
     let program = single_function(FunctionShape {
-        params: vec![param(0, queue)],
+        params: vec![param(0, stack)],
         locals: vec![local(1, policy)],
         temps: Vec::new(),
         statements: Vec::new(),
@@ -215,17 +216,29 @@ fn gaps_keep_storage_order() {
 
     let verdict = classify_with_types(&program, &types);
     let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 2, "two gaps expected: {gaps:?}");
-    assert_eq!(
-        gaps[0].shape(),
-        "collection value",
-        "param walks before local"
+    assert_eq!(gaps.len(), 1, "one device gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "device value");
+    assert_eq!(gaps[0].slug(), SLUG_CLIF_POLICY);
+
+    let policy_program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(1, policy)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(
+        classify_with_types(&policy_program, &types).is_capable(),
+        "policy floats use the CLIF float carrier"
     );
-    assert_eq!(gaps[1].shape(), "policy float value");
 }
 
 #[test]
-fn list_and_queue_types_are_capable_and_stack_type_names_gap() {
+fn list_queue_and_stack_types_are_capable() {
     let mut types = TypeTable::new();
     let numerus_id = types.primitive(Primitive::Numerus);
     let list = MirType::semantic(types.array(numerus_id));
@@ -278,8 +291,30 @@ fn list_and_queue_types_are_capable_and_stack_type_names_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(verdict.gaps()[0].shape(), "collection value");
+    assert!(
+        verdict.is_capable(),
+        "a stack of numbers uses the list carrier: {verdict:?}"
+    );
+
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(2));
+    for collection_type in [
+        types.bounded_queue(numerus_id, capacity),
+        types.bounded_stack(numerus_id, capacity),
+    ] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, MirType::semantic(collection_type))],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = classify_with_types(&program, &types);
+        assert!(verdict.is_capable(), "bounded collection: {verdict:?}");
+    }
 }
 
 #[test]
@@ -422,6 +457,38 @@ fn runtime_stdin_reads_are_supported() {
             "stdin read {intrinsic:?} is supported: {verdict:?}"
         );
     }
+}
+
+#[test]
+fn runtime_read_all_is_supported() {
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::ReadAll,
+                    args: Vec::new(),
+                    return_ty: ty(&types, Primitive::Vacuum),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "stdin whole-stream reads are supported: {verdict:?}"
+    );
 }
 
 #[test]
@@ -611,7 +678,17 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
             is_generator: false,
         })
     };
-    for op in [MirLiftOp::Add, MirLiftOp::Sub, MirLiftOp::Mul] {
+    for op in [
+        MirLiftOp::Add,
+        MirLiftOp::Sub,
+        MirLiftOp::Mul,
+        MirLiftOp::Div,
+        MirLiftOp::Mod,
+        MirLiftOp::Neg,
+        MirLiftOp::TrueDiv,
+        MirLiftOp::Max,
+        MirLiftOp::Min,
+    ] {
         let program = lift(op);
         let plain = classify_with_types(&program, &types);
         assert!(
@@ -626,7 +703,7 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
         assert!(routed.is_capable(), "route admits {op:?}: {routed:?}");
     }
 
-    let program = lift(MirLiftOp::Div);
+    let program = lift(MirLiftOp::Not);
     let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
     assert!(
         routed

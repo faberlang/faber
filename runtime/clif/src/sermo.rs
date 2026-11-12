@@ -289,7 +289,29 @@ impl Conversation {
     pub fn bytes(&mut self) -> Result<Vec<u8>, Fault> {
         match self.materialize()? {
             Reply::Bytes(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(value.as_bytes().to_vec()),
+            Reply::Strs(values) => Ok(values.concat().into_bytes()),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// A list of integer replies, used to materialize a generator as `lista<numerus>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route for a non-integer item.
+    pub fn ints(&mut self) -> Result<Vec<i64>, Fault> {
+        let route = self.route.clone();
+        let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
+        match self.materialize()? {
+            Reply::List(values) => values
+                .iter()
+                .map(|value| match value {
+                    Reply::Int(value) => Ok(*value),
+                    _ => Err(invalid()),
+                })
+                .collect(),
+            _ => Err(invalid()),
         }
     }
 
@@ -302,6 +324,7 @@ impl Conversation {
     pub fn strs(&mut self) -> Result<Vec<String>, Fault> {
         match self.materialize()? {
             Reply::Strs(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(vec![value.clone()]),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
     }
@@ -912,6 +935,34 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     )
 }
 
+/// Materialize a generator conversation as a `lista<numerus>`, or use `fallback`.
+///
+/// A leaf fault is recorded on the slot; a reply with a non-integer item fails closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let values = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::ints).ok(),
+        None => None,
+    };
+    let Some(values) = values else {
+        return fallback;
+    };
+    super::list_new_from(
+        arena,
+        &values
+            .iter()
+            .map(|value| (super::TAG_INT, *value))
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// The tagged element one reply crosses as inside open data.
 ///
 /// A `Unit` reply has no element (`None`): the runner's single-value
@@ -1252,3 +1303,13 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_fault_path(
 #[cfg(test)]
 #[path = "sermo_test.rs"]
 mod sermo_test;
+
+/// Render a live conversation's route without serving it.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_text(arena: *const super::Arena, handle: i64) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let route = slot(&mut table, handle).map_or("", |slot| slot.conversation.route());
+    super::text_new(arena, format!("sermo({route})").as_bytes())
+}

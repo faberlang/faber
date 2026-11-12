@@ -9,5 +9,6 @@ functio monstra(textus nomen) → textus {
 
 functio ianua(numerus code) → bivalens {
     si code ≡ 42 ergo redde verum
+
     redde falsum
 }

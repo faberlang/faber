@@ -985,6 +985,23 @@ impl FunctionLower<'_, '_> {
         destination: Option<&MirPlace>,
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
+        if let MirIntrinsic::Collection(op) = call.intrinsic
+            && let Some(receiver) = call.args.first()
+            && let Ok(ty) = self.operand_type(receiver)
+            && matches!(
+                super::resolve(self.state.input.types, ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && matches!(
+                op,
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
+            )
+        {
+            return self.matrix_collection(destination, op, call);
+        }
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),
@@ -1034,6 +1051,16 @@ impl FunctionLower<'_, '_> {
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
                 self.define_result(destination, letters, Rep::List)
             }
+            MirIntrinsic::Sermo(MirSermoOp::ViewMeus | MirSermoOp::ViewTuus) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo directional view shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo directional view receiver"));
+                }
+                self.define_result(destination, Some(handle), Rep::Record)
+            }
             MirIntrinsic::Sermo(MirSermoOp::DrainCursor) => {
                 let ([cursor], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("cursor drain shape"));
@@ -1065,6 +1092,11 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
+                | MirCollectionOp::TensorReshape
+                | MirCollectionOp::TensorExpand
+                | MirCollectionOp::TensorTranspose
+                | MirCollectionOp::TensorMean
+                | MirCollectionOp::TensorMaterialize
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank
                 | MirCollectionOp::SparseGet
@@ -1072,6 +1104,20 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::SparseDensify
                 | MirCollectionOp::SparseNonzeroCount),
             ) => self.tensor_collection(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::Maximum | MirCollectionOp::Minimum),
+            ) if matches!(
+                super::resolve(self.state.input.types, call.return_ty.semantic_id()),
+                Type::Tensor(..)
+            ) =>
+            {
+                let lift = if *op == MirCollectionOp::Maximum {
+                    MirLiftOp::Max
+                } else {
+                    MirLiftOp::Min
+                };
+                self.tensor_lift(destination, lift, call, &call.args)
+            }
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
             }
@@ -1087,9 +1133,17 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
-            MirIntrinsic::TensorLift(op @ (MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)) => {
-                self.tensor_lift(destination, *op, call, &call.args)
-            }
+            MirIntrinsic::TensorLift(
+                op @ (MirLiftOp::Add
+                | MirLiftOp::Sub
+                | MirLiftOp::Mul
+                | MirLiftOp::Div
+                | MirLiftOp::Mod
+                | MirLiftOp::Neg
+                | MirLiftOp::TrueDiv
+                | MirLiftOp::Max
+                | MirLiftOp::Min),
+            ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.tensor_shape_size(destination, expression, &call.args)
@@ -1181,7 +1235,20 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
         let handle = self.call_runtime(&abi::SERMO_OPEN, &[route, length])?;
-        self.define_result(destination, handle, Rep::Record)
+        let handle = handle.ok_or_else(|| Decline::new("sermo open result"))?;
+        let no_route = self.builder.ins().iconst(types::I64, 0);
+        let unavailable = self.builder.ins().icmp(IntCC::Equal, handle, no_route);
+        let fail = self.builder.create_block();
+        self.builder.set_cold_block(fail);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(unavailable, fail, &[], next, &[]);
+        self.builder.switch_to_block(fail);
+        let message = self.text_literal(
+            format!("sermo route {text} before runner provider runtime").as_bytes(),
+        )?;
+        self.abort_with(message)?;
+        self.builder.switch_to_block(next);
+        self.define_result(destination, Some(handle), Rep::Record)
     }
 
     /// Select nil/integer/boxed-data opener; other carriers decline.

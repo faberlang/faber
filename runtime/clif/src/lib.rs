@@ -502,6 +502,8 @@ pub struct Record {
     name: *const u8,
     variant: bool,
     fields: ArenaBuf<(*const u8, i32, i64)>,
+    /// Canonical field indexes in first-write order, used for literal display order.
+    display_order: ArenaBuf<usize>,
 }
 
 /// # Safety
@@ -586,7 +588,7 @@ fn list_text_in(list: &List, dynamic: bool) -> String {
 fn record_text_in(record: &Record, dynamic: bool) -> String {
     let name = text_str(unsafe { text_bytes(record.name) }).into_owned();
     if record.fields.is_empty() {
-        return if dynamic {
+        return if dynamic || name.is_empty() {
             "{}".to_owned()
         } else if record.variant {
             name
@@ -595,9 +597,11 @@ fn record_text_in(record: &Record, dynamic: bool) -> String {
         };
     }
     let parts: Vec<String> = record
-        .fields
+        .display_order
+        .as_slice()
         .iter()
-        .map(|&(field, tag, bits)| {
+        .filter_map(|&index| record.fields.get(index))
+        .map(|(field, tag, bits)| {
             let field = text_str(unsafe { text_bytes(field) });
             if dynamic {
                 format!("{field:?}: {}", element_text_in(tag, bits, true))
@@ -608,6 +612,8 @@ fn record_text_in(record: &Record, dynamic: bool) -> String {
         .collect();
     if dynamic {
         format!("{{{}}}", parts.join(", "))
+    } else if name.is_empty() {
+        format!("{{ {} }}", parts.join(", "))
     } else {
         format!("{name} {{ {} }}", parts.join(", "))
     }
@@ -666,6 +672,7 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                 name: source.name,
                 variant: source.variant,
                 fields: ArenaBuf::from_slice(arena, &fields),
+                display_order: ArenaBuf::from_slice(arena, source.display_order.as_slice()),
             }) as i64
         }
         _ => bits,
@@ -1217,6 +1224,7 @@ pub unsafe extern "C" fn __faber_clif_v1_record_new(
         name,
         variant: variant != 0,
         fields: ArenaBuf::new(),
+        display_order: ArenaBuf::new(),
     })
 }
 
@@ -1262,6 +1270,9 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
     let index = usize::try_from(index).unwrap_or(0);
     if record.fields.len() <= index {
         record.fields.resize(arena, index + 1, (field, 0, 0));
+    }
+    if !record.display_order.as_slice().contains(&index) {
+        record.display_order.push(arena, index);
     }
     record.fields.set(index, (field, tag, bits));
 }
@@ -1729,6 +1740,28 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     );
 }
 
+/// Print one tuple line with the program's localized tuple word.
+///
+/// # Safety
+///
+/// `tuple` is a live runtime list used as a tuple carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_tuple(
+    _arena: *const Arena,
+    stream: i32,
+    tuple: *const List,
+    dynamic: i32,
+) {
+    emit(
+        stream,
+        &format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(tuple) }, dynamic != 0)
+        ),
+    );
+}
+
 /// Render a list as text.
 ///
 /// # Safety
@@ -1791,7 +1824,8 @@ pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Prese
     })
 }
 
-/// Read all remaining bytes, preserving every newline and distinguishing an empty EOF from data.
+/// Read all remaining stdin bytes through EOF as UTF-8 text, preserving newlines and returning
+/// none only when the stream contains no bytes.
 fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
     let mut input = String::new();
     if reader.read_to_string(&mut input)? == 0 {
@@ -1801,7 +1835,7 @@ fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
     }
 }
 
-/// Read all remaining standard input as optional text; EOF before any bytes is none.
+/// Read all standard input through EOF as an optional text value; empty input is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_read_all(arena: *const Arena) -> *const Present {
     let input = read_all_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
@@ -2650,6 +2684,33 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store(
     exit_trap(&message, TrapKind::ProgramLogic)
 }
 
+/// End the run with a trapping float store diagnostic and the program-logic exit code.
+///
+/// # Safety
+///
+/// `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_float_store(
+    _arena: *const Arena,
+    value: f64,
+    suffix: *const u8,
+    length: i64,
+) -> ! {
+    flush();
+    let length = usize::try_from(length).unwrap_or(0);
+    let bytes = if suffix.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(suffix, length) }
+    };
+    let message = format!(
+        "{}{}",
+        display_fractus(value),
+        String::from_utf8_lossy(bytes)
+    );
+    exit_trap(&message, TrapKind::ProgramLogic)
+}
+
 /// [`__faber_clif_v1_trap_store`] for an exact intermediate beyond the 64-bit
 /// carrier.
 ///
@@ -2708,6 +2769,37 @@ pub unsafe extern "C" fn __faber_clif_v1_parse_int(
             } else {
                 (2, 0)
             }
+        }
+    };
+    PARSE_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
+    value
+}
+
+/// Parse an unsigned 64-bit integer in `radix`, retaining its exact bit pattern.
+///
+/// # Safety
+///
+/// `text` is a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_parse_u64(
+    _arena: *const Arena,
+    text: *const u8,
+    radix: i32,
+) -> i64 {
+    let source = text_str(unsafe { text_bytes(text) });
+    let radix = u32::try_from(radix).unwrap_or(10);
+    let unsigned = source.strip_prefix('+').unwrap_or(&source);
+    let negative = unsigned.strip_prefix('-');
+    let digits = negative.unwrap_or(unsigned);
+    let valid = !digits.is_empty() && digits.chars().all(|digit| digit.is_digit(radix));
+    let (status, value) = if !valid {
+        (1, 0)
+    } else if negative.is_some() {
+        (2, 0)
+    } else {
+        match u64::from_str_radix(digits, radix) {
+            Ok(parsed) => (0, i64::from_ne_bytes(parsed.to_ne_bytes())),
+            Err(_) => (2, 0),
         }
     };
     PARSE_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
@@ -3093,6 +3185,30 @@ fn f64_to_f32_bits(value: f64) -> u32 {
         let rounded = round_shift_right_even(significand, shift);
         sign | u32::try_from(rounded).unwrap_or_default()
     }
+}
+
+/// Convert a signed integer to its nearest-even binary64 representation.
+fn i64_to_f64(value: i64) -> f64 {
+    let sign = u64::from(value.is_negative()) << 63;
+    let magnitude = value.unsigned_abs();
+    if magnitude == 0 {
+        return f64::from_bits(sign);
+    }
+
+    let mut exponent = magnitude.ilog2();
+    let mut significand = if exponent > 52 {
+        round_shift_right_even(magnitude, exponent - 52)
+    } else {
+        magnitude << (52 - exponent)
+    };
+    if significand == 1_u64 << 53 {
+        significand >>= 1;
+        exponent += 1;
+    }
+
+    let encoded_exponent = u64::from(exponent + 1023) << 52;
+    let fraction = significand & 0x000f_ffff_ffff_ffff;
+    f64::from_bits(sign | encoded_exponent | fraction)
 }
 
 /// Every element of a list written as its own bytes; see the generator's `LIST_ENCODE_BYTES`.
@@ -3744,11 +3860,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
         };
         let cell = match (kind, tag) {
             (0, TAG_INT) => (TAG_INT, bits),
-            // WHY: the integer cell is stored into a float element here, and width limits apply
-            // only at the store, so the narrowing is the semantic operation.
             (1, TAG_INT) => {
-                #[allow(clippy::cast_precision_loss)]
-                let float = bits as f64;
+                let float = i64_to_f64(bits);
                 (TAG_FLOAT, float.to_bits().cast_signed())
             }
             (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
@@ -3761,13 +3874,88 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
     list_new_from(arena, &items)
 }
 
-/// Convert a single open-data scalar to an element carrier selected by `kind`.
+/// A scalar integer stored directly or inside an open-data box.
+///
+/// # Safety
+///
+/// When `tag` is `TAG_OPT`, `bits` is null or a live `Present` handle.
+unsafe fn dynamic_integer(tag: i32, bits: i64) -> Option<i64> {
+    match tag {
+        TAG_INT => Some(bits),
+        TAG_OPT => unsafe { (bits as *const Present).as_ref() }
+            .filter(|present| present.tag == TAG_INT)
+            .map(|present| present.bits),
+        _ => None,
+    }
+}
+
+/// Convert boxed integers in a list and use the fallback list's same-index cell on mismatch.
+///
+/// # Safety
+///
+/// Both handles are live runtime lists.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_list_int_default(
+    arena: *const Arena,
+    source: *const List,
+    fallback: *const List,
+) -> *mut List {
+    let source = unsafe { list_ref(source) };
+    let fallback = unsafe { list_ref(fallback) };
+    let converted = source
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, &(tag, bits))| {
+            let value = unsafe { dynamic_integer(tag, bits) }
+                .or_else(|| fallback.items.get(index).map(|(_, value)| value))
+                .unwrap_or(0);
+            (TAG_INT, value)
+        })
+        .collect::<Vec<_>>();
+    list_new_from(arena, &converted)
+}
+
+/// Convert boxed integers in a map and use fallback values with the same key on mismatch.
+///
+/// # Safety
+///
+/// Both handles are live runtime maps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
+    arena: *const Arena,
+    source: *const Map,
+    fallback: *const Map,
+) -> *mut Map {
+    let source = unsafe { &*source };
+    let fallback = unsafe { &*fallback };
+    let mut converted = Map {
+        set: false,
+        entries: ArenaBuf::new(),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    };
+    for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
+        let default = map_find(fallback, key_tag, key_bits)
+            .map(|position| fallback.entries[position])
+            .map_or(0, |(_, _, tag, bits)| if tag == TAG_INT { bits } else { 0 });
+        let value = unsafe { dynamic_integer(value_tag, value_bits) }.unwrap_or(default);
+        let position = converted.entries.len();
+        converted
+            .entries
+            .push(arena, (key_tag, key_bits, TAG_INT, value));
+        map_index_insert(arena, &mut converted, position);
+    }
+    arena.put(converted)
+}
+
+/// A single open-data scalar to an element carrier selected by `kind`.
 fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (0, TAG_INT) => Some((TAG_INT, bits)),
         (1, TAG_INT) => {
-            #[allow(clippy::cast_precision_loss)]
-            let float = bits as f64;
+            let float = i64_to_f64(bits);
             Some((TAG_FLOAT, float.to_bits().cast_signed()))
         }
         (1, tag) if is_float_tag(tag) => Some((TAG_FLOAT, bits)),
@@ -3786,7 +3974,8 @@ fn dyn_cell(tag: i32, bits: i64) -> Option<(i32, i64)> {
     }
 }
 
-/// Unwrap the values of a raw map carrier into a fresh typed-map payload.
+/// Unwrap a map's stored open-data cells and optionally widen numeric values to floats.
+/// `value_kind` 1 accepts integers and floats, widening integers; other values preserve tags.
 ///
 /// # Safety
 ///
@@ -3795,19 +3984,29 @@ fn dyn_cell(tag: i32, bits: i64) -> Option<(i32, i64)> {
 pub unsafe extern "C" fn __faber_clif_v1_dyn_map(
     arena: *const Arena,
     source: *const Map,
+    value_kind: i32,
 ) -> *mut Map {
     let Some(source) = (unsafe { source.as_ref() }) else {
         return std::ptr::null_mut();
     };
     let mut entries = Vec::with_capacity(source.entries.len());
     for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
-        let (value_tag, value_bits) = if value_tag == TAG_OPT {
+        let value = if value_tag == TAG_OPT {
             match unsafe { (value_bits as *const Present).as_ref() } {
-                Some(present) => (present.tag, present.bits),
-                None => (TAG_OPT, 0),
+                Some(present) => Some((present.tag, present.bits)),
+                None => Some((TAG_OPT, 0)),
             }
         } else {
-            (value_tag, value_bits)
+            Some((value_tag, value_bits))
+        };
+        let Some((value_tag, value_bits)) = value.and_then(|(tag, bits)| {
+            if value_kind == 1 {
+                dyn_scalar_cell(value_kind, tag, bits)
+            } else {
+                Some((tag, bits))
+            }
+        }) else {
+            return std::ptr::null_mut();
         };
         entries.push((key_tag, key_bits, value_tag, value_bits));
     }
@@ -3950,3 +4149,31 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_json(
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod lib_test;
+
+/// Enter one native Faber frame; the runner's limit includes the entry frame.
+///
+/// # Safety
+/// `arena` is the current run's live root arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_call_enter(arena: *const Arena) {
+    // SAFETY: caller supplies its live arena, used by one host thread.
+    let depth = unsafe { &(*arena).call_depth };
+    if depth.get() >= 10_000 {
+        exit_trap(
+            "call depth limit of 10000 exceeded",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+    }
+    depth.set(depth.get() + 1);
+}
+
+/// Leave a native Faber frame, including a recoverable alternate exit.
+///
+/// # Safety
+/// `arena` is live and this frame has a matching call-enter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_call_leave(arena: *const Arena) {
+    // SAFETY: caller supplies its live arena, used by one host thread.
+    let depth = unsafe { &(*arena).call_depth };
+    depth.set(depth.get() - 1);
+}

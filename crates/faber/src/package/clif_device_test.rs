@@ -352,3 +352,658 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
         "the package is prepared once before refusal, not prepared again by an interpreter retry"
     );
 }
+
+#[test]
+fn boxed_text_tensor_cells_roundtrip_through_get_set_and_flatten() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("text-tensor-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: fresh arena-owned lists; text_from_utf8 returns live ABI text handles.
+        unsafe {
+            for text in ["alpha", "βeta", ""] {
+                let bits = faber_rt_clif::text_from_utf8(arena, text.as_bytes()) as i64;
+                push_cell(arena, flat, abi::TAG_TEXT as i32, bits);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 3);
+            push_cell(arena, index, abi::TAG_INT as i32, 1);
+            let tensor = tensor_from_flat(arena, flat, shape, device::TENSOR_KIND_TEXT, 0, 0, 0);
+            assert_eq!(read_text_cell(tensor_get(arena, tensor, index)), "βeta");
+            let replacement = faber_rt_clif::text_from_utf8(arena, "γamma".as_bytes()) as i64;
+            tensor_set(arena, tensor, index, abi::TAG_TEXT as i32, replacement);
+            assert_eq!(read_text_cell(tensor_get(arena, tensor, index)), "γamma");
+            assert_ne!(tensor_get_opt(arena, tensor, index), 0);
+            let flattened = tensor_flatten(arena, tensor, abi::TAG_TEXT as i32);
+            let cells = list_cells(arena, flattened);
+            let actual: Vec<_> = cells
+                .iter()
+                .map(|&(tag, bits)| {
+                    assert_eq!(tag, abi::TAG_TEXT as i32);
+                    read_text_cell(bits)
+                })
+                .collect();
+            assert_eq!(actual, ["alpha", "γamma", ""]);
+            assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_TEXT), None);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn narrow_tensor_results_check_finished_cells_under_their_declared_width() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        for (kind, values) in [
+            (device::TENSOR_KIND_I8, [-128, 0, 127]),
+            (device::TENSOR_KIND_I16, [-32768, 300, 32767]),
+            (device::TENSOR_KIND_U16, [0, 300, 65535]),
+        ] {
+            assert_eq!(kind_from_code(arena, kind), DenseKind::I64);
+            for value in values {
+                assert_eq!(
+                    lift_result_value(arena, kind, None, Some(value)),
+                    Value::Int(value as i64)
+                );
+            }
+        }
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-store-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: every list is arena-owned and the suffix byte slice lives through the call.
+        unsafe {
+            for value in [80, 2] {
+                push_cell(arena, flat, abi::TAG_INT as i32, value);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            push_cell(arena, index, abi::TAG_INT as i32, 0);
+            let source = tensor_from_flat(arena, flat, shape, device::TENSOR_KIND_I16, 0, 0, 0);
+            let suffix = b" does not fit in `i8` (declaration)";
+            let stored = tensor_store(
+                arena,
+                source,
+                device::TENSOR_KIND_I8,
+                suffix.as_ptr(),
+                suffix.len() as i64,
+            );
+            assert_ne!(source, stored);
+            assert_eq!(tensor_get(arena, stored, index), 80);
+            tensor_set(arena, source, index, abi::TAG_INT as i32, 300);
+            assert_eq!(tensor_get(arena, source, index), 300);
+            assert_eq!(tensor_get(arena, stored, index), 80);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-f32-arithmetic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all cells and tensors belong to this run's arena and registry.
+        let status = unsafe {
+            for value in [1.0_f64, 3.0] {
+                push_cell(
+                    arena,
+                    flat,
+                    abi::TAG_FLOAT as i32,
+                    i64::from_ne_bytes(value.to_bits().to_ne_bytes()),
+                );
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_F32, 0, 0, 0);
+            let result = tensor_arithmetic(
+                arena,
+                3,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_FLOAT as i32,
+                i64::from_ne_bytes(3.0_f64.to_bits().to_ne_bytes()),
+                device::DENSE_KIND_F32,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let cells = list_cells(arena, actual);
+            let values: Vec<f64> = cells
+                .into_iter()
+                .map(|(_, bits)| f64::from_bits(bits as u64))
+                .collect();
+            let expected = [f64::from(1.0_f32 / 3.0), 1.0];
+            let kind = with_bridge(arena, |state| {
+                lookup_tensor(arena, state, result).borrow().data.kind()
+            });
+            i32::from(values != expected || kind != Some(DenseKind::F32))
+        };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn floating_result_cells_round_only_f32_and_keep_ieee_values() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        for value in [
+            1.0 / 3.0,
+            0.0,
+            -0.0,
+            f64::from(f32::from_bits(1)),
+            f64::from(f32::from_bits(1)) / 2.0,
+            f64::from(f32::MAX) * 2.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            for kind in [device::DENSE_KIND_F32, device::DENSE_KIND_F64] {
+                let Value::Float(actual) = lift_result_value(arena, kind, Some(value), None) else {
+                    return 1;
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let expected = if kind == device::DENSE_KIND_F32 {
+                    f64::from(value as f32)
+                } else {
+                    value
+                };
+                if actual.to_bits() != expected.to_bits() && !(actual.is_nan() && expected.is_nan())
+                {
+                    return 2;
+                }
+                let tensor = lift_result_tensor(
+                    arena,
+                    vec![Value::Float(actual)],
+                    kind_from_code(arena, kind),
+                    vec![1],
+                );
+                let Some(Value::Float(stored)) = tensor.borrow().value_at(0) else {
+                    return 3;
+                };
+                if stored.to_bits() != expected.to_bits() && !(stored.is_nan() && expected.is_nan())
+                {
+                    return 4;
+                }
+            }
+        }
+        let empty = lift_result_tensor(arena, Vec::new(), DenseKind::F32, vec![0]);
+        i32::from(empty.borrow().data.kind() != Some(DenseKind::F32))
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-arithmetic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all cells and tensors belong to this run's arena and registry.
+        unsafe {
+            for value in [-7, 7, i64::MAX] {
+                push_cell(arena, flat, abi::TAG_INT as i32, value);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 3);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_I64, 0, 0, 0);
+            for (op, scalar, expected) in [
+                (3, 2, vec![-4, 3, i64::MAX / 2]),
+                (3, -2, vec![3, -4, -4_611_686_018_427_387_904]),
+                (4, 2, vec![1, 1, 1]),
+                (4, -2, vec![-1, -1, -1]),
+                (5, 0, vec![7, -7, -i64::MAX]),
+                (7, i64::MAX - 1, vec![i64::MAX - 1, i64::MAX - 1, i64::MAX]),
+                (8, -8, vec![-8, -8, -8]),
+            ] {
+                let result = tensor_arithmetic(
+                    arena,
+                    op,
+                    abi::TAG_TENSOR as i32,
+                    source,
+                    abi::TAG_INT as i32,
+                    scalar,
+                    device::DENSE_KIND_I64,
+                );
+                let actual = tensor_flatten(arena, result, abi::TAG_INT as i32);
+                assert_eq!(
+                    list_cells(arena, actual)
+                        .into_iter()
+                        .map(|(_, bits)| bits)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+            let result = tensor_arithmetic(
+                arena,
+                6,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_INT as i32,
+                2,
+                device::DENSE_KIND_F64,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let cells = list_cells(arena, actual);
+            assert_eq!(f64::from_bits(cells[0].1 as u64), -3.5);
+            assert_eq!(f64::from_bits(cells[1].1 as u64), 3.5);
+            let unsigned = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_runner::dense::DenseStorage::U64(vec![u64::MAX]),
+                    vec![1],
+                )
+                .expect("typed unsigned tensor"),
+            ));
+            let unsigned = with_bridge(arena, |state| tensor_handle(state, &unsigned));
+            let result = tensor_arithmetic(
+                arena,
+                6,
+                abi::TAG_TENSOR as i32,
+                unsigned,
+                abi::TAG_INT as i32,
+                2,
+                device::DENSE_KIND_F64,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let bits = u64::from_ne_bytes(list_cells(arena, actual)[0].1.to_ne_bytes());
+            assert_eq!(
+                f64::from_bits(bits),
+                value_as_float(arena, &Value::UInt(u64::MAX)) / 2.0
+            );
+            let actual = tensor_flatten(arena, source, abi::TAG_INT as i32);
+            assert_eq!(
+                list_cells(arena, actual)
+                    .into_iter()
+                    .map(|(_, bits)| bits)
+                    .collect::<Vec<_>>(),
+                [-7, 7, i64::MAX]
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+/// Literal binary64 oracles cover the half-even boundaries, without consulting the
+/// same conversion helper as the implementation under test.
+#[test]
+fn integer_true_division_rounds_signed_and_unsigned_cells_to_nearest_even() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-division-rounding-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let signed = radix_mir_runner::dense::DenseStorage::I64(vec![
+            i64::MIN,
+            i64::MAX,
+            -9_007_199_254_740_993,
+            -9_007_199_254_740_995,
+            9_007_199_254_740_993,
+            9_007_199_254_740_995,
+        ]);
+        let unsigned = radix_mir_runner::dense::DenseStorage::U64(vec![
+            u64::MAX,
+            9_223_372_036_854_776_831,
+            9_223_372_036_854_776_832,
+            9_223_372_036_854_776_833,
+        ]);
+        for (storage, expected) in [
+            (
+                signed,
+                vec![
+                    -4_611_686_018_427_387_904.0_f64,
+                    4_611_686_018_427_387_904.0,
+                    -4_503_599_627_370_496.0,
+                    -4_503_599_627_370_498.0,
+                    4_503_599_627_370_496.0,
+                    4_503_599_627_370_498.0,
+                ],
+            ),
+            (
+                unsigned,
+                vec![
+                    9_223_372_036_854_775_808.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_388_928.0,
+                ],
+            ),
+        ] {
+            let count = i64::try_from(expected.len()).expect("small test tensor");
+            let source = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(storage, vec![count]).expect("typed tensor"),
+            ));
+            let source = with_bridge(arena, |state| tensor_handle(state, &source));
+            for divisor in [2_i64, -2] {
+                // SAFETY: source is registered in this live arena; all ABI tags match.
+                let result = unsafe {
+                    tensor_arithmetic(
+                        arena,
+                        6,
+                        i32::try_from(abi::TAG_TENSOR).expect("tensor tag fits"),
+                        source,
+                        i32::try_from(abi::TAG_INT).expect("integer tag fits"),
+                        divisor,
+                        device::DENSE_KIND_F64,
+                    )
+                };
+                with_bridge(arena, |state| {
+                    let result = lookup_tensor(arena, state, result);
+                    for (index, expected) in expected.iter().enumerate() {
+                        let expected = if divisor < 0 { -*expected } else { *expected };
+                        let Some(Value::Float(actual)) = result.borrow().value_at(index) else {
+                            panic!("division must produce a floating cell");
+                        };
+                        assert_eq!(actual.to_bits(), expected.to_bits(), "cell {index}");
+                    }
+                });
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
+    for maximum in [true, false] {
+        for (left, right) in [(f64::NAN, 1.0), (1.0, f64::NAN)] {
+            assert!(tensor_float_extremum(left, right, maximum).is_nan());
+        }
+        for (left, right) in [(0.0, -0.0), (-0.0, 0.0)] {
+            let expected: f64 = if maximum { 0.0 } else { -0.0 };
+            assert_eq!(
+                tensor_float_extremum(left, right, maximum).to_bits(),
+                expected.to_bits()
+            );
+        }
+        assert_eq!(
+            tensor_float_extremum(-0.0, -0.0, maximum).to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(
+            tensor_float_extremum(0.0, 0.0, maximum).to_bits(),
+            0.0_f64.to_bits()
+        );
+    }
+}
+
+#[test]
+fn tensor_extrema_keep_nonzero_ties_and_order_adjacent_values() {
+    let values = [
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1.0,
+        -f64::MIN_POSITIVE,
+        -f64::from_bits(1),
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1.0,
+        f64::from_bits(1.0_f64.to_bits() + 1),
+        f64::MAX,
+        f64::INFINITY,
+    ];
+    for &left in &values {
+        for &right in &values {
+            for maximum in [false, true] {
+                let expected = if maximum {
+                    left.max(right)
+                } else {
+                    left.min(right)
+                };
+                assert_eq!(
+                    tensor_float_extremum(left, right, maximum).to_bits(),
+                    expected.to_bits(),
+                    "left={left:?}, right={right:?}, maximum={maximum}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reshape_shares_storage_and_materialize_owns_a_logical_copy() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-view-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_runner::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0]),
+                vec![2, 2],
+            )
+            .expect("typed tensor"),
+        ));
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all lists and tensor handles remain live in this arena/registry.
+        unsafe {
+            push_cell(arena, shape, abi::TAG_INT as i32, 4);
+            let view = tensor_reshape(arena, handle, shape);
+            let copy = tensor_materialize(arena, view);
+            with_bridge(arena, |state| {
+                let view = lookup_tensor(arena, state, view);
+                let copy = lookup_tensor(arena, state, copy);
+                assert_eq!(view.borrow().shape, [4]);
+                assert_eq!(copy.borrow().shape, [4]);
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &view.borrow().data
+                ));
+                assert!(!std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &copy.borrow().data
+                ));
+                source
+                    .borrow()
+                    .set_value_at(1, Value::Float(99.0))
+                    .expect("write");
+                assert_eq!(view.borrow().value_at(1), Some(Value::Float(99.0)));
+                assert_eq!(copy.borrow().value_at(1), Some(Value::Float(2.0)));
+            });
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn host_tensor_views_share_storage_and_integer_mean_uses_binary64() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("host-view-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = tensor_value_kind(
+            vec![Value::Int(1), Value::Int(3), Value::Int(5)],
+            Some(DenseKind::I64),
+            vec![1, 3],
+            Span::default(),
+        )
+        .expect("source tensor");
+        let empty = tensor_value_kind(Vec::new(), Some(DenseKind::I64), vec![0], Span::default())
+            .expect("empty tensor");
+        let (source, empty) = with_bridge(arena, |state| {
+            let Value::Tensor(source) = source else {
+                panic!("tensor")
+            };
+            let Value::Tensor(empty) = empty else {
+                panic!("tensor")
+            };
+            (tensor_handle(state, &source), tensor_handle(state, &empty))
+        });
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: the lists and tensor handles are live in this run.
+        unsafe {
+            assert_eq!(tensor_mean(arena, source).to_bits(), 3.0_f64.to_bits());
+            assert!(tensor_mean(arena, empty).is_nan());
+            for extent in [2, 4, 3] {
+                push_cell(arena, shape, abi::TAG_INT as i32, extent);
+            }
+            let expanded = tensor_expand(arena, source, shape);
+            let transposed = tensor_transpose(arena, expanded);
+            with_bridge(arena, |state| {
+                let source = lookup_tensor(arena, state, source);
+                let expanded = lookup_tensor(arena, state, expanded);
+                let transposed = lookup_tensor(arena, state, transposed);
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &expanded.borrow().data
+                ));
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &transposed.borrow().data
+                ));
+                assert_eq!(transposed.borrow().shape, [2, 3, 4]);
+                source
+                    .borrow()
+                    .set_value_at(0, Value::Int(99))
+                    .expect("alias write");
+                assert_eq!(transposed.borrow().value_at(0), Some(Value::Int(99)));
+            });
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+#[ignore = "focused timing receipt; run explicitly with --nocapture"]
+fn rank_one_projection_avoids_coordinate_allocation_timings() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("rank-one-projection-timing"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = tensor_value_kind(
+            vec![Value::Int(7)],
+            Some(DenseKind::I64),
+            vec![1],
+            Span::default(),
+        )
+        .expect("source tensor");
+        let source = with_bridge(arena, |state| {
+            let Value::Tensor(source) = source else {
+                panic!("tensor")
+            };
+            tensor_handle(state, &source)
+        });
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for repeat in 0..8 {
+            for direct in [repeat % 2 == 0, repeat % 2 != 0] {
+                let start = std::time::Instant::now();
+                for _ in 0..100_000 {
+                    // SAFETY: every list and tensor handle is live in this run.
+                    let value = unsafe {
+                        if direct {
+                            tensor_get_rank1(arena, source, std::hint::black_box(0))
+                        } else {
+                            let coordinate = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                            push_cell(arena, coordinate, abi::TAG_INT as i32, 0);
+                            tensor_get(arena, source, coordinate)
+                        }
+                    };
+                    assert_eq!(std::hint::black_box(value), 7);
+                }
+                let ns = start.elapsed().as_nanos() / 100_000;
+                if direct {
+                    after.push(ns);
+                } else {
+                    before.push(ns);
+                }
+            }
+        }
+        eprintln!("rank-one projection ns/read before={before:?} after={after:?}");
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

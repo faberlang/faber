@@ -73,7 +73,9 @@ fn assert_scan_host_regions(name: &str) {
             name,
         );
         assert!(
-            code.contains("declare void @__faber_prepared_region_1(i64)"),
+            code.contains(
+                "define void @__faber_prepared_region_1(i64 %extent, i32 %member, ptr %arguments, ptr %result)"
+            ),
             "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
         );
         assert!(
@@ -227,4 +229,50 @@ fn grid_key_reads_without_a_checker_proof_are_still_refused() {
         ModuleCompileRequest::default(),
     );
     assert!(!result.success(), "unproven source-level key read must remain refused");
+}
+
+/// These source programs failed with two/seven arguments against three/eight
+/// lowered parameters. Their launch-supplied lane must not enter the invocation
+/// frame, and neither tensor inputs nor mutable outputs may disappear.
+#[test]
+fn llvm_host_kernel_frames_keep_the_original_corpus_arguments() {
+    for (case, count) in [
+        ("concept/performance-fast-forms/performance.fab", 2),
+        ("concept/performance-host-thread-kernel/performance-host-thread-kernel.fab", 2),
+        ("kernel/f64-cpu/f64-cpu.fab", 7),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(case);
+        let source = std::fs::read_to_string(&path).expect("read kernel corpus case");
+        let code = llvm_text(
+            compile(
+                &test_session(Target::MirLlvmHost),
+                path.to_str().expect("UTF-8 corpus path"),
+                &source,
+                ModuleCompileRequest::default(),
+            ),
+            case,
+        );
+        let fields = vec!["ptr"; count].join(", ");
+        assert!(
+            code.contains(&format!("%faber.region.1.member.0.args = type {{ {fields} }}")),
+            "{case}: exactly the original tensor bindings, no lane builtin:\n{code}"
+        );
+        assert_eq!(
+            code.lines()
+                .filter(|line| { line.contains("store ptr ") && line.contains(", ptr %faber.region.arg") })
+                .count(),
+            count,
+            "{case}: every argument is stored in the frame"
+        );
+        assert!(
+            code.lines().any(|line| {
+                line.contains("call void @__faber_prepared_region_1(i64 ")
+                    && line.contains(", i32 0, ptr %faber.region.args")
+                    && line.ends_with(", ptr null)")
+            }),
+            "{case}: void kernels retain a member-specific invocation"
+        );
+    }
 }

@@ -1,10 +1,10 @@
 use super::{
-    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
-    MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
-    MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
-    TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve, tensor_kind_code,
-    trap_text, types,
+    BlockArg, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp,
+    MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection,
+    MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol,
+    Type, TypeId, TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve,
+    tensor_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -266,13 +266,13 @@ impl FunctionLower<'_, '_> {
         let record = self
             .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
             .ok_or_else(|| Decline::new("record new result"))?;
-        for (position, (field, field_ty)) in fields.iter().enumerate() {
-            let Some(item) = supplied
+        for item in supplied {
+            let field = self.state.input.interner.resolve(item.name);
+            let (position, (_, field_ty)) = fields
                 .iter()
-                .find(|item| self.state.input.interner.resolve(item.name) == field.as_str())
-            else {
-                return Err(Decline::new("record field without a value"));
-            };
+                .enumerate()
+                .find(|(_, (name, _))| name == field)
+                .ok_or_else(|| Decline::new("record field missing from type"))?;
             let field_ty = MirType::semantic(*field_ty);
             let (value, rep) = self.element_operand(&item.value, field_ty)?;
             let position = self.builder.ins().iconst(
@@ -1246,9 +1246,7 @@ impl FunctionLower<'_, '_> {
                 };
                 return self.define_result(destination, Some(window), Rep::List);
             }
-            if index_rep != Rep::Int {
-                return Err(Decline::new("list index representation"));
-            }
+            let index = self.integer_index(index, index_rep)?;
             let Some(destination) = destination else {
                 return Err(Decline::new("index without destination"));
             };
@@ -1638,7 +1636,18 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let result = {
             let element = self.element_type(self.operand_type(receiver)?)?;
+            let unsigned = matches!(
+                resolve(self.state.input.types, element.semantic_id()),
+                Type::ModularWord(NumericWidth::U64)
+            );
             match rep_of(self.state.input.types, element)? {
+                Rep::Int
+                    if destination
+                        .is_some_and(|place| self.wide_slots.contains(&Self::base_slot(place))) =>
+                {
+                    let destination = destination.expect("checked sum destination");
+                    return self.collection_sum_list_wide(destination, handle, unsigned);
+                }
                 Rep::Int => (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int),
                 Rep::Float => (
                     self.call_runtime(&abi::LIST_SUM_F64, &[handle])?,
@@ -1650,6 +1659,61 @@ impl FunctionLower<'_, '_> {
         };
 
         self.finish_collection(destination, result)
+    }
+
+    /// Sum integer cells into an exact wide intermediate for a checked destination store.
+    fn collection_sum_list_wide(
+        &mut self,
+        destination: &MirPlace,
+        handle: Value,
+        unsigned: bool,
+    ) -> Lowered<()> {
+        let length = self
+            .call_runtime(&abi::LIST_LEN, &[handle])?
+            .ok_or_else(|| Decline::new("length result"))?;
+        let header = self.builder.create_block();
+        self.builder.append_block_param(header, types::I64);
+        self.builder.append_block_param(header, types::I128);
+        let body = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.append_block_param(exit, types::I128);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let wide_zero = self.wide_const(0);
+        self.builder
+            .ins()
+            .jump(header, &[BlockArg::Value(zero), BlockArg::Value(wide_zero)]);
+        self.builder.switch_to_block(header);
+        let params = self.builder.block_params(header);
+        let index = params[0];
+        let total = params[1];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, index, length);
+        self.builder
+            .ins()
+            .brif(more, body, &[], exit, &[BlockArg::Value(total)]);
+        self.builder.switch_to_block(body);
+        let bits = self
+            .call_runtime(&abi::LIST_GET, &[handle, index])?
+            .ok_or_else(|| Decline::new("list get result"))?;
+        let element = if unsigned {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let outside = self.builder.ins().icmp(IntCC::SignedLessThan, bits, zero);
+            self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)?;
+            self.builder.ins().sextend(types::I128, bits)
+        } else {
+            self.builder.ins().sextend(types::I128, bits)
+        };
+        let next_total = self.builder.ins().iadd(total, element);
+        let next_index = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(
+            header,
+            &[BlockArg::Value(next_index), BlockArg::Value(next_total)],
+        );
+        self.builder.switch_to_block(exit);
+        let total = self.builder.block_params(exit)[0];
+        self.define_result(destination, Some(total), Rep::Int)
     }
 
     /// Same-carrier -1/0/1 ordering; unordered floats give zero.
@@ -2328,25 +2392,47 @@ impl FunctionLower<'_, '_> {
                     self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
                 }
             }
+            MirProjection::Index(index) | MirProjection::ProvenIndex(index)
+                if current_rep == Rep::Tensor =>
+            {
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("tensor index representation"));
+                }
+                let bits = self
+                    .call_runtime(&abi::device::TENSOR_GET_RANK1, &[current, index])?
+                    .ok_or_else(|| Decline::new("tensor indexed value result"))?;
+                let Type::Tensor(element, _) = resolve(self.state.input.types, ty.semantic_id())
+                else {
+                    return Err(Decline::new("index of a non-tensor"));
+                };
+                if rep_of(self.state.input.types, MirType::semantic(*element))? == Rep::Dec {
+                    Some(self.decimal_operand(bits, Rep::Int, true)?)
+                } else {
+                    Some(bits)
+                }
+            }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 if current_rep != Rep::List && current_rep != Rep::Tuple {
                     return Err(Decline::new("index of a non-list"));
                 }
                 let (index, index_rep) = self.scalar(index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
-                if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
-                    let cell = self
-                        .call_runtime(cell_abi, &[current, index])?
-                        .ok_or_else(|| Decline::new("typed list cell result"))?;
-                    Some(
-                        self.builder
-                            .ins()
-                            .load(types::I64, MemFlagsData::new(), cell, 0),
-                    )
+                if index_rep == Rep::Tuple {
+                    self.call_runtime(&abi::LIST_RANGE, &[current, index])?
                 } else {
-                    self.call_runtime(&abi::LIST_GET, &[current, index])?
+                    let index = self.integer_index(index, index_rep)?;
+                    if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
+                        let cell = self
+                            .call_runtime(cell_abi, &[current, index])?
+                            .ok_or_else(|| Decline::new("typed list cell result"))?;
+                        Some(
+                            self.builder
+                                .ins()
+                                .load(types::I64, MemFlagsData::new(), cell, 0),
+                        )
+                    } else {
+                        self.call_runtime(&abi::LIST_GET, &[current, index])?
+                    }
                 }
             }
             MirProjection::Field(name) => {
@@ -2371,10 +2457,9 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            MirProjection::MatrixCell { .. } => {
-                return Err(Decline::new(format!(
-                    "place projection {projection:?} read"
-                )));
+            MirProjection::MatrixCell { row, column } => {
+                let index = self.matrix_cell_index(ty, *row, *column)?;
+                self.call_runtime(&abi::LIST_GET, &[current, index])?
             }
         }
         .ok_or_else(|| Decline::new("projection result"))?;
@@ -2405,6 +2490,58 @@ impl FunctionLower<'_, '_> {
                 }
                 self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
                 Ok(())
+            }
+            MirCollectionOp::TensorMean => {
+                let [receiver] = args else {
+                    return Err(Decline::new("tensor mean arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor mean receiver"));
+                }
+                let mean = self.call_runtime(&abi::device::TENSOR_MEAN, &[handle])?;
+                self.finish_collection(destination, (mean, Rep::Float))
+            }
+            MirCollectionOp::TensorReshape
+            | MirCollectionOp::TensorExpand
+            | MirCollectionOp::TensorTranspose
+            | MirCollectionOp::TensorMaterialize => {
+                let Some(receiver) = args.first() else {
+                    return Err(Decline::new("tensor view arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor view receiver"));
+                }
+                let result = if matches!(
+                    op,
+                    MirCollectionOp::TensorReshape | MirCollectionOp::TensorExpand
+                ) {
+                    let [_, shape] = args else {
+                        return Err(Decline::new("tensor reshape arity"));
+                    };
+                    let (shape, rep) = self.scalar(shape)?;
+                    if rep != Rep::List {
+                        return Err(Decline::new("tensor reshape shape"));
+                    }
+                    let symbol = if op == MirCollectionOp::TensorExpand {
+                        &abi::device::TENSOR_EXPAND
+                    } else {
+                        &abi::device::TENSOR_RESHAPE
+                    };
+                    self.call_runtime(symbol, &[handle, shape])?
+                } else {
+                    if args.len() != 1 {
+                        return Err(Decline::new("tensor materialize arity"));
+                    }
+                    let symbol = if op == MirCollectionOp::TensorTranspose {
+                        &abi::device::TENSOR_TRANSPOSE
+                    } else {
+                        &abi::device::TENSOR_MATERIALIZE
+                    };
+                    self.call_runtime(symbol, &[handle])?
+                };
+                self.finish_collection(destination, (result, Rep::Tensor))
             }
             MirCollectionOp::SparseDensify => {
                 let [receiver] = args else {
@@ -2813,8 +2950,10 @@ impl FunctionLower<'_, '_> {
         call: &MirRuntimeCall,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let [left, right] = args else {
-            return Err(Decline::new("tensor lift arity"));
+        let (left, right) = match args {
+            [left, right] => (left, right),
+            [operand] if op == MirLiftOp::Neg => (operand, operand),
+            _ => return Err(Decline::new("tensor lift arity")),
         };
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
@@ -2824,14 +2963,25 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Add => 0,
             MirLiftOp::Sub => 1,
             MirLiftOp::Mul => 2,
+            MirLiftOp::Div => 3,
+            MirLiftOp::Mod => 4,
+            MirLiftOp::Neg => 5,
+            MirLiftOp::TrueDiv => 6,
+            MirLiftOp::Max => 7,
+            MirLiftOp::Min => 8,
             _ => return Err(Decline::new("tensor lift operator")),
+        };
+        let symbol = if op <= 2 {
+            &abi::device::TENSOR_LIFT
+        } else {
+            &abi::device::TENSOR_ARITHMETIC
         };
         let op = self.builder.ins().iconst(types::I64, op);
         let kind = self.builder.ins().iconst(types::I64, kind);
         let (left_tag, left_bits) = self.tensor_lift_cell(left)?;
         let (right_tag, right_bits) = self.tensor_lift_cell(right)?;
         let handle = self.call_runtime(
-            &abi::device::TENSOR_LIFT,
+            symbol,
             &[op, left_tag, left_bits, right_tag, right_bits, kind],
         )?;
         let handle = handle.ok_or_else(|| Decline::new("tensor lift result"))?;

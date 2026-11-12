@@ -215,17 +215,17 @@ ut_field ::= 'ut' '=' IDENTIFIER
 # [102] omnia_field
 omnia_field ::= 'omnia' '=' IDENTIFIER
 # [103] importa_sugar
-importa_sugar ::= 'importa' ('ex' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
+importa_sugar ::= 'importa' 'ex' STRING publica? (named_import | wildcard_import | selective_import)? | 'importa' import_target STRING publica? (named_import | wildcard_import | selective_import)?
 # [104] import_target
 import_target ::= IDENTIFIER
 # [105] publica
 publica ::= 'publica'
 # [106] named_import
-named_import ::= IDENTIFIER ('ut' IDENTIFIER)?
+named_import ::= 'sit' IDENTIFIER | IDENTIFIER ('ut' IDENTIFIER)?
 # [107] wildcard_import
 wildcard_import ::= '*' 'ut' IDENTIFIER
 # [108] selective_import
-selective_import ::= 'fixum' import_value_binding (',' import_value_binding)*
+selective_import ::= 'sit' object_pattern | 'fixum' import_value_binding (',' import_value_binding)*
 # [109] import_value_binding
 import_value_binding ::= IDENTIFIER ('ut' IDENTIFIER)?
 # [110] type_annotation
@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('ex' | 'ab') expression ('et' expression)*
 # [146] itera_binding
@@ -1849,39 +1849,30 @@ It is also the **module doc anchor** (D7.3, D7.6): the comment block directly ab
 
 ### Imports
 
-
-Example:
+Canonical source-string imports use the module's path-derived default name or introduce a chosen binding with `sit`; selective members use the ordinary flat object-pattern shape:
 
 ```fab
-importa ex "hono" Hono
-importa ex "hono" Context
-# No marker: no re-export.
+importa ex "hono" sit Hono
 importa ex "norma:chorda"
 importa { ex = "norma:json/solve", ut = solve_mod }
-importa ex "norma:consolum" consolum
+importa ex "norma:consolum" sit consolum
 # Kernel manifest glob.
-importa ex "faber:*" faber
-importa ex "lodash" * ut _
-# Re-export.
-importa ex "./types" publica User
+importa ex "faber:*" sit faber
 # Selective imports (values and types).
-importa ex "norma:consolum" fixum dic ut output
+importa ex "norma:consolum" sit { dic ut output, funde ut output_bytes }
 ```
+
+`importa ex "path"` binds the module under its default name; `importa ex "path" sit name` chooses the module binding. A name that equals the default may be omitted. The brace form binds exported members into local bindings; an `ut` alias changes only the local name. The parser accepts the older unmarked name, `NAME ut X`, `* ut X`, and `fixum` member-selector tails for one migration window; formatting writes the canonical `sit` forms.
 
 A record import needs its `ex = "…"` source (`missing_import_source`), and `omnia` cannot be combined with `nomen` or `ut` (`mixed_wildcard_and_named_import`).
 
 The five record field names are reader-pack keywords like the rest of the surface: the `en` reader spells `ex`, `visibilitas`, `nomen`, `ut` and `omnia` as `from`, `visibility`, `name`, `as` and `all` (`import { from = "norma:text", name = text, as = t }`), and every other pack spells them with its own words. A field word from another locale is `PARSE050 wrong_locale_import_field`, not `unknown_import_field`.
 
-The `privata` import marker was removed (VM-U3); an import without a marker
-does not re-export, and `publica` is the re-export marker. Missing named binding
-defaults to the
-last import path segment when it is a valid, non-conflicting identifier. If the
-inferred name is invalid or collides with an existing top-level binding, spell an
-explicit `nomen` or `ut` binding.
+The `privata` import marker was removed (VM-U3); an import without a marker does not re-export, and `publica` is the re-export marker. Missing named binding defaults to the last import path segment when it is a valid, non-conflicting identifier. If the inferred name is invalid or collides with an existing top-level binding, use `sit` with an explicit module binding.
 
-**Selective imports** create ordinary immutable local bindings: `importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes` imports one exported member per `fixum` local. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list. The current parser tolerates one trailing comma after the final member; the canonical spine keeps every comma required.
+**Selective imports** create ordinary immutable local bindings. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list.
 
-`importa ex "faber:*" faber` is kernel-specific sugar: the glob lives
+`importa ex "faber:*" sit faber` is kernel-specific sugar: the glob lives
 inside the import path string and expands the released binary's kernel manifest
 into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not create a runtime aggregate value.
 
@@ -2537,7 +2528,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the

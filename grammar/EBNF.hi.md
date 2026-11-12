@@ -215,17 +215,17 @@ ut_field ::= 'रूपमें' '=' IDENTIFIER
 # [102] omnia_field
 omnia_field ::= 'सभी' '=' IDENTIFIER
 # [103] importa_sugar
-importa_sugar ::= 'आयात' ('सेवन' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
+importa_sugar ::= 'आयात' 'सेवन' STRING publica? (named_import | wildcard_import | selective_import)? | 'आयात' import_target STRING publica? (named_import | wildcard_import | selective_import)?
 # [104] import_target
 import_target ::= IDENTIFIER
 # [105] publica
 publica ::= 'सार्वजनिक'
 # [106] named_import
-named_import ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
+named_import ::= 'बैठा' IDENTIFIER | IDENTIFIER ('रूपमें' IDENTIFIER)?
 # [107] wildcard_import
 wildcard_import ::= '*' 'रूपमें' IDENTIFIER
 # [108] selective_import
-selective_import ::= 'स्थिर' import_value_binding (',' import_value_binding)*
+selective_import ::= 'बैठा' object_pattern | 'स्थिर' import_value_binding (',' import_value_binding)*
 # [109] import_value_binding
 import_value_binding ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
 # [110] type_annotation
@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)*
 # [146] itera_binding
@@ -1849,39 +1849,30 @@ It is also the **module doc anchor** (D7.3, D7.6): the comment block directly ab
 
 ### Imports
 
-
-Example:
+Canonical source-string imports use the module's path-derived default name or introduce a chosen binding with `बैठा`; selective members use the ordinary flat object-pattern shape:
 
 ```fab
-importa ex "hono" Hono
-importa ex "hono" Context
-# No marker: no re-export.
+importa ex "hono" sit Hono
 importa ex "norma:chorda"
 importa { ex = "norma:json/solve", ut = solve_mod }
-importa ex "norma:consolum" consolum
+importa ex "norma:consolum" sit consolum
 # Kernel manifest glob.
-importa ex "faber:*" faber
-importa ex "lodash" * ut _
-# Re-export.
-importa ex "./types" publica User
+importa ex "faber:*" sit faber
 # Selective imports (values and types).
-importa ex "norma:consolum" fixum dic ut output
+importa ex "norma:consolum" sit { dic ut output, funde ut output_bytes }
 ```
+
+`आयात सेवन "path"` binds the module under its default name; `आयात सेवन "path" बैठा name` chooses the module binding. A name that equals the default may be omitted. The brace form binds exported members into local bindings; an `रूपमें` alias changes only the local name. The parser accepts the older unmarked name, `NAME रूपमें X`, `* रूपमें X`, and `स्थिर` member-selector tails for one migration window; formatting writes the canonical `बैठा` forms.
 
 A record import needs its `सेवन = "…"` source (`missing_import_source`), and `सभी` cannot be combined with `नाम` or `रूपमें` (`mixed_wildcard_and_named_import`).
 
 The five record field names are reader-pack keywords like the rest of the surface: the `en` reader spells `सेवन`, `दृश्यता`, `नाम`, `रूपमें` and `सभी` as `from`, `visibility`, `name`, `as` and `all` (`import { from = "norma:text", name = text, as = t }`), and every other pack spells them with its own words. A field word from another locale is `PARSE050 wrong_locale_import_field`, not `unknown_import_field`.
 
-The `privata` import marker was removed (VM-U3); an import without a marker
-does not re-export, and `सार्वजनिक` is the re-export marker. Missing named binding
-defaults to the
-last import path segment when it is a valid, non-conflicting identifier. If the
-inferred name is invalid or collides with an existing top-level binding, spell an
-explicit `नाम` or `रूपमें` binding.
+The `privata` import marker was removed (VM-U3); an import without a marker does not re-export, and `सार्वजनिक` is the re-export marker. Missing named binding defaults to the last import path segment when it is a valid, non-conflicting identifier. If the inferred name is invalid or collides with an existing top-level binding, use `बैठा` with an explicit module binding.
 
-**Selective imports** create ordinary immutable local bindings: `आयात सेवन "norma:consolum" स्थिर dic रूपमें output, funde रूपमें output_bytes` imports one exported member per `स्थिर` local. The pre-`रूपमें` identifier names an exported member in the imported file; the post-`रूपमें` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list. The current parser tolerates one trailing comma after the final member; the canonical spine keeps every comma required.
+**Selective imports** create ordinary immutable local bindings. The pre-`रूपमें` identifier names an exported member in the imported file; the post-`रूपमें` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list.
 
-`आयात सेवन "faber:*" faber` is kernel-specific sugar: the glob lives
+`आयात सेवन "faber:*" बैठा faber` is kernel-specific sugar: the glob lives
 inside the import path string and expands the released binary's kernel manifest
 into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not create a runtime aggregate value.
 
@@ -2537,7 +2528,7 @@ prefer sugar. Choose per module or file.
 
 
 - `जबतक` = while
-- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable; the write-once `बैठा`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
+- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable; the write-once `बैठा`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
 - In an `दोहराओ ... धागा` lane body, `लौटाओ धागा` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `लौटाओ` stays forbidden there; `लौटाओ धागा` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `जारी` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `प्रति`).** The bounds alone pick the

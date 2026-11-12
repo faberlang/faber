@@ -105,14 +105,6 @@ impl super::FaberCodegen<'_> {
         self.return_expr(block)
     }
 
-    /// Append a statement's indexed leading comments, or nothing when no comment run exists.
-    /// Statement IDs must refer to the installed presentation; newline-only runs are not indexed.
-    pub(super) fn write_statement_trivia(&self, stmt: &HirStatement, writer: &mut CodeWriter) {
-        if let Some(trivia) = self.trivia.for_hir(stmt.id) {
-            crate::trivia::write_leading_trivia(trivia, self.interner, writer);
-        }
-    }
-
     /// Emit a block's structural-end trivia immediately before its closing
     /// brace. Synthesized blocks (no authored end) render nothing.
     pub(super) fn write_block_end_trivia(&self, block: &HirBlock, writer: &mut CodeWriter) {
@@ -184,6 +176,7 @@ impl super::FaberCodegen<'_> {
         let mut next_else = else_block;
         while let Some(block) = next_else {
             writer.newline();
+            self.write_continuation_trivia(block, writer);
             if let Some((sin_cond, sin_then, sin_catch, sin_else)) = self.as_sin_arm(block) {
                 writer.write(surface.contextual_keyword("sin"));
                 writer.write(" ");
@@ -223,6 +216,14 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         writer.newline();
+        if self
+            .trivia
+            .for_continuation_def(catch.binding_def_id)
+            .is_some()
+        {
+            writer.newline();
+            self.write_cape_continuation_trivia(catch, writer);
+        }
         writer.write(surface.keyword(TokenKind::Cape));
         writer.write(" ");
         self.write_cape_block_named(
@@ -513,13 +514,20 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        self.write_stmts(&block.statements[start..], names, surface, writer);
+        let preceding_block = self.write_stmts(&block.statements[start..], names, surface, writer);
         if let Some(expr) = &block.expr {
-            if let Some(trivia) = self.trivia.for_hir(expr.id) {
-                crate::trivia::write_leading_trivia(trivia, self.interner, writer);
-            } else {
+            let separate = preceding_block;
+            if separate {
+                writer.newline();
+            } else if self.trivia.for_hir(expr.id).is_none() {
                 self.write_authored_blank_line(expr.id, start < block.statements.len(), writer);
             }
+            self.write_statement_trivia_at_boundary(
+                expr.id,
+                separate || start == block.statements.len(),
+                false,
+                writer,
+            );
             self.write_expr(expr, names, surface, writer);
             writer.newline();
         }
@@ -531,23 +539,36 @@ impl super::FaberCodegen<'_> {
     /// Only intact ID runs recorded in presentation are folded; the first statement owns
     /// leading trivia for the recovered declaration. Other statements retain order and use
     /// `write_stmt`, except runtime-provided locals, which are omitted with their trivia.
-    /// Empty input writes nothing. This is the run-level entry point: direct `write_stmt`
-    /// calls do not perform either destructuring recovery or runtime-local suppression.
+    /// Empty input writes nothing. The return value says whether the final emitted sibling was
+    /// a block statement, allowing a tail value to receive the required separator after it. Direct
+    /// `write_stmt` calls do not perform either destructuring recovery or runtime-local suppression.
     pub(super) fn write_stmts(
         &self,
         stmts: &[HirStatement],
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
-    ) {
+    ) -> bool {
         let mut index = 0;
         let mut wrote_any = false;
+        let mut previous_was_block = false;
         while index < stmts.len() {
             let stmt = &stmts[index];
             if let Some((binding, subject)) = self.destructure_run(&stmts[index..]) {
-                self.write_authored_blank_line(stmt.id, wrote_any, writer);
+                let separate = wrote_any && previous_was_block;
+                if separate {
+                    writer.newline();
+                } else {
+                    self.write_authored_blank_line(stmt.id, wrote_any, writer);
+                }
+                self.write_statement_trivia_at_boundary(
+                    stmt.id,
+                    separate || !wrote_any,
+                    false,
+                    writer,
+                );
                 wrote_any = true;
-                self.write_statement_trivia(stmt, writer);
+                previous_was_block = false;
                 writer.write(destructure_keyword(binding, surface));
                 writer.write(" ");
                 self.write_destructure_pattern(&binding.pattern, surface, writer);
@@ -565,9 +586,125 @@ impl super::FaberCodegen<'_> {
             {
                 continue;
             }
-            self.write_authored_blank_line(stmt.id, wrote_any, writer);
+            let is_block = Self::is_block_statement(stmt);
+            let separate = wrote_any && (previous_was_block || is_block);
+            if separate {
+                writer.newline();
+            } else {
+                self.write_authored_blank_line(stmt.id, wrote_any, writer);
+            }
+            self.write_statement_trivia_at_boundary(
+                stmt.id,
+                separate || !wrote_any,
+                is_block,
+                writer,
+            );
             wrote_any = true;
-            self.write_stmt(stmt, names, surface, writer);
+            previous_was_block = is_block;
+            self.write_stmt_without_trivia(stmt, names, surface, writer);
+        }
+        previous_was_block
+    }
+
+    /// Whether an authored statement emits a block-form control construct rather than a value.
+    /// Value-position conditionals and matches live under `Local` and therefore never enter
+    /// this probe; only standalone effect statements receive the forced separators.
+    fn is_block_statement(stmt: &HirStatement) -> bool {
+        match &stmt.kind {
+            HirStatementKind::Custodi(_) => true,
+            HirStatementKind::Expr(expr) => matches!(
+                &expr.kind,
+                HirExpressionKind::Block(_)
+                    | HirExpressionKind::Si { .. }
+                    | HirExpressionKind::Discerne { .. }
+                    | HirExpressionKind::Loop(_)
+                    | HirExpressionKind::Dum(..)
+                    | HirExpressionKind::Itera { .. }
+                    | HirExpressionKind::IteraLockstep { .. }
+                    | HirExpressionKind::IteraRange { .. }
+                    | HirExpressionKind::Handled { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// Emit a branch-link comment before its `elif` / `else` keyword.
+    /// Only parser-owned continuation trivia is considered here.
+    fn write_continuation_trivia(&self, block: &HirBlock, writer: &mut CodeWriter) {
+        let owner = block
+            .expr
+            .as_ref()
+            .map(|expr| expr.id)
+            .or_else(|| block.statements.first().map(|stmt| stmt.id));
+        if let Some(owner) = owner
+            && self.trivia.for_continuation(owner).is_some()
+        {
+            writer.newline();
+            self.write_hir_continuation_trivia(owner, writer);
+        }
+    }
+
+    /// Emit a link comment run without choosing the preceding line boundary.
+    pub(super) fn write_hir_continuation_trivia(&self, id: HirId, writer: &mut CodeWriter) -> bool {
+        let Some(trivia) = self.trivia.for_continuation(id) else {
+            return false;
+        };
+        self.write_trivia_at_boundary(trivia, true, true, writer);
+        true
+    }
+
+    /// Emit a catch-link comment run; the caller has already ended the protected block line.
+    pub(super) fn write_cape_continuation_trivia(
+        &self,
+        catch: &radix_hir::HirCape,
+        writer: &mut CodeWriter,
+    ) -> bool {
+        let Some(trivia) = self.trivia.for_continuation_def(catch.binding_def_id) else {
+            return false;
+        };
+        self.write_trivia_at_boundary(trivia, true, true, writer);
+        true
+    }
+
+    /// Write one statement's trivia after placing the boundary separator.
+    fn write_statement_trivia_at_boundary(
+        &self,
+        id: HirId,
+        trim_leading: bool,
+        trim_trailing: bool,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(trivia) = self.trivia.for_hir(id) {
+            self.write_trivia_at_boundary(trivia, trim_leading, trim_trailing, writer);
+        }
+    }
+
+    /// Clip boundary newlines from one trivia run and write its comments.
+    fn write_trivia_at_boundary(
+        &self,
+        trivia: &[radix_hir::HirTrivia],
+        trim_leading: bool,
+        trim_trailing: bool,
+        writer: &mut CodeWriter,
+    ) {
+        let start = if trim_leading {
+            trivia
+                .iter()
+                .position(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+                .unwrap_or(trivia.len())
+        } else {
+            0
+        };
+        let end = if trim_trailing {
+            trivia
+                .iter()
+                .rposition(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+                .map_or(start, |last| last + 1)
+        } else {
+            trivia.len()
+        };
+        if start < end {
+            crate::trivia::write_leading_trivia(&trivia[start..end], self.interner, writer);
         }
     }
 
@@ -672,20 +809,17 @@ impl super::FaberCodegen<'_> {
         writer.write(close);
     }
 
-    /// Append one statement's leading trivia and normalized source, ending with a newline.
+    /// Emit one statement's normalized source without its leading presentation trivia.
     ///
-    /// Uses installed witnesses for discard bindings and awaits, and site-aware rendering for
-    /// declaration types. Missing return values emit only their return keyword(s). This does
-    /// not filter runtime-provided locals or fold a destructuring run; use `write_stmts` for
-    /// those policies. Type-form errors are deferred to module generation, not returned here.
-    pub(super) fn write_stmt(
+    /// `write_stmts` owns the boundary-aware trivia pass. Focused emitter fixtures may call this
+    /// primitive directly when no presentation attachment is needed.
+    pub(super) fn write_stmt_without_trivia(
         &self,
         stmt: &HirStatement,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        self.write_statement_trivia(stmt, writer);
         match &stmt.kind {
             HirStatementKind::Local(local) => {
                 self.write_local_stmt(local, names, surface, writer);
@@ -1000,3 +1134,7 @@ fn destructure_place(init: &HirExpression) -> Option<&HirExpression> {
         _ => Some(init),
     }
 }
+
+#[cfg(test)]
+#[path = "stmt_test.rs"]
+mod tests;

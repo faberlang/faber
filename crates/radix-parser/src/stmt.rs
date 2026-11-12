@@ -191,7 +191,8 @@ impl Parser {
     ///
     /// A head is a comma-separated sequence of clauses. Each clause has one
     /// mode and one or more sources joined by `et`/`and`; binders mirror that
-    /// grouping. Parenthesized `and` remains a boolean operator in a source.
+    /// grouping. The whole binder series is optional. Parenthesized `and`
+    /// remains a boolean operator in a source.
     pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
@@ -286,42 +287,61 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Varia)
             || self.check_keyword_ident(TokenKind::Fixum)
             || self.check_keyword_ident(TokenKind::De));
-        let mutability = if has_mutability_word {
-            self.parse_binder_mutability()?
+        let no_binder = self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo);
+        let (mutability, bindings) = if no_binder {
+            // A binderless head is a discard for each source. Reusing the name-hole
+            // representation keeps all existing lowering paths and preserves clause
+            // and lockstep arity without introducing visible bindings.
+            let bindings = clauses
+                .iter()
+                .map(|clause| {
+                    clause
+                        .sources
+                        .iter()
+                        .map(|source| BindingPattern::NameHole(source.span))
+                        .collect()
+                })
+                .collect();
+            (AstMutability::Immutable, bindings)
         } else {
-            AstMutability::Immutable
-        };
-        // English spells the mutable form as `let mut`; consume the second
-        // particle only on this itera head so other binder constructs retain
-        // their established grammar.
-        let mutability = if matches!(mutability, AstMutability::Immutable)
-            && self.keyword_surface("sit") != "sit"
-            && self.eat_keyword_ident(TokenKind::Varia)
-        {
-            AstMutability::Mutable
-        } else {
-            mutability
-        };
-        if de_mode && matches!(mutability, AstMutability::Mutable) {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, mutability_span)
-                    .with_arg("issue", "itera_de_requires_fixum")
-                    .with_arg("expected", "the fixed form `sit`"),
-            );
-        }
+            let mutability = if has_mutability_word {
+                self.parse_binder_mutability()?
+            } else {
+                AstMutability::Immutable
+            };
+            // English spells the mutable form as `let mut`; consume the second
+            // particle only on this itera head so other binder constructs retain
+            // their established grammar.
+            let mutability = if matches!(mutability, AstMutability::Immutable)
+                && self.keyword_surface("sit") != "sit"
+                && self.eat_keyword_ident(TokenKind::Varia)
+            {
+                AstMutability::Mutable
+            } else {
+                mutability
+            };
+            if de_mode && matches!(mutability, AstMutability::Mutable) {
+                return Err(
+                    ParseError::structured(ParseErrorKind::Expected, mutability_span)
+                        .with_arg("issue", "itera_de_requires_fixum")
+                        .with_arg("expected", "the fixed form `sit`"),
+                );
+            }
 
-        let mut binder_groups = Vec::new();
-        loop {
-            let mut group = vec![self.parse_itera_binding()?];
-            while self.eat_keyword_ident(TokenKind::Et) {
-                group.push(self.parse_itera_binding()?);
+            let mut binder_groups = Vec::new();
+            loop {
+                let mut group = vec![self.parse_itera_binding()?];
+                while self.eat_keyword_ident(TokenKind::Et) {
+                    group.push(self.parse_itera_binding()?);
+                }
+                binder_groups.push(group);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
             }
-            binder_groups.push(group);
-            if !self.eat(&TokenKind::Comma) {
-                break;
-            }
-        }
-        let bindings = binder_groups;
+            (mutability, binder_groups)
+        };
+
         if mutability == AstMutability::Mutable
             && let Some(span) = bindings.iter().flatten().find_map(|binding| match binding {
                 BindingPattern::NameHole(span) => Some(*span),
@@ -723,7 +743,9 @@ impl Parser {
         let body = self.parse_block()?;
         let catch = self.try_parse_cape_stmt()?;
 
-        let while_ = if self.eat_keyword_ident(TokenKind::Dum) {
+        let (while_leading_trivia, while_) = if self.check_keyword_ident(TokenKind::Dum) {
+            let leading_trivia = self.parse_leading_trivia();
+            self.expect_keyword_ident(TokenKind::Dum)?;
             if !allow_while {
                 return Err(self.invalid_expression_error("closure_fac_body_dum"));
             }
@@ -739,15 +761,16 @@ impl Parser {
                 )
                 .with_arg("issue", "fac_cape_after_dum"));
             }
-            Some(Box::new(cond))
+            (leading_trivia, Some(Box::new(cond)))
         } else {
-            None
+            (Vec::new(), None)
         };
 
         Ok(FacStmt {
             modifier,
             body,
             catch,
+            while_leading_trivia: while_leading_trivia.into_boxed_slice(),
             while_,
         })
     }
@@ -1422,9 +1445,11 @@ impl Parser {
     /// follows; once `cape` is consumed, a missing binding or braced body returns an error.
     /// The stored span starts at the binding, not at `cape`, and ends after the handler body.
     fn try_parse_cape_stmt(&mut self) -> Result<Option<CapeClause>, ParseError> {
-        if !self.eat_keyword_ident(TokenKind::Cape) {
+        if !self.check_keyword_ident(TokenKind::Cape) {
             return Ok(None);
         }
+        let leading_trivia = self.parse_leading_trivia();
+        self.expect_keyword_ident(TokenKind::Cape)?;
 
         let start = self.current_span();
         let binding = self.parse_ident()?;
@@ -1432,6 +1457,7 @@ impl Parser {
         let span = start.merge(self.previous_span());
 
         Ok(Some(CapeClause {
+            leading_trivia: leading_trivia.into_boxed_slice(),
             binding,
             body,
             span,

@@ -1321,17 +1321,18 @@ omnia_field := 'omnia' '=' IDENTIFIER
 # `ex` stands. The word is contextual to this slot and never translated; an
 # unknown word is `import_target_unknown` (with a did-you-mean over the target
 # names), and the binding is required (`import_target_binding_required`). The
-# string is the target's own module specifier, copied verbatim.
-importa_sugar    := 'importa' ('ex' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
+# string is the target's own module specifier, copied verbatim. Target imports
+# keep their pre-migration binding tail while their new placement is decided.
+importa_sugar    := 'importa' 'ex' STRING publica? (named_import | wildcard_import | selective_import)?
+                | 'importa' import_target STRING publica? (named_import | wildcard_import | selective_import)?
 import_target    := IDENTIFIER
 publica    := 'publica'
-named_import   := IDENTIFIER ('ut' IDENTIFIER)?
+# Canonical module imports use `sit`: either one chosen module binding or a
+# flat selective object pattern. With no binding, the path-derived module name applies.
+# Migration forms remain parseable for one window; format emits the `sit` forms.
+named_import   := 'sit' IDENTIFIER | IDENTIFIER ('ut' IDENTIFIER)?
 wildcard_import := '*' 'ut' IDENTIFIER
-# Selective imports (EOT-2): one immutable local binding per exported member,
-# value or type; the imported interface supplies the complete type. The parser
-# tolerates one trailing comma after the final member; the canonical spine
-# keeps every comma required (comma law).
-selective_import := 'fixum' import_value_binding (',' import_value_binding)*
+selective_import := 'sit' object_pattern | 'fixum' import_value_binding (',' import_value_binding)*
 import_value_binding := IDENTIFIER ('ut' IDENTIFIER)?
 
 type_annotation := union_hole_type | concrete_type
@@ -1434,8 +1435,9 @@ else_arm    := (block_stmt | ergo_joint statement) cape_clause?
 dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # Each clause is one loop level: a comma opens the next level inward, outermost first.
 # `et` (en `and`) joins same-clause sources; `apud` coordinates and binders
-# follow clause groups. `de` remains unary; range-source joins are refused by name.
-itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+# follow clause groups. The complete binder series is optional; without it,
+# every iterated value is discarded. `de` remains unary; range-source joins are refused by name.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 itera_clause := ('ex' | 'ab') expression ('et' expression)*
 itera_binding := array_pattern | object_pattern | name_slot (('et' name_slot) | (',' name_slot))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,

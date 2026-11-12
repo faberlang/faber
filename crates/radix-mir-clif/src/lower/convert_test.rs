@@ -101,9 +101,8 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(i8_, u8_));
     assert!(f.supported(int, wrapping_signed_byte));
     assert!(f.supported(int, saturating_u8));
-    // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: an integer wraps into
-    // it, and it converts out only where the full unsigned value is read (a range-checked
-    // integer, a narrower word, the unbounded integer), never through a signed narrowing.
+    // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: it converts through
+    // unsigned float conversion as well as to exact integer forms; it must never sign-extend.
     let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
     let float = f.primitive(Primitive::Fractus);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
@@ -112,7 +111,7 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(wrapping_unsigned_64, wrapping_unsigned_byte));
     assert!(f.supported(wrapping_unsigned_64, wrapping_unsigned_64));
     assert!(f.supported(wrapping_unsigned_64, inf));
-    assert!(!f.supported(wrapping_unsigned_64, float));
+    assert!(f.supported(wrapping_unsigned_64, float));
     assert!(!f.supported(wrapping_unsigned_64, saturating_u8));
 }
 
@@ -131,11 +130,13 @@ fn float_text_and_bool_pairs() {
     assert!(f.supported(text, boolean));
     assert!(f.supported(int, boolean));
     assert!(f.supported(boolean, float));
-    // The u64 range exceeds the signed carrier: declined, not approximated.
+    // The u64 range exceeds the signed carrier for float conversion, while text parsing uses
+    // a dedicated exact unsigned parser.
     assert!(!f.supported(float, u64_));
-    assert!(!f.supported(text, u64_));
-    // Float and text sources never feed a policy word here.
-    assert!(!f.supported(float, wrapping_unsigned_byte));
+    assert!(f.supported(text, u64_));
+    // Explicit float conversion to policy words is implemented by rounding the source before
+    // applying the target's wrap or clamp policy.
+    assert!(f.supported(float, wrapping_unsigned_byte));
     assert!(!f.supported(int, text));
 }
 
@@ -354,12 +355,16 @@ fn decimals_convert_with_integers_floats_and_texts() {
     let d64 = f.sized(Primitive::Numerus, NumericWidth::D64);
     let int = f.primitive(Primitive::Numerus);
     let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let saturating_u8 = f.saturating(NumericWidth::U8);
     let float = f.primitive(Primitive::Fractus);
     let text = f.primitive(Primitive::Textus);
     assert!(f.supported(int, d64));
     assert!(f.supported(float, d64));
     assert!(f.supported(text, d64));
     assert!(f.supported(d64, int));
+    assert!(f.supported(d64, wrapping_u8));
+    assert!(f.supported(d64, saturating_u8));
     assert!(f.supported(d64, float));
     assert!(f.supported(d64, d64));
     // A 64-bit unsigned cell reaches beyond the carrier, and a decimal does
@@ -367,6 +372,18 @@ fn decimals_convert_with_integers_floats_and_texts() {
     assert!(!f.supported(u64_, d64));
     assert!(!f.supported(d64, u64_));
     assert!(!f.supported(d64, text));
+}
+
+#[test]
+fn infinite_integer_ascii_radix_pack_is_admitted() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(17));
+    let ascii = f.types.intern(Type::BoundedAscii { capacity });
+    assert_eq!(
+        sequence_conversion(&f.types, inf, ascii),
+        Some(Seq::Pack { capacity: 17 })
+    );
 }
 
 #[test]
@@ -382,10 +399,12 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
     let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
+    assert!(f.supported(u64_, inf));
     assert!(f.supported(float, inf));
     assert!(f.supported(decimal, inf));
     assert!(f.supported(text, regex));
     assert!(f.supported(inf, u8_));
+    assert!(f.supported(inf, float));
     assert!(f.supported(inf, value));
     assert!(f.supported(value, inf));
     assert!(f.supported(int, value));
@@ -485,6 +504,117 @@ fn text_bivalens_lowers_to_the_word_parse_row() {
         !names("__faber_clif_v1_text_len"),
         "the object does not test the text length"
     );
+}
+
+#[test]
+fn flat_matrix_to_tensor_preserves_elements_and_uses_target_extents() {
+    let mut table = TypeTable::new();
+    let float = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let integer = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let rows = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = table.intern(Type::Matrix(float, shape));
+    let tensor = table.intern(Type::Tensor(float, shape));
+    let integers = table.intern(Type::Tensor(integer, shape));
+    assert_eq!(
+        super::flat_tensor_conversion(&table, matrix, tensor),
+        Some(float)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&table, matrix, integers),
+        None
+    );
+    assert_eq!(super::flat_tensor_conversion(&table, tensor, matrix), None);
+}
+
+#[test]
+fn text_tensors_use_boxed_storage_not_a_numeric_byte_decoder() {
+    let mut table = TypeTable::new();
+    let text = table.primitive(Primitive::Textus);
+    let size = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
+    let tensor = table.intern(Type::Tensor(text, shape));
+    let list = table.array(text);
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    assert_eq!(
+        super::super::tensor_kind_code(&table, text),
+        Some(crate::abi::device::TENSOR_KIND_TEXT)
+    );
+    assert_eq!(super::super::dense_kind_code(&table, text), None);
+    assert_eq!(
+        super::flat_tensor_conversion(&table, list, tensor),
+        Some(text)
+    );
+    assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+    assert_eq!(
+        rep_of(&table, MirType::semantic(tensor)),
+        Ok(super::super::Rep::Tensor)
+    );
+}
+
+#[test]
+fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    for (width, code) in [
+        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
+        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
+    ] {
+        let element = table.sized_numeric(Primitive::Numerus, width);
+        let tensor = table.intern(Type::Tensor(element, shape));
+        assert_eq!(super::super::tensor_kind_code(&table, element), Some(code));
+        assert_eq!(super::super::dense_kind_code(&table, element), None);
+        assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+        assert_eq!(
+            rep_of(&table, MirType::semantic(tensor)),
+            Ok(super::super::Rep::Tensor)
+        );
+    }
+}
+
+#[test]
+fn integer_tensor_store_rejects_explicit_float_and_policy_changing_conversions() {
+    let mut table = TypeTable::new();
+    let narrow = table.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let wide = table.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let float = table.primitive(Primitive::Fractus);
+    let wrapping = table.intern(Type::ModularWord(NumericWidth::I8));
+    let size = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
+    let tensor = table.intern(Type::Tensor(wide, shape));
+    let mut conversion = MirConversion {
+        store: Some(radix_hir::HirStoreSite {
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: None,
+            inferred_from: None,
+            inferred_text: None,
+        }),
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: MirType::semantic(tensor),
+        target_ty: MirType::semantic(table.intern(Type::Tensor(narrow, shape))),
+        params: Vec::new(),
+        recovery: None,
+        struct_defaults: Vec::new(),
+    };
+    assert_eq!(
+        super::tensor_integer_store(&table, &conversion),
+        Some(NumericWidth::I8)
+    );
+    for element in [float, wrapping] {
+        conversion.target_ty = MirType::semantic(table.intern(Type::Tensor(element, shape)));
+        assert_eq!(super::tensor_integer_store(&table, &conversion), None);
+    }
+    conversion.target_ty = MirType::semantic(table.intern(Type::Tensor(narrow, shape)));
+    conversion.store = None;
+    assert_eq!(super::tensor_integer_store(&table, &conversion), None);
+    assert!(crate::abi::device::collects_tensors(
+        &crate::abi::device::TENSOR_STORE
+    ));
 }
 
 #[test]

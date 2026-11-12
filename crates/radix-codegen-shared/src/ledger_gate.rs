@@ -2,9 +2,9 @@
 //!
 //! Before source emission, scan every interned type for `Type::Ledger`, including
 //! unused types. A ledger carrier must preserve insertion order, so ordinary map
-//! support is not sufficient. The Faber source emitter, MIR interpreter, and
-//! Cranelift native route bypass this source-emitter gate; each route's
-//! availability and operation support are checked elsewhere.
+//! support is insufficient unless the target explicitly supplies an ordered mode.
+//! The Faber and interpreter targets, plus Cranelift's ordered ledger carrier, bypass
+//! this source-emitter gate; availability and actual lowering are checked elsewhere.
 //!
 //! The only output is success or a structured `CodegenError` naming the type and
 //! target. No HIR traversal, diagnostic emission, file access, or execution occurs.
@@ -57,7 +57,7 @@ pub fn reject_ledger_type(types: &TypeTable, target: Target) -> Result<(), Codeg
     Err(CodegenError {
         message: format!(
             "the ledger type `ledger<K, V>` is not supported on the {target:?} target yet: \
-             only the Faber source emitter and the MIR runner accept it"
+             only the Faber source emitter, the MIR runner and the Cranelift JIT accept it"
         ),
         args: vec![
             DiagnosticArg::new("issue", ISSUE),
@@ -66,3 +66,7 @@ pub fn reject_ledger_type(types: &TypeTable, target: Target) -> Result<(), Codeg
         ],
     })
 }
+
+#[cfg(test)]
+#[path = "ledger_gate_test.rs"]
+mod tests;

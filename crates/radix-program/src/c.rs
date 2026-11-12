@@ -422,9 +422,9 @@ fn emit_unit(
     let output = emitter
         .generate_package_unit(&unit.analysis.hir, &unit.analysis.types, arena)
         .map_err(|error| vec![codegen_diagnostic(error, &unit.path)])?;
-    let code = match (plan.is_entry, host_worker_count) {
-        (true, Some(count)) => radix_module::codegen::c::with_host_worker_count(output.code, count),
-        _ => output.code,
+    let code = match host_worker_count {
+        Some(count) => radix_module::codegen::c::with_host_worker_count(output.code, count),
+        None => output.code,
     };
     Ok((code, output.allocates))
 }
