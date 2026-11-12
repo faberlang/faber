@@ -45,6 +45,29 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source(source)
 }
 
+#[test]
+fn inferred_name_hole_initializer_type_is_resolved() {
+    test_support::assert_accepts("incipit { sit _ ? ← verum }");
+}
+
+#[test]
+fn typed_name_hole_initializers_are_checked_against_the_annotation() {
+    test_support::assert_rejects_with_issue(
+        "incipit { sit numerus ? ← verum }",
+        "initializer_annotation_mismatch",
+    );
+}
+
+#[test]
+fn failable_name_hole_initializer_still_requires_a_handler() {
+    test_support::assert_rejects_with_issue(
+        "functio may_fail() → numerus ⇥ textus { iace \"failed\" }\n\
+         functio discard() → vacuum { sit numerus ? ← may_fail() }\n\
+         incipit { discard() }",
+        "failable_call_requires_handler",
+    );
+}
+
 // ====================================================================// Source-based tests — accept
 // ====================================================================
 #[test]
