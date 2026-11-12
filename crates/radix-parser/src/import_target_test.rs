@@ -28,6 +28,7 @@ impl KeywordPack for EnImportPack {
             "as" => Some("ut"),
             "const" => Some("fixum"),
             "let" => Some("sit"),
+            "rest" => Some("ceteri"),
             _ => None,
         }
     }
@@ -130,6 +131,121 @@ fn specifier_is_copied_verbatim() {
             panic!("one import")
         };
         assert_eq!(result.interner.resolve(decl.path), specifier);
+    }
+}
+
+#[test]
+fn canonical_import_binding_forms_match_the_migration_forms() {
+    let old_module = parse_en("import from \"./sample\" chosen");
+    let new_module = parse_en("import from \"./sample\" let chosen");
+    assert!(old_module.success(), "{:?}", old_module.errors);
+    assert!(new_module.success(), "{:?}", new_module.errors);
+    let old_import = imports(&old_module)[0];
+    let new_import = imports(&new_module)[0];
+    let (
+        ImportKind::Named {
+            name: old_name,
+            alias: old_alias,
+            inferred: old_inferred,
+        },
+        ImportKind::Named {
+            name: new_name,
+            alias: new_alias,
+            inferred: new_inferred,
+        },
+    ) = (&old_import.kind, &new_import.kind)
+    else {
+        panic!("both forms bind one module");
+    };
+    assert_eq!(old_module.interner.resolve(old_name.name), "chosen");
+    assert_eq!(new_module.interner.resolve(new_name.name), "chosen");
+    assert!(old_alias.is_none() && new_alias.is_none());
+    assert!(!old_inferred && !new_inferred);
+
+    let old_members = parse_en("import from \"./sample\" const a, b as c");
+    let new_members = parse_en("import from \"./sample\" let { a, b as c }");
+    assert!(old_members.success(), "{:?}", old_members.errors);
+    assert!(new_members.success(), "{:?}", new_members.errors);
+    let (ImportKind::Selective { members: old }, ImportKind::Selective { members: new }) = (
+        &imports(&old_members)[0].kind,
+        &imports(&new_members)[0].kind,
+    ) else {
+        panic!("both forms bind selective members");
+    };
+    let names = |result: &ParseResult, members: &[radix_syntax::ImportValueBinding]| {
+        members
+            .iter()
+            .map(|member| {
+                (
+                    result.interner.resolve(member.name.name).to_owned(),
+                    member
+                        .alias
+                        .as_ref()
+                        .map(|alias| result.interner.resolve(alias.name).to_owned()),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&old_members, old), names(&new_members, new));
+}
+
+#[test]
+fn canonical_default_import_and_following_binding_declaration_stay_distinct() {
+    let default = parse_en("import from \"./sample\"");
+    assert!(default.success(), "{:?}", default.errors);
+    assert!(matches!(
+        imports(&default)[0].kind,
+        ImportKind::Named { inferred: true, .. }
+    ));
+
+    let source = "import from \"./sample\"\nlet int count ← 1";
+    let result = parse_en(source);
+    assert!(result.success(), "{:?}", result.errors);
+    assert_eq!(result.program.expect("program").statements.len(), 2);
+
+    let source = "import from \"./sample\" let chosen\nmain { }";
+    let result = parse_en(source);
+    assert!(result.success(), "{:?}", result.errors);
+    let [import, _main] = &result.program.as_ref().expect("program").statements[..] else {
+        panic!("expected import and main");
+    };
+    assert!(matches!(
+        &import.kind,
+        StmtKind::Import(ImportDecl {
+            kind: ImportKind::Named {
+                inferred: false,
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn canonical_braced_import_pattern_rejects_empty_rest_and_trailing_comma() {
+    for (source, issue) in [
+        (
+            "import from \"./sample\" let {}",
+            "selective_import_missing_member",
+        ),
+        (
+            "import from \"./sample\" let { a, }",
+            "selective_import_trailing_comma",
+        ),
+        (
+            "import from \"./sample\" let { a, rest rest }",
+            "selective_import_rest_refused",
+        ),
+    ] {
+        let result = parse_en(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| has_arg(error, "issue", issue)),
+            "expected {issue} for {source:?}, got {:?}",
+            result.errors
+        );
     }
 }
 

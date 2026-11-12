@@ -472,6 +472,113 @@ fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
 }
 
 #[test]
+fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-f32-arithmetic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all cells and tensors belong to this run's arena and registry.
+        let status = unsafe {
+            for value in [1.0_f64, 3.0] {
+                push_cell(
+                    arena,
+                    flat,
+                    abi::TAG_FLOAT as i32,
+                    i64::from_ne_bytes(value.to_bits().to_ne_bytes()),
+                );
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_F32, 0, 0, 0);
+            let result = tensor_arithmetic(
+                arena,
+                3,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_FLOAT as i32,
+                i64::from_ne_bytes(3.0_f64.to_bits().to_ne_bytes()),
+                device::DENSE_KIND_F32,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let cells = list_cells(arena, actual);
+            let values: Vec<f64> = cells
+                .into_iter()
+                .map(|(_, bits)| f64::from_bits(bits as u64))
+                .collect();
+            let expected = [f64::from(1.0_f32 / 3.0), 1.0];
+            let kind = with_bridge(arena, |state| {
+                lookup_tensor(arena, state, result).borrow().data.kind()
+            });
+            i32::from(values != expected || kind != Some(DenseKind::F32))
+        };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn floating_result_cells_round_only_f32_and_keep_ieee_values() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        for value in [
+            1.0 / 3.0,
+            0.0,
+            -0.0,
+            f64::from(f32::from_bits(1)),
+            f64::from(f32::from_bits(1)) / 2.0,
+            f64::from(f32::MAX) * 2.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            for kind in [device::DENSE_KIND_F32, device::DENSE_KIND_F64] {
+                let Value::Float(actual) = lift_result_value(arena, kind, Some(value), None) else {
+                    return 1;
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let expected = if kind == device::DENSE_KIND_F32 {
+                    f64::from(value as f32)
+                } else {
+                    value
+                };
+                if actual.to_bits() != expected.to_bits() && !(actual.is_nan() && expected.is_nan())
+                {
+                    return 2;
+                }
+                let tensor = lift_result_tensor(
+                    arena,
+                    vec![Value::Float(actual)],
+                    kind_from_code(arena, kind),
+                    vec![1],
+                );
+                let Some(Value::Float(stored)) = tensor.borrow().value_at(0) else {
+                    return 3;
+                };
+                if stored.to_bits() != expected.to_bits() && !(stored.is_nan() && expected.is_nan())
+                {
+                    return 4;
+                }
+            }
+        }
+        let empty = lift_result_tensor(arena, Vec::new(), DenseKind::F32, vec![0]);
+        i32::from(empty.borrow().data.kind() != Some(DenseKind::F32))
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live arena to this entry.
@@ -533,6 +640,29 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
             let cells = list_cells(arena, actual);
             assert_eq!(f64::from_bits(cells[0].1 as u64), -3.5);
             assert_eq!(f64::from_bits(cells[1].1 as u64), 3.5);
+            let unsigned = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_runner::dense::DenseStorage::U64(vec![u64::MAX]),
+                    vec![1],
+                )
+                .expect("typed unsigned tensor"),
+            ));
+            let unsigned = with_bridge(arena, |state| tensor_handle(state, &unsigned));
+            let result = tensor_arithmetic(
+                arena,
+                6,
+                abi::TAG_TENSOR as i32,
+                unsigned,
+                abi::TAG_INT as i32,
+                2,
+                device::DENSE_KIND_F64,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let bits = u64::from_ne_bytes(list_cells(arena, actual)[0].1.to_ne_bytes());
+            assert_eq!(
+                f64::from_bits(bits),
+                value_as_float(arena, &Value::UInt(u64::MAX)) / 2.0
+            );
             let actual = tensor_flatten(arena, source, abi::TAG_INT as i32);
             assert_eq!(
                 list_cells(arena, actual)
@@ -541,6 +671,94 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
                     .collect::<Vec<_>>(),
                 [-7, 7, i64::MAX]
             );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+/// Literal binary64 oracles cover the half-even boundaries, without consulting the
+/// same conversion helper as the implementation under test.
+#[test]
+fn integer_true_division_rounds_signed_and_unsigned_cells_to_nearest_even() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-division-rounding-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let signed = radix_mir_runner::dense::DenseStorage::I64(vec![
+            i64::MIN,
+            i64::MAX,
+            -9_007_199_254_740_993,
+            -9_007_199_254_740_995,
+            9_007_199_254_740_993,
+            9_007_199_254_740_995,
+        ]);
+        let unsigned = radix_mir_runner::dense::DenseStorage::U64(vec![
+            u64::MAX,
+            9_223_372_036_854_776_831,
+            9_223_372_036_854_776_832,
+            9_223_372_036_854_776_833,
+        ]);
+        for (storage, expected) in [
+            (
+                signed,
+                vec![
+                    -4_611_686_018_427_387_904.0_f64,
+                    4_611_686_018_427_387_904.0,
+                    -4_503_599_627_370_496.0,
+                    -4_503_599_627_370_498.0,
+                    4_503_599_627_370_496.0,
+                    4_503_599_627_370_498.0,
+                ],
+            ),
+            (
+                unsigned,
+                vec![
+                    9_223_372_036_854_775_808.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_387_904.0,
+                    4_611_686_018_427_388_928.0,
+                ],
+            ),
+        ] {
+            let count = i64::try_from(expected.len()).expect("small test tensor");
+            let source = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(storage, vec![count]).expect("typed tensor"),
+            ));
+            let source = with_bridge(arena, |state| tensor_handle(state, &source));
+            for divisor in [2_i64, -2] {
+                // SAFETY: source is registered in this live arena; all ABI tags match.
+                let result = unsafe {
+                    tensor_arithmetic(
+                        arena,
+                        6,
+                        i32::try_from(abi::TAG_TENSOR).expect("tensor tag fits"),
+                        source,
+                        i32::try_from(abi::TAG_INT).expect("integer tag fits"),
+                        divisor,
+                        device::DENSE_KIND_F64,
+                    )
+                };
+                with_bridge(arena, |state| {
+                    let result = lookup_tensor(arena, state, result);
+                    for (index, expected) in expected.iter().enumerate() {
+                        let expected = if divisor < 0 { -*expected } else { *expected };
+                        let Some(Value::Float(actual)) = result.borrow().value_at(index) else {
+                            panic!("division must produce a floating cell");
+                        };
+                        assert_eq!(actual.to_bits(), expected.to_bits(), "cell {index}");
+                    }
+                });
+            }
         }
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         0
@@ -570,6 +788,39 @@ fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
             tensor_float_extremum(0.0, 0.0, maximum).to_bits(),
             0.0_f64.to_bits()
         );
+    }
+}
+
+#[test]
+fn tensor_extrema_keep_nonzero_ties_and_order_adjacent_values() {
+    let values = [
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1.0,
+        -f64::MIN_POSITIVE,
+        -f64::from_bits(1),
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1.0,
+        f64::from_bits(1.0_f64.to_bits() + 1),
+        f64::MAX,
+        f64::INFINITY,
+    ];
+    for &left in &values {
+        for &right in &values {
+            for maximum in [false, true] {
+                let expected = if maximum {
+                    left.max(right)
+                } else {
+                    left.min(right)
+                };
+                assert_eq!(
+                    tensor_float_extremum(left, right, maximum).to_bits(),
+                    expected.to_bits(),
+                    "left={left:?}, right={right:?}, maximum={maximum}"
+                );
+            }
+        }
     }
 }
 

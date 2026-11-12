@@ -428,15 +428,15 @@ impl<'a> ClifCapability<'a> {
             | Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
             | Type::Cursor(element)
-            | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
+            | Type::Queue(element)
+            | Type::Stack(element)
+            | Type::BoundedQueue { element, .. }
+            | Type::BoundedStack { element, .. } => self.type_gap(MirType::semantic(*element)),
             Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::BoundedQueue { .. } | Type::Stack(_) | Type::BoundedStack { .. } => {
-                Some(Gap::Subset("collection value".to_owned()))
-            }
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -582,6 +582,7 @@ impl<'a> ClifCapability<'a> {
             self.types.get(inner),
             Type::Array(_)
                 | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
@@ -801,12 +802,18 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
-                    && crate::lower::numeric_conversion(
+                    && (crate::lower::numeric_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some()
+                        || crate::lower::optional_numeric_conversion(
+                            self.types,
+                            conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id(),
+                        )
+                        .is_some())
         );
         let type_check = matches!(
             intrinsic,
@@ -1614,7 +1621,12 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::ReadAll
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
+                    | MirIntrinsic::Sermo(
+                        MirSermoOp::ViewMeus
+                            | MirSermoOp::ViewTuus
+                            | MirSermoOp::DrainCursor
+                            | MirSermoOp::ReleaseStorage,
+                    )
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {

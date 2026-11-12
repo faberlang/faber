@@ -282,9 +282,10 @@ pub(crate) fn numeric_conversion(
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
-        (Num::Float(_) | Num::Text | Num::Inf, Num::Int(to)) => {
+        (Num::Text | Num::Inf, Num::Int(to)) => {
             to.policy == IntPolicy::Trap && carrier_exact(to)
         }
+        (Num::Float(_), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
             IntPolicy::Wrap | IntPolicy::Saturate => true,
@@ -325,6 +326,25 @@ pub(crate) fn numeric_conversion(
                 if from.width == NumericWidth::U64 && !from.ranged && to.ranged
         );
     supported.then_some(Plan { source, target })
+}
+
+/// A conversion from an optional scalar whose present payload has an ordinary numeric carrier.
+/// Open-data optionals keep their dynamic boxing semantics and are handled by `numeric_conversion`.
+pub(crate) fn optional_numeric_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<(TypeId, Plan)> {
+    let Type::Option(inner) = resolve(table, source) else {
+        return None;
+    };
+    if matches!(
+        resolve(table, *inner),
+        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Valor)
+    ) {
+        return None;
+    }
+    numeric_conversion(table, *inner, target).map(|plan| (*inner, plan))
 }
 
 /// Whether an explicit conversion moves a modular `u64` pattern into an exact unsigned `u64`.
@@ -2713,7 +2733,7 @@ impl FunctionLower<'_, '_> {
                 (self.round_float_width(value, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),
-            (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value),
+            (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value)?,
             (Num::Text, Num::Int(to)) => self.text_to_int(conversion, to, value)?,
             (Num::Int(_) | Num::Float(_) | Num::Bool | Num::Text | Num::Char, Num::Dyn) => {
                 self.box_numeric_scalar(plan, value)?
@@ -3586,7 +3606,7 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         to: IntKind,
         value: Value,
-    ) -> (Value, Option<(Value, Failure)>) {
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         let mode = self.rounding_mode(&conversion.params);
         let rounded = match mode {
             Rounding::Floor => self.builder.ins().floor(value),
@@ -3594,6 +3614,17 @@ impl FunctionLower<'_, '_> {
             Rounding::HalfEven => self.builder.ins().nearest(value),
             Rounding::Trunc => self.builder.ins().trunc(value),
         };
+        if to.policy != IntPolicy::Trap {
+            let integer = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
+            let carrier = IntKind {
+                policy: IntPolicy::Trap,
+                width: NumericWidth::I64,
+                low: i64::MIN,
+                high: i64::MAX,
+                ranged: false,
+            };
+            return self.int_to_int(carrier, to, integer);
+        }
         // The bounds are exact in f64: powers of two and small integers.
         #[allow(clippy::cast_precision_loss)]
         let low = self.builder.ins().f64const(to.low as f64);
@@ -3610,13 +3641,13 @@ impl FunctionLower<'_, '_> {
         // The failure flag owns range/NaN handling. A saturating instruction keeps even rejected
         // payloads defined, so recovery can select a default without a hardware conversion trap.
         let converted = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
-        (
+        Ok((
             converted,
             Some((
                 failed,
                 Failure::Static("fractus to numerus conversion out of range"),
             )),
-        )
+        ))
     }
 
     /// Choose an explicit float-to-integer rounding hint, using truncation when none matches.

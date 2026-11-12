@@ -215,17 +215,17 @@ ut_field ::= 'như' '=' IDENTIFIER
 # [102] omnia_field
 omnia_field ::= 'tất_cả' '=' IDENTIFIER
 # [103] importa_sugar
-importa_sugar ::= 'nhập' ('từ' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
+importa_sugar ::= 'nhập' 'từ' STRING publica? (named_import | wildcard_import | selective_import)? | 'nhập' import_target STRING publica? (named_import | wildcard_import | selective_import)?
 # [104] import_target
 import_target ::= IDENTIFIER
 # [105] publica
 publica ::= 'công_khai'
 # [106] named_import
-named_import ::= IDENTIFIER ('như' IDENTIFIER)?
+named_import ::= 'đặt' IDENTIFIER | IDENTIFIER ('như' IDENTIFIER)?
 # [107] wildcard_import
 wildcard_import ::= '*' 'như' IDENTIFIER
 # [108] selective_import
-selective_import ::= 'hằng' import_value_binding (',' import_value_binding)*
+selective_import ::= 'đặt' object_pattern | 'hằng' import_value_binding (',' import_value_binding)*
 # [109] import_value_binding
 import_value_binding ::= IDENTIFIER ('như' IDENTIFIER)?
 # [110] type_annotation
@@ -1849,39 +1849,30 @@ It is also the **module doc anchor** (D7.3, D7.6): the comment block directly ab
 
 ### Imports
 
-
-Example:
+Canonical source-string imports use the module's path-derived default name or introduce a chosen binding with `đặt`; selective members use the ordinary flat object-pattern shape:
 
 ```fab
-importa ex "hono" Hono
-importa ex "hono" Context
-# No marker: no re-export.
+importa ex "hono" sit Hono
 importa ex "norma:chorda"
 importa { ex = "norma:json/solve", ut = solve_mod }
-importa ex "norma:consolum" consolum
+importa ex "norma:consolum" sit consolum
 # Kernel manifest glob.
-importa ex "faber:*" faber
-importa ex "lodash" * ut _
-# Re-export.
-importa ex "./types" publica User
+importa ex "faber:*" sit faber
 # Selective imports (values and types).
-importa ex "norma:consolum" fixum dic ut output
+importa ex "norma:consolum" sit { dic ut output, funde ut output_bytes }
 ```
+
+`nhập từ "path"` binds the module under its default name; `nhập từ "path" đặt name` chooses the module binding. A name that equals the default may be omitted. The brace form binds exported members into local bindings; an `như` alias changes only the local name. The parser accepts the older unmarked name, `NAME như X`, `* như X`, and `hằng` member-selector tails for one migration window; formatting writes the canonical `đặt` forms.
 
 A record import needs its `từ = "…"` source (`missing_import_source`), and `tất_cả` cannot be combined with `tên` or `như` (`mixed_wildcard_and_named_import`).
 
 The five record field names are reader-pack keywords like the rest of the surface: the `en` reader spells `từ`, `hiển_thị`, `tên`, `như` and `tất_cả` as `from`, `visibility`, `name`, `as` and `all` (`import { from = "norma:text", name = text, as = t }`), and every other pack spells them with its own words. A field word from another locale is `PARSE050 wrong_locale_import_field`, not `unknown_import_field`.
 
-The `privata` import marker was removed (VM-U3); an import without a marker
-does not re-export, and `công_khai` is the re-export marker. Missing named binding
-defaults to the
-last import path segment when it is a valid, non-conflicting identifier. If the
-inferred name is invalid or collides with an existing top-level binding, spell an
-explicit `tên` or `như` binding.
+The `privata` import marker was removed (VM-U3); an import without a marker does not re-export, and `công_khai` is the re-export marker. Missing named binding defaults to the last import path segment when it is a valid, non-conflicting identifier. If the inferred name is invalid or collides with an existing top-level binding, use `đặt` with an explicit module binding.
 
-**Selective imports** create ordinary immutable local bindings: `nhập từ "norma:consolum" hằng dic như output, funde như output_bytes` imports one exported member per `hằng` local. The pre-`như` identifier names an exported member in the imported file; the post-`như` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list. The current parser tolerates one trailing comma after the final member; the canonical spine keeps every comma required.
+**Selective imports** create ordinary immutable local bindings. The pre-`như` identifier names an exported member in the imported file; the post-`như` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list.
 
-`nhập từ "faber:*" faber` is kernel-specific sugar: the glob lives
+`nhập từ "faber:*" đặt faber` is kernel-specific sugar: the glob lives
 inside the import path string and expands the released binary's kernel manifest
 into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not create a runtime aggregate value.
 
