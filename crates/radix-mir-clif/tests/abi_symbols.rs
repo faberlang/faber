@@ -59,3 +59,15 @@ fn every_runtime_export_is_in_the_table() {
         );
     }
 }
+
+#[test]
+fn runtime_import_names_are_unique() {
+    let mut names = BTreeSet::new();
+    for symbol in RUNTIME_SYMBOLS {
+        assert!(
+            names.insert(symbol.name),
+            "duplicate import {}",
+            symbol.name
+        );
+    }
+}

@@ -147,6 +147,14 @@ impl FunctionLower<'_, '_> {
         narrow: i64,
         dynamic: bool,
     ) -> Lowered<Value> {
+        if self
+            .operand_type(operand)
+            .is_ok_and(|ty| self.state.is_sermo_handle(ty))
+        {
+            return self
+                .call_runtime(&abi::SERMO_TEXT, &[value])?
+                .ok_or_else(|| Decline::new("sermo display result"));
+        }
         if let Ok(ty) = self.operand_type(operand)
             && matches!(
                 resolve(self.state.input.types, ty.semantic_id()),
@@ -276,6 +284,16 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_wide(argument)?;
         self.refuse_nested_tuple_display(argument)?;
         let dynamic = self.dynamic_display(argument);
+        if self
+            .operand_type(argument)
+            .is_ok_and(|ty| self.state.is_sermo_handle(ty))
+        {
+            let text = self
+                .call_runtime(&abi::SERMO_TEXT, &[value])?
+                .ok_or_else(|| Decline::new("sermo display result"))?;
+            self.call_runtime(&abi::PRINT_TEXT, &[stream, text])?;
+            return Ok(());
+        }
         match rep {
             Rep::Int if self.is_wide(value) => self.print_wide(stream, value)?,
             Rep::Int if self.u64_sized_operand(argument) => {
@@ -325,6 +343,18 @@ impl FunctionLower<'_, '_> {
                         bits,
                     ],
                 );
+            }
+            Rep::Tuple => {
+                if !self.operand_type(argument).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Tuple(_)
+                    )
+                }) {
+                    return Err(Decline::new("tuple print"));
+                }
+                let dynamic = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::PRINT_TUPLE, &[stream, value, dynamic])?;
             }
             Rep::List | Rep::Tensor => {
                 // Tensor output has the same flat row-major display as a list. The barrier
@@ -403,18 +433,6 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::Func => return Err(Decline::new("function value print")),
-            Rep::Tuple => {
-                if !self.operand_type(argument).is_ok_and(|ty| {
-                    matches!(
-                        resolve(self.state.input.types, ty.semantic_id()),
-                        Type::Tuple(_)
-                    )
-                }) {
-                    return Err(Decline::new("tuple print"));
-                }
-                let dynamic = self.builder.ins().iconst(types::I32, i64::from(dynamic));
-                self.call_runtime(&abi::PRINT_TUPLE, &[stream, value, dynamic])?;
-            }
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())

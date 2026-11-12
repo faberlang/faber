@@ -1175,6 +1175,12 @@ pub const DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(I32),
 };
+/// Exact decimal/binary64 order: -1, 0, 1, or 2 for unordered NaN.
+pub const DEC_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_float_compare",
+    params: &[Ptr, F64],
+    ret: Some(I32),
+};
 /// A decimal rounded half-even to a scale-8 `d64` slot, or null if its scaled
 /// carrier does not fit `i64`. Does not set [`PARSE_STATUS`]; a failed implicit
 /// store is reported separately through [`DEC_TRAP_STORE`].
@@ -1574,6 +1580,12 @@ pub const SERMO_SET_OPENER_VALOR: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: None,
 };
+/// Render a conversation's route without materializing it.
+pub const SERMO_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_text",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// Materialize a conversation as a `number`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_I64: RuntimeSymbol = RuntimeSymbol {
@@ -1746,6 +1758,13 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// Checked rank-one projection (handle, index) -> element carrier bits.
+    /// The embedder reads the cell directly, without allocating a coordinate list.
+    pub const TENSOR_GET_RANK1: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_rank1",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
     /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
     /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
@@ -1781,6 +1800,24 @@ pub mod device {
         name: "__faber_clif_v1_tensor_reshape",
         params: &[I64, Ptr],
         ret: Some(I64),
+    };
+    /// Embedder-only zero-copy broadcast view: (handle, shape list) -> handle.
+    pub const TENSOR_EXPAND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_expand",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
+    pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_transpose",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only integer tensor mean, accumulated in the runner's binary64 order.
+    pub const TENSOR_MEAN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_mean",
+        params: &[I64],
+        ret: Some(F64),
     };
     /// Embedder-only logical materialization into fresh storage: (handle) -> handle.
     pub const TENSOR_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
@@ -2062,6 +2099,8 @@ pub mod device {
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
             TENSOR_RESHAPE.name,
+            TENSOR_EXPAND.name,
+            TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
@@ -2154,6 +2193,19 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
     })
 }
 
+/// Enter a host function, enforcing the run-local call depth limit.
+pub const CALL_ENTER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_enter",
+    params: &[],
+    ret: None,
+};
+/// Leave a host function on either normal or recoverable error return.
+pub const CALL_LEAVE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_leave",
+    params: &[],
+    ret: None,
+};
+
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
 /// Lowering declares only the symbols it uses, not this whole slice. Catalogue order is
@@ -2163,6 +2215,8 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
 /// The [`device`] bridge symbols are deliberately absent: no `runtime/clif` export
 /// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
+    CALL_ENTER,
+    CALL_LEAVE,
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
@@ -2237,7 +2291,6 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REMOVE_LAST,
     LIST_REVERSE_IN_PLACE,
     TEXT_INDEX_OPT,
-    MAP_EQ,
     LEDGER_EQ,
     MAP_HAS,
     MAP_REMOVE,
@@ -2314,6 +2367,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SUM_DEC,
     DEC_NEG,
     DEC_COMPARE,
+    DEC_FLOAT_COMPARE,
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,
@@ -2364,6 +2418,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INF,
     FORMAT_INS,
     SERMO_OPEN,
+    SERMO_TEXT,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,

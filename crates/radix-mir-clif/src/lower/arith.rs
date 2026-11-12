@@ -138,6 +138,11 @@ impl FunctionLower<'_, '_> {
         let value = match rep {
             Rep::Dec => return Ok(value),
             Rep::Int => self.narrow(value)?,
+            Rep::Float => {
+                return self
+                    .call_runtime(&abi::DEC_FROM_FLOAT, &[value])?
+                    .ok_or_else(|| Decline::new("decimal operand result"));
+            }
             _ => return Err(Decline::new("decimal and non-decimal operands")),
         };
         let symbol = if carrier {
@@ -307,6 +312,29 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mod => Some(4),
             _ => None,
         };
+        if arithmetic.is_none()
+            && matches!(
+                (lhs.1, rhs.1),
+                (Rep::Dec, Rep::Float) | (Rep::Float, Rep::Dec)
+            )
+        {
+            let (decimal, float, flipped) = if lhs.1 == Rep::Dec {
+                (lhs.0, rhs.0, false)
+            } else {
+                (rhs.0, lhs.0, true)
+            };
+            let order = self
+                .call_runtime(&abi::DEC_FLOAT_COMPARE, &[decimal, float])?
+                .ok_or_else(|| Decline::new("decimal float comparison result"))?;
+            let op = match (op, flipped) {
+                (MirBinOp::Lt, true) => MirBinOp::Gt,
+                (MirBinOp::Gt, true) => MirBinOp::Lt,
+                (MirBinOp::LtEq, true) => MirBinOp::GtEq,
+                (MirBinOp::GtEq, true) => MirBinOp::LtEq,
+                (other, _) => other,
+            };
+            return self.numeric_comparison_result(op, order);
+        }
         let a = self.decimal_operand(lhs.0, lhs.1, arithmetic.is_some())?;
         let b = self.decimal_operand(rhs.0, rhs.1, arithmetic.is_some())?;
         if let Some(code) = arithmetic {
@@ -355,6 +383,11 @@ impl FunctionLower<'_, '_> {
         let order = self
             .call_runtime(&abi::INT_FLOAT_COMPARE, &[int, float])?
             .ok_or_else(|| Decline::new("comparison result"))?;
+        self.numeric_comparison_result(op, order)
+    }
+
+    /// Compare an exact runtime order; unordered (2) is unequal and orders nowhere.
+    fn numeric_comparison_result(&mut self, op: MirBinOp, order: Value) -> Lowered<(Value, Rep)> {
         let at = |this: &mut Self, cc: IntCC, value: i64| {
             let value = this.builder.ins().iconst(types::I32, value);
             this.builder.ins().icmp(cc, order, value)
@@ -432,7 +465,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, "modulus division failed")?;
         Ok(if remainder {
             self.builder.ins().urem(a, b)
         } else {
@@ -498,8 +531,12 @@ impl FunctionLower<'_, '_> {
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
                     // Divide reduced representatives first; only then reduce the result (`-128 /
                     // -1` wraps).
-                    MirBinOp::Div => self.floor_div(a, b, false)?,
-                    MirBinOp::Mod => self.floor_div(a, b, true)?,
+                    MirBinOp::Div | MirBinOp::Mod => self.floor_div_message(
+                        a,
+                        b,
+                        *op == MirBinOp::Mod,
+                        "modulus division failed",
+                    )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
                     MirBinOp::BitXor => self.builder.ins().bxor(a, b),
@@ -1257,9 +1294,19 @@ impl FunctionLower<'_, '_> {
     /// Guard zero, substitute safe divisor for -1, then adjust to floor. Guarded negation checks
     /// `MIN / -1` even for remainder.
     pub(super) fn floor_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        self.floor_div_message(a, b, remainder, "numerus division failed")
+    }
+
+    fn floor_div_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, message)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         let one = self.builder.ins().iconst(types::I64, 1);

@@ -9,6 +9,13 @@ use super::{
 };
 
 impl FunctionLower<'_, '_> {
+    /// Close all run-local function bookkeeping on every returning path.
+    pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
+        self.leave_tensor_roots()?;
+        self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
+        Ok(())
+    }
+
     /// Cells/environments override carriers; exact integer temps use `i128`.
     pub(super) fn declare_function_slots(
         &mut self,

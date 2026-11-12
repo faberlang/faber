@@ -889,6 +889,7 @@ impl FunctionLower<'_, '_> {
         self.builder.append_block_params_for_function_params(entry);
         self.builder.switch_to_block(entry);
         self.arena = Some(self.builder.block_params(entry)[0]);
+        self.call_runtime(&abi::CALL_ENTER, &[])?;
 
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;
@@ -1181,7 +1182,7 @@ impl FunctionLower<'_, '_> {
         }
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
             }
@@ -1205,7 +1206,7 @@ impl FunctionLower<'_, '_> {
                 if self.error_rep.is_some() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
@@ -1226,7 +1227,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(payload);
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
