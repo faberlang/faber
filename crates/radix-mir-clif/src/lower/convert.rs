@@ -282,9 +282,7 @@ pub(crate) fn numeric_conversion(
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
-        (Num::Text | Num::Inf, Num::Int(to)) => {
-            to.policy == IntPolicy::Trap && carrier_exact(to)
-        }
+        (Num::Text | Num::Inf, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Float(_), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),

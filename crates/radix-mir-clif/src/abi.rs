@@ -2254,7 +2254,6 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REMOVE_LAST,
     LIST_REVERSE_IN_PLACE,
     TEXT_INDEX_OPT,
-    MAP_EQ,
     LEDGER_EQ,
     MAP_HAS,
     MAP_REMOVE,
