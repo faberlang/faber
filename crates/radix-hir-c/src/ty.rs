@@ -676,7 +676,7 @@ fn map_elem(ty: Ty) -> Option<Elem> {
 ///
 /// The ID and all referents must belong to `types`, with terminating wrapper
 /// chains. Aliases and copy wrappers are transparent; noncopy references retain
-/// only already-pointer-based list/genus/text forms, including optional genera.
+/// only already-shared list/genus/text/tensor forms, including optional genera.
 /// Scalar parameter references have a separate path through `classify_ref`.
 /// Collection payloads and function signatures are recursively checked, but genus
 /// declarations are not looked up. Bounded list/text capacities do not change the
@@ -706,7 +706,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Opt(Inner::Genus(_))
             | Ty::Text
             | Ty::Regex
-            | Ty::Match) => Ok(shared),
+            | Ty::Match
+            | Ty::Tensor(_)) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
         Type::Primitive(Primitive::Littera) => Ok(Ty::Char),
@@ -923,7 +924,7 @@ fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, Codege
 /// Determine whether a parameter needs a pointer to the caller's stored cell.
 ///
 /// `Some(class)` describes the pointee, not the C pointer itself. `None` means an
-/// ordinary/copy parameter, or a list/text/genus reference (including optional
+/// ordinary/copy parameter, or a list/text/genus/tensor reference (including optional
 /// genera) whose existing pointer already supplies its representation. Alias
 /// wrappers are followed recursively.
 /// This does not verify that a call supplies the required access marker, or request
@@ -940,9 +941,12 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text | Ty::Regex => {
-                Ok(None)
-            }
+            Ty::List(_)
+            | Ty::Tensor(_)
+            | Ty::Genus(_)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Text
+            | Ty::Regex => Ok(None),
             class => Ok(Some(class)),
         },
         _ => Ok(None),

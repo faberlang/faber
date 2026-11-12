@@ -243,6 +243,7 @@ fn c_recipe(runtime: PathBuf) -> SuiteTarget {
         "-Wextra",
         "-Werror",
         "-Wno-unused-variable",
+        "-pthread",
         "-fsanitize=undefined,address",
         "-fno-sanitize-recover=all",
         "-I",
