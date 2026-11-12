@@ -2650,6 +2650,33 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store(
     exit_trap(&message, TrapKind::ProgramLogic)
 }
 
+/// End the run with a trapping float store diagnostic and the program-logic exit code.
+///
+/// # Safety
+///
+/// `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_float_store(
+    _arena: *const Arena,
+    value: f64,
+    suffix: *const u8,
+    length: i64,
+) -> ! {
+    flush();
+    let length = usize::try_from(length).unwrap_or(0);
+    let bytes = if suffix.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(suffix, length) }
+    };
+    let message = format!(
+        "{}{}",
+        display_fractus(value),
+        String::from_utf8_lossy(bytes)
+    );
+    exit_trap(&message, TrapKind::ProgramLogic)
+}
+
 /// [`__faber_clif_v1_trap_store`] for an exact intermediate beyond the 64-bit
 /// carrier.
 ///
@@ -2708,6 +2735,37 @@ pub unsafe extern "C" fn __faber_clif_v1_parse_int(
             } else {
                 (2, 0)
             }
+        }
+    };
+    PARSE_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
+    value
+}
+
+/// Parse an unsigned 64-bit integer in `radix`, retaining its exact bit pattern.
+///
+/// # Safety
+///
+/// `text` is a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_parse_u64(
+    _arena: *const Arena,
+    text: *const u8,
+    radix: i32,
+) -> i64 {
+    let source = text_str(unsafe { text_bytes(text) });
+    let radix = u32::try_from(radix).unwrap_or(10);
+    let unsigned = source.strip_prefix('+').unwrap_or(&source);
+    let negative = unsigned.strip_prefix('-');
+    let digits = negative.unwrap_or(unsigned);
+    let valid = !digits.is_empty() && digits.chars().all(|digit| digit.is_digit(radix));
+    let (status, value) = if !valid {
+        (1, 0)
+    } else if negative.is_some() {
+        (2, 0)
+    } else {
+        match u64::from_str_radix(digits, radix) {
+            Ok(parsed) => (0, i64::from_ne_bytes(parsed.to_ne_bytes())),
+            Err(_) => (2, 0),
         }
     };
     PARSE_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
@@ -3761,7 +3819,83 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
     list_new_from(arena, &items)
 }
 
-/// Convert a single open-data scalar to an element carrier selected by `kind`.
+/// A scalar integer stored directly or inside an open-data box.
+///
+/// # Safety
+///
+/// When `tag` is `TAG_OPT`, `bits` is null or a live `Present` handle.
+unsafe fn dynamic_integer(tag: i32, bits: i64) -> Option<i64> {
+    match tag {
+        TAG_INT => Some(bits),
+        TAG_OPT => unsafe { (bits as *const Present).as_ref() }
+            .filter(|present| present.tag == TAG_INT)
+            .map(|present| present.bits),
+        _ => None,
+    }
+}
+
+/// Convert boxed integers in a list and use the fallback list's same-index cell on mismatch.
+///
+/// # Safety
+///
+/// Both handles are live runtime lists.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_list_int_default(
+    arena: *const Arena,
+    source: *const List,
+    fallback: *const List,
+) -> *mut List {
+    let source = unsafe { list_ref(source) };
+    let fallback = unsafe { list_ref(fallback) };
+    let converted = source
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, &(tag, bits))| {
+            let value = unsafe { dynamic_integer(tag, bits) }
+                .or_else(|| fallback.items.get(index).map(|(_, value)| value))
+                .unwrap_or(0);
+            (TAG_INT, value)
+        })
+        .collect::<Vec<_>>();
+    list_new_from(arena, &converted)
+}
+
+/// Convert boxed integers in a map and use fallback values with the same key on mismatch.
+///
+/// # Safety
+///
+/// Both handles are live runtime maps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
+    arena: *const Arena,
+    source: *const Map,
+    fallback: *const Map,
+) -> *mut Map {
+    let source = unsafe { &*source };
+    let fallback = unsafe { &*fallback };
+    let mut converted = Map {
+        set: false,
+        entries: ArenaBuf::new(),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    };
+    for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
+        let default = map_find(fallback, key_tag, key_bits)
+            .map(|position| fallback.entries[position])
+            .map_or(0, |(_, _, tag, bits)| if tag == TAG_INT { bits } else { 0 });
+        let value = unsafe { dynamic_integer(value_tag, value_bits) }.unwrap_or(default);
+        let position = converted.entries.len();
+        converted
+            .entries
+            .push(arena, (key_tag, key_bits, TAG_INT, value));
+        map_index_insert(arena, &mut converted, position);
+    }
+    arena.put(converted)
+}
+
+/// A single open-data scalar to an element carrier selected by `kind`.
 fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (0, TAG_INT) => Some((TAG_INT, bits)),

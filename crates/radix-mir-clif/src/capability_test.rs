@@ -215,13 +215,29 @@ fn gaps_keep_storage_order() {
 
     let verdict = classify_with_types(&program, &types);
     let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 2, "two gaps expected: {gaps:?}");
     assert_eq!(
-        gaps[0].shape(),
-        "collection value",
-        "param walks before local"
+        gaps.len(),
+        1,
+        "one unsupported collection expected: {gaps:?}"
     );
-    assert_eq!(gaps[1].shape(), "policy float value");
+    assert_eq!(gaps[0].shape(), "collection value");
+    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+
+    let policy_program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(1, policy)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(
+        classify_with_types(&policy_program, &types).is_capable(),
+        "policy floats use the CLIF float carrier"
+    );
 }
 
 #[test]

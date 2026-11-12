@@ -10,6 +10,28 @@ use super::{
 };
 
 impl FunctionLower<'_, '_> {
+    /// Convert an unbounded integer index to the runtime's signed index carrier.
+    pub(super) fn integer_index(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
+        match rep {
+            Rep::Int => Ok(value),
+            Rep::Inf => {
+                let low = self.builder.ins().iconst(types::I64, i64::MIN);
+                let high = self.builder.ins().iconst(types::I64, i64::MAX);
+                let index = self
+                    .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+                    .ok_or_else(|| Decline::new("inf index result"))?;
+                let status = self
+                    .call_runtime(&abi::PARSE_STATUS, &[])?
+                    .ok_or_else(|| Decline::new("inf index status"))?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                self.trap_if(failed, "integer index out of range")?;
+                Ok(index)
+            }
+            other => Err(Decline::new(format!("list index representation {other:?}"))),
+        }
+    }
+
     /// Fit typed elements, retaining bits patterns and float rounding.
     pub(super) fn element_operand(
         &mut self,
@@ -103,6 +125,7 @@ impl FunctionLower<'_, '_> {
         if matches!(
             resolve(self.state.input.types, ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
+                | Type::PolicyFloat(_, NumericWidth::BF16)
         ) {
             self.round_bf16(value)
         } else if rounds_f32(self.state.input.types, ty) {

@@ -407,6 +407,7 @@ impl<'a> ClifCapability<'a> {
             | Type::Enum(_)
             | Type::Interface(_) => None,
             Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
+            Type::PolicyFloat(_, width) if width.is_float() => None,
             Type::SizedNumeric(..) => Some(Gap::Subset("sized numeric value".to_owned())),
             Type::PolicyFloat(..) => Some(Gap::Subset("policy float value".to_owned())),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
@@ -691,7 +692,8 @@ impl<'a> ClifCapability<'a> {
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     matches!(
                         self.types.get(self.resolve_alias(*element)),
-                        Type::Primitive(Primitive::Textus) | Type::Bits(BitsWidth::B8)
+                        Type::Primitive(Primitive::Textus | Primitive::Numerus)
+                            | Type::Bits(BitsWidth::B8)
                     )
                 }
                 _ => false,
@@ -763,6 +765,41 @@ impl<'a> ClifCapability<'a> {
         scalar || open
     }
 
+    /// A collection-to-collection conversion whose `valor` elements use per-element defaults.
+    fn dynamic_collection_default(&self, conversion: &MirConversion) -> bool {
+        if conversion.store.is_some() || conversion.recovery.is_none() {
+            return false;
+        }
+        match (
+            self.types
+                .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+            self.types
+                .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+        ) {
+            (Type::Array(from), Type::Array(to)) => {
+                matches!(
+                    self.types.get(self.resolve_alias(*from)),
+                    Type::Primitive(Primitive::Valor)
+                ) && matches!(
+                    self.types.get(self.resolve_alias(*to)),
+                    Type::Primitive(Primitive::Numerus)
+                )
+            }
+            (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
+                self.types.equals(*from_key, *to_key)
+                    && matches!(
+                        self.types.get(self.resolve_alias(*from_value)),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(*to_value)),
+                        Type::Primitive(Primitive::Numerus)
+                    )
+            }
+            _ => false,
+        }
+    }
+
     /// Admit known conversion families, reusing lowering predicates for representation decisions.
     /// Store conversions are handled separately by the runtime-call visitor.
     fn supported_scalar_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
@@ -794,12 +831,26 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
-                    && crate::lower::numeric_conversion(
+                    && (crate::lower::numeric_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some()
+                        || matches!(
+                            self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                            Type::Option(inner)
+                                if crate::lower::numeric_conversion(
+                                    self.types,
+                                    *inner,
+                                    conversion.target_ty.semantic_id(),
+                                )
+                                .is_some()
+                        ))
+        );
+        let dynamic_collection = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion) if self.dynamic_collection_default(conversion)
         );
         let type_check = matches!(
             intrinsic,
@@ -838,6 +889,7 @@ impl<'a> ClifCapability<'a> {
         renders_text
             || sermo_materialization
             || numeric
+            || dynamic_collection
             || sequence
             || type_check
             || set_to_list
@@ -1355,12 +1407,19 @@ impl MirVisitor for ClifCapability<'_> {
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
                 Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
-            )) || (conversion.recovery.is_none()
-                && crate::lower::bytes_u64_read(
-                    self.types,
-                    conversion.source_ty.semantic_id(),
-                    conversion.target_ty.semantic_id(),
-                )))
+            )) || crate::lower::bytes_u64_read(
+                self.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ) || (matches!(
+                self.types
+                    .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            ) && matches!(
+                self.types
+                    .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+            )))
         {
             if !self.bit_pattern_ok {
                 self.record(Gap::Subset("b64 to u64 conversion".to_owned()));
