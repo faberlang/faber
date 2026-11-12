@@ -370,6 +370,18 @@ fn decimals_convert_with_integers_floats_and_texts() {
 }
 
 #[test]
+fn infinite_integer_ascii_radix_pack_is_admitted() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(17));
+    let ascii = f.types.intern(Type::BoundedAscii { capacity });
+    assert_eq!(
+        sequence_conversion(&f.types, inf, ascii),
+        Some(Seq::Pack { capacity: 17 })
+    );
+}
+
+#[test]
 fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let mut f = Fixture::new();
     let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
@@ -380,7 +392,9 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let text = f.primitive(Primitive::Textus);
     let float = f.primitive(Primitive::Fractus);
     assert!(f.supported(int, inf));
+    assert!(f.supported(u64_, inf));
     assert!(f.supported(inf, u8_));
+    assert!(f.supported(inf, float));
     assert!(f.supported(inf, value));
     assert!(f.supported(value, inf));
     assert!(f.supported(int, value));

@@ -302,6 +302,48 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
 }
 
 #[test]
+fn inf_shift_float_decimal_compare_and_radix_pack_match_exact_values() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let one = integer("1");
+    let count = integer("64");
+    let shifted = unsafe { inf::__faber_clif_v1_inf_shift(arena, one, count, 0) };
+    assert_eq!(unsafe { inf::text(shifted) }, "18446744073709551616");
+    let packed = unsafe { inf::__faber_clif_v1_inf_pack(arena, shifted, 17, 16) };
+    assert_eq!(unsafe { text_str(text_bytes(packed)) }, "10000000000000000");
+
+    let decimal = unsafe { dec::__faber_clif_v1_dec_from_text(arena, text_new(arena, b"1.5")) };
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("1"), decimal) },
+        -1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("2"), decimal) },
+        1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float(arena, integer("7"), 0) },
+        7.0
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float_compare(arena, integer("1"), 1.5) },
+        -1
+    );
+    assert_eq!(
+        unsafe {
+            inf::__faber_clif_v1_inf_float_compare(
+                arena,
+                integer("9007199254740993"),
+                9_007_199_254_740_992.0,
+            )
+        },
+        1
+    );
+}
+
+#[test]
 fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
     let arena = crate::test_arena_ptr();
     for (digits, tag) in [

@@ -172,6 +172,16 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let a = self.inf_operand(lhs.0, lhs.1)?;
         let b = self.inf_operand(rhs.0, rhs.1)?;
+        if matches!(op, MirBinOp::Shl | MirBinOp::Shr) {
+            let direction = self
+                .builder
+                .ins()
+                .iconst(types::I32, i64::from(op == MirBinOp::Shr));
+            let result = self
+                .call_runtime(&abi::INF_SHIFT, &[a, b, direction])?
+                .ok_or_else(|| Decline::new("inf shift result"))?;
+            return Ok((result, Rep::Inf));
+        }
         let arithmetic = match op {
             MirBinOp::Add => Some(0),
             MirBinOp::Sub => Some(1),
@@ -201,6 +211,85 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("inf comparison result"))?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Compare an unbounded integer and a decimal without joining either operand at `d64`.
+    pub(super) fn inf_dec_compare(
+        &mut self,
+        op: MirBinOp,
+        lhs: (Value, Rep),
+        rhs: (Value, Rep),
+    ) -> Lowered<(Value, Rep)> {
+        let (integer, decimal, reversed) = if lhs.1 == Rep::Inf {
+            (lhs.0, rhs.0, false)
+        } else {
+            (rhs.0, lhs.0, true)
+        };
+        let mut order = self
+            .call_runtime(&abi::INF_DEC_COMPARE, &[integer, decimal])?
+            .ok_or_else(|| Decline::new("inf decimal comparison result"))?;
+        if reversed {
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            order = self.builder.ins().isub(zero, order);
+        }
+        let cc = match op {
+            MirBinOp::Eq => IntCC::Equal,
+            MirBinOp::NotEq => IntCC::NotEqual,
+            MirBinOp::Lt => IntCC::SignedLessThan,
+            MirBinOp::Gt => IntCC::SignedGreaterThan,
+            MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
+            MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
+            _ => return Err(Decline::new("inf decimal operation")),
+        };
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Compare an inf and a float without rounding the integer to the float carrier.
+    pub(super) fn inf_float_compare(
+        &mut self,
+        op: MirBinOp,
+        lhs: (Value, Rep),
+        rhs: (Value, Rep),
+    ) -> Lowered<(Value, Rep)> {
+        let (integer, float, reversed) = if lhs.1 == Rep::Inf {
+            (lhs.0, rhs.0, false)
+        } else {
+            (rhs.0, lhs.0, true)
+        };
+        let mut order = self
+            .call_runtime(&abi::INF_FLOAT_COMPARE, &[integer, float])?
+            .ok_or_else(|| Decline::new("inf float comparison result"))?;
+        let unordered = self.builder.ins().iconst(types::I32, 2);
+        if reversed {
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let reverse = self.builder.ins().isub(zero, order);
+            let is_unordered = self.builder.ins().icmp(IntCC::Equal, order, unordered);
+            order = self.builder.ins().select(is_unordered, order, reverse);
+        }
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let minus_one = self.builder.ins().iconst(types::I32, -1);
+        let plus_one = self.builder.ins().iconst(types::I32, 1);
+        let result = match op {
+            MirBinOp::Eq => self.builder.ins().icmp(IntCC::Equal, order, zero),
+            MirBinOp::NotEq => self.builder.ins().icmp(IntCC::NotEqual, order, zero),
+            MirBinOp::Lt => self.builder.ins().icmp(IntCC::Equal, order, minus_one),
+            MirBinOp::Gt => self.builder.ins().icmp(IntCC::Equal, order, plus_one),
+            MirBinOp::LtEq => self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThanOrEqual, order, zero),
+            MirBinOp::GtEq => {
+                let at_least =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, order, zero);
+                let ordered = self.builder.ins().icmp(IntCC::NotEqual, order, unordered);
+                self.builder.ins().band(at_least, ordered)
+            }
+            _ => return Err(Decline::new("inf float operation")),
+        };
+        Ok((result, Rep::Bool))
     }
 
     /// Decimal arithmetic uses scale-8 integer operands, comparisons whole integers.
@@ -579,6 +668,33 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
+        if matches!((a_rep, b_rep), (Rep::Inf, Rep::Dec) | (Rep::Dec, Rep::Inf))
+            && matches!(
+                op,
+                MirBinOp::Eq
+                    | MirBinOp::NotEq
+                    | MirBinOp::Lt
+                    | MirBinOp::Gt
+                    | MirBinOp::LtEq
+                    | MirBinOp::GtEq
+            )
+        {
+            return self.inf_dec_compare(op, (a, a_rep), (b, b_rep));
+        }
+        if matches!(
+            (a_rep, b_rep),
+            (Rep::Inf, Rep::Float) | (Rep::Float, Rep::Inf)
+        ) && matches!(
+            op,
+            MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::Gt
+                | MirBinOp::LtEq
+                | MirBinOp::GtEq
+        ) {
+            return self.inf_float_compare(op, (a, a_rep), (b, b_rep));
+        }
         if (a_rep == Rep::Dec || b_rep == Rep::Dec || result == Rep::Dec)
             && op != MirBinOp::Coalesce
             && a_rep != Rep::Opt
