@@ -187,11 +187,11 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
-/// Eager collection is safe for a non-failing producer with no host effects, nested cursor pulls,
-/// or unconditional loop. Such streams can use the collector ABI; general cursor iteration must
-/// retain producer/consumer suspension.
+/// Eager collection is safe only for a non-failing, effect-free producer whose control-flow
+/// graph is acyclic. The collector ABI drains the generator before the consumer runs, so a
+/// possible cycle or producer effect would change laziness, termination, or interleaving.
 fn generator_can_be_materialized(function: &MirFunction) -> bool {
-    if !function.is_generator || function.error_ty.is_some() {
+    if !function.is_generator || function.is_async || function.error_ty.is_some() {
         return false;
     }
     for block in &function.blocks {
@@ -213,20 +213,76 @@ fn generator_can_be_materialized(function: &MirFunction) -> bool {
                 _ => {}
             }
         }
-        if matches!(
-            &block.terminator.kind,
+    }
+    fn successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBlockId>> {
+        Some(match kind {
+            MirTerminatorKind::Return(_) => Vec::new(),
+            MirTerminatorKind::Goto(target) => vec![*target],
             MirTerminatorKind::Branch {
-                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block,
+                else_block,
                 ..
-            } | MirTerminatorKind::TryCall { .. }
-                | MirTerminatorKind::ReturnError(_)
-                | MirTerminatorKind::Unreachable
-        ) {
+            } => vec![*then_block, *else_block],
+            MirTerminatorKind::Switch { cases, default, .. } => cases
+                .iter()
+                .map(|case| case.target)
+                .chain(std::iter::once(*default))
+                .collect(),
+            MirTerminatorKind::ReturnError(_)
+            | MirTerminatorKind::ReturnThread
+            | MirTerminatorKind::TryCall { .. }
+            | MirTerminatorKind::Unreachable => return None,
+        })
+    }
+    fn visit(
+        function: &MirFunction,
+        id: radix_mir::MirBlockId,
+        active: &mut FxHashSet<radix_mir::MirBlockId>,
+        done: &mut FxHashSet<radix_mir::MirBlockId>,
+    ) -> bool {
+        if done.contains(&id) {
+            return true;
+        }
+        if !active.insert(id) {
             return false;
         }
+        let Some(block) = function.block_by_id(id) else {
+            return false;
+        };
+        let Some(next) = successors(&block.terminator.kind) else {
+            return false;
+        };
+        if !next
+            .into_iter()
+            .all(|target| visit(function, target, active, done))
+        {
+            return false;
+        }
+        active.remove(&id);
+        done.insert(id);
+        true
     }
-    true
+    let mut active = FxHashSet::default();
+    let mut done = FxHashSet::default();
+    function
+        .blocks
+        .iter()
+        .all(|block| visit(function, block.id, &mut active, &mut done))
 }
+
+/// A source identity is materializable only when it resolves to one safe generator body.
+#[must_use]
+pub(crate) fn finite_pure_generator_source(program: &MirProgram, source: DefId) -> bool {
+    let mut matches = program
+        .functions
+        .iter()
+        .filter(|function| function.source == Some(source));
+    let Some(function) = matches.next() else {
+        return false;
+    };
+    matches.next().is_none() && generator_can_be_materialized(function)
+}
+
 
 /// Collect static reachability edges: direct calls, function constants and cursor producers.
 ///
@@ -469,8 +525,11 @@ impl<'a> ClifCapability<'a> {
         self.eager_generators = program
             .functions
             .iter()
-            .filter(|function| generator_can_be_materialized(function))
-            .filter_map(|function| function.source)
+            .filter_map(|function| {
+                function
+                    .source
+                    .filter(|source| finite_pure_generator_source(program, *source))
+            })
             .collect();
         self.sermo_handles = sermo_handle_types(program);
         self.host_tensors = Self::host_tensor_types(self.types, program);

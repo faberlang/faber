@@ -1272,6 +1272,14 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
             MirIntrinsic::Cede => self.runtime_cede(destination, call),
             MirIntrinsic::CursorStream(stream) => {
+                if stream.stepped
+                    && !crate::capability::finite_pure_generator_source(
+                        self.state.input.program,
+                        stream.callee,
+                    )
+                {
+                    return Err(Decline::new("stepped cursor stream"));
+                }
                 let Some(destination) = destination else {
                     return Err(Decline::new("cursor stream without destination"));
                 };

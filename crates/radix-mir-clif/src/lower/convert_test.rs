@@ -391,6 +391,18 @@ fn trapping_policy_float_conversion_uses_recovery_after_non_finite_rounding() {
 }
 
 #[test]
+fn finite_cursor_materialization_copies_into_a_list() {
+    let mut f = Fixture::new();
+    let element = f.primitive(Primitive::Numerus);
+    let cursor = f.types.intern(Type::Cursor(element));
+    let list = f.types.array(element);
+    assert_eq!(
+        sequence_conversion(&f.types, cursor, list),
+        Some(Seq::Copy { capacity: None })
+    );
+}
+
+#[test]
 fn integer_lists_widen_by_copy_only_when_every_value_fits() {
     let mut f = Fixture::new();
     let int = f.primitive(Primitive::Numerus);

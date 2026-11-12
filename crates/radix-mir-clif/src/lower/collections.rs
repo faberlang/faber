@@ -3170,7 +3170,7 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Bool)
     }
 
-    /// Lower the unary floating tensor square/cube root through the arithmetic bridge.
+    /// Lower unary floating tensor square/cube root through the arithmetic bridge.
     pub(super) fn tensor_math(
         &mut self,
         destination: Option<&MirPlace>,
@@ -3202,6 +3202,28 @@ impl FunctionLower<'_, '_> {
             )?
             .ok_or_else(|| Decline::new("tensor math result"))?;
         self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    pub(super) fn tensor_absolute(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([operand], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor absolute arity"));
+        };
+        let (handle, rep) = self.scalar(operand)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor absolute receiver"));
+        }
+        let kind = self.tensor_result_kind(call)?;
+        let operation = self.builder.ins().iconst(types::I64, 0);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor absolute result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
     }
 
     /// Apply one elementwise lift operator over a tensor and a tensor or
