@@ -2371,10 +2371,9 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            MirProjection::MatrixCell { .. } => {
-                return Err(Decline::new(format!(
-                    "place projection {projection:?} read"
-                )));
+            MirProjection::MatrixCell { row, column } => {
+                let index = self.matrix_cell_index(ty, *row, *column)?;
+                self.call_runtime(&abi::LIST_GET, &[current, index])?
             }
         }
         .ok_or_else(|| Decline::new("projection result"))?;
@@ -2813,8 +2812,10 @@ impl FunctionLower<'_, '_> {
         call: &MirRuntimeCall,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let [left, right] = args else {
-            return Err(Decline::new("tensor lift arity"));
+        let (left, right) = match args {
+            [left, right] => (left, right),
+            [operand] if op == MirLiftOp::Neg => (operand, operand),
+            _ => return Err(Decline::new("tensor lift arity")),
         };
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
@@ -2824,14 +2825,25 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Add => 0,
             MirLiftOp::Sub => 1,
             MirLiftOp::Mul => 2,
+            MirLiftOp::Div => 3,
+            MirLiftOp::Mod => 4,
+            MirLiftOp::Neg => 5,
+            MirLiftOp::TrueDiv => 6,
+            MirLiftOp::Max => 7,
+            MirLiftOp::Min => 8,
             _ => return Err(Decline::new("tensor lift operator")),
+        };
+        let symbol = if op <= 2 {
+            &abi::device::TENSOR_LIFT
+        } else {
+            &abi::device::TENSOR_ARITHMETIC
         };
         let op = self.builder.ins().iconst(types::I64, op);
         let kind = self.builder.ins().iconst(types::I64, kind);
         let (left_tag, left_bits) = self.tensor_lift_cell(left)?;
         let (right_tag, right_bits) = self.tensor_lift_cell(right)?;
         let handle = self.call_runtime(
-            &abi::device::TENSOR_LIFT,
+            symbol,
             &[op, left_tag, left_bits, right_tag, right_bits, kind],
         )?;
         let handle = handle.ok_or_else(|| Decline::new("tensor lift result"))?;

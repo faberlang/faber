@@ -5,8 +5,8 @@ use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
     MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
     abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
-    rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    rep_of, resolve, sequence_conversion, tensor_array_conversion, tensor_integer_store, types,
+    u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -24,6 +24,15 @@ impl FunctionLower<'_, '_> {
             [argument, shape] => (argument, Some(shape)),
             _ => return Err(Decline::new("conversion arity")),
         };
+        if super::matrix::matrix_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let destination =
+                destination.ok_or_else(|| Decline::new("matrix conversion without destination"))?;
+            return self.matrix_convert(destination, conversion, argument);
+        }
         if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(
                 self.state.input.types,
@@ -391,6 +400,35 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
         site: &radix_hir::HirStoreSite,
     ) -> Lowered<()> {
+        if let Some(width) = tensor_integer_store(self.state.input.types, conversion) {
+            let (handle, _) = self.scalar(argument)?;
+            let Type::Tensor(element, _) =
+                resolve(self.state.input.types, conversion.target_ty.semantic_id())
+            else {
+                return Err(Decline::new("integer tensor store target"));
+            };
+            let kind = super::tensor_kind_code(self.state.input.types, *element)
+                .ok_or_else(|| Decline::new("integer tensor store kind"))?;
+            let slot = site
+                .slot
+                .map(|slot| self.state.input.interner.resolve(slot));
+            let suffix =
+                radix_mir::store_trap::store_trap_suffix(site, slot, width.rust_type(), false);
+            let data = self.state.string_data(suffix.as_bytes())?;
+            let global = self
+                .state
+                .module
+                .declare_data_in_func(data, self.builder.func);
+            let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+            let length = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let stored =
+                self.call_runtime(&abi::device::TENSOR_STORE, &[handle, kind, pointer, length])?;
+            return self.define_result(destination, stored, Rep::Tensor);
+        }
         let (value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
         let wide_slot = self.wide_slots.contains(&Self::base_slot(destination));
