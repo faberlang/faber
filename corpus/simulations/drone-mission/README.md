@@ -85,8 +85,9 @@ the two processes the package runs, for the correctness-and-performance lane:
   processes; they are kept as the measurement that documents why the
   typed-loop shape is the honest baseline for this workload.
 - `bench.py` — the timing harness (medians, p10/p90, warmup discarded,
-  refuses battery power, optional full Faber route matrix via `--faber`).
-  Its output is report material and never commits.
+  refuses battery power, optional native Faber routes via `--faber`; reference
+  execution is a correctness oracle only and is never timed). Its output is
+  report material and never commits.
 - `test_baselines.py` — the byte-exactness and contract tests for all of the
   above (`python3 -m unittest discover -s corpus/simulations/drone-mission/reference`
   also discovers it; it needs numpy and numba on sys.path).
