@@ -6030,3 +6030,39 @@ help = "Inspice utrum subsidium in hoc systemate praesto sit."
 [diagnostics.ERR015]
 message = "operatio cancellata est"
 help = "Itera tantum si operatio tuto iterari potest."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'Haec reductio identitatem habet, ergo valorem `{vel}` non accipit'
+help = 'Remove `{vel}`; tantum reductiones `{maxima}`, `{minima}`, `{argmaxima}` et `{argminima}` eum accipiunt.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'valor `{vel}` typi exitus reductionis non congruit'
+help = 'Utere valore `{vel}` qui typi exitus reductionis congruit.'
+
+[diagnostics.SEM010.issues.reducta_filum_requires_body]
+message = "reductio filata corpus requirit"
+help = "scribe corpus reductionis quod quemque terminum reddit"
+
+[diagnostics.SEM010.issues.reducta_group_requires_apud]
+message = "reductio gregata coordinatas requirit"
+help = "adde clausulam `{apud}` ut coordinatas fontis indices"
+
+[diagnostics.SEM010.issues.reducta_group_extent_unknown]
+message = "amplitudo exitus reductionis gregatae ignota est"
+help = "indica figuram tensoris expectatam ut amplitudo gregis definiri possit"
+
+[diagnostics.SEM010.issues.reducta_group_op_unsupported]
+message = "haec operatio reductionis cum gregatione non sustinetur"
+help = "utere operatione reductionis gregatae sustenta"
+
+[diagnostics.SEM010.issues.reducta_term_type_not_bool]
+message = "terminus reductionis typum `{bivalens}` habere debet"
+help = "valorem logicum e corpore reductionis redde"
+
+[diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
+message = "haec reductio nullum valorem reddere potest"
+help = "indica valorem `{vel}` aut utere reductione quae exitum certum habet"
+
+[diagnostics.SEM010.issues.reducta_group_key_not_integer]
+message = "clavis reductionis gregatae integer esse debet"
+help = "clavem integram e sententia gregationis redde"

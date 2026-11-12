@@ -437,6 +437,54 @@ impl FunctionLower<'_, '_> {
         Ok(Some((self.reduce_word(computed, reduction), Rep::Int)))
     }
 
+    /// Compute an admitted wrapping-store region while keeping a left-shift count exact.
+    /// Reduction commutes with the shifted value, not with the count: the count is checked before
+    /// narrowing and oversized nonnegative counts shift every bit out.
+    pub(super) fn wrapping_store_word_value(
+        &mut self,
+        value: &MirValue,
+        reduction: Reduction,
+    ) -> Lowered<Option<(Value, Rep)>> {
+        if let MirValueKind::Binary {
+            op: MirBinOp::Shl,
+            lhs,
+            rhs,
+        } = &value.kind
+        {
+            let (a, a_rep) = self.word_operand(lhs, true)?;
+            let (count, count_rep) = self.scalar_wide(rhs)?;
+            if a_rep != Rep::Int || count_rep != Rep::Int {
+                return Ok(None);
+            }
+            let (large, narrow_count) = if self.is_wide(count) {
+                let zero = self.builder.ins().iconst(types::I128, 0);
+                let limit = self.builder.ins().iconst(types::I128, 64);
+                let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
+                let large = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
+                self.trap_if(negative, "negative shift count")?;
+                (large, self.builder.ins().ireduce(types::I64, count))
+            } else {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let limit = self.builder.ins().iconst(types::I64, 64);
+                let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
+                let large = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
+                self.trap_if(negative, "negative shift count")?;
+                (large, count)
+            };
+            let shifted = self.builder.ins().ishl(a, narrow_count);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let shifted = self.builder.ins().select(large, zero, shifted);
+            return Ok(Some((self.reduce_word(shifted, reduction), Rep::Int)));
+        }
+        self.word_value(value, reduction)
+    }
+
     /// Handle/wide cases precede narrow instructions and guards.
     pub(super) fn unary(
         &mut self,

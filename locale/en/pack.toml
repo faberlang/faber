@@ -6596,3 +6596,39 @@ help = "Check whether the resource is available on this system."
 [diagnostics.ERR015]
 message = "operation was cancelled"
 help = "Retry only if the operation is safe to repeat."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'This reduction has an identity, so it takes no `{vel}` value'
+help = 'Remove `{vel}`; it is only taken by `{maxima}`, `{minima}`, `{argmaxima}` and `{argminima}` reductions.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'the `{vel}` value does not match the reduction result type'
+help = 'Use a `{vel}` value with the reduction result type.'
+
+[diagnostics.SEM010.issues.reducta_filum_requires_body]
+message = "a threaded reduction needs a body"
+help = "write a reduction body that returns each term"
+
+[diagnostics.SEM010.issues.reducta_group_requires_apud]
+message = "a grouped reduction needs coordinates"
+help = "add an `{apud}` clause to identify the source coordinates"
+
+[diagnostics.SEM010.issues.reducta_group_extent_unknown]
+message = "the grouped reduction result extent is unknown"
+help = "provide an expected tensor shape so the group extent can be determined"
+
+[diagnostics.SEM010.issues.reducta_group_op_unsupported]
+message = "this reduction operator is not supported with grouping"
+help = "use a supported grouped reduction operator"
+
+[diagnostics.SEM010.issues.reducta_term_type_not_bool]
+message = "the reduction term must have type `{bivalens}`"
+help = "return a boolean value from the reduction body"
+
+[diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
+message = "this reduction can produce no value"
+help = "provide a `{vel}` value or use a reduction with a guaranteed result"
+
+[diagnostics.SEM010.issues.reducta_group_key_not_integer]
+message = "a grouped reduction key must be an integer"
+help = "return an integer key from the grouping expression"
