@@ -1499,18 +1499,17 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Extract a valor map into a nominal record, seeding absent list/map/set fields.
-    ///
-    /// Present collection fields are accepted when their outer tag matches; collection elements
-    /// retain the source handle, just as a same-type collection conversion does. Missing fields
+    /// Extract a valor map into a nominal record, or preserve a value already carrying that exact
+    /// record. Map fields seed absent list/map/set fields; present collections are accepted when
+    /// their outer tag matches, and collection elements retain the source handle. Missing fields
     /// use declared conversion-site defaults first, then the value policy's empty collection
     /// default. Other field kinds decline by name rather than receiving placeholder bits.
     ///
     /// # Errors
     ///
     /// Missing metadata, unsupported field carriers, or runtime-call failures decline emission.
-    /// A non-map source or incompatible/nonempty field takes the conversion's recovery or error
-    /// route when the generated program runs.
+    /// A wrong nominal record, non-map source, or incompatible/nonempty field takes the
+    /// conversion's recovery or error route when the generated program runs.
     pub(super) fn valor_struct_convert(
         &mut self,
         conversion: &MirConversion,
@@ -1550,11 +1549,22 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::UNION_HAS_TAG, &[value, wanted_map])?
             .ok_or_else(|| Decline::new("valor source tag result"))?;
         let zero_i8 = self.builder.ins().iconst(types::I8, 0);
-        let mut failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let is_record = self
+            .call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
+            .ok_or_else(|| Decline::new("valor record tag result"))?;
+        let not_map = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let not_record = self.builder.ins().icmp(IntCC::Equal, is_record, zero_i8);
+        let mut failed = self.builder.ins().band(not_map, not_record);
         let empty_source_bits = self.element_bits(empty_source, Rep::Map);
         let map_bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, empty_source_bits])?
             .ok_or_else(|| Decline::new("valor source payload result"))?;
+        // OPT_BITS_OR only handles absence. A present record has arbitrary payload bits for a
+        // map, so use the valid empty map unless the source tag actually says TAG_MAP.
+        let map_bits = self
+            .builder
+            .ins()
+            .select(is_map, map_bits, empty_source_bits);
         let source_map = self.element_value(map_bits, Rep::Map);
         let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
         let null = self.builder.ins().iconst(types::I64, 0);
@@ -1654,6 +1664,11 @@ impl FunctionLower<'_, '_> {
             let bits = self.element_bits(field_value, field_rep);
             self.call_runtime(&abi::RECORD_SET, &[record, position, field_name, tag, bits])?;
         }
+        let source_record_bits = self
+            .call_runtime(&abi::OPT_BITS_OR, &[value, null])?
+            .ok_or_else(|| Decline::new("valor record payload result"))?;
+        let source_record = self.element_value(source_record_bits, Rep::Record);
+        let record = self.builder.ins().select(is_record, source_record, record);
         let converted = self.finish_conversion(
             record,
             Some((failed, Failure::Static("valor to genus conversion failed"))),

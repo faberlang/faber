@@ -246,7 +246,8 @@ impl FunctionLower<'_, '_> {
             return self.struct_json_convert(conversion, value, variable);
         }
         // Decode an open-data document as a struct, or unwrap a value already carrying that
-        // exact nominal record. Collection-only records keep their stricter field-tag decoder.
+        // exact nominal record. Collection-only records keep their map/set field-tag decoder;
+        // it also checks for an already-boxed record before treating its payload as a map.
         if rep == Rep::Opt
             && slot_rep == Rep::Record
             && matches!(
