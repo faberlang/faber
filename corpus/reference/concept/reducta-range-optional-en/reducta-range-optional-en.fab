@@ -29,13 +29,17 @@ related = ["reduce", "range", "none", "coalesce"]
 # =============================================================================
 
 fn least(int n) → int ∪ none {
-    return reduce via min from n ‥ 3 let k { return 10 - k }
+    return reduce via min from n ‥ 3 let k {
+        return 10 - k
+    }
 }
 
 main {
     print least(0)
     print least(3)
-    print reduce via min from 3 ‥ 3 let k { return 10 - k } coalesce 77
+    print reduce via min from 3 ‥ 3 let k {
+        return 10 - k
+    } coalesce 77
 }
 
 +++ text stdout

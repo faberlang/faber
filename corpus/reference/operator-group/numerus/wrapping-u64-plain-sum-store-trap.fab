@@ -14,7 +14,7 @@ exit = 70
 stderr_contains = "numerus overflow"
 
 +++ faber
-fn store_sum(wrapping<u64> a, wrapping<u64> b) {
+fn store_sum(wrapping<u64> a, wrapping<u64> b) → void {
     let u64 result ← a + b
     print result
 }

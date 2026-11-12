@@ -16,6 +16,7 @@ category = "simulation"
 #   faber run --device metal corpus/simulations/fusion-containment/smoke
 
 importa ex "§fusion/orbita" orbita
+
 importa ex "§fusion/magna" magna
 
 # Campus toroidicus praescriptus: campus in magna.fab (casus 1).

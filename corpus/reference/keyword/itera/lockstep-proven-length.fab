@@ -17,7 +17,9 @@ fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
     require xs.length() ≡ keep.length() throw "lengths differ"
     mut int n ← 0
     for from xs and keep let x and k {
-        if k then n ← n + 1
+        if k {
+            n ← n + 1
+        }
     }
     return n
 }

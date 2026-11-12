@@ -16,8 +16,12 @@ exit = 70
 stderr_contains = "main exit code outside 0..255"
 
 +++ faber
-fn status() → int { return -1 }
-main exit status() { }
+fn status() → int {
+    return -1
+}
+
+main exit status() {
+}
 
 +++ text stderr
 error: main exit code outside 0..255

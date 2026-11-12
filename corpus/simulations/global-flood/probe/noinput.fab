@@ -18,8 +18,8 @@ kernel k<size R, size C>(mut tensor<f64, [R, C]> open_x, mut tensor<f64, [R, C]>
 main {
     let size R ← 4
     let size C ← 4
-    mut tensor<f64, [R, C]> ox ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> oy ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [size R, size C]> ox ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> oy ← tensor<f64, [size R, size C]> {}
     do device {
         k(mut ox, mut oy)
     }

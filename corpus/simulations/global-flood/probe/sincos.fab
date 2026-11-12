@@ -30,9 +30,9 @@ main {
     xl.append(2.0)
     xl.append(2.827433882308138)
     xl.append(-1.6894047089530974e-4)
-    let tensor<f64, [R, C]> xs ← xl ↦ tensor<f64, [R, C]>
-    mut tensor<f64, [R, C]> s ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> c ← tensor<f64, [R, C]> {}
+    let tensor<f64, [size R, size C]> xs ← xl ↦ tensor<f64, [size R, size C]>
+    mut tensor<f64, [size R, size C]> s ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> c ← tensor<f64, [size R, size C]> {}
     do device {
         sincos(xs, mut s, mut c)
     }

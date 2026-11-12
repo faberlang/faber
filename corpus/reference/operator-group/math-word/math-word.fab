@@ -47,7 +47,7 @@ main {
     print tan √ y ≡ y.sqrt().tan()
     print asin x + acos x ≡ x.asin() + x.acos()
     print sinh (-x) ≡ (-x).sinh()
-    print atanh tanh x ≡ x.tanh().atanh()
+    print atanh (tanh x) ≡ x.tanh().atanh()
     print cosh 0.0
 
     # A word is never reserved: a binding named like one is still a name.

@@ -14,7 +14,7 @@ exit = 70
 stderr_contains = "numerus overflow"
 
 +++ faber
-fn divide_sum(wrapping<u64> a, wrapping<u64> b) {
+fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {
     let _ quotient ← (a + b) / 2
     print quotient
 }

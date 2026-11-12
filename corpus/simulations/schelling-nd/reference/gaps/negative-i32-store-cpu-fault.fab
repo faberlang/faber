@@ -5,13 +5,22 @@ locale = "en"
 @ public
 kernel neg_store(tensor<i32, [1]> in, mut tensor<i32, [4]> out) → void {
     for from out at [y] thread lane let ov {
-        if y ≡ 0 then {
-            out[y] ← -1
-        } elif y ≡ 1 then {
-            out[y] ← 2147483647
-        } elif y ≡ 2 then {
-            out[y] ← in[0]
-        } else {
+        if y ≡ 0 {
+            {
+                out[y] ← -1
+            }
+        }
+        elif y ≡ 1 {
+            {
+                out[y] ← 2147483647
+            }
+        }
+        elif y ≡ 2 {
+            {
+                out[y] ← in[0]
+            }
+        }
+        else {
             out[y] ← 0
         }
     }

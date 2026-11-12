@@ -8,11 +8,11 @@ kernel stages<size C>(tensor<u8, [C]> board, u32 k, mut tensor<f32, [C]> out) �
         let wrapping<u32> a ← (k ↦ wrapping<u32>) * 2654435761
         let wrapping<u32> b ← (y ↦ wrapping<u32>) * 40503
         let wrapping<u32> c ← a + b
-        let wrapping<u32> d ← c ⊻ (c ⇒ 15)
+        let wrapping<u32> d ← c ⊻ c ⇒ 15
         let wrapping<u32> e ← d * 2246822519
-        let wrapping<u32> f ← e ⊻ (e ⇒ 13)
+        let wrapping<u32> f ← e ⊻ e ⇒ 13
         let wrapping<u32> g ← f * 3266489917
-        let wrapping<u32> h ← g ⊻ (g ⇒ 16)
+        let wrapping<u32> h ← g ⊻ g ⇒ 16
         out[y] ← h ↦ f32
     }
 }
@@ -21,8 +21,8 @@ main {
     let int cells ← 4
     let size C ← cells
     let list<u8> bl ← [1, 0, 0, 2]
-    let tensor<u8, [C]> board ← bl ↦ tensor<u8, [C]>
-    mut tensor<f32, [C]> out ← tensor<f32, [C]> {}
+    let tensor<u8, [size C]> board ← bl ↦ tensor<u8, [size C]>
+    mut tensor<f32, [size C]> out ← tensor<f32, [size C]> {}
     let u32 k ← 7
     stages(board, k, mut out)
     let list<f32> ov ← out.flatten()

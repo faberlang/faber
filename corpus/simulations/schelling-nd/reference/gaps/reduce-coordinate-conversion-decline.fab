@@ -6,8 +6,9 @@ locale = "en"
 kernel pick_coord<size C>(tensor<f32, [C]> mask, mut tensor<f32, [1]> out) → void {
     let f32 one ← 1.0
     let f32 big ← 16777216.0
-    out[0] ← reduce via min from mask at [y] thread lane let v
-        { return v ≡ one ✓ (y ↦ f32) ✗ big } coalesce -1.0
+    out[0] ← reduce via min from mask at [y] thread lane let v {
+        return v ≡ one ✓ (y ↦ f32) ✗ big
+    } coalesce -1.0
 }
 
 main {
@@ -17,8 +18,8 @@ main {
     ml.append(0.0)
     ml.append(1.0)
     ml.append(0.0)
-    let tensor<f32, [C]> mask ← ml ↦ tensor<f32, [C]>
-    let tensor<f32, [C]> other ← mask
+    let tensor<f32, [size C]> mask ← ml ↦ tensor<f32, [size C]>
+    let tensor<f32, [size C]> other ← mask
     mut tensor<f32, [1]> o1 ← tensor<f32, [1]> {}
     mut tensor<f32, [1]> o2 ← tensor<f32, [1]> {}
     pick_coord(mask, mut o1)
