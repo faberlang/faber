@@ -424,15 +424,14 @@ impl<'a> ClifCapability<'a> {
             | Type::BoundedArray { element, .. }
             | Type::Cursor(element)
             | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
-            Type::Map(key, value) => self.map_type_gap(*key, *value),
+            Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::BoundedQueue { .. }
-            | Type::Stack(_)
-            | Type::BoundedStack { .. }
-            | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
+            Type::BoundedQueue { .. } | Type::Stack(_) | Type::BoundedStack { .. } => {
+                Some(Gap::Subset("collection value".to_owned()))
+            }
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -562,6 +561,7 @@ impl<'a> ClifCapability<'a> {
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
+                | Type::Ledger(..)
                 | Type::Set(_)
         ) {
             self.type_gap(MirType::semantic(inner))

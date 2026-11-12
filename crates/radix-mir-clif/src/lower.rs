@@ -262,7 +262,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
             Ok(Rep::Record)
         }
-        Type::Map(key, value) => {
+        Type::Map(key, value) | Type::Ledger(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;
             Ok(Rep::Map)

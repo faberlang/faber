@@ -1689,6 +1689,31 @@ fn host_decimal_tensor_route_admits_element_access() {
 }
 
 #[test]
+fn clif_admits_a_ledger_of_supported_key_and_value_types() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let ledger = MirType::semantic(types.ledger(text, number));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, ledger)],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "supported ledger should lower: {verdict:?}"
+    );
+}
+
+#[test]
 fn bf16_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_layout() {
     let mut types = TypeTable::new();
     let bf16 = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);

@@ -1435,7 +1435,9 @@ impl FunctionLower<'_, '_> {
                 self.state.input.types,
                 self.operand_type(receiver)?.semantic_id(),
             ) {
-                Type::Map(key, _) | Type::Set(key) => MirType::semantic(*key),
+                Type::Map(key, _) | Type::Ledger(key, _) | Type::Set(key) => {
+                    MirType::semantic(*key)
+                }
                 _ => return Err(Decline::new("key access of a non-map")),
             };
             let (key, key_rep) = self.element_operand(key, key_ty)?;
