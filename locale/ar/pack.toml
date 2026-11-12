@@ -4896,3 +4896,11 @@ help = "تحقق من توفر المورد على هذا النظام."
 [diagnostics.ERR015]
 message = "أُلغيت العملية"
 help = "لا تُعِد المحاولة إلا إذا كان تكرار العملية آمنًا."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'هذا الاختزال له قيمة هوية، لذلك لا يأخذ قيمة `{vel}`'
+help = 'أزل قيمة `{vel}`؛ فهذا الخيار متاح فقط لاختزالات `{maxima}` و`{minima}` و`{argmaxima}` و`{argminima}`.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'قيمة `{vel}` لا تطابق نوع نتيجة الاختزال'
+help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'

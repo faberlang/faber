@@ -77,6 +77,26 @@ fn load_pack(locale: &str) -> LocalePack {
 }
 
 #[test]
+fn reduction_identity_issue_renders_specific_english_message() {
+    let pack = load_pack("en");
+    let diagnostic = Diagnostic::error("SEM010")
+        .with_code("SEM010")
+        .with_arg("issue", "reducta_identity_not_applicable");
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("render identity diagnostic")
+        .expect("SEM010 row");
+    println!(
+        "{}\n{}",
+        rendered.message,
+        rendered.help.as_deref().unwrap_or("")
+    );
+    assert!(rendered.message.contains("identity") && rendered.message.contains("coalesce"));
+    assert!(!rendered.message.contains("locale pack missing row"));
+    assert!(rendered.help.as_deref().unwrap().contains("coalesce"));
+}
+
+#[test]
 fn codegen_refusal_without_an_issue_row_keeps_the_backend_message() {
     let pack = radix_semantic::locale::latin_locale_pack();
     let diagnostic = Diagnostic::codegen_error("clif target declines: stepped cursor stream")

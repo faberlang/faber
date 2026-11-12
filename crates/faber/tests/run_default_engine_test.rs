@@ -58,6 +58,50 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
+const METAL_DEVICE_RECEIPT_PREFIX: &str = "device: selected backend `metal` on ";
+
+fn metal_device_available() -> bool {
+    #[cfg(all(target_os = "macos", feature = "device-runtime"))]
+    {
+        radix_device_metal::system_devices()
+            .into_iter()
+            .any(|info| radix_device_metal::SystemMetalDriver::open(info.registry_id).is_ok())
+    }
+    #[cfg(not(all(target_os = "macos", feature = "device-runtime")))]
+    {
+        false
+    }
+}
+
+fn metal_route_observed(run: &Outcome, device_available: bool) -> Result<bool, &'static str> {
+    if !device_available {
+        return Ok(false);
+    }
+    if run
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_DEVICE_RECEIPT_PREFIX))
+    {
+        Ok(true)
+    } else {
+        Err("Metal is available, but the run emitted no Metal backend receipt")
+    }
+}
+
+#[test]
+fn a_missing_metal_receipt_is_not_evidence_that_the_device_is_unavailable() {
+    let host_refusal = Outcome {
+        stdout: Vec::new(),
+        stderr: "error[ENGINE001]: clif-jit host lowering refused the program".to_owned(),
+        status: Some(69),
+    };
+    assert_eq!(
+        metal_route_observed(&host_refusal, true),
+        Err("Metal is available, but the run emitted no Metal backend receipt")
+    );
+    assert_eq!(metal_route_observed(&host_refusal, false), Ok(false));
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -1853,15 +1897,28 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
     );
     assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
     assert!(
-        refusal
-            .stderr
-            .contains("shader function `bad` was not admitted to the device"),
+        has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
         "{refusal:?}"
     );
+
+    // The subprocess exposes rendered stderr only. Pin the refusal contract through its
+    // structured producer arguments, not through renderer prose.
+    let reason = faber_cli::engine_route::HostFallback::KernelHostDeclined(
+        "shader function `bad` was not admitted to the device: kernel `bad` has no device kernel: device function body stores to more than one output parameter in subchain 0 of 1 and cannot decompose (a subchain kernel has one output parameter)".to_owned(),
+    );
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
+    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostic.issue(), Some("refused"));
     assert!(
-        refusal.stderr.contains("more than one output parameter"),
-        "{refusal:?}"
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| { arg.name == "detail" && arg.value == reason.detail() })
     );
+    assert!(diagnostic.args.iter().any(|arg| {
+        arg.name == faber_cli::exit_status::CLASS_ARG
+            && arg.value == faber_cli::exit_status::CLASS_UNAVAILABLE
+    }));
 }
 
 /// A generic kernel whose body writes with `⇇` and lives in another module of the package is
@@ -1898,11 +1955,9 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     );
 
     let metal = outcome(faber().args(["run", "--device", "metal"]).arg(package));
-    if !metal
-        .stderr
-        .lines()
-        .any(|line| line.starts_with("device: selected backend `metal` on "))
-    {
+    let route_observed = metal_route_observed(&metal, metal_device_available())
+        .unwrap_or_else(|reason| panic!("{reason}: {metal:?}"));
+    if !route_observed {
         eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
         return;
     }

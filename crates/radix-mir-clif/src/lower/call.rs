@@ -1337,18 +1337,28 @@ impl FunctionLower<'_, '_> {
             let pointer = self.state.pointer;
             let address = self.builder.ins().stack_addr(pointer, *slot, 0);
             let value = self.builder.ins().load(cl, MemFlagsData::new(), address, 0);
+            // Mutable u64 arguments cross the ABI as bit patterns; restore them unsigned.
+            let unsigned_u64 = *rep == Rep::Int && self.u64_sized_operand(&args[*position]);
             match &args[*position] {
                 MirOperand::Place(place) if place.projections.is_empty() => {
                     let (variable, _) = self.place_slot(place)?;
                     let wide = self.wide_slots.contains(&Self::base_slot(place));
-                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    let value = if wide && unsigned_u64 {
+                        self.builder.ins().uextend(types::I128, value)
+                    } else {
+                        self.fit_int(value, wide && *rep == Rep::Int)?
+                    };
                     self.define_slot(variable, value);
                 }
                 MirOperand::Place(place) => self.write_projected(place, value, *rep)?,
                 MirOperand::Temp(id) => {
                     let (variable, _) = self.slot(Slot::Temp(*id))?;
                     let wide = self.wide_slots.contains(&Slot::Temp(*id));
-                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    let value = if wide && unsigned_u64 {
+                        self.builder.ins().uextend(types::I128, value)
+                    } else {
+                        self.fit_int(value, wide && *rep == Rep::Int)?
+                    };
                     self.define_slot(variable, value);
                 }
                 _ => return Err(Decline::new("reference argument")),

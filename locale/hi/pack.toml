@@ -4798,3 +4798,11 @@ help = "जाँचें कि यह संसाधन इस सिस्�
 [diagnostics.ERR015]
 message = "कार्य रद्द किया गया"
 help = "फिर प्रयास तभी करें जब दोहराना सुरक्षित हो।"
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'इस reduction की identity है, इसलिए यह `{vel}` मान नहीं लेता'
+help = '`{vel}` मान हटाएँ; यह केवल `{maxima}`, `{minima}`, `{argmaxima}` और `{argminima}` reductions के लिए है।'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = '`{vel}` मान reduction के परिणाम प्रकार से मेल नहीं खाता'
+help = 'Reduction के परिणाम प्रकार वाला `{vel}` मान दें।'
