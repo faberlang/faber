@@ -69,9 +69,40 @@ impl Parser {
     /// invalid local forms, or exhausted depth. Recoverable locale and numeric-wrapper
     /// diagnostics may also be appended while returning a type; callers must retain them.
     pub(super) fn parse_type(&mut self) -> Result<TypeExpr, ParseError> {
+        self.parse_type_with_name_hole(false)
+    }
+
+    /// Parse a type immediately before a positional name slot.
+    ///
+    /// In these grammar contexts only, a separated `?` may be the non-binding name
+    /// placeholder rather than a type suffix. An adjacent question mark remains the
+    /// retired nullable-type spelling and is diagnosed by the shared parser below.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same type errors as [`Self::parse_type`], except for a separated
+    /// question mark that belongs to the following name slot.
+    pub(super) fn parse_type_before_name(&mut self) -> Result<TypeExpr, ParseError> {
+        self.parse_type_with_name_hole(true)
+    }
+
+    fn parse_type_with_name_hole(&mut self, allow_name_hole: bool) -> Result<TypeExpr, ParseError> {
         let start = self.current_span();
         self.nested(ParseErrorKind::TypeInvalid, start, |parser| {
-            parser.parse_type_body(start)
+            let ty = parser.parse_type_body(start)?;
+            if parser.check(&TokenKind::Question) {
+                let question = parser.current_span();
+                let separated_name_hole = allow_name_hole && question.start > ty.span.end;
+                if !separated_name_hole {
+                    let replacement = format!("T ∪ {}", parser.null_type_surface());
+                    return Err(
+                        ParseError::structured(ParseErrorKind::TypeInvalid, question)
+                            .with_arg("issue", "nullable_type_suffix_retired")
+                            .with_arg("replacement", replacement),
+                    );
+                }
+            }
+            Ok(ty)
         })
     }
 

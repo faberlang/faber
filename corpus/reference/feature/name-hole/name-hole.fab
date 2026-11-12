@@ -23,6 +23,7 @@ fn increment(mut int count) → int {
 
 main {
     let float ? ← 7.0
+    let int ? ← 7
     let size ? ← 6
     mut int evaluations ← 0
     let int ? ← increment(mut evaluations)

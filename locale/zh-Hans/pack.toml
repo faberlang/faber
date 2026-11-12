@@ -366,6 +366,10 @@ help = "请将注释放在完整语句或左花括号之后；不要放在尚未
 message = "无法重新生成源代码"
 help = "请先修复重新生成问题，再进行格式化或转换"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "C 常量初始化中存在循环依赖：{cycle}"
+help = "打破此循环，使每个常量在其读取的常量之后初始化"
+
 [diagnostics.PARSE000]
 message = "解析时发生 lexer 错误"
 help = "先修正 lexer 错误；解析会从干净的 tokens 继续"
@@ -993,6 +997,10 @@ help = "写 `{bare}`，不要写 `{form}`；宽度标记本身就是类型"
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "范围需要两个端点"
 help = "写出两个端点，例如 0 ‥ 8 或 0 … 7；某一侧无界时用 ∞ 或 -∞"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` 不是可空类型后缀；请写 `{replacement}`"
+help = "可空类型使用并集形式 `{replacement}`"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "类型 '{type}' 未在此读者语言界面上声明"
