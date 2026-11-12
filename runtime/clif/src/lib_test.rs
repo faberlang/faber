@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn list_encode_bytes_does_not_suppress_cast_lints() {
+    let source = include_str!("lib.rs");
+    let encoder_doc = source
+        .find("/// Every element of a list written as its own bytes")
+        .expect("list encoder documentation exists");
+    let attributes_start = source[..encoder_doc]
+        .rfind("\n\n")
+        .map_or(0, |offset| offset + 2);
+    let declaration_start = source[encoder_doc..]
+        .find("pub unsafe extern \"C\" fn __faber_clif_v1_list_encode_bytes")
+        .map(|offset| encoder_doc + offset)
+        .expect("list encoder declaration exists");
+    let declaration = &source[attributes_start..declaration_start];
+
+    assert!(
+        !declaration.contains("#[allow") && !declaration.contains("clippy::cast_possible"),
+        "the list byte encoder must not suppress cast lints"
+    );
+}
+
+#[test]
 fn f64_to_f32_bits_rounds_nearest_even_at_binary32_boundaries() {
     assert_eq!(f64_to_f32_bits(1.0), 1.0_f32.to_bits());
     assert_eq!(f64_to_f32_bits(1.0 + 2.0_f64.powi(-24)), 1.0_f32.to_bits());
