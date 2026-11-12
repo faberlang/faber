@@ -302,8 +302,10 @@ impl FunctionLower<'_, '_> {
         match resolve(self.state.input.types, list.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Queue(element)
-            | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
+            | Type::Vector(element, _)
+            | Type::Matrix(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 convert::byte_element(self.state.input.types)
                     .map(MirType::semantic)
@@ -316,7 +318,9 @@ impl FunctionLower<'_, '_> {
     /// Require a map and recover semantic key/value types.
     pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::Map(key, value) => Ok((MirType::semantic(*key), MirType::semantic(*value))),
+            Type::Map(key, value) | Type::Ledger(key, value) => {
+                Ok((MirType::semantic(*key), MirType::semantic(*value)))
+            }
             _ => Err(Decline::new("key access of a non-map")),
         }
     }
@@ -467,7 +471,7 @@ impl FunctionLower<'_, '_> {
         match projection {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
-                    Type::Map(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,
@@ -479,7 +483,9 @@ impl FunctionLower<'_, '_> {
                     _ => self.element_type(ty),
                 }
             }
-            MirProjection::VectorLane(_) => self.element_type(ty),
+            MirProjection::VectorLane(_) | MirProjection::MatrixCell { .. } => {
+                self.element_type(ty)
+            }
             MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
             MirProjection::VariantField { variant, field } => {
                 Ok(self.variant_slot(*variant, *field)?.1)
@@ -489,9 +495,6 @@ impl FunctionLower<'_, '_> {
                 source,
             } => Ok(self.capture_slot(*environment, *source)?.1),
             MirProjection::SharedCell => Ok(ty),
-            MirProjection::MatrixCell { .. } => Err(Decline::new(format!(
-                "place projection {projection:?} type"
-            ))),
         }
     }
 
@@ -545,6 +548,9 @@ impl FunctionLower<'_, '_> {
 
     /// Narrow float tags preserve runtime display/ordering width.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
+        if matches!(resolve(table, ty.semantic_id()), Type::Ledger(..)) {
+            return Ok(abi::TAG_LEDGER);
+        }
         Ok(match rep {
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
             rep => Self::element_tag(rep)?,

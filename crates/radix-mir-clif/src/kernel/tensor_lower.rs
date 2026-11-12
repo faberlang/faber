@@ -1,189 +1,206 @@
-//! Fused straight-line dense F32 tensor expressions. No temporary tensors or
-//! interpreter calls: each output cell walks the source expression once.
-//! Collection tensor arithmetic retains the reference's f64 intermediates;
-//! binary32 rounding happens when the result reaches the device output buffer.
-use super::*;
-use handroll::FxHashSet;
+//! Straight-line dense tensor expressions, fused into their destination loop.
+//!
+//! Scalar broadcasts are captured when the MIR call executes; each DAG node retains its
+//! declared element rounding, so fusion removes allocation, not intermediate stores' semantics.
+//! Control-flow joins require tensor phi values and deliberately remain a named decline.
+
+use std::rc::Rc;
+
+use super::{
+    InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp, MirIntrinsic, MirMathFunction,
+    MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType, Scalar,
+    SemanticType, SlotKey, TensorBinding, Value, carrier_of, cell_carrier, intrinsic_variant_name,
+    owned_binding, rounds_f32, types,
+};
+
+pub(super) enum TensorExpression {
+    Source(TensorBinding),
+    Scalar(Scalar),
+    Operation {
+        intrinsic: MirIntrinsic,
+        args: Vec<Rc<TensorExpression>>,
+        element: MirType,
+    },
+}
+
+impl TensorExpression {
+    fn source(&self) -> Option<&TensorBinding> {
+        match self {
+            Self::Source(binding) => Some(binding),
+            Self::Scalar(_) => None,
+            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
+        }
+    }
+}
 
 impl KernelLowerer<'_, '_> {
-    /// Recognize the complete body before emitting anything. Partial recognition
-    /// must not discard effects or read a previous scratch write as a snapshot.
-    pub(super) fn emit_tensor_expression(&mut self) -> Result<bool, String> {
-        if self.entry_kind != EntryKind::Chunk || self.function.blocks.len() != 1 {
-            return Ok(false);
+    /// New bulk reads must not silently observe an old launch snapshot after a body
+    /// write. Scratch-read dominance and cross-lane dependencies are separate proofs.
+    pub(super) fn require_unchanged_snapshot(&self, source: &TensorBinding) -> Result<(), String> {
+        let written = self.function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+            let MirStatementKind::Assign { place, .. } = &statement.kind else { return false; };
+            let writes_storage = !place.projections.is_empty()
+                || matches!(place.base, MirPlaceBase::Local(local) if self.tensors.contains_key(&local));
+            writes_storage && self.tensor_binding_of(place).is_some_and(|target| target.binding == source.binding)
+        });
+        if written {
+            return Err("kernel bulk source is written by the body".to_owned());
         }
-        let block = &self.function.blocks[0];
-        let (target, result) = match &block.terminator.kind {
-            MirTerminatorKind::Return(Some(operand))
-                if matches!(
-                    self.types.get(self.function.return_ty.semantic_id()),
-                    SemanticType::Tensor(..)
-                ) =>
-            {
-                let Some(output) = self.output.as_ref() else {
-                    return Ok(false);
-                };
-                (owned_binding(output), operand.clone())
+        Ok(())
+    }
+
+    pub(super) fn tensor_value_operand(&self, operand: &MirOperand) -> bool {
+        match operand {
+            MirOperand::Temp(temp) => self.tensor_values.contains_key(&SlotKey::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.tensor_values.contains_key(&Self::slot_key(place))
             }
-            MirTerminatorKind::Return(None) => {
-                let Some(MirStatementKind::Assign {
-                    place,
-                    value:
-                        MirValue {
-                            kind: MirValueKind::Operand(operand),
-                            ..
-                        },
-                }) = block.statements.last().map(|s| &s.kind)
-                else {
-                    return Ok(false);
-                };
-                let Some(binding) = self.tensor_binding_of(place) else {
-                    return Ok(false);
-                };
-                if !place.projections.is_empty() {
-                    return Ok(false);
-                }
-                (owned_binding(binding), operand.clone())
-            }
-            _ => return Ok(false),
+            _ => false,
+        }
+    }
+
+    pub(super) fn tensor_operand(&self, operand: &MirOperand) -> Option<Rc<TensorExpression>> {
+        let place = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(temp) => MirPlace::temp(*temp),
+            _ => return None,
         };
-        if target.codec != CellCodec::F32 {
-            return Ok(false);
+        if let Some(value) = self.tensor_values.get(&Self::slot_key(&place)) {
+            return Some(value.clone());
         }
-        if !block.statements.iter().any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if tensor_op(&call.intrinsic))) {
-            return Ok(false);
-        }
-        let mut defined = FxHashSet::default();
-        let mut transpose = None;
-        let mut shape = None;
-        for (i, statement) in block.statements.iter().enumerate() {
-            let destination = match &statement.kind {
-                MirStatementKind::RuntimeCall {
-                    destination: Some(place),
-                    call,
-                } if tensor_op(&call.intrinsic) => {
-                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)
-                    {
-                        if i != 0 {
-                            return Ok(false);
-                        }
-                        let [MirOperand::Place(input)] = call.args.as_slice() else {
-                            return Ok(false);
-                        };
-                        let Some(binding) = self.tensor_binding_of(input) else {
-                            return Ok(false);
-                        };
-                        if !input.projections.is_empty() || binding.extent_args.len() != 2 {
-                            return Ok(false);
-                        }
-                        transpose = Some((Self::slot_key(place), owned_binding(binding)));
-                    }
-                    place
-                }
-                MirStatementKind::Assign { place, value }
-                    if matches!(
-                        value.kind,
-                        MirValueKind::Operand(_)
-                            | MirValueKind::Unary {
-                                op: MirUnOp::Exp | MirUnOp::Neg,
-                                ..
-                            }
-                    ) =>
-                {
-                    place
-                }
-                _ => return Ok(false),
-            };
-            if !destination.projections.is_empty() || !defined.insert(Self::slot_key(destination)) {
-                return Ok(false);
-            }
-            if self.tensor_binding_of(destination).is_some() && i + 1 != block.statements.len() {
-                return Ok(false);
-            }
-            let ty = self.place_type(destination)?;
-            let Some(dims) = radix_mir::list_tensor_conversion::literal_tensor_dims(
-                ty.semantic_id(),
-                self.types,
-            ) else {
-                return Ok(false);
-            };
-            if let Some(previous) = &shape {
-                if *previous != dims {
-                    return Ok(false);
-                }
-            } else {
-                shape = Some(dims);
-            }
-        }
-        let Some(shape) = shape else {
-            return Ok(false);
-        };
-        // Every external tensor is a same-shaped dense snapshot, except the
-        // sole transpose input, whose two axes are reversed.
-        for param in &self.function.params {
-            if let Some(binding) = self.tensors.get(&param.local) {
-                if binding.codec != CellCodec::F32 {
-                    return Ok(false);
-                }
-                let Some(mut dims) = radix_mir::list_tensor_conversion::literal_tensor_dims(
-                    param.ty.semantic_id(),
-                    self.types,
-                ) else {
-                    return Ok(false);
-                };
-                if transpose
-                    .as_ref()
-                    .is_some_and(|(_, input)| input.binding == binding.binding)
-                {
-                    dims.reverse();
-                }
-                if dims != shape {
-                    return Ok(false);
-                }
-            }
-        }
-        if transpose.is_some() && block.statements.len() > 2 {
-            return Ok(false);
-        }
-        let count = shape
-            .iter()
-            .try_fold(1i64, |n, d| n.checked_mul(*d))
-            .ok_or("kernel tensor expression size")?;
-        self.create_body_blocks();
-        self.emit_loop_head();
-        self.builder.switch_to_block(self.blocks[&block.id]);
-        let count = self.builder.ins().iconst(types::I64, count);
-        let bytes = self.builder.ins().imul_imm_s(count, 4);
-        for binding in self
-            .tensors
-            .values()
-            .map(owned_binding)
-            .chain(std::iter::once(owned_binding(&target)))
-            .collect::<Vec<_>>()
+        self.tensor_binding_of(&place)
+            .map(|binding| Rc::new(TensorExpression::Source(owned_binding(binding))))
+    }
+
+    pub(super) fn assign_tensor(
+        &mut self,
+        destination: &MirPlace,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        let expression = self.tensor_operand(operand).ok_or("kernel tensor source")?;
+        if let MirPlaceBase::Local(local) = destination.base
+            && let Some(target) = self.tensors.get(&local).map(owned_binding)
         {
-            let len = self.binding_len(binding.binding);
-            let bad = self.builder.ins().icmp(IntCC::NotEqual, len, bytes);
-            self.branch_if(bad, self.fatal_bounds);
-        }
-        let scratch = self.binding_scratch_ptr(target.binding);
-        let null = self.builder.ins().icmp_imm_u(IntCC::Equal, scratch, 0);
-        self.branch_if(null, self.fatal_bounds);
-        for param in &self.function.params {
-            if let Some(binding) = self.tensors.get(&param.local).map(owned_binding) {
-                let dims = radix_mir::list_tensor_conversion::literal_tensor_dims(
-                    param.ty.semantic_id(),
-                    self.types,
-                )
-                .ok_or("kernel tensor input shape")?;
-                for (axis, expected) in dims.into_iter().enumerate() {
-                    let actual = self.load_u32_binding(binding.extent_args[axis]);
-                    let bad = self
-                        .builder
-                        .ins()
-                        .icmp_imm_u(IntCC::NotEqual, actual, expected);
-                    self.branch_if(bad, self.fatal_bounds);
-                }
+            self.check_tensor_flow()?;
+            // Until scratch reads have a dominance proof, a whole-buffer copy must end
+            // the body: subsequent reads must not silently see the launch snapshot.
+            let block = &self.function.blocks[self.current_statement.0];
+            if self.current_statement.1 + 1 != block.statements.len() {
+                return Err("kernel tensor copy must be the final statement".to_owned());
             }
+            return self.emit_tensor_expression(&target, &expression);
+        }
+        self.check_tensor_flow()?;
+        self.tensor_values
+            .insert(Self::slot_key(destination), expression);
+        Ok(())
+    }
+
+    fn check_tensor_flow(&self) -> Result<(), String> {
+        if self.function.blocks.len() != 1 {
+            return Err("kernel tensor expression requires straight-line control flow".to_owned());
+        }
+        if self
+            .function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::Assign { place, .. }
+                if !place.projections.is_empty() && self.tensor_binding_of(place).is_some())
+            })
+        {
+            return Err("kernel tensor expression mixed with indexed writes".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_tensor_expression(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+    ) -> Result<(), String> {
+        self.check_tensor_flow()?;
+        let destination = destination.ok_or("kernel tensor expression without destination")?;
+        if !destination.projections.is_empty() {
+            return Err("kernel tensor expression destination projection".to_owned());
+        }
+        let SemanticType::Tensor(element, _) = self.types.get(call.return_ty.semantic_id()) else {
+            return Err("kernel tensor expression result type".to_owned());
+        };
+        let element = MirType::semantic(*element);
+        // The first lowering covers IEEE float arithmetic only. Integer tensors need the
+        // exact, potentially wider intermediate carrier before their checked cell store.
+        if !carrier_of(self.types, element)?.is_float() {
+            return Err("kernel tensor expression requires float elements".to_owned());
+        }
+        let mut args = Vec::with_capacity(call.args.len());
+        for operand in &call.args {
+            args.push(if let Some(expression) = self.tensor_operand(operand) {
+                expression
+            } else {
+                Rc::new(TensorExpression::Scalar(self.eval_operand(operand)?))
+            });
+        }
+        let expression = Rc::new(TensorExpression::Operation {
+            intrinsic: call.intrinsic.clone(),
+            args,
+            element,
+        });
+        let source = expression
+            .source()
+            .ok_or("kernel tensor expression has no tensor")?;
+        self.check_expression_shapes(&expression, source)?;
+        self.tensor_values
+            .insert(Self::slot_key(destination), expression);
+        Ok(())
+    }
+
+    fn check_expression_shapes(
+        &mut self,
+        expression: &TensorExpression,
+        domain: &TensorBinding,
+    ) -> Result<(), String> {
+        match expression {
+            TensorExpression::Scalar(_) => Ok(()),
+            TensorExpression::Source(source) => {
+                self.require_unchanged_snapshot(source)?;
+                if source.extent_args.len() != domain.extent_args.len() {
+                    return Err("kernel tensor operand rank mismatch".to_owned());
+                }
+                for (a, b) in source.extent_args.iter().zip(&domain.extent_args) {
+                    let a = self.load_u32_binding(*a);
+                    let b = self.load_u32_binding(*b);
+                    let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                    self.branch_if(mismatch, self.fatal_bounds);
+                }
+                Ok(())
+            }
+            TensorExpression::Operation { args, .. } => {
+                for arg in args {
+                    self.check_expression_shapes(arg, domain)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn emit_tensor_expression(
+        &mut self,
+        target: &TensorBinding,
+        expression: &TensorExpression,
+    ) -> Result<(), String> {
+        let source = expression.source().ok_or("kernel tensor copy source")?;
+        self.check_expression_shapes(expression, source)?;
+        let count = self.total_elements(source);
+        let output_count = self.total_elements(target);
+        let mismatch = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, count, output_count);
+        self.branch_if(mismatch, self.fatal_bounds);
+        if !target.extent_args.is_empty() {
+            self.check_expression_shapes(expression, target)?;
         }
         let index = self.builder.declare_var(types::I64);
         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -193,246 +210,91 @@ impl KernelLowerer<'_, '_> {
         let done = self.builder.create_block();
         self.builder.ins().jump(head, &[]);
         self.builder.switch_to_block(head);
-        let cell = self.builder.use_var(index);
-        let more = self
-            .builder
-            .ins()
-            .icmp(IntCC::UnsignedLessThan, cell, count);
+        let i = self.builder.use_var(index);
+        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
         self.builder.ins().brif(more, body, &[], done, &[]);
         self.builder.switch_to_block(body);
-        let mut values = FxHashMap::default();
-        for statement in &block.statements {
-            let (place, value) = match &statement.kind {
-                MirStatementKind::RuntimeCall {
-                    destination: Some(place),
-                    call,
-                } => {
-                    let value = match call.intrinsic {
-                        MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) => {
-                            let (_, input) = transpose.as_ref().ok_or("kernel transpose input")?;
-                            let rows = self.load_u32_binding(input.extent_args[0]);
-                            let rows = self.builder.ins().uextend(types::I64, rows);
-                            let cols = self.load_u32_binding(input.extent_args[1]);
-                            let cols = self.builder.ins().uextend(types::I64, cols);
-                            // This path is unreachable for an empty shape.
-                            let row = self.builder.ins().urem(cell, rows);
-                            let col = self.builder.ins().udiv(cell, rows);
-                            let offset = self.builder.ins().imul(row, cols);
-                            let offset = self.builder.ins().iadd(offset, col);
-                            let value = self.load_tensor_cell(input, offset).0;
-                            self.builder.ins().fpromote(types::F64, value)
-                        }
-                        MirIntrinsic::Collection(MirCollectionOp::TensorNeg) => {
-                            let a = self.tensor_expr_operand(&call.args[0], cell, &values)?;
-                            self.builder.ins().fneg(a)
-                        }
-                        MirIntrinsic::Collection(op) => {
-                            let a = self.tensor_expr_operand(&call.args[0], cell, &values)?;
-                            let b = self.tensor_expr_operand(&call.args[1], cell, &values)?;
-                            match op {
-                                MirCollectionOp::TensorAdd => self.builder.ins().fadd(a, b),
-                                MirCollectionOp::TensorSub => self.builder.ins().fsub(a, b),
-                                MirCollectionOp::TensorMul => self.builder.ins().fmul(a, b),
-                                MirCollectionOp::TensorDiv => self.builder.ins().fdiv(a, b),
-                                _ => return Err("kernel tensor expression operator".to_owned()),
-                            }
-                        }
-                        _ => return Err("kernel tensor expression intrinsic".to_owned()),
-                    };
-                    (place, value)
-                }
-                MirStatementKind::Assign { place, value } => {
-                    let value = match &value.kind {
-                        MirValueKind::Operand(operand) => {
-                            self.tensor_expr_operand(operand, cell, &values)?
-                        }
-                        MirValueKind::Unary { op, operand } => {
-                            let a = self.tensor_expr_operand(operand, cell, &values)?;
-                            if *op == MirUnOp::Exp {
-                                // Tensor unary exp retains binary64 until a later
-                                // typed tensor operation stores it on the reference.
-                                let exp = self.libm_unary(self.libm.exp, a);
-                                let magnitude = self.builder.ins().fabs(exp);
-                                let infinity = self.builder.ins().f64const(f64::INFINITY);
-                                let invalid = self.builder.ins().fcmp(
-                                    FloatCC::UnorderedOrGreaterThanOrEqual,
-                                    magnitude,
-                                    infinity,
-                                );
-                                self.branch_if(invalid, self.fatal_arithmetic);
-                                exp
-                            } else {
-                                self.builder.ins().fneg(a)
-                            }
-                        }
-                        _ => return Err("kernel tensor expression value".to_owned()),
-                    };
-                    (place, value)
-                }
-                _ => return Err("kernel tensor expression statement".to_owned()),
-            };
-            values.insert(Self::slot_key(place), value);
-        }
-        let value = self.tensor_expr_operand(&result, cell, &values)?;
-        let value = self.builder.ins().fdemote(types::F32, value);
-        self.store_tensor_cell(&target, cell, value);
-        let next = self.builder.ins().iadd_imm_s(cell, 1);
+        let (value, carrier) = self.tensor_element(expression, i)?;
+        let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
+        self.store_tensor_cell(target, i, value);
+        let next = self.builder.ins().iadd_imm_u(i, 1);
         self.builder.def_var(index, next);
         self.builder.ins().jump(head, &[]);
         self.builder.switch_to_block(done);
-        self.builder.ins().jump(self.lane_next, &[]);
-        Ok(true)
+        Ok(())
     }
 
-    pub(super) fn lower_tensor_sum(
+    fn tensor_element(
         &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-    ) -> Result<(), String> {
-        let [MirOperand::Place(input)] = args else {
-            return Err("kernel tensor sum operand".to_owned());
-        };
-        if !input.projections.is_empty() {
-            return Err("kernel tensor sum projection".to_owned());
-        }
-        let input = self
-            .tensor_binding_of(input)
-            .map(owned_binding)
-            .ok_or("kernel tensor sum binding")?;
-        if input.codec != CellCodec::F32 {
-            return Err("kernel tensor sum requires f32 storage".to_owned());
-        }
-        let destination = destination.ok_or("kernel tensor sum destination")?;
-        let input_ty = self.place_type(match &args[0] {
-            MirOperand::Place(place) => place,
-            _ => return Err("kernel tensor sum place".to_owned()),
-        })?;
-        let dims = radix_mir::list_tensor_conversion::literal_tensor_dims(
-            input_ty.semantic_id(),
-            self.types,
-        )
-        .ok_or("kernel tensor sum static shape")?;
-        let cells = dims
-            .iter()
-            .try_fold(1i64, |count, extent| count.checked_mul(*extent))
-            .ok_or("kernel tensor sum size")?;
-        let expected_bytes = cells.checked_mul(4).ok_or("kernel tensor sum byte size")?;
-        for (axis, expected) in dims.into_iter().enumerate() {
-            let actual = self.load_u32_binding(input.extent_args[axis]);
-            let bad = self
-                .builder
-                .ins()
-                .icmp_imm_u(IntCC::NotEqual, actual, expected);
-            self.branch_if(bad, self.fatal_bounds);
-        }
-        let ptr = self.binding_read_ptr(input.binding);
-        let bytes = self.binding_len(input.binding);
-        let bad = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::NotEqual, bytes, expected_bytes);
-        self.branch_if(bad, self.fatal_bounds);
-        let remainder = self.builder.ins().band_imm_u(bytes, 3);
-        let bad = self.builder.ins().icmp_imm_u(IntCC::NotEqual, remainder, 0);
-        self.branch_if(bad, self.fatal_bounds);
-        let count = self.builder.ins().ushr_imm_u(bytes, 2);
-        let slot = self
-            .builder
-            .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
-                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                8,
-                3,
-            ));
-        let out = self.builder.ins().stack_addr(self.pointer, slot, 0);
-        let mut signature =
-            cranelift_codegen::ir::Signature::new(self.builder.func.signature.call_conv);
-        for ty in [self.pointer, types::I64, self.pointer] {
-            signature.params.push(AbiParam::new(ty));
-        }
-        signature.returns.push(AbiParam::new(types::I32));
-        let signature = self.builder.import_signature(signature);
-        let address = dense_f32_sum as *const () as usize;
-        let address = i64::from_ne_bytes(address.to_ne_bytes());
-        let callee = self.builder.ins().iconst(self.pointer, address);
-        let call = self
-            .builder
-            .ins()
-            .call_indirect(signature, callee, &[ptr, count, out]);
-        let status = self.builder.inst_results(call)[0];
-        let bad = self.builder.ins().icmp_imm_u(IntCC::NotEqual, status, 0);
-        self.branch_if(bad, self.fatal_arithmetic);
-        let value = self
-            .builder
-            .ins()
-            .load(types::F64, MemFlagsData::new(), out, 0);
-        let (value, carrier) = self.round_to_place(value, destination)?;
-        self.store_slot(destination, value, carrier)
-    }
-
-    fn tensor_expr_operand(
-        &mut self,
-        operand: &MirOperand,
-        cell: Value,
-        values: &FxHashMap<SlotKey, Value>,
-    ) -> Result<Value, String> {
-        let place = match operand {
-            MirOperand::Temp(temp) => Some(MirPlace {
-                base: MirPlaceBase::Temp(*temp),
-                projections: vec![],
-            }),
-            MirOperand::Place(place) if place.projections.is_empty() => Some(place.clone()),
-            _ => None,
-        };
-        if let Some(place) = place {
-            if let Some(value) = values.get(&Self::slot_key(&place)) {
-                return Ok(*value);
-            }
-            if let Some(binding) = self.tensor_binding_of(&place).map(owned_binding) {
-                let value = self.load_tensor_cell(&binding, cell).0;
-                return Ok(self.builder.ins().fpromote(types::F64, value));
+        expression: &TensorExpression,
+        index: Value,
+    ) -> Result<Scalar, String> {
+        match expression {
+            TensorExpression::Source(source) => Ok(self.load_tensor_cell(source, index)),
+            TensorExpression::Scalar(scalar) => Ok(*scalar),
+            TensorExpression::Operation {
+                intrinsic,
+                args,
+                element,
+            } => {
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    let (value, carrier) = self.tensor_element(arg, index)?;
+                    let value = self.widen_to_f64(value, carrier)?;
+                    // Lift arithmetic rounds operands at the declared element width; the
+                    // older Collection operations compute in f64 and round only the store.
+                    values.push(
+                        if matches!(intrinsic, MirIntrinsic::TensorLift(_))
+                            && rounds_f32(self.types, *element)
+                        {
+                            self.round_f32(value)
+                        } else {
+                            value
+                        },
+                    );
+                }
+                let binary = match intrinsic {
+                    MirIntrinsic::Collection(MirCollectionOp::TensorAdd)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Add) => Some(MirBinOp::Add),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSub)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Sub) => Some(MirBinOp::Sub),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorMul)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Mul) => Some(MirBinOp::Mul),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorDiv)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Div) => Some(MirBinOp::Div),
+                    _ => None,
+                };
+                let value = if let Some(op) = binary {
+                    let [a, b] = values.as_slice() else {
+                        return Err("kernel tensor binary arity".to_owned());
+                    };
+                    match op {
+                        MirBinOp::Add => self.builder.ins().fadd(*a, *b),
+                        MirBinOp::Sub => self.builder.ins().fsub(*a, *b),
+                        MirBinOp::Mul => self.builder.ins().fmul(*a, *b),
+                        _ => self.builder.ins().fdiv(*a, *b),
+                    }
+                } else {
+                    let [value] = values.as_slice() else {
+                        return Err("kernel tensor unary arity".to_owned());
+                    };
+                    match intrinsic {
+                        MirIntrinsic::Collection(MirCollectionOp::TensorNeg) => {
+                            self.builder.ins().fneg(*value)
+                        }
+                        MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                            MirMathFunction::Exp,
+                        )) => self.libm_unary(self.libm.exp, *value),
+                        _ => {
+                            return Err(format!(
+                                "kernel tensor operation {}",
+                                intrinsic_variant_name(intrinsic)
+                            ));
+                        }
+                    }
+                };
+                Ok(self.round_result(value, *element))
             }
         }
-        self.eval_operand_as(operand, Carrier::Float)
     }
-}
-
-fn tensor_op(intrinsic: &MirIntrinsic) -> bool {
-    matches!(
-        intrinsic,
-        MirIntrinsic::Collection(
-            MirCollectionOp::TensorAdd
-                | MirCollectionOp::TensorSub
-                | MirCollectionOp::TensorMul
-                | MirCollectionOp::TensorDiv
-                | MirCollectionOp::TensorNeg
-                | MirCollectionOp::TensorTranspose
-        )
-    )
-}
-
-/// Exact summation is a native bulk bridge, sharing the reference's dyadic
-/// accumulator, not a per-element interpreter callback.
-///
-/// # Safety
-/// `input` exposes `count` aligned f32 cells (or count is zero); `output`
-/// exposes one writable f64, disjoint from the input.
-unsafe extern "C" fn dense_f32_sum(input: *const f32, count: usize, output: *mut f64) -> i32 {
-    let cells = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: the caller validated the binding byte span.
-        unsafe { std::slice::from_raw_parts(input, count) }
-    };
-    let mut sum = radix_mir::ExactF64Sum::default();
-    for cell in cells {
-        if sum.add(f64::from(*cell)).is_none() {
-            return 1;
-        }
-    }
-    let Some(total) = sum.total() else {
-        return 1;
-    };
-    // SAFETY: the generated caller supplies its own aligned stack slot.
-    unsafe { output.write(total) };
-    0
 }

@@ -228,7 +228,9 @@ def main():
         faber = str(Path(a.faber).resolve())
         sim_root = HERE.parent
         print("== faber routes: golden process (src package)")
-        row, _ = faber_seconds(faber, [faber, "run", str(sim_root)], a.reps, a.warmup, str(sim_root))
+        row, _ = faber_seconds(
+            faber, [faber, "run", "--device", "reference", str(sim_root)], a.reps, a.warmup, str(sim_root)
+        )
         print_row("runner route (interpreter, whole process)", row)
         with tempfile.TemporaryDirectory(prefix="drone-bench-") as tmp:
             # Release mode for anything timed: the emitted artifact is built

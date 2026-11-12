@@ -45,7 +45,7 @@ mod lower_tests;
 pub enum CellCodec {
     /// One 0/1 byte.
     Bool,
-    /// Brain-float sixteen cell, decoded exactly into binary32.
+    /// Bfloat16 cell, widened exactly on load.
     Bf16,
     /// Binary32 cell.
     F32,
@@ -209,3 +209,7 @@ pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernel
 #[cfg(test)]
 #[path = "matmul_test.rs"]
 mod matmul_tests;
+
+#[cfg(test)]
+#[path = "collective_test.rs"]
+mod collective_tests;

@@ -20,6 +20,8 @@ enum ProbeElement {
     U64,
     WordU64,
     D64,
+    Bf16,
+    F64,
     Bool,
 }
 
@@ -29,6 +31,8 @@ fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
         ProbeElement::U64 => types.sized_numeric(Primitive::Numerus, NumericWidth::U64),
         ProbeElement::WordU64 => types.intern(Type::ModularWord(NumericWidth::U64)),
         ProbeElement::D64 => types.sized_numeric(Primitive::Numerus, NumericWidth::D64),
+        ProbeElement::F64 => types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
+        ProbeElement::Bf16 => types.sized_numeric(Primitive::Fractus, NumericWidth::BF16),
         ProbeElement::Bool => types.primitive(Primitive::Bivalens),
     };
     MirType::semantic(id)
@@ -38,6 +42,8 @@ fn probe_codec(element: ProbeElement) -> CellCodec {
     match element {
         ProbeElement::I64 | ProbeElement::D64 => CellCodec::I64,
         ProbeElement::U64 | ProbeElement::WordU64 => CellCodec::U64,
+        ProbeElement::F64 => CellCodec::F64,
+        ProbeElement::Bf16 => CellCodec::Bf16,
         ProbeElement::Bool => CellCodec::Bool,
     }
 }
@@ -934,3 +940,44 @@ fn kernel_d64_tensor_cell_load_and_store_preserve_scale_eight_bits() {
 
 #[path = "arg_extremum_test.rs"]
 mod arg_extremum_tests;
+
+#[test]
+fn bf16_lane_transport_preserves_two_byte_cells() {
+    let jit = compile_probe_kernel(
+        ProbeElement::Bf16,
+        None,
+        ProbeElement::Bf16,
+        ProbeElement::Bf16,
+        None,
+        None,
+    );
+    for input in [[0_u16, 0x8000, 0x3f80, 0xbf80], [1, 0x7f80, 0xff80, 0x7fc0]] {
+        let mut output = [0xdead_u16; 4];
+        let status = invoke_probe(
+            &jit,
+            &mut [descriptor(&input, 2), writable_descriptor(&mut output, 2)],
+        );
+        assert_eq!(status[0], abi::STATUS_OK);
+        assert_eq!(output, input);
+    }
+}
+
+#[test]
+fn bf16_lane_stores_round_ties_even_and_keep_nan() {
+    let jit = compile_probe_kernel(
+        ProbeElement::F64,
+        None,
+        ProbeElement::Bf16,
+        ProbeElement::Bf16,
+        Some(MirBinOp::Mul),
+        Some(MirConstant::Float(1.0)),
+    );
+    let input = [1.00390625_f64, 1.01171875, f64::NAN, -0.0];
+    let mut output = [0xdead_u16; 4];
+    let status = invoke_probe(
+        &jit,
+        &mut [descriptor(&input, 8), writable_descriptor(&mut output, 2)],
+    );
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0x3f80, 0x3f82, 0x7fc0, 0x8000]);
+}

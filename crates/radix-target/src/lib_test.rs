@@ -342,6 +342,14 @@ fn import_words_name_source_languages_only() {
 }
 
 #[test]
+fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
+    assert!(Target::MirClif.lowers_ranged_int());
+    assert!(Target::MirClif.lowers_ranged_list());
+    assert!(!Target::MirMetal.lowers_ranged_int());
+    assert!(!Target::MirMetal.lowers_ranged_list());
+}
+
+#[test]
 fn evm_is_an_opt_in_emit_only_target() {
     assert_eq!(Target::from_spelling("evm"), Some(Target::MirEvm));
     assert_eq!(Target::MirEvm.required_feature(), Some("mir-evm"));

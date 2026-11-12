@@ -37,6 +37,7 @@ mod error;
 mod expr;
 mod float;
 mod genus;
+mod grid;
 mod helpers;
 mod host_worker_count;
 mod items;
@@ -176,8 +177,8 @@ pub struct CImportedParam {
     /// Resolved parameter type in the `TypeTable` supplied for the importing module.
     /// Borrowed scalar parameters must retain the reference type used by `classify_ref`.
     pub ty: radix_types::TypeId,
-    /// Declared access mode. `Ref` and `MutRef` require a classifiable scalar reference and
-    /// pass the caller's cell address; other modes use ordinary value classification.
+    /// Declared access mode. `Ref` and `MutRef` pass scalar references by cell address;
+    /// already-shared tensor/list/text handles retain their ordinary carrier.
     pub mode: radix_types::SemanticParamMode,
     /// Whether the declaration permits omission. Currently `true` rejects every imported call,
     /// even one supplying the argument: cross-module defaults and optional slots are not emitted.
@@ -524,6 +525,7 @@ impl CCodegen<'_> {
             loops: 0,
             returns: Returns::Main,
             temps: 0,
+            grid_reduction_seq: 0,
             arena,
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
@@ -539,6 +541,7 @@ impl CCodegen<'_> {
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
             closures: Vec::new(),
+            grid_reduction_helpers: Vec::new(),
             thunks: Vec::new(),
             thunk_names: FxHashMap::default(),
             mutable_defs: FxHashSet::default(),
@@ -620,6 +623,8 @@ pub(crate) struct Emitter<'a> {
     returns: Returns,
     /// Sequencing temporaries claimed so far (`faber_t<n>`).
     temps: u32,
+    /// Translation-unit-unique names for synthesized grid-term callbacks.
+    grid_reduction_seq: u32,
     /// The chosen ABI includes hidden first parameter `faber_a` on generated program functions.
     /// When `main` is emitted it owns the root arena; actual allocation discovery is in `support`.
     arena: bool,
@@ -627,6 +632,8 @@ pub(crate) struct Emitter<'a> {
     genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
+    /// Synthesized callbacks for independently evaluated grid-reduction terms.
+    grid_reduction_helpers: Vec<String>,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
@@ -914,6 +921,10 @@ impl Emitter<'_> {
         // Without structural records, retain the families beside genus declarations.
         items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
+        if !self.grid_reduction_helpers.is_empty() {
+            out =
+                with_host_worker_count(out, radix_codegen_shared::HostWorkerCount::RuntimeDefault);
+        }
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);
         out.push_str(&record_declarations);
@@ -950,6 +961,10 @@ impl Emitter<'_> {
         // the definition lives in the exporting unit's translation unit.
         let import_prototypes = self.import_prototypes()?;
         out.push_str(&import_prototypes);
+        for helper in &self.grid_reduction_helpers {
+            out.push_str(helper);
+            out.push('\n');
+        }
         out.push_str(&items.definitions(&self.called));
         for instance in &self.generic_instances {
             out.push_str(&instance.definition);

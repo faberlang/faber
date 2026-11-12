@@ -8,7 +8,7 @@ known_results = "../known-results.json"
 group = "language"
 
 [domains]
-numerics = ["arithmetic", "comparison", "conversion", "bits"]
+numerics = ["arithmetic", "comparison", "conversion", "bits", "integer"]
 text = ["text", "literal", "format", "regex"]
 collections = ["list", "map", "set", "sort", "reduction", "range"]
 tensors = ["tensor", "vector"]

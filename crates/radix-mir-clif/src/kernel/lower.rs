@@ -38,8 +38,14 @@ use radix_mir::{
 };
 use radix_types::{MirMathFunction, NumericWidth, Primitive, Type as SemanticType, TypeTable};
 
+#[path = "aggregate_lower.rs"]
+mod aggregate_lower;
+#[path = "declared_lower.rs"]
+mod declared_lower;
 #[path = "matmul_lower.rs"]
 mod matmul_lower;
+#[path = "scan_lower.rs"]
+mod scan_lower;
 #[path = "tensor_lower.rs"]
 mod tensor_lower;
 
@@ -544,7 +550,10 @@ impl radix_mir::visit::MirVisitor for TermCollector {
     /// Record every helper a grid reduction calls: its term and, for a grouped reduction, each
     /// group key, all passed as function constants among its operands.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
-        if let MirIntrinsic::FilumReduce(_) = &call.intrinsic {
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::FilumReduce(_) | MirIntrinsic::Scan(_)
+        ) {
             for operand in &call.args {
                 if let radix_mir::MirOperand::Constant(MirConstant::Function(id)) = operand
                     && !self.functions.contains(id)
@@ -618,12 +627,19 @@ struct KernelLowerer<'a, 'f> {
     blocks: FxHashMap<MirBlockId, Block>,
     /// Carrier variables for locals and temps.
     slots: FxHashMap<SlotKey, (Variable, Carrier)>,
-    vectors: FxHashMap<SlotKey, Vec<(Variable, Carrier)>>,
     /// Tensor parameters by their base local.
     tensors: FxHashMap<MirLocalId, TensorBinding>,
     /// Folded bodies route tensor parameters through synthetic tensor
     /// locals; each alias records the parameter local it currently names.
     tensor_aliases: FxHashMap<MirLocalId, MirLocalId>,
+    /// Immutable expression DAGs for straight-line whole-tensor values.
+    tensor_values: FxHashMap<SlotKey, std::rc::Rc<tensor_lower::TensorExpression>>,
+    /// Block-local scalarized aggregate fields, including index tuples.
+    aggregates: FxHashMap<SlotKey, aggregate_lower::AggregateValue>,
+    text_values: FxHashMap<SlotKey, Symbol>,
+    struct_fields: &'a FxHashMap<radix_hir::DefId, FxHashMap<Symbol, MirType>>,
+    /// Proven-present tensor reads whose option wrapper has no physical representation.
+    present_reads: FxHashMap<SlotKey, Scalar>,
     /// Values defined by the statement currently being lowered (block-local).
     statement_values: FxHashMap<MirValueId, Scalar>,
     /// The loop's current lane as an i64 variable.
@@ -744,7 +760,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .filter(|_| entry_kind == EntryKind::Chunk);
         let bulk_targets = bulk_result_targets(function, &tensors, output.as_ref());
         let mut slots = FxHashMap::default();
-        let mut vectors = FxHashMap::default();
         // Tensor parameters have no scalar slot; every other local and temp
         // gets a variable of its carrier type.
         let mut declare = |builder: &mut FunctionBuilder,
@@ -770,23 +785,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             ) {
                 // Synthetic tensor-valued storage (lane iteration sources) has
                 // no scalar carrier; bodies never read it as a value.
-                return Ok(());
-            }
-            if let SemanticType::Vector(element, width) = request.types.get(ty.semantic_id()) {
-                let width = radix_mir::vector_width::literal_vector_width(*width, request.types)
-                    .map(usize::from)
-                    .filter(|n| (1..=4).contains(n))
-                    .ok_or("kernel vector width")?;
-                let carrier = carrier_of(request.types, MirType::semantic(*element))?;
-                if carrier != Carrier::F32 {
-                    return Err("kernel local vector requires f32 lanes".to_owned());
-                }
-                vectors.insert(
-                    key,
-                    (0..width)
-                        .map(|_| (builder.declare_var(carrier.clif_type()), carrier))
-                        .collect(),
-                );
                 return Ok(());
             }
             // A slot with no scalar carrier (a bounded array or other aggregate
@@ -832,9 +830,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             function,
             blocks: FxHashMap::default(),
             slots,
-            vectors,
             tensors,
             tensor_aliases: FxHashMap::default(),
+            tensor_values: FxHashMap::default(),
+            aggregates: FxHashMap::default(),
+            text_values: FxHashMap::default(),
+            struct_fields: &request.validated.validation().struct_fields,
+            present_reads: FxHashMap::default(),
             statement_values: FxHashMap::default(),
             entry_kind,
             term_refs,
@@ -967,9 +969,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// Emit all MIR body blocks in order, with the lane loop head first.
     fn emit_body_blocks(&mut self) -> Result<(), String> {
-        if self.emit_tensor_expression()? {
-            return Ok(());
-        }
         if self.entry_kind == EntryKind::Chunk {
             self.create_body_blocks();
             self.emit_loop_head();
@@ -1031,6 +1030,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if let Some(grouped) = self.grouped {
             let state = self.builder.use_var(self.grouped_state);
             self.builder.ins().call(grouped.free, &[state]);
+            let null = self.builder.ins().iconst(self.pointer, 0);
+            self.builder.def_var(self.grouped_state, null);
         }
     }
 
@@ -1120,69 +1121,56 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirStatementKind::Construct {
                 destination,
                 aggregate,
-            } => self.lower_vector_construct(destination, aggregate),
+            } => self.lower_aggregate(destination, aggregate),
         }
-    }
-
-    fn vector_operand(&mut self, operand: &MirOperand) -> Result<Vec<Scalar>, String> {
-        let key = match operand {
-            MirOperand::Temp(temp) => SlotKey::Temp(*temp),
-            MirOperand::Place(place) if place.projections.is_empty() => Self::slot_key(place),
-            _ => return Err("kernel vector operand".to_owned()),
-        };
-        let lanes = self.vectors.get(&key).ok_or("kernel vector slot")?.clone();
-        Ok(lanes
-            .into_iter()
-            .map(|(v, c)| (self.builder.use_var(v), c))
-            .collect())
-    }
-
-    fn store_vector(&mut self, place: &MirPlace, values: Vec<Scalar>) -> Result<(), String> {
-        let lanes = self
-            .vectors
-            .get(&Self::slot_key(place))
-            .ok_or("kernel vector destination")?
-            .clone();
-        if lanes.len() != values.len() {
-            return Err("kernel vector arity".to_owned());
-        }
-        for ((var, want), (value, have)) in lanes.into_iter().zip(values) {
-            let value = self.coerce(value, have, want)?;
-            self.builder.def_var(var, value);
-        }
-        Ok(())
-    }
-
-    fn lower_vector_construct(
-        &mut self,
-        destination: &MirPlace,
-        aggregate: &radix_mir::MirAggregate,
-    ) -> Result<(), String> {
-        if aggregate.kind != radix_mir::MirAggregateKind::Vector
-            || !destination.projections.is_empty()
-        {
-            return Err("kernel body construct statement".to_owned());
-        }
-        let radix_mir::MirAggregateFields::Ordered(items) = &aggregate.fields else {
-            return Err("kernel vector fields".to_owned());
-        };
-        let mut values = Vec::with_capacity(items.len());
-        for item in items {
-            let radix_mir::MirAggregateItem::Operand(operand) = item else {
-                return Err("kernel vector spread".to_owned());
-            };
-            values.push(self.eval_operand(operand)?);
-        }
-        self.store_vector(destination, values)
     }
 
     fn lower_assign(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), String> {
-        if place.projections.is_empty() && self.vectors.contains_key(&Self::slot_key(place)) {
-            let MirValueKind::Operand(operand) = &value.kind else {
-                return Err("kernel vector assignment value".to_owned());
+        if place.projections.is_empty()
+            && let MirValueKind::Operand(operand) = &value.kind
+        {
+            if let Some(aggregate) = self.aggregate_operand(operand) {
+                let aggregate = aggregate.clone();
+                self.aggregates.insert(Self::slot_key(place), aggregate);
+                return Ok(());
+            }
+            if let Some(symbol) = self.text_operand(operand) {
+                if self
+                    .text_values
+                    .insert(Self::slot_key(place), symbol)
+                    .is_some_and(|previous| previous != symbol)
+                {
+                    return Err("kernel text slot has multiple values".to_owned());
+                }
+                return Ok(());
+            }
+        }
+        if place.projections.is_empty()
+            && matches!(
+                self.types.get(value.ty.semantic_id()),
+                SemanticType::Tensor(..)
+            )
+            && let MirValueKind::Unary {
+                op: MirUnOp::Exp,
+                operand,
+            } = &value.kind
+        {
+            let call = MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                    MirMathFunction::Exp,
+                )),
+                args: vec![operand.clone()],
+                return_ty: value.ty,
             };
-            let lanes = self.vector_operand(operand)?;
-            return self.store_vector(place, lanes);
+            return self.lower_tensor_expression(Some(place), &call);
+        }
+        if place.projections.is_empty()
+            && let MirValueKind::Operand(operand) = &value.kind
+            && self.tensor_operand(operand).is_some()
+            && (self.tensor_value_operand(operand)
+                || matches!(place.base, MirPlaceBase::Local(local) if self.tensors.contains_key(&local)))
+        {
+            return self.assign_tensor(place, operand);
         }
         // A bulk operation already wrote its proven sink's storage;
         // forwarding its result temp moves nothing.
@@ -1275,6 +1263,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirValueKind::TensorExtent { tensor, axis } => self.eval_tensor_extent(tensor, *axis),
             MirValueKind::Unary { op, operand } => self.lower_unary(*op, operand, value.ty),
             MirValueKind::Binary { op, lhs, rhs } => self.lower_binary(*op, lhs, rhs, value.ty),
+            MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+                value,
+                mode: radix_mir::MirOptionUnwrapMode::Assume,
+            }) => self
+                .present_reads
+                .get(&operand_slot(value).ok_or("kernel option operand")?)
+                .copied()
+                .ok_or_else(|| "kernel option without proven tensor read".to_owned()),
             MirValueKind::Closure(_) | MirValueKind::Option(_) => {
                 Err("kernel body closure or optional value".to_owned())
             }
@@ -2245,16 +2241,29 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     _ => Err("kernel extremum boolean".to_owned()),
                 }
             }
-            MirIntrinsic::Collection(MirCollectionOp::Sum) => {
-                self.lower_tensor_sum(destination, &call.args)
-            }
+            MirIntrinsic::TensorLift(_)
+            | MirIntrinsic::Collection(
+                MirCollectionOp::TensorAdd
+                | MirCollectionOp::TensorSub
+                | MirCollectionOp::TensorMul
+                | MirCollectionOp::TensorDiv
+                | MirCollectionOp::TensorNeg
+                | MirCollectionOp::TensorMath(_),
+            ) => self.lower_tensor_expression(destination, call),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.lower_matmul(destination, &call.args)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::TensorGet) => {
+                self.lower_present_tensor_get(destination, &call.args)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::Sum) => {
+                self.lower_tensor_sum(destination, &call.args)
             }
             MirIntrinsic::Convert(conversion) => {
                 self.lower_convert(destination, conversion, &call.args)
             }
             MirIntrinsic::FilumReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
+            MirIntrinsic::Scan(op) => self.lower_sum_scan(destination, op, &call.args),
             MirIntrinsic::Panic if destination.is_none() => {
                 // The panic ends the lane through its site; the rest of the
                 // MIR block (its `Unreachable`) lowers into a dead block.
@@ -2384,6 +2393,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         args: &[MirOperand],
     ) -> Result<(), String> {
         use radix_mir::MirReduceOp;
+        if op.form == radix_mir::MirFilumForm::Declared {
+            return self.lower_declared_sum(destination, op, args);
+        }
         if op.group.is_some() {
             return self.lower_grouped_reduce(destination, op, args);
         }
@@ -3250,9 +3262,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     if !operand_temp(operand)
                         .is_some_and(|temp| self.bulk_targets.contains_key(&temp))
                     {
-                        let value = self.eval_operand_as(operand, cell_carrier(output.codec))?;
-                        let zero = self.builder.ins().iconst(types::I64, 0);
-                        self.store_tensor_cell(&output, zero, value);
+                        if let Some(expression) = self.tensor_operand(operand) {
+                            self.emit_tensor_expression(&output, &expression)?;
+                        } else {
+                            let value =
+                                self.eval_operand_as(operand, cell_carrier(output.codec))?;
+                            let zero = self.builder.ins().iconst(types::I64, 0);
+                            self.store_tensor_cell(&output, zero, value);
+                        }
                     }
                     self.builder.ins().jump(self.lane_next, &[]);
                     Ok(())
@@ -3349,10 +3366,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// that site's status; a constant text with no site has no native form
     /// (the interpreter's fatal path owns it).
     fn lower_throw(&mut self, operand: &MirOperand) -> Result<(), String> {
-        let MirOperand::Constant(MirConstant::String(symbol)) = operand else {
-            return Err("kernel throw without constant text".to_owned());
-        };
-        let text = self.interner.resolve(*symbol).to_owned();
+        let symbol = self
+            .text_operand(operand)
+            .ok_or("kernel throw without constant text")?;
+        let text = self.interner.resolve(symbol).to_owned();
         // SITE: recoverable pairs match by exact text, first pair wins.
         let Some(slot) = self
             .recoverable
@@ -3442,11 +3459,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     fn eval_place(&mut self, place: &MirPlace) -> Result<Scalar, String> {
-        if let [MirProjection::VectorLane(lane)] = place.projections.as_slice()
-            && let Some(lanes) = self.vectors.get(&Self::slot_key(place))
-        {
-            let (variable, carrier) = *lanes.get(usize::from(*lane)).ok_or("kernel vector lane")?;
-            return Ok((self.builder.use_var(variable), carrier));
+        if !place.projections.is_empty() && self.aggregates.contains_key(&Self::slot_key(place)) {
+            return self.eval_aggregate_projection(place);
         }
         // Tensor read: one flat index projection on a tensor parameter.
         if place.projections.len() == 1
@@ -3536,22 +3550,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ok_or("store to undeclared slot")?;
         let value = self.coerce(value, carrier, slot_carrier)?;
         let ty = self.place_type(place)?;
+        let value = self.reduce_wrapping_store(value, ty);
         let value = if matches!(
             self.types.get(ty.semantic_id()),
             SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
         ) {
-            let narrow = self.builder.ins().fdemote(types::F32, value);
-            let bits = self.bf16_store_bits(narrow);
+            let bits = self.bf16_bits(value);
             let bits = self.builder.ins().ishl_imm_u(bits, 16);
-            let stored = self
+            let narrow = self
                 .builder
                 .ins()
                 .bitcast(types::F32, MemFlagsData::new(), bits);
-            self.builder.ins().fpromote(types::F64, stored)
+            self.builder.ins().fpromote(types::F64, narrow)
         } else {
             value
         };
-        let value = self.reduce_wrapping_store(value, ty);
         self.builder.def_var(variable, value);
         Ok(())
     }
@@ -3633,15 +3646,17 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
         match codec {
             CellCodec::Bf16 => {
-                let bits = self
+                let cell = self
                     .builder
                     .ins()
                     .load(types::I16, MemFlagsData::new(), address, 0);
-                let bits = self.builder.ins().uextend(types::I32, bits);
+                let bits = self.builder.ins().uextend(types::I32, cell);
                 let bits = self.builder.ins().ishl_imm_u(bits, 16);
-                self.builder
+                let narrow = self
+                    .builder
                     .ins()
-                    .bitcast(types::F32, MemFlagsData::new(), bits)
+                    .bitcast(types::F32, MemFlagsData::new(), bits);
+                self.builder.ins().fpromote(types::F64, narrow)
             }
             CellCodec::F32 => self
                 .builder
@@ -3774,11 +3789,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
             CellCodec::Bf16 => {
-                let bits = self.bf16_store_bits(value);
-                let bits = self.builder.ins().ireduce(types::I16, bits);
+                let high = self.bf16_bits(value);
+                let cell = self.builder.ins().ireduce(types::I16, high);
                 self.builder
                     .ins()
-                    .store(MemFlagsData::new(), bits, address, 0);
+                    .store(MemFlagsData::new(), cell, address, 0);
             }
             // A binary32 cell takes the binary32 value as is: the store
             // boundary's rounding already happened when the value was made.
@@ -3791,23 +3806,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.checked_int_store(binding.codec, value, address);
             }
         }
-    }
-
-    /// Nearest-even BF16 store bits, preserving signed zeros and infinities
-    /// and explicitly quieting NaNs without rounding them into infinity.
-    fn bf16_store_bits(&mut self, value: Value) -> Value {
-        let bits = self
-            .builder
-            .ins()
-            .bitcast(types::I32, MemFlagsData::new(), value);
-        let high = self.builder.ins().ushr_imm_u(bits, 16);
-        let odd = self.builder.ins().band_imm_u(high, 1);
-        let bias = self.builder.ins().iadd_imm_s(odd, 0x7fff);
-        let rounded = self.builder.ins().iadd(bits, bias);
-        let rounded = self.builder.ins().ushr_imm_u(rounded, 16);
-        let quiet = self.builder.ins().bor_imm_u(high, 0x40);
-        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
-        self.builder.ins().select(nan, quiet, rounded)
     }
 
     /// Address of cell `index` in the launch snapshot view.
@@ -3879,6 +3877,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, index, total);
         self.branch_if(out_of_range, self.fatal_bounds);
+    }
+
+    /// BF16 slot rounding, matching the CPU runner's f32 intermediate and
+    /// nearest-even high-word rounding. NaNs retain a quiet payload instead
+    /// of carrying into the infinity exponent.
+    fn bf16_bits(&mut self, value: Value) -> Value {
+        let narrow = self.builder.ins().fdemote(types::F32, value);
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), narrow);
+        let high = self.builder.ins().ushr_imm_u(bits, 16);
+        let odd = self.builder.ins().band_imm_u(high, 1);
+        let bias = self.builder.ins().iadd_imm_u(odd, 0x7fff);
+        let rounded = self.builder.ins().iadd(bits, bias);
+        let rounded = self.builder.ins().ushr_imm_u(rounded, 16);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        let quiet = self.builder.ins().bor_imm_u(high, 0x40);
+        self.builder.ins().select(nan, quiet, rounded)
     }
 
     /// Binary32 round trip of an f64 value.
@@ -3956,6 +3973,22 @@ fn helper_tensor_bindings(
         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
             continue;
         };
+        if let MirIntrinsic::Scan(op) = &call.intrinsic {
+            let mut position = 1;
+            let counts = std::iter::once(op.term_captures).chain(
+                op.group
+                    .iter()
+                    .flat_map(|group| group.axes.iter().map(|axis| axis.captures)),
+            );
+            for count in counts {
+                let count = usize_from_u32_saturating(count);
+                if let Some(captures) = call.args.get(position..position + count) {
+                    record(captures, call.args.get(position + count));
+                }
+                position += count + 1;
+            }
+            continue;
+        }
         let MirIntrinsic::FilumReduce(op) = &call.intrinsic else {
             continue;
         };
@@ -3997,6 +4030,16 @@ fn helper_tensor_bindings(
         }
     }
     helpers
+}
+
+fn operand_slot(operand: &MirOperand) -> Option<SlotKey> {
+    match operand {
+        MirOperand::Temp(temp) => Some(SlotKey::Temp(*temp)),
+        MirOperand::Place(place) if place.projections.is_empty() => {
+            Some(KernelLowerer::slot_key(place))
+        }
+        _ => None,
+    }
 }
 
 /// The temp an operand names directly or as an unprojected temp place.
@@ -4042,7 +4085,9 @@ fn bulk_result_targets(
                 destination: Some(destination),
                 call:
                     MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                        intrinsic:
+                            MirIntrinsic::Collection(MirCollectionOp::TensorMatMul)
+                            | MirIntrinsic::Scan(_),
                         ..
                     },
             } if destination.projections.is_empty() => match destination.base {
@@ -4163,15 +4208,15 @@ fn is_d64(table: &TypeTable, ty: MirType) -> bool {
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
-        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::BF16)
     )
 }
 
 /// Cell carrier of a codec.
 fn cell_carrier(codec: CellCodec) -> Carrier {
     match codec {
-        CellCodec::Bf16 | CellCodec::F32 => Carrier::F32,
-        CellCodec::F64 => Carrier::Float,
+        CellCodec::F32 => Carrier::F32,
+        CellCodec::Bf16 | CellCodec::F64 => Carrier::Float,
         CellCodec::Bool => Carrier::Bool,
         _ => Carrier::Int,
     }
