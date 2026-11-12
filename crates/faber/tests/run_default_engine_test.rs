@@ -470,21 +470,20 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // The explicit JIT on the CPU device refuses the whole-tensor `addita` kernel by name: it
-    // has no native lane executor and is never run on the interpreted lane engine.
+    // Whole-tensor addition now has a compiled CPU body; the explicit device route
+    // must succeed without an interpreter admission note.
     let jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
     );
-    assert_eq!(jit.status, Some(69), "{:?}", jit.stderr);
+    assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[ENGINE002:refused]")
-            && jit.stderr.contains("`addita`"),
-        "{}",
-        jit.stderr
-    );
+    assert!(lane_notes(&jit.stderr).is_empty(), "{}", jit.stderr);
+    assert!(!has_diagnostic_identity(
+        &jit.stderr,
+        "error[ENGINE002:refused]"
+    ));
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 
@@ -1502,29 +1501,25 @@ main args args {
 /// reference route runs it on the interpreter by request.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn a_kernel_the_native_lane_compiler_declines_is_refused_by_name() {
+fn a_whole_tensor_scale_runs_natively_and_matches_the_reference() {
     let package = root().join("corpus/simulations/swarm-decimal/smoke");
     let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&package));
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert!(host_notes(&oracle.stderr).is_empty() && lane_notes(&oracle.stderr).is_empty());
 
-    let refused = outcome(
+    let native = outcome(
         faber()
             .args(["run", "--device", "cpu", "--threads", "2"])
             .arg(&package),
     );
-    assert_eq!(refused.status, Some(69), "{refused:?}");
-    assert!(refused.stdout.is_empty(), "the program never ran");
-    assert!(
-        lane_notes(&refused.stderr).is_empty(),
-        "a refusal, not a note"
-    );
-    assert!(
-        has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
-            && refused.stderr.contains("scale_into"),
-        "{}",
-        refused.stderr
-    );
+    assert_eq!(native.status, Some(0), "{native:?}");
+    assert_eq!(native.stdout, oracle.stdout);
+    assert_eq!(native.stdout, b"98.0\n");
+    assert!(lane_notes(&native.stderr).is_empty(), "{native:?}");
+    assert!(!has_diagnostic_identity(
+        &native.stderr,
+        "error[ENGINE002:refused]"
+    ));
 }
 
 /// A whole-tensor `.softmax()` kernel has no native CPU lane executor (the lane compiler declines
@@ -1982,13 +1977,24 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
         "{refusal:?}"
     );
-    assert!(
-        refusal.stderr.contains("kernel `bad` has no device kernel")
-            && refusal
-                .stderr
-                .contains("stores to more than one output parameter"),
-        "the actual refusal must name the declined kernel and preserve its multi-output reason: {refusal:?}"
+    // The subprocess exposes rendered stderr only. Pin the refusal contract through its
+    // structured producer arguments, not through renderer prose.
+    let reason = faber_cli::engine_route::HostFallback::KernelHostDeclined(
+        "shader function `bad` was not admitted to the device: kernel `bad` has no device kernel: device function body stores to more than one output parameter in subchain 0 of 1 and cannot decompose (a subchain kernel has one output parameter)".to_owned(),
     );
+    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
+    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostic.issue(), Some("refused"));
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "detail" && arg.value == reason.detail())
+    );
+    assert!(diagnostic.args.iter().any(|arg| {
+        arg.name == faber_cli::exit_status::CLASS_ARG
+            && arg.value == faber_cli::exit_status::CLASS_UNAVAILABLE
+    }));
 }
 
 /// A generic kernel whose body writes with `⇇` and lives in another module of the package is

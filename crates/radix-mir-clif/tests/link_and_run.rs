@@ -991,6 +991,130 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     );
 }
 
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn boxed_collection_record_round_trips_as_the_same_record() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let list = MirType::semantic(types.array(number.semantic_id()));
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let definition = DefId(91);
+    let record = MirType::semantic(types.intern(Type::Struct(definition)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let field = interner.intern("samples");
+
+    let entry = &mut program.functions[1];
+    entry.locals = [list, record, value, record]
+        .into_iter()
+        .enumerate()
+        .map(|(id, ty)| MirLocal {
+            id: MirLocalId(u32::try_from(id).expect("four local ids fit")),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    entry.temps.push(temp(1, number));
+    let mut decoded_samples = MirPlace::local(MirLocalId(3));
+    decoded_samples
+        .projections
+        .push(MirProjection::Field(field));
+    entry.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(4))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(9))),
+                ]),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Struct(definition),
+                ty: record,
+                fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                    name: field,
+                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: record,
+                    target_ty: value,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                return_ty: value,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(3))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: value,
+                    target_ty: record,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                return_ty: record,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                args: vec![MirOperand::Place(decoded_samples)],
+                return_ty: number,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(1)), vacuum),
+    ]);
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(definition, vec![field]);
+    structs
+        .fields
+        .insert(definition, [(field, list)].into_iter().collect());
+    structs.names.insert(definition, "Samples".to_owned());
+
+    let run = build_and_run_with_structs(
+        "boxed-collection-record-round-trip",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n2\n",
+        "unboxing the same nominal record must preserve its collection field"
+    );
+}
+
 fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgram, TypeTable) {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let element = MirType::semantic(types.primitive(if integer {

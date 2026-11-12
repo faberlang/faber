@@ -266,13 +266,13 @@ impl FunctionLower<'_, '_> {
         let record = self
             .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
             .ok_or_else(|| Decline::new("record new result"))?;
-        for (position, (field, field_ty)) in fields.iter().enumerate() {
-            let Some(item) = supplied
+        for item in supplied {
+            let field = self.state.input.interner.resolve(item.name);
+            let (position, (_, field_ty)) = fields
                 .iter()
-                .find(|item| self.state.input.interner.resolve(item.name) == field.as_str())
-            else {
-                return Err(Decline::new("record field without a value"));
-            };
+                .enumerate()
+                .find(|(_, (name, _))| name == field)
+                .ok_or_else(|| Decline::new("record field missing from type"))?;
             let field_ty = MirType::semantic(*field_ty);
             let (value, rep) = self.element_operand(&item.value, field_ty)?;
             let position = self.builder.ins().iconst(
@@ -2371,10 +2371,9 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            MirProjection::MatrixCell { .. } => {
-                return Err(Decline::new(format!(
-                    "place projection {projection:?} read"
-                )));
+            MirProjection::MatrixCell { row, column } => {
+                let index = self.matrix_cell_index(ty, *row, *column)?;
+                self.call_runtime(&abi::LIST_GET, &[current, index])?
             }
         }
         .ok_or_else(|| Decline::new("projection result"))?;
@@ -2405,6 +2404,31 @@ impl FunctionLower<'_, '_> {
                 }
                 self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
                 Ok(())
+            }
+            MirCollectionOp::TensorReshape | MirCollectionOp::TensorMaterialize => {
+                let Some(receiver) = args.first() else {
+                    return Err(Decline::new("tensor view arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor view receiver"));
+                }
+                let result = if op == MirCollectionOp::TensorReshape {
+                    let [_, shape] = args else {
+                        return Err(Decline::new("tensor reshape arity"));
+                    };
+                    let (shape, rep) = self.scalar(shape)?;
+                    if rep != Rep::List {
+                        return Err(Decline::new("tensor reshape shape"));
+                    }
+                    self.call_runtime(&abi::device::TENSOR_RESHAPE, &[handle, shape])?
+                } else {
+                    if args.len() != 1 {
+                        return Err(Decline::new("tensor materialize arity"));
+                    }
+                    self.call_runtime(&abi::device::TENSOR_MATERIALIZE, &[handle])?
+                };
+                self.finish_collection(destination, (result, Rep::Tensor))
             }
             MirCollectionOp::SparseDensify => {
                 let [receiver] = args else {
@@ -2813,8 +2837,10 @@ impl FunctionLower<'_, '_> {
         call: &MirRuntimeCall,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let [left, right] = args else {
-            return Err(Decline::new("tensor lift arity"));
+        let (left, right) = match args {
+            [left, right] => (left, right),
+            [operand] if op == MirLiftOp::Neg => (operand, operand),
+            _ => return Err(Decline::new("tensor lift arity")),
         };
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
@@ -2824,14 +2850,25 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Add => 0,
             MirLiftOp::Sub => 1,
             MirLiftOp::Mul => 2,
+            MirLiftOp::Div => 3,
+            MirLiftOp::Mod => 4,
+            MirLiftOp::Neg => 5,
+            MirLiftOp::TrueDiv => 6,
+            MirLiftOp::Max => 7,
+            MirLiftOp::Min => 8,
             _ => return Err(Decline::new("tensor lift operator")),
+        };
+        let symbol = if op <= 2 {
+            &abi::device::TENSOR_LIFT
+        } else {
+            &abi::device::TENSOR_ARITHMETIC
         };
         let op = self.builder.ins().iconst(types::I64, op);
         let kind = self.builder.ins().iconst(types::I64, kind);
         let (left_tag, left_bits) = self.tensor_lift_cell(left)?;
         let (right_tag, right_bits) = self.tensor_lift_cell(right)?;
         let handle = self.call_runtime(
-            &abi::device::TENSOR_LIFT,
+            symbol,
             &[op, left_tag, left_bits, right_tag, right_bits, kind],
         )?;
         let handle = handle.ok_or_else(|| Decline::new("tensor lift result"))?;

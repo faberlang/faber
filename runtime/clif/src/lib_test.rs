@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn inf_pack_formats_full_radix_payloads_and_rejects_negative_values() {
+    let arena = crate::test_arena_ptr();
+    let digits = text_new(arena, b"18446744073709551616");
+    let value = unsafe { inf::__faber_clif_v1_inf_digits(arena, digits) };
+    let packed = unsafe { inf::__faber_clif_v1_inf_pack(arena, value, 17, 16) };
+    assert_eq!(unsafe { text_bytes(packed) }, b"10000000000000000");
+
+    let negative_digits = text_new(arena, b"-1");
+    let negative = unsafe { inf::__faber_clif_v1_inf_digits(arena, negative_digits) };
+    assert!(unsafe { inf::__faber_clif_v1_inf_pack(arena, negative, 17, 16) }.is_null());
+}
+
+#[test]
+fn anonymous_record_display_tracks_first_write_order() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let record = unsafe { __faber_clif_v1_record_new(arena, empty_name, 0) };
+    let steps = text_new(arena, b"steps");
+    let loss = text_new(arena, b"loss");
+    unsafe {
+        __faber_clif_v1_record_set(arena, record, 1, steps, TAG_INT, 4);
+        __faber_clif_v1_record_set(
+            arena,
+            record,
+            0,
+            loss,
+            TAG_FLOAT,
+            3.0_f64.to_bits().cast_signed(),
+        );
+    }
+    assert_eq!(
+        record_text(unsafe { &*record }),
+        "{ steps = 4, loss = 3.0 }"
+    );
+}
+
+#[test]
 fn list_encode_bytes_does_not_suppress_cast_lints() {
     let source = include_str!("lib.rs");
     let encoder_doc = source
@@ -19,6 +56,44 @@ fn list_encode_bytes_does_not_suppress_cast_lints() {
         !declaration.contains("#[allow") && !declaration.contains("clippy::cast_possible"),
         "the list byte encoder must not suppress cast lints"
     );
+}
+
+#[test]
+fn dyn_scalar_cell_does_not_suppress_cast_precision_loss() {
+    let source = include_str!("lib.rs");
+    let helper_start = source
+        .find("fn dyn_scalar_cell(")
+        .expect("dynamic scalar helper declaration exists");
+    let helper_end = source[helper_start..]
+        .find("\n/// Read one list cell")
+        .map(|offset| helper_start + offset)
+        .expect("dynamic cell helper documentation follows");
+    let helper = &source[helper_start..helper_end];
+
+    assert!(
+        !helper.contains("#[allow") && !helper.contains("clippy::cast_precision_loss"),
+        "integer widening must not suppress cast-precision lints"
+    );
+}
+
+#[test]
+fn dynamic_scalar_cells_widen_integers_with_nearest_even_rounding() {
+    let cases: [(i64, f64); 8] = [
+        (0, 0.0),
+        (-1, -1.0),
+        (9_007_199_254_740_993, 9_007_199_254_740_992.0),
+        (9_007_199_254_740_995, 9_007_199_254_740_996.0),
+        (-9_007_199_254_740_993, -9_007_199_254_740_992.0),
+        (-9_007_199_254_740_995, -9_007_199_254_740_996.0),
+        (i64::MIN, -9_223_372_036_854_775_808.0),
+        (i64::MAX, 9_223_372_036_854_775_808.0),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(
+            dyn_scalar_cell(1, TAG_INT, value),
+            Some((TAG_FLOAT, expected.to_bits().cast_signed()))
+        );
+    }
 }
 
 #[test]

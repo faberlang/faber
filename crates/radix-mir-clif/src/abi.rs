@@ -1101,6 +1101,12 @@ pub const TEXT_PACK: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
+/// An unbounded integer as fixed-width zero-padded digits in radix 2, 8 or 16.
+pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_pack",
+    params: &[Ptr, I64, I32],
+    ret: Some(Ptr),
+};
 /// A list of unit patterns to text: mode 8, 16 or 32 decodes UTF-8, UTF-16 or
 /// UTF-32, mode 1 narrows bytes to ascii. Null when the list is malformed.
 pub const LIST_DECODE: RuntimeSymbol = RuntimeSymbol {
@@ -1275,10 +1281,11 @@ pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// Unwrap stored open-data cells in a raw map carrier: (map) -> fresh map or null.
+/// Unwrap the values of a raw map carrier into a fresh typed-map payload; kind 1 widens integer
+/// values to floats. Returns null when a requested scalar widening finds an incompatible value.
 pub const DYN_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_map",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -1720,6 +1727,14 @@ pub mod device {
 
     /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
     pub const TENSOR_KIND_BF16: i64 = 8;
+    /// Boxed owned text cells; never a numeric backing or byte decoder kind.
+    pub const TENSOR_KIND_TEXT: i64 = 9;
+    /// Signed byte element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I8: i64 = 10;
+    /// Signed 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I16: i64 = 11;
+    /// Unsigned 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_U16: i64 = 12;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1770,6 +1785,18 @@ pub mod device {
     /// storage, so writes through one name never cross the other.
     pub const TENSOR_DUPLICATE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_duplicate",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only layout-preserving reshape: (handle, integer shape list) -> handle.
+    pub const TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_reshape",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only logical materialization into fresh storage: (handle) -> handle.
+    pub const TENSOR_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_materialize",
         params: &[I64],
         ret: Some(I64),
     };
@@ -2004,6 +2031,14 @@ pub mod device {
         params: &[I64, I32, I64, I32, I64, I64],
         ret: Some(I64),
     };
+    /// Embedder-only extended arithmetic uses a separate entry so admitted add/subtract/multiply loops
+    /// remain unchanged. Codes: 3 floor divide, 4 floor remainder, 5 negate,
+    /// 6 true divide, 7 maximum, 8 minimum; cells follow the lift ABI above.
+    pub const TENSOR_ARITHMETIC: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_arithmetic",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
     /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
     /// i/k/j accumulation order: (left handle, right handle, result element kind) -> handle.
     /// Contracted extents must agree; a wider receiver or argument ends the run with the
@@ -2011,6 +2046,16 @@ pub mod device {
     pub const TENSOR_MATMUL: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_matmul",
         params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+
+    /// Store an integer tensor under a new declared element width, checking every final cell:
+    /// (source handle, target element kind, contextual trap suffix pointer, suffix length).
+    /// The result owns fresh row-major backing. Embedder-only: the object runtime does not
+    /// admit tensor values and need not export this JIT bridge operation.
+    pub const TENSOR_STORE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_store",
+        params: &[I64, I64, Ptr, I64],
         ret: Some(I64),
     };
 
@@ -2024,8 +2069,12 @@ pub mod device {
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
+            TENSOR_ARITHMETIC.name,
             TENSOR_MATMUL.name,
+            TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
+            TENSOR_RESHAPE.name,
+            TENSOR_MATERIALIZE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]
@@ -2266,6 +2315,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REWIDTH,
     TEXT_ENCODE,
     TEXT_PACK,
+    INF_PACK,
     LIST_DECODE,
     UNION_HAS_TAG,
     UNION_IS_STRUCT,

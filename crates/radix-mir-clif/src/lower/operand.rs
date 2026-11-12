@@ -122,17 +122,38 @@ impl FunctionLower<'_, '_> {
 
     /// Round only narrow semantic float cells.
     pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Value {
-        if matches!(
-            resolve(self.state.input.types, ty.semantic_id()),
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => self.round_f16(value),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
-                | Type::PolicyFloat(_, NumericWidth::BF16)
-        ) {
-            self.round_bf16(value)
-        } else if rounds_f32(self.state.input.types, ty) {
-            self.round_f32(value)
-        } else {
-            value
+            | Type::PolicyFloat(_, NumericWidth::BF16) => self.round_bf16(value),
+            _ if rounds_f32(self.state.input.types, ty) => self.round_f32(value),
+            _ => value,
         }
+    }
+
+    /// Round binary32 to binary16 by retaining its high ten fraction bits, with ties to even.
+    /// The f32 intermediate is exact for the source and the masked low thirteen bits implement
+    /// normal and subnormal binary16 rounding alike; quiet NaNs before masking their payload.
+    fn round_f16(&mut self, value: Value) -> Value {
+        let narrow = self.builder.ins().fdemote(types::F32, value);
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), narrow);
+        let high = self.builder.ins().ushr_imm_u(bits, 13);
+        let odd = self.builder.ins().band_imm_u(high, 1);
+        let increment = self.builder.ins().iadd_imm_s(odd, 0x0fff);
+        let rounded = self.builder.ins().iadd(bits, increment);
+        let rounded = self.builder.ins().band_imm_s(rounded, -8192);
+        let quiet = self.builder.ins().bor_imm_u(bits, 0x0040_0000);
+        let quiet = self.builder.ins().band_imm_s(quiet, -8192);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, narrow, narrow);
+        let stored = self.builder.ins().select(nan, quiet, rounded);
+        let stored = self
+            .builder
+            .ins()
+            .bitcast(types::F32, MemFlagsData::new(), stored);
+        self.builder.ins().fpromote(types::F64, stored)
     }
 
     /// BF16 nearest-even store, matching the runner: binary32 first, then retain its high
@@ -160,10 +181,12 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().fpromote(types::F64, stored)
     }
 
-    /// Keep `f64`; BF16 rounds at its own width, other narrow widths use binary32.
+    /// Keep `f64`; reduced widths round at their own format or binary32.
     pub(super) fn round_float_width(&mut self, value: Value, width: NumericWidth) -> Value {
         if width == NumericWidth::F64 {
             value
+        } else if width == NumericWidth::F16 {
+            self.round_f16(value)
         } else if width == NumericWidth::BF16 {
             self.round_bf16(value)
         } else {
