@@ -314,6 +314,19 @@ impl FunctionLower<'_, '_> {
                     ],
                 );
             }
+            Rep::Tuple => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                let reference = self.runtime_ref(&abi::PRINT_TUPLE)?;
+                self.builder.ins().call(
+                    reference,
+                    &[
+                        self.arena.expect("arena entry parameter"),
+                        stream,
+                        value,
+                        mode,
+                    ],
+                );
+            }
             Rep::List | Rep::Tensor => {
                 // Tensor output has the same flat row-major display as a list. The barrier
                 // above delivers pending device faults before this readback or any output.
@@ -384,7 +397,6 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::Func => return Err(Decline::new("function value print")),
-            Rep::Tuple => return Err(Decline::new("tuple print")),
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())

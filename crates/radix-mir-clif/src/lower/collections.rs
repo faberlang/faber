@@ -2278,6 +2278,31 @@ impl FunctionLower<'_, '_> {
                     self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
                 }
             }
+            MirProjection::Index(index) | MirProjection::ProvenIndex(index)
+                if current_rep == Rep::Tensor =>
+            {
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("tensor index representation"));
+                }
+                let coordinate = self
+                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .ok_or_else(|| Decline::new("tensor coordinate list result"))?;
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+                self.call_runtime(&abi::LIST_PUSH, &[coordinate, tag, index])?;
+                let bits = self
+                    .call_runtime(&abi::device::TENSOR_GET, &[current, coordinate])?
+                    .ok_or_else(|| Decline::new("tensor indexed value result"))?;
+                let Type::Tensor(element, _) = resolve(self.state.input.types, ty.semantic_id())
+                else {
+                    return Err(Decline::new("index of a non-tensor"));
+                };
+                if rep_of(self.state.input.types, MirType::semantic(*element))? == Rep::Dec {
+                    Some(self.decimal_operand(bits, Rep::Int, true)?)
+                } else {
+                    Some(bits)
+                }
+            }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 if current_rep != Rep::List && current_rep != Rep::Tuple {
                     return Err(Decline::new("index of a non-list"));

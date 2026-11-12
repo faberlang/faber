@@ -1171,6 +1171,22 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
         let handle = self.call_runtime(&abi::SERMO_OPEN, &[route, length])?;
+        if let Some(handle_value) = handle {
+            // Unknown and retired routes cross the runtime boundary as a zero handle. Turn that
+            // fail-closed result into the same named native error the reference route reports,
+            // instead of proceeding to materialization with a null conversation.
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let missing = self.builder.ins().icmp(IntCC::Equal, handle_value, zero);
+            let failed = self.builder.create_block();
+            let opened = self.builder.create_block();
+            self.builder.ins().brif(missing, failed, &[], opened, &[]);
+            self.builder.switch_to_block(failed);
+            let message = self.text_literal(
+                format!("sermo route {text} before runner provider runtime").as_bytes(),
+            )?;
+            self.abort_with(message)?;
+            self.builder.switch_to_block(opened);
+        }
         self.define_result(destination, handle, Rep::Record)
     }
 

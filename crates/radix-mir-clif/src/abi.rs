@@ -560,6 +560,13 @@ pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[I32, Ptr, I32],
     ret: None,
 };
+/// Print a tuple line using the program's tuple token and the runtime list payload.
+pub const PRINT_TUPLE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_print_tuple",
+    params: &[I32, Ptr, I32],
+    ret: None,
+};
+
 /// Render a list as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_list",
@@ -2064,6 +2071,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SORTED,
     LIST_SORTED_BY_KEYS,
     PRINT_LIST,
+    PRINT_TUPLE,
     TEXT_FROM_LIST,
     MAP_NEW,
     MAP_SET,

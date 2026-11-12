@@ -1661,6 +1661,28 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     );
 }
 
+/// Print one tuple line using the configured tuple token.
+///
+/// # Safety
+///
+/// `list` is a live runtime list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_tuple(
+    _arena: *const Arena,
+    stream: i32,
+    list: *const List,
+    dynamic: i32,
+) {
+    emit(
+        stream,
+        &format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(list) }, dynamic != 0)
+        ),
+    );
+}
+
 /// Render a list as text.
 ///
 /// # Safety

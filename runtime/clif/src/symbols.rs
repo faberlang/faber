@@ -99,6 +99,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_print_f64),
         sym!(root, __faber_clif_v1_print_i64),
         sym!(root, __faber_clif_v1_print_list),
+        sym!(root, __faber_clif_v1_print_tuple),
         sym!(root, __faber_clif_v1_print_map),
         sym!(root, __faber_clif_v1_print_opt),
         sym!(root, __faber_clif_v1_print_record),

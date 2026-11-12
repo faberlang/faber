@@ -138,6 +138,11 @@ impl FunctionLower<'_, '_> {
         let value = match rep {
             Rep::Dec => return Ok(value),
             Rep::Int => self.narrow(value)?,
+            Rep::Float => {
+                return self
+                    .call_runtime(&abi::DEC_FROM_FLOAT, &[value])?
+                    .ok_or_else(|| Decline::new("decimal operand result"));
+            }
             _ => return Err(Decline::new("decimal and non-decimal operands")),
         };
         let symbol = if carrier {
