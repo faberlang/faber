@@ -1271,7 +1271,7 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
     if record.fields.len() <= index {
         record.fields.resize(arena, index + 1, (field, 0, 0));
     }
-    if record.fields.get(index).is_some_and(|(_, tag, _)| tag == 0) {
+    if !record.display_order.as_slice().contains(&index) {
         record.display_order.push(arena, index);
     }
     record.fields.set(index, (field, tag, bits));
