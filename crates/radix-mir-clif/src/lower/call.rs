@@ -1083,6 +1083,9 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorReshape
+                | MirCollectionOp::TensorExpand
+                | MirCollectionOp::TensorTranspose
+                | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMaterialize
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank

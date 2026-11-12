@@ -348,7 +348,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, "modulus division failed")?;
         Ok(if remainder {
             self.builder.ins().urem(a, b)
         } else {
@@ -414,8 +414,12 @@ impl FunctionLower<'_, '_> {
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
                     // Divide reduced representatives first; only then reduce the result (`-128 /
                     // -1` wraps).
-                    MirBinOp::Div => self.floor_div(a, b, false)?,
-                    MirBinOp::Mod => self.floor_div(a, b, true)?,
+                    MirBinOp::Div | MirBinOp::Mod => self.floor_div_message(
+                        a,
+                        b,
+                        *op == MirBinOp::Mod,
+                        "modulus division failed",
+                    )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
                     MirBinOp::BitXor => self.builder.ins().bxor(a, b),
@@ -1146,9 +1150,19 @@ impl FunctionLower<'_, '_> {
     /// Guard zero, substitute safe divisor for -1, then adjust to floor. Guarded negation checks
     /// `MIN / -1` even for remainder.
     pub(super) fn floor_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        self.floor_div_message(a, b, remainder, "numerus division failed")
+    }
+
+    fn floor_div_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, message)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         let one = self.builder.ins().iconst(types::I64, 1);

@@ -3190,13 +3190,13 @@ impl FunctionLower<'_, '_> {
             IntPolicy::Saturate => {
                 let range_status = self.builder.ins().iconst(types::I32, 4);
                 let out_of_range = self.builder.ins().icmp(IntCC::Equal, status, range_status);
-                let zero_integer = self.builder.ins().iconst(types::I64, 0);
-                let zero_decimal = self
-                    .call_runtime(&abi::DEC_INT, &[zero_integer])?
-                    .ok_or_else(|| Decline::new("decimal zero result"))?;
+                let low_integer = self.builder.ins().iconst(types::I64, to.low);
+                let low_decimal = self
+                    .call_runtime(&abi::DEC_INT, &[low_integer])?
+                    .ok_or_else(|| Decline::new("decimal lower bound result"))?;
                 let order = self
-                    .call_runtime(&abi::DEC_COMPARE, &[value, zero_decimal])?
-                    .ok_or_else(|| Decline::new("decimal sign comparison result"))?;
+                    .call_runtime(&abi::DEC_COMPARE, &[value, low_decimal])?
+                    .ok_or_else(|| Decline::new("decimal lower bound comparison result"))?;
                 let zero_order = self.builder.ins().iconst(types::I32, 0);
                 let negative = self
                     .builder
@@ -3756,7 +3756,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(message);
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
             }
             Some(Rep::Opt) => {

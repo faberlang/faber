@@ -21,6 +21,8 @@ macro_rules! sym {
 pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         sym!(root, __faber_clif_v1_abort_text),
+        sym!(root, __faber_clif_v1_call_enter),
+        sym!(root, __faber_clif_v1_call_leave),
         sym!(root, __faber_clif_v1_approx_int),
         sym!(root, __faber_clif_v1_char_code),
         sym!(root, __faber_clif_v1_char_digit),
@@ -228,6 +230,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_materialize_text),
         sym!(sermo, __faber_clif_v1_sermo_materialize_valor),
         sym!(sermo, __faber_clif_v1_sermo_open),
+        sym!(sermo, __faber_clif_v1_sermo_text),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_i64),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_nil),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_valor),

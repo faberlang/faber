@@ -1165,3 +1165,26 @@ fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
         ledger_second as i64
     ));
 }
+
+#[test]
+fn native_frame_depth_is_arena_local_and_balanced() {
+    let arena = Arena::new();
+    let independent = Arena::new();
+    for expected in 1..=10_000 {
+        // SAFETY: the local arena is live and every entered frame leaves below.
+        unsafe { __faber_clif_v1_call_enter(&arena) };
+        assert_eq!(arena.call_depth.get(), expected);
+        assert_eq!(independent.call_depth.get(), 0);
+    }
+    for expected in (0..10_000).rev() {
+        // SAFETY: a matching call-enter was made above.
+        unsafe { __faber_clif_v1_call_leave(&arena) };
+        assert_eq!(arena.call_depth.get(), expected);
+    }
+    // SAFETY: demonstrate that returning from a deep call restores the full budget.
+    unsafe {
+        __faber_clif_v1_call_enter(&arena);
+        __faber_clif_v1_call_leave(&arena);
+    }
+    assert_eq!(arena.call_depth.get(), 0);
+}

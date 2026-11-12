@@ -2335,13 +2335,8 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::Int {
                     return Err(Decline::new("tensor index representation"));
                 }
-                let coordinate = self
-                    .call_runtime(&abi::LIST_NEW, &[])?
-                    .ok_or_else(|| Decline::new("tensor coordinate list result"))?;
-                let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
-                self.call_runtime(&abi::LIST_PUSH, &[coordinate, tag, index])?;
                 let bits = self
-                    .call_runtime(&abi::device::TENSOR_GET, &[current, coordinate])?
+                    .call_runtime(&abi::device::TENSOR_GET_RANK1, &[current, index])?
                     .ok_or_else(|| Decline::new("tensor indexed value result"))?;
                 let Type::Tensor(element, _) = resolve(self.state.input.types, ty.semantic_id())
                 else {
@@ -2430,7 +2425,21 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
                 Ok(())
             }
-            MirCollectionOp::TensorReshape | MirCollectionOp::TensorMaterialize => {
+            MirCollectionOp::TensorMean => {
+                let [receiver] = args else {
+                    return Err(Decline::new("tensor mean arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor mean receiver"));
+                }
+                let mean = self.call_runtime(&abi::device::TENSOR_MEAN, &[handle])?;
+                self.finish_collection(destination, (mean, Rep::Float))
+            }
+            MirCollectionOp::TensorReshape
+            | MirCollectionOp::TensorExpand
+            | MirCollectionOp::TensorTranspose
+            | MirCollectionOp::TensorMaterialize => {
                 let Some(receiver) = args.first() else {
                     return Err(Decline::new("tensor view arity"));
                 };
@@ -2438,7 +2447,10 @@ impl FunctionLower<'_, '_> {
                 if rep != Rep::Tensor {
                     return Err(Decline::new("tensor view receiver"));
                 }
-                let result = if op == MirCollectionOp::TensorReshape {
+                let result = if matches!(
+                    op,
+                    MirCollectionOp::TensorReshape | MirCollectionOp::TensorExpand
+                ) {
                     let [_, shape] = args else {
                         return Err(Decline::new("tensor reshape arity"));
                     };
@@ -2446,12 +2458,22 @@ impl FunctionLower<'_, '_> {
                     if rep != Rep::List {
                         return Err(Decline::new("tensor reshape shape"));
                     }
-                    self.call_runtime(&abi::device::TENSOR_RESHAPE, &[handle, shape])?
+                    let symbol = if op == MirCollectionOp::TensorExpand {
+                        &abi::device::TENSOR_EXPAND
+                    } else {
+                        &abi::device::TENSOR_RESHAPE
+                    };
+                    self.call_runtime(symbol, &[handle, shape])?
                 } else {
                     if args.len() != 1 {
                         return Err(Decline::new("tensor materialize arity"));
                     }
-                    self.call_runtime(&abi::device::TENSOR_MATERIALIZE, &[handle])?
+                    let symbol = if op == MirCollectionOp::TensorTranspose {
+                        &abi::device::TENSOR_TRANSPOSE
+                    } else {
+                        &abi::device::TENSOR_MATERIALIZE
+                    };
+                    self.call_runtime(symbol, &[handle])?
                 };
                 self.finish_collection(destination, (result, Rep::Tensor))
             }
