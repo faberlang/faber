@@ -2499,18 +2499,18 @@ impl Emitter<'_> {
         }
         // A word operand runs in the modular ring, whose reduction is the
         // identity inside the exact window, so the helpers agree with the
-        // ether there — and the zero divisor traps as the modular failure the
-        // runner reports, not the checked integer one.
+        // ether there. Division and remainder must keep the modular helper even
+        // when an unstored expression checks its result bounds: its zero divisor
+        // must trap as the modular failure the runner reports.
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
-        let wide = self.modular_mode == ModularMode::PreserveWide
-            && (modular(ty) || modular(left.ty) || modular(right.ty));
+        let modular_origin = modular(ty) || modular(left.ty) || modular(right.ty);
+        let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
-            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
-                self.arithmetic(op, l, r, wide)
-            }
+            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul => self.arithmetic(op, l, r, wide),
+            HirBinOp::Div | HirBinOp::Mod => self.arithmetic(op, l, r, wide || modular_origin),
             HirBinOp::BitAnd
             | HirBinOp::BitOr
             | HirBinOp::BitXor
