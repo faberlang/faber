@@ -136,7 +136,8 @@ impl FunctionLower<'_, '_> {
     /// Round only narrow semantic float cells.
     pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Value {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => self.round_f16(value),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16)
+            | Type::PolicyFloat(_, NumericWidth::F16) => self.round_f16(value),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
             | Type::PolicyFloat(_, NumericWidth::BF16) => self.round_bf16(value),
             _ if rounds_f32(self.state.input.types, ty) => self.round_f32(value),
