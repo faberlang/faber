@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 537,
-    "analyzable": 586
+    "capable": 543,
+    "analyzable": 592
   },
   "terms": [
     {
@@ -474,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 26,
-      "analyzable": 26
+      "capable": 27,
+      "analyzable": 27
     },
     {
       "term": "iuncta",
@@ -606,8 +606,8 @@
     {
       "term": "numerus",
       "rule": "keyword",
-      "capable": 10,
-      "analyzable": 10
+      "capable": 14,
+      "analyzable": 14
     },
     {
       "term": "numquam",
@@ -1098,8 +1098,8 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 36,
-      "analyzable": 45
+      "capable": 37,
+      "analyzable": 46
     },
     {
       "term": "⇇",
