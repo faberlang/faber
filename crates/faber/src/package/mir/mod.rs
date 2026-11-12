@@ -1412,9 +1412,8 @@ on the CPU device",
         records,
     )
     .map_err(|error| vec![host_error_diagnostic(&error)])?;
-    let compile_timing = dispatcher.borrow().module_compile_timing();
-    let metal_library_compile_ns = compile_timing.library_compile_ns;
-    let metal_pipeline_compile_ns = compile_timing.pipeline_compile_ns;
+    let (metal_library_compile_ns, metal_pipeline_compile_ns) =
+        dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     // Emission may omit/refuse only some kernels. Keep their source-facing names so reaching
