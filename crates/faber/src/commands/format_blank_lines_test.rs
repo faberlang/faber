@@ -83,6 +83,13 @@ fn block_statements_gain_one_empty_line_on_each_sibling_edge() {
 }
 
 #[test]
+fn block_statements_at_both_block_edges_add_no_empty_lines() {
+    let source = "main {\n    if true { print 1 }\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
 fn consecutive_block_statements_have_exactly_one_separator() {
     let source = "main {\n    if true { print 1 }\n\n\n    if false { print 2 }\n    do { print 3 } while false\n}\n";
     let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n\n    do {\n        print 3\n    } while false\n}\n";

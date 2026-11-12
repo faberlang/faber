@@ -770,7 +770,7 @@ impl Parser {
             modifier,
             body,
             catch,
-            while_leading_trivia,
+            while_leading_trivia: while_leading_trivia.into_boxed_slice(),
             while_,
         })
     }
@@ -1457,7 +1457,7 @@ impl Parser {
         let span = start.merge(self.previous_span());
 
         Ok(Some(CapeClause {
-            leading_trivia,
+            leading_trivia: leading_trivia.into_boxed_slice(),
             binding,
             body,
             span,

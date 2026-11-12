@@ -1283,7 +1283,7 @@ pub struct FacStmt {
     pub catch: Option<CapeClause>,
     /// Trivia between the body/handler and the post-test `dum` continuation.
     /// Newline-only trivia affects no formatting; comments remain above `dum`.
-    pub while_leading_trivia: Vec<Trivia>,
+    pub while_leading_trivia: Box<[Trivia]>,
     /// Post-test condition, or `None` when the block has no trailing loop clause.
     pub while_: Option<Box<Expr>>,
 }
@@ -1367,7 +1367,7 @@ pub struct TacebitStmt {
 #[derive(Debug)]
 pub struct CapeClause {
     /// Comments and newlines immediately before the continuation keyword.
-    pub leading_trivia: Vec<Trivia>,
+    pub leading_trivia: Box<[Trivia]>,
     /// Name introduced for the handled error inside the catch body.
     pub binding: Ident,
     /// Authored body; execution and body legality are handled after parsing.
