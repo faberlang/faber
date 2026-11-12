@@ -1057,6 +1057,61 @@ static inline size_t faber_regex_capture_count(const char *pattern) {
     return count;
 }
 
+/* Captures closed before the first priority choice belong to the common
+   prefix. Greedy choices there precede a later alternative, but a lazy
+   quantifier is itself a priority choice and must retain variant order. */
+static inline size_t faber_regex_prefix_capture_count(const char *pattern) {
+    size_t length = strlen(pattern);
+    size_t *opens = malloc(faber_collection_size_mul(length + 1, sizeof *opens));
+    size_t depth = 0, captures = 0;
+    bool in_class = false, first_class = false;
+    if (opens == NULL) faber_trap("regex matcher allocation failed");
+    for (size_t index = 0; index < length; ++index) {
+        unsigned char c = (unsigned char)pattern[index];
+        if (c == '\\') { if (index + 1 < length) ++index; continue; }
+        if (in_class) {
+            if (c == ']' && !first_class) in_class = false;
+            first_class = false;
+            continue;
+        }
+        if (c == '[') { in_class = true; first_class = true; continue; }
+        if ((c == '*' || c == '+' || c == '?' || c == '}') &&
+            index + 1 < length && pattern[index + 1] == '?') {
+            size_t prefix = depth == 0 ? captures : opens[0] - 1;
+            free(opens);
+            return prefix;
+        }
+        if (c == '(') opens[depth++] = ++captures;
+        else if (c == ')' && depth != 0) --depth;
+        else if (c == '|') {
+            size_t prefix = depth == 0 ? captures : opens[0] - 1;
+            free(opens);
+            return prefix;
+        }
+    }
+    free(opens);
+    return 0;
+}
+
+static inline bool faber_regex_prefix_capture_better(const regmatch_t *candidate,
+                                                       const regmatch_t *best,
+                                                       size_t prefix_count) {
+    for (size_t group = 1; group <= prefix_count; ++group) {
+        bool candidate_matched = candidate[group].rm_so >= 0;
+        bool best_matched = best[group].rm_so >= 0;
+        size_t candidate_length, best_length;
+        if (candidate_matched != best_matched) return candidate_matched;
+        if (!candidate_matched) continue;
+        candidate_length = (size_t)(candidate[group].rm_eo - candidate[group].rm_so);
+        best_length = (size_t)(best[group].rm_eo - best[group].rm_so);
+        if (candidate_length != best_length) return candidate_length > best_length;
+        if (candidate[group].rm_so != best[group].rm_so) {
+            return candidate[group].rm_so < best[group].rm_so;
+        }
+    }
+    return false;
+}
+
 /* Recursively expand ordered alternatives and lazy repetitions. This keeps
    every group wrapper in place so capture numbering survives. Unsupported
    repeated alternations and very long lazy searches are refused explicitly. */
@@ -1289,6 +1344,7 @@ static inline faber_match *faber_regex_find(faber_arena *arena, const faber_rege
         size_t expected_groups = value->translated[0] == '\0'
                                      ? 1
                                      : faber_regex_capture_count(value->translated) + 1;
+        size_t prefix_capture_count = faber_regex_prefix_capture_count(value->translated);
         regmatch_t *trial;
         regmatch_t *best;
         size_t earliest = SIZE_MAX;
@@ -1322,7 +1378,9 @@ static inline faber_match *faber_regex_find(faber_arena *arena, const faber_rege
                 free(trial); free(best); faber_regex_variants_free(&variants);
                 faber_trap("regex matcher failed");
             }
-            if (!have_best || (size_t)trial[0].rm_so < earliest) {
+            if (!have_best || (size_t)trial[0].rm_so < earliest ||
+                ((size_t)trial[0].rm_so == earliest &&
+                 faber_regex_prefix_capture_better(trial, best, prefix_capture_count))) {
                 memcpy(best, trial, faber_collection_size_mul(group_count, sizeof *best));
                 earliest = (size_t)trial[0].rm_so;
                 have_best = true;

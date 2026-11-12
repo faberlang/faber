@@ -410,6 +410,10 @@ int main(int argc, char **argv) {
         faber_regex *ordered = faber_regex_literal(&arena, "a|ab", "");
         faber_regex *capture_priority = faber_regex_literal(
             &arena, "(a|ab)(c|bcd)(d*)", "");
+        faber_regex *greedy_before_alternative = faber_regex_literal(
+            &arena, "(a*)(aa|a)", "");
+        faber_regex *lazy_before_alternative = faber_regex_literal(
+            &arena, "(a*?)(aa|a)", "");
         faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
         faber_text edge = faber_text_make(&arena, ",a,", 3, 3);
         faber_text adjacent = faber_text_make(&arena, "a,,b", 4, 4);
@@ -425,6 +429,12 @@ int main(int argc, char **argv) {
         faber_match *priority_found = capture_priority->translated == NULL
                                           ? NULL
                                           : faber_regex_find(&arena, capture_priority, "abcd");
+        faber_match *greedy_found = greedy_before_alternative->translated == NULL
+                                        ? NULL
+                                        : faber_regex_find(&arena, greedy_before_alternative, "aaa");
+        faber_match *lazy_found = lazy_before_alternative->translated == NULL
+                                      ? NULL
+                                      : faber_regex_find(&arena, lazy_before_alternative, "aaa");
         if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
             fprintf(stderr, "FAIL regex matching\n");
             failures++;
@@ -456,6 +466,28 @@ int main(int argc, char **argv) {
                        faber_match_group(&arena, priority_found, 2), "bcd");
             check_text("regex find leftmost-first greedy capture",
                        faber_match_group(&arena, priority_found, 3), "");
+        }
+        if (greedy_found == NULL) {
+            fprintf(stderr, "FAIL regex find greedy prefix before alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find greedy-prefix whole match",
+                       faber_match_text(&arena, greedy_found), "aaa");
+            check_text("regex find greedy-prefix capture",
+                       faber_match_group(&arena, greedy_found, 1), "aa");
+            check_text("regex find greedy-prefix alternative capture",
+                       faber_match_group(&arena, greedy_found, 2), "a");
+        }
+        if (lazy_found == NULL) {
+            fprintf(stderr, "FAIL regex find lazy prefix before alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find lazy-prefix whole match",
+                       faber_match_text(&arena, lazy_found), "aa");
+            check_text("regex find lazy-prefix capture",
+                       faber_match_group(&arena, lazy_found, 1), "");
+            check_text("regex find lazy-prefix alternative capture",
+                       faber_match_group(&arena, lazy_found, 2), "aa");
         }
         check_text_list("regex split edges", faber_regex_split(&arena, comma, edge),
                         edge_want, sizeof edge_want / sizeof edge_want[0]);
