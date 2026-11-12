@@ -612,10 +612,10 @@ pub(crate) fn tensor_array_conversion(
     (resolve(table, *from) == resolve(table, *to)).then_some(*to)
 }
 
-/// The element of a flat list read as a tensor of the same element with literal extents:
-/// `list<E> ↦ tensor<E, [d0, d1, …]>`.
+/// The element of a flat list or row-major register matrix read as a tensor of the same
+/// element with literal extents: `list<E> | matrix<E, shape> ↦ tensor<E, dims>`.
 ///
-/// The list must fill the shape exactly; a count mismatch is the conversion's recoverable
+/// The carrier must fill the shape exactly; a count mismatch is the conversion's recoverable
 /// failure. A tensor of another element would convert each cell, and one without literal extents
 /// infers its shape from the list, so neither takes this route.
 pub(crate) fn flat_tensor_conversion(
@@ -623,7 +623,8 @@ pub(crate) fn flat_tensor_conversion(
     source: TypeId,
     target: TypeId,
 ) -> Option<TypeId> {
-    let (Type::Array(from) | Type::BoundedArray { element: from, .. }) = resolve(table, source)
+    let (Type::Array(from) | Type::BoundedArray { element: from, .. } | Type::Matrix(from, _)) =
+        resolve(table, source)
     else {
         return None;
     };
@@ -633,6 +634,32 @@ pub(crate) fn flat_tensor_conversion(
     (resolve(table, *from) == resolve(table, *to)
         && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
+}
+
+/// Classify an integer tensor's implicit element store, not an explicit numeric conversion.
+/// An implicit store retains the source shape (the target may be an unshaped element-policy
+/// template). Float rounding, decimal policies, and wrapping/saturating destinations must not
+/// silently take this trapping path.
+pub(crate) fn tensor_integer_store(
+    table: &TypeTable,
+    conversion: &MirConversion,
+) -> Option<NumericWidth> {
+    conversion.store.as_ref()?;
+    let (Type::Tensor(from, _), Type::Tensor(to, _)) = (
+        resolve(table, conversion.source_ty.semantic_id()),
+        resolve(table, conversion.target_ty.semantic_id()),
+    ) else {
+        return None;
+    };
+    let width = |element| match resolve(table, element) {
+        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
+            Some(*width)
+        }
+        _ => None,
+    };
+    width(*from)?;
+    width(*to)
 }
 
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
@@ -1443,8 +1470,20 @@ impl FunctionLower<'_, '_> {
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, no_payload])?
             .ok_or_else(|| Decline::new("map payload result"))?;
+        let value_kind = match resolve(self.state.input.types, conversion.target_ty.semantic_id()) {
+            Type::Map(_, value) | Type::Ledger(_, value)
+                if matches!(
+                    resolve(self.state.input.types, *value),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                ) =>
+            {
+                1
+            }
+            _ => 0,
+        };
+        let value_kind = self.builder.ins().iconst(types::I32, value_kind);
         let map = self
-            .call_runtime(&abi::DYN_MAP, &[bits])?
+            .call_runtime(&abi::DYN_MAP, &[bits, value_kind])?
             .ok_or_else(|| Decline::new("map payload conversion result"))?;
         let zero_map = self.builder.ins().iconst(types::I64, 0);
         let null_map = self.builder.ins().icmp(IntCC::Equal, map, zero_map);
@@ -1460,18 +1499,17 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Extract a valor map into a nominal record, seeding absent list/map/set fields.
-    ///
-    /// Present collection fields are accepted when their outer tag matches; collection elements
-    /// retain the source handle, just as a same-type collection conversion does. Missing fields
+    /// Extract a valor map into a nominal record, or preserve a value already carrying that exact
+    /// record. Map fields seed absent list/map/set fields; present collections are accepted when
+    /// their outer tag matches, and collection elements retain the source handle. Missing fields
     /// use declared conversion-site defaults first, then the value policy's empty collection
     /// default. Other field kinds decline by name rather than receiving placeholder bits.
     ///
     /// # Errors
     ///
     /// Missing metadata, unsupported field carriers, or runtime-call failures decline emission.
-    /// A non-map source or incompatible/nonempty field takes the conversion's recovery or error
-    /// route when the generated program runs.
+    /// A wrong nominal record, non-map source, or incompatible/nonempty field takes the
+    /// conversion's recovery or error route when the generated program runs.
     pub(super) fn valor_struct_convert(
         &mut self,
         conversion: &MirConversion,
@@ -1511,11 +1549,22 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::UNION_HAS_TAG, &[value, wanted_map])?
             .ok_or_else(|| Decline::new("valor source tag result"))?;
         let zero_i8 = self.builder.ins().iconst(types::I8, 0);
-        let mut failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let is_record = self
+            .call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
+            .ok_or_else(|| Decline::new("valor record tag result"))?;
+        let not_map = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
+        let not_record = self.builder.ins().icmp(IntCC::Equal, is_record, zero_i8);
+        let mut failed = self.builder.ins().band(not_map, not_record);
         let empty_source_bits = self.element_bits(empty_source, Rep::Map);
         let map_bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, empty_source_bits])?
             .ok_or_else(|| Decline::new("valor source payload result"))?;
+        // OPT_BITS_OR only handles absence. A present record has arbitrary payload bits for a
+        // map, so use the valid empty map unless the source tag actually says TAG_MAP.
+        let map_bits = self
+            .builder
+            .ins()
+            .select(is_map, map_bits, empty_source_bits);
         let source_map = self.element_value(map_bits, Rep::Map);
         let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
         let null = self.builder.ins().iconst(types::I64, 0);
@@ -1615,6 +1664,11 @@ impl FunctionLower<'_, '_> {
             let bits = self.element_bits(field_value, field_rep);
             self.call_runtime(&abi::RECORD_SET, &[record, position, field_name, tag, bits])?;
         }
+        let source_record_bits = self
+            .call_runtime(&abi::OPT_BITS_OR, &[value, null])?
+            .ok_or_else(|| Decline::new("valor record payload result"))?;
+        let source_record = self.element_value(source_record_bits, Rep::Record);
+        let record = self.builder.ins().select(is_record, source_record, record);
         let converted = self.finish_conversion(
             record,
             Some((failed, Failure::Static("valor to genus conversion failed"))),
@@ -2041,9 +2095,10 @@ impl FunctionLower<'_, '_> {
     ///
     /// `absent` is the entry's null test. Integer fields accept integer payloads (with range
     /// checks for narrow widths), float fields accept integer or float payloads, and text,
-    /// boolean, optional, instant, nested-record and supported list fields use their matching
-    /// open-data carriers. Missing scalar fields use the origin's default policy; missing nested
-    /// records, characters, and instants fail because they have no natural default.
+    /// boolean, instant, nested-record and supported list fields use their matching open-data
+    /// carriers. Nullable fields recursively decode their non-null payload and box the converted
+    /// cell. Missing scalar fields use the origin's default policy; missing nested records,
+    /// characters, and instants fail because they have no natural default.
     fn struct_decode_field(
         &mut self,
         entry: Value,
@@ -2081,18 +2136,15 @@ impl FunctionLower<'_, '_> {
             }
         };
         if let Some(inner) = self.state.input.types.nullable_inner(field_ty) {
-            let inner_rep = rep_of(self.state.input.types, MirType::semantic(inner))?;
-            let inner_tag = self.builder.ins().iconst(
-                types::I32,
-                Self::cell_tag(self.state.input.types, inner_rep, MirType::semantic(inner))?,
-            );
-            let present = self
-                .call_runtime(&abi::UNION_HAS_TAG, &[entry, inner_tag])?
-                .ok_or_else(|| Decline::new("optional field tag result"))?;
-            let present = self.builder.ins().icmp(IntCC::NotEqual, present, zero8);
-            let wrong = wrong_kind(self, present);
+            let (inner_bits, inner_tag, inner_failed) =
+                self.struct_decode_field(entry, absent, inner, json_origin, depth, defaults)?;
+            let boxed = self
+                .call_runtime(&abi::OPT_SOME, &[inner_tag, inner_bits])?
+                .ok_or_else(|| Decline::new("optional field payload box"))?;
+            let bits = self.builder.ins().select(absent, zero_bits, boxed);
+            let failed = self.builder.ins().band(inner_failed, not_absent);
             let tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
-            return Ok((entry, tag, wrong));
+            return Ok((bits, tag, failed));
         }
         // Instant fields use the same RFC3339 wire as scalar `valor ↦ instans`; a missing value
         // has no natural default, and malformed or non-text payloads fail the containing record.
@@ -2529,8 +2581,16 @@ impl FunctionLower<'_, '_> {
                 i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
             );
             let radix = self.builder.ins().iconst(types::I32, radix);
+            let pack_symbol = if matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+            ) {
+                &abi::INF_PACK
+            } else {
+                &abi::TEXT_PACK
+            };
             let packed = self
-                .call_runtime(&abi::TEXT_PACK, &[value, width, radix])?
+                .call_runtime(pack_symbol, &[value, width, radix])?
                 .ok_or_else(|| Decline::new("pack result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::Equal, packed, zero);
@@ -2643,7 +2703,7 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
-                // BF16 uses its own store width; F16 still uses the existing F32 round trip.
+                // Each narrow format rounds at its declared width before it reaches the f64 carrier.
                 (self.round_float_width(value, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),

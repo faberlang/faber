@@ -60,6 +60,33 @@ pub(crate) unsafe fn as_i64(handle: *const u8) -> Option<i64> {
     unsafe { big(handle) }.to_i64()
 }
 
+/// A non-negative unbounded integer as fixed-width, zero-padded digits.
+/// Returns null when the value is negative, too wide, or the radix is unsupported.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_pack(
+    arena: *const super::Arena,
+    value: *const u8,
+    width: i64,
+    radix: i32,
+) -> *const u8 {
+    let value = unsafe { big(value) };
+    if value.is_negative() {
+        return std::ptr::null();
+    }
+    let radix = match radix {
+        16 => Radix::Hex,
+        8 => Radix::Oct,
+        2 => Radix::Bin,
+        _ => return std::ptr::null(),
+    };
+    let digits = value.to_string_radix(radix);
+    let width = usize::try_from(width).unwrap_or(0);
+    if digits.len() > width {
+        return std::ptr::null();
+    }
+    super::text_new(arena, format!("{digits:0>width$}").as_bytes())
+}
+
 /// A finite float rounded to an integral binary value using the conversion mode.
 fn rounded_float_integer(value: f64, mode: i32) -> Option<f64> {
     if !value.is_finite() {

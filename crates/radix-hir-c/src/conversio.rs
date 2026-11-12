@@ -220,6 +220,31 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
     }
 }
 
+/// Recognize an unbounded byte-list/ASCII conversion, following aliases and access markers.
+///
+/// ASCII and text share a C carrier, but narrowing arbitrary text bytes to ASCII must validate
+/// every byte rather than using the more permissive UTF-8 text decoder.
+fn is_byte_ascii_conversion(
+    types: &radix_types::TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    let is_ascii = |mut ty| loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Primitive(Primitive::Ascii) => return true,
+            _ => return false,
+        }
+    };
+    let is_byte_list = |ty| {
+        list_element_type(types, ty).is_some_and(|element| {
+            classify(types, element).is_ok_and(|class| class == Ty::Bits(BitsWidth::B8))
+        })
+    };
+    (is_byte_list(source) && is_ascii(target)) || (is_ascii(source) && is_byte_list(target))
+}
+
 impl Emitter<'_> {
     /// Dispatch an explicit conversion and return its emitted expression and value class.
     ///
@@ -307,6 +332,14 @@ impl Emitter<'_> {
                 let value = self.expr(source)?;
                 return if matches!(value.value, Value::List(_)) {
                     self.bytes_text_decode(&value, recovery)
+                } else {
+                    Ok(self.text_bytes_encode(&value))
+                };
+            }
+            if is_byte_ascii_conversion(self.types, source_ty, target) {
+                let value = self.expr(source)?;
+                return if matches!(value.value, Value::List(_)) {
+                    self.bytes_ascii_decode(&value, recovery)
                 } else {
                     Ok(self.text_bytes_encode(&value))
                 };
@@ -1239,8 +1272,41 @@ impl Emitter<'_> {
         value: &Operand,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        self.bytes_decode(
+            value,
+            recovery,
+            "faber_try_bytes_text",
+            "FABER_CONV_BYTES_TEXT",
+        )
+    }
+
+    /// Decode a byte list through ASCII validation before sealing it as counted text.
+    ///
+    /// UTF-8 sequences with any high byte are not ASCII, even when they are valid text. The
+    /// runtime reports the conversion status so a text recovery stays lazy like the UTF-8 route.
+    fn bytes_ascii_decode(
+        &mut self,
+        value: &Operand,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.bytes_decode(
+            value,
+            recovery,
+            "faber_try_bytes_ascii",
+            "FABER_CONV_BYTES_ASCII",
+        )
+    }
+
+    /// Decode a byte list with the selected runtime validator and optional text recovery.
+    fn bytes_decode(
+        &mut self,
+        value: &Operand,
+        recovery: Option<&HirExpression>,
+        decode: &str,
+        failure_kind: &str,
+    ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Conv);
-        // The decode allocates the text it seals, like a list build.
+        // Decoding allocates the text it seals, like a list build.
         self.support.need(Helper::List(
             crate::ty::Elem::Bits(radix_types::BitsWidth::B8),
             ListOp::New,
@@ -1259,11 +1325,11 @@ impl Emitter<'_> {
                 format!("{s} == 0 ? {v} : {};", fallback.text)
             }
             None => {
-                format!("if ({s} != 0) {{ faber_conv_fail(FABER_CONV_BYTES_TEXT, {s}); }} {v};")
+                format!("if ({s} != 0) {{ faber_conv_fail({failure_kind}, {s}); }} {v};")
             }
         };
         let text = format!(
-            "(__extension__ ({{ int {s} = 0; faber_text {v} = faber_try_bytes_text(faber_a, {}, &{s}); {tail} }}))",
+            "(__extension__ ({{ int {s} = 0; faber_text {v} = {decode}(faber_a, {}, &{s}); {tail} }}))",
             value.text
         );
         Ok(Operand::new(text, Value::Text).with_effect(effect))

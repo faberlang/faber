@@ -244,3 +244,79 @@ fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
         b"[0.0, 4.0, 0.0] [0.0, 4.0, 0.0] 7.0 4.0\n0 1\n-9 1\n[2, 0, 3] 0 3 0\n[] 1 0 0\n"
     );
 }
+
+#[test]
+fn extended_tensor_arithmetic_corpus_matches_reference() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "corpus/reference/operator-group/store-rule/store-rule-midexpr.fab",
+        "corpus/behavior/tensor-lift/integer-division-and-remainder-floor-per-element/main.fab",
+        "corpus/behavior/tensor-lift/mixed-integer-widths-take-the-range-rule-between-tensors/main.fab",
+    ] {
+        let path = root.join(case);
+        let jit = faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&path)
+            .output()
+            .expect("run JIT");
+        let reference = faber()
+            .args(["run", "--device", "reference"])
+            .arg(&path)
+            .output()
+            .expect("run reference");
+        assert!(
+            jit.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&jit.stderr)
+        );
+        assert!(
+            reference.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        assert_eq!(jit.stdout, reference.stdout, "{case}");
+    }
+}
+
+#[test]
+fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (case, status) in [
+        ("a-zero-float-divisor-is-ieee", 0),
+        ("true-division-by-an-integer-zero-divisor-traps", 70),
+        (
+            "a-zero-integer-divisor-traps-with-numerus-division-failed",
+            70,
+        ),
+    ] {
+        let path = root
+            .join("corpus/behavior/tensor-lift")
+            .join(case)
+            .join("main.fab");
+        let jit = faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&path)
+            .output()
+            .expect("run JIT quotient");
+        let reference = faber()
+            .args(["run", "--device", "reference"])
+            .arg(&path)
+            .output()
+            .expect("run reference quotient");
+        assert_eq!(jit.status.code(), Some(status), "{case}: {jit:?}");
+        assert_eq!(
+            reference.status.code(),
+            Some(status),
+            "{case}: {reference:?}"
+        );
+        assert_eq!(jit.stdout, reference.stdout, "{case}");
+        if status == 70 {
+            for output in [&jit, &reference] {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("numerus division failed"),
+                    "{case}: {output:?}"
+                );
+            }
+        }
+    }
+}
