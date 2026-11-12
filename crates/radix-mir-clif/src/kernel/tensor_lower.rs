@@ -318,15 +318,17 @@ impl KernelLowerer<'_, '_> {
             TensorExpression::Exp(input) => {
                 let (value, carrier) = self.tensor_element(input, index)?;
                 let value = self.widen_to_f64(value, carrier)?;
-                let value = self.libm_unary(self.libm.exp, value);
-                let magnitude = self.builder.ins().fabs(value);
-                let infinity = self.builder.ins().f64const(f64::INFINITY);
-                let invalid = self.builder.ins().fcmp(
-                    FloatCC::UnorderedOrGreaterThanOrEqual,
-                    magnitude,
-                    infinity,
-                );
+                // exp is finite exactly for ordered inputs at or below this
+                // binary64 boundary (negative infinity maps to zero). Check the
+                // input before the libm call, rather than serializing all users
+                // behind a check of its result on the hot dependency chain.
+                let limit = self.builder.ins().f64const(709.782_712_893_384);
+                let invalid =
+                    self.builder
+                        .ins()
+                        .fcmp(FloatCC::UnorderedOrGreaterThan, value, limit);
                 self.branch_if(invalid, self.fatal_arithmetic);
+                let value = self.libm_unary(self.libm.exp, value);
                 Ok((value, super::Carrier::Float))
             }
             TensorExpression::Scalar(scalar) => Ok(*scalar),
