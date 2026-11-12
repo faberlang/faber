@@ -284,6 +284,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         gpu_sample_launch_capacity: Some(1_024),
         host_encode_ns: 16,
         host_blocked_ns: Some(20),
+        transfer_write_api_ns: 21,
+        transfer_read_api_ns: 22,
         host_fresh_output_bytes: 96,
         uploads: 2,
         downloads: 1,
@@ -339,6 +341,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["gpu_busy_ns"], 18);
     assert_eq!(value["device"]["host_encode_ns"], 16);
     assert_eq!(value["device"]["host_blocked_ns"], 20);
+    assert_eq!(value["device"]["transfer_write_api_ns"], 21);
+    assert_eq!(value["device"]["transfer_read_api_ns"], 22);
     assert_eq!(value["device"]["host_fresh_output_bytes"], 96);
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
@@ -367,6 +371,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     device.remove("gpu_timer_available");
     device.remove("gpu_sample_launch_capacity");
     device.remove("host_blocked_ns");
+    device.remove("transfer_write_api_ns");
+    device.remove("transfer_read_api_ns");
     device.remove("host_fresh_output_bytes");
     let runtime = device
         .get_mut("runtime")
@@ -392,6 +398,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     // An artifact from before the encode/blocked split reads as unsplit: its
     // `host_encode_ns` still includes the waits.
     assert_eq!(old_device.host_blocked_ns, None);
+    assert_eq!(old_device.transfer_write_api_ns, 0);
+    assert_eq!(old_device.transfer_read_api_ns, 0);
     assert_eq!(old_device.host_encode_ns, 16);
     // An artifact from before the fresh-twin deferral reads as zero: no host
     // twin bytes were materialized (launches allocated them eagerly then).
@@ -996,6 +1004,8 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         gpu_sample_launch_capacity: None,
         host_encode_ns: 1,
         host_blocked_ns: Some(0),
+        transfer_write_api_ns: 1,
+        transfer_read_api_ns: 1,
         host_fresh_output_bytes: 0,
         uploads: 1,
         downloads: 1,

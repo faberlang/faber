@@ -3598,6 +3598,8 @@ fn emit_jit_device_stats(
         downloaded_bytes: receipt.transfers.downloaded_bytes,
         host_encode_ns: receipt.host_encode_ns,
         host_blocked_ns: receipt.host_blocked_ns,
+        transfer_write_api_ns: receipt.transfer_timing.write_api_ns,
+        transfer_read_api_ns: receipt.transfer_timing.read_api_ns,
         host_fresh_output_bytes: receipt.host_fresh_output_bytes,
         gpu_timing,
         span_avoidable: Vec::new(),

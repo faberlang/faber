@@ -196,6 +196,16 @@ pub(crate) struct DeviceMetadata {
     /// split; zero when the runtime keeps no wait clock (CPU, CUDA).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) host_blocked_ns: Option<u64>,
+    /// Host wall nanoseconds inside tensor-upload `DeviceSession::write` calls. Excludes host
+    /// value encoding/staging before the call and device-buffer allocation; overlaps
+    /// `host_encode_ns` when a write occurs while binding a launch.
+    #[serde(default)]
+    pub(crate) transfer_write_api_ns: u64,
+    /// Host wall nanoseconds inside tensor-readback `DeviceSession::read` calls. Includes any
+    /// synchronization performed by the read; overlaps `runtime.blocking_wait_ns` and must not
+    /// be added to it.
+    #[serde(default)]
+    pub(crate) transfer_read_api_ns: u64,
     /// Cumulative host bytes fresh kernel-output twins materialized during
     /// the run: a launch allocates no host array for its output (the twin is
     /// deferred zeros) and the first host read that needs real bytes
@@ -1141,6 +1151,8 @@ impl DeviceMetadata {
             gpu_sample_launch_capacity: runtime.gpu_sample_launch_capacity,
             host_encode_ns: receipt.host_encode_ns,
             host_blocked_ns: Some(receipt.host_blocked_ns),
+            transfer_write_api_ns: receipt.transfer_write_api_ns,
+            transfer_read_api_ns: receipt.transfer_read_api_ns,
             host_fresh_output_bytes: receipt.host_fresh_output_bytes,
             uploads: receipt.uploads,
             downloads: receipt.downloads,

@@ -525,6 +525,12 @@ pub struct DeviceRunReceipt {
     /// window, in nanoseconds; GPU wait, not host work. A subset of
     /// `runtime.blocking_wait_ns`.
     pub host_blocked_ns: u64,
+    /// Host wall nanoseconds inside tensor-upload `DeviceSession::write` calls.
+    /// Excludes host encoding/staging outside the session call and does not include allocation.
+    pub transfer_write_api_ns: u64,
+    /// Host wall nanoseconds inside tensor-readback `DeviceSession::read` calls.
+    /// Includes any synchronization performed by the read call; it overlaps runtime wait time.
+    pub transfer_read_api_ns: u64,
     /// Cumulative host bytes fresh kernel-output twins materialized during
     /// the run: a launch allocates no host array for its output, and the
     /// first host read that needs real bytes materializes the twin once.
@@ -1068,6 +1074,8 @@ impl DeviceRunPhases {
             downloaded_bytes: self.dispatcher.transfers.downloaded_bytes,
             host_encode_ns: self.dispatcher.host_encode_ns,
             host_blocked_ns: self.dispatcher.host_blocked_ns,
+            transfer_write_api_ns: self.dispatcher.transfer_timing.write_api_ns,
+            transfer_read_api_ns: self.dispatcher.transfer_timing.read_api_ns,
             host_fresh_output_bytes: self.dispatcher.host_fresh_output_bytes,
             gpu_timing,
             span_avoidable: self
