@@ -1,6 +1,15 @@
 //! Explicit conversions: the call chosen and where recovery goes.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, run_c};
+
+#[test]
+fn ascii_byte_conversion_distinguishes_ascii_from_valid_utf8() {
+    let source = "main {\n    let list<b8> utf8 ← |c3 a9|\n    let string decoded ← utf8 ↦ string\n    let ascii narrowed ← utf8 ↦ ascii ⊥ 'n/a'\n    print decoded\n    print narrowed\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_try_bytes_text(faber_a,"), "{code}");
+    assert!(code.contains("faber_try_bytes_ascii(faber_a,"), "{code}");
+    assert_eq!(run_c(source), "é\nn/a\n");
+}
 
 #[test]
 fn an_infallible_conversion_is_one_expression() {
