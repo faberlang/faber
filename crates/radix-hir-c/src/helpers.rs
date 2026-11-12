@@ -57,6 +57,8 @@ pub(crate) enum Helper {
     TensorArith(TensorElem),
     /// The exact whole-tensor sum over a float tensor family.
     TensorSum(TensorElem),
+    /// Canonical blockwise binary32/binary64 grid reductions and their worker dispatch.
+    GridReduce,
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
@@ -200,7 +202,8 @@ impl Helper {
             | Helper::Float
             | Helper::Tensor(_)
             | Helper::TensorArith(_)
-            | Helper::TensorSum(_) => false,
+            | Helper::TensorSum(_)
+            | Helper::GridReduce => false,
         }
     }
 }
@@ -294,6 +297,9 @@ impl Support {
         // follow faber.h even when their prefix would sort before it.
         if self.helpers.contains(&Helper::Regex) {
             out.push_str("#include \"faber_regex.h\"\n");
+        }
+        if self.helpers.contains(&Helper::GridReduce) {
+            out.push_str("#include \"faber_grid_reduce.h\"\n");
         }
         for helper in &self.helpers {
             if let Helper::LeafHeader(prefix) = helper {

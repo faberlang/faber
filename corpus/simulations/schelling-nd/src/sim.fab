@@ -317,6 +317,9 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     let f32 Rsq ← mode ≡ 2 ✓ (radius ↦ f32) ✗ 1.0
     let f32 Rcon ← mode ≡ 1 ✓ 0.0 ✗ Rsq
     let f32 Vcon ← mode ≡ 1 ✓ 1.0 ✗ 0.0
+    # The count kernel enumerates signed offsets per axis; Moore and vN use
+    # radius one, while the square control uses its configured radius.
+    let int wrap_radius ← mode ≡ 2 ✓ radius ✗ 1
     mut list<f32> constsl ← [L ↦ f32]
     constsl.append(Rcon)
     constsl.append(Vcon)
@@ -547,7 +550,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 kernels.argmin_pick(prio, mut tgt)
                 kernels.decide(prio, mut tgt)
                 kernels.apply_board(visit, posm, tgt, info_u, ku, mut boardm)
-                kernels.update_counts(tgt, info_u, boardm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cnt_a, mut cnt_b)
+                kernels.update_counts(tgt, info_u, boardm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, L, wrap_radius, mut cnt_a, mut cnt_b)
                 kernels.update_who(visit, posm, tgt, ku, mut whom)
                 kernels.snap_cid(cid_cm, mut cid_prev)
                 kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)

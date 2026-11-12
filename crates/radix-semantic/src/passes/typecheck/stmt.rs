@@ -946,7 +946,25 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
-                let expr_ty = self.check_expr(expr);
+                let expr_ty =
+                    if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
+                        let prev_store_expr = self.current_store_expr.replace(expr.id);
+                        let init_ty = self.check_store_expr(
+                            expr,
+                            slot_ty,
+                            StoreSite::new(HirStoreKind::Declaration),
+                        );
+                        self.unify_carrier_assign(
+                            init_ty,
+                            slot_ty,
+                            expr.span,
+                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                        );
+                        self.current_store_expr = prev_store_expr;
+                        slot_ty
+                    } else {
+                        self.check_expr(expr)
+                    };
                 // An `adfirma` whose condition narrows a binding holds
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.

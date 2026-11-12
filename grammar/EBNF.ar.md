@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('من' | 'نطاق') expression ('و' expression)*
 # [146] itera_binding
@@ -2537,7 +2537,7 @@ prefer sugar. Choose per module or file.
 
 
 - `طالما` = while
-- `كرر` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `من`/`from` clause, one or more list sources are joined lockstep by `و`/`and`, with one same-clause binder per source joined by `و`/`and`. An `نطاق`/`range` clause is one range; joining ranges with `و` is refused by name. `عند`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `متغير`/`let mut` makes every head binder mutable; the write-once `ليكن`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`و` is the source separator. `عن` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
+- `كرر` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `من`/`from` clause, one or more list sources are joined lockstep by `و`/`and`, with one same-clause binder per source joined by `و`/`and`. An `نطاق`/`range` clause is one range; joining ranges with `و` is refused by name. `عند`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `متغير`/`let mut` makes every head binder mutable; the write-once `ليكن`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`و` is the source separator. `عن` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
 - In an `كرر ... خيط` lane body, `أعد خيط` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `أعد` stays forbidden there; `أعد خيط` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `تابع` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `كل`).** The bounds alone pick the

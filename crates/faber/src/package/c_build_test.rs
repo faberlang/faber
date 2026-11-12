@@ -358,3 +358,60 @@ fn a_successful_compile_step_returns_its_warnings() {
         "the compiler's warning survives the successful step: {warnings}"
     );
 }
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn grid_reduction_package_keeps_output_aliases_and_library_worker_policy() {
+    use radix::module::driver::HostWorkerCount;
+    use std::num::NonZeroU32;
+
+    assert!(
+        host_c_compiler().is_some(),
+        "grid ABI proof requires a C compiler"
+    );
+    let dir = test_temp_dir("c-grid-output-abi");
+    let entry = write_package(
+        &dir,
+        r#"
+@ public
+kernel total(tensor<f32, [33]> xs, mut tensor<f32, [1]> out) → void {
+    let f32 scale ← 2.0
+    let f32 total ← reduce via sum from xs at [i] thread lane let x {
+        mut f32 term ← x * scale
+        if i ≡ 32 { term ← term + 1.0 }
+        return term
+    }
+    out[0] ← total
+}
+"#,
+        r#"
+import from "./util" util as u
+main {
+    mut tensor<f32, [33]> xs ← tf32[33] {}
+    mut tensor<f32, [1]> out ← tf32[1] {}
+    for range 0 ‥ 33 let i { xs[[i]] ← 1.0 }
+    u.total(xs, mut out)
+    print out[0]
+}
+"#,
+    );
+    let layout = discover_build_layout(&entry).expect("layout");
+    let config = Config::default()
+        .with_target(Target::HirC)
+        .with_host_worker_count(HostWorkerCount::Fixed(NonZeroU32::new(3).unwrap()));
+    let program = build_c_program(&config, &entry, &layout, true, None, Default::default())
+        .expect("C grid package build");
+    let output = Command::new(&program.binary)
+        .output()
+        .expect("run grid package");
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(output.stdout, b"67.0\n");
+    let c_root = program
+        .binary
+        .parent()
+        .and_then(Path::parent)
+        .expect("C artifact root");
+    let library = fs::read_to_string(c_root.join("util.c")).expect("library C unit");
+    assert!(library.contains("return 3U"), "{library}");
+    assert!(!library.contains("_SC_NPROCESSORS_ONLN"), "{library}");
+}
