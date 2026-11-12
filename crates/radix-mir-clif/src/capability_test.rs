@@ -1838,3 +1838,33 @@ fn bf16_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_layout() 
         "device value (tensor): conversion requires the device bridge"
     );
 }
+
+#[test]
+fn ledger_types_share_map_capabilities_in_parameters_and_nested_values() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let ledger = types.intern(Type::Ledger(text, number));
+    let optional = types.intern(Type::Option(ledger));
+    let list = types.array(ledger);
+    let reference = types.intern(Type::Ref(SemanticMutability::Mutable, ledger));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, MirType::semantic(ledger))],
+        locals: vec![
+            local(1, MirType::semantic(optional)),
+            local(2, MirType::semantic(list)),
+            local(3, MirType::semantic(reference)),
+        ],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+            MirLocalId(0),
+        )))),
+        return_ty: MirType::semantic(ledger),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = classify_with_types(&program, &types);
+    assert!(verdict.is_capable(), "{verdict:?}");
+}

@@ -20,6 +20,7 @@ fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
     let key = text_new(arena, b"count");
     let map = arena.put(Map {
         set: false,
+        ledger: false,
         entries: ArenaBuf::from_slice(arena, &[(TAG_TEXT, key as i64, TAG_INT, 5)]),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -846,6 +847,41 @@ fn map_equality_distinguishes_ordered_ledgers_from_unordered_maps() {
         __faber_clif_v1_map_set(arena, right, TAG_TEXT, b_right as i64, TAG_INT, 2);
         assert_eq!(__faber_clif_v1_map_eq(arena, left, right), 1);
         assert_eq!(__faber_clif_v1_ledger_eq(arena, left, right), 0);
+    }
+}
+
+#[test]
+fn ledger_flag_preserves_dynamic_display_order_through_duplication() {
+    let arena = crate::test_arena_ptr();
+    let map = __faber_clif_v1_map_new(arena, 0);
+    let ledger = __faber_clif_v1_map_new(arena, 2);
+    unsafe {
+        for target in [map, ledger] {
+            __faber_clif_v1_map_set(
+                arena,
+                target,
+                TAG_TEXT,
+                text_new(arena, b"b") as i64,
+                TAG_INT,
+                2,
+            );
+            __faber_clif_v1_map_set(
+                arena,
+                target,
+                TAG_TEXT,
+                text_new(arena, b"a") as i64,
+                TAG_INT,
+                1,
+            );
+        }
+        assert!(!(*map).ledger);
+        assert!((*ledger).ledger);
+        assert_eq!(map_text_in(&*map, true), "{\"a\": 1, \"b\": 2}");
+        assert_eq!(map_text_in(&*ledger, true), "{\"b\": 2, \"a\": 1}");
+
+        let copied = duplicate(arena, TAG_LEDGER, ledger as i64) as *mut Map;
+        assert!((*copied).ledger);
+        assert_eq!(map_text_in(&*copied, true), "{\"b\": 2, \"a\": 1}");
     }
 }
 

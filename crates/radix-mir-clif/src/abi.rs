@@ -177,7 +177,10 @@ pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// New empty map (flag 0) or set (flag 1); any nonzero flag selects set display.
+/// Map-construction flag selecting insertion-ordered ledger semantics.
+pub const MAP_KIND_LEDGER: i64 = 2;
+
+/// New empty map (flag 0), set (flag 1), or ledger (flag 2).
 pub const MAP_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_map_new",
     params: &[I32],

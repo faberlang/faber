@@ -191,7 +191,16 @@ impl FunctionLower<'_, '_> {
             resolve(self.state.input.types, aggregate.ty.semantic_id()),
             Type::Primitive(Primitive::Json | Primitive::Valor)
         );
-        let flag = self.builder.ins().iconst(types::I32, i64::from(is_set));
+        // Ledgers share the tagged map carrier, but retain ordered equality/display at runtime.
+        let kind = if matches!(
+            resolve(self.state.input.types, aggregate.ty.semantic_id()),
+            Type::Ledger(..)
+        ) {
+            abi::MAP_KIND_LEDGER
+        } else {
+            i64::from(is_set)
+        };
+        let flag = self.builder.ins().iconst(types::I32, kind);
         let map = self
             .call_runtime(&abi::MAP_NEW, &[flag])?
             .ok_or_else(|| Decline::new("map new result"))?;

@@ -169,7 +169,7 @@ pub(crate) enum Rep {
     List,
     /// Record/environment handle.
     Record,
-    /// Runtime map handle with tagged keys and values.
+    /// Runtime map/ledger handle with tagged keys and values.
     Map,
     /// Map-backed set handle with unused values.
     Set,

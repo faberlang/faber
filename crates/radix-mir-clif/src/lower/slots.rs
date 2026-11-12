@@ -319,7 +319,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Require a map and recover semantic key/value types.
+    /// Require a map or ledger and recover semantic key/value types.
     pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
         match resolve(self.state.input.types, ty.semantic_id()) {
             Type::Map(key, value) | Type::Ledger(key, value) => {

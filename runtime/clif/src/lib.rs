@@ -479,10 +479,11 @@ const TAG_TENSOR: i32 = 19;
 /// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
 const TAG_TENSOR_VALUE: i32 = 22;
 
-/// A runtime map (`set` false) or set (`set` true): tagged key/value entries
-/// in insertion order.
+/// A runtime map, set, or ledger: tagged key/value entries in insertion order.
+/// Ledgers additionally preserve that order in equality and dynamic display.
 pub struct Map {
     set: bool,
+    ledger: bool,
     entries: ArenaBuf<(i32, i64, i32, i64)>,
     // Open-addressed entry positions; zero means empty, otherwise position + 1.
     // Only keys with a content-consistent hash are indexed. Other key families
@@ -641,6 +642,7 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                 .collect();
             arena.put(Map {
                 set: source.set,
+                ledger: source.ledger,
                 entries: ArenaBuf::from_slice(arena, &entries),
                 slots: ArenaBuf::new(),
                 index_mask: 0,
@@ -728,7 +730,7 @@ fn map_text_in(map: &Map, dynamic: bool) -> String {
             )
         })
         .collect();
-    if dynamic {
+    if dynamic && !map.ledger {
         rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     }
     let parts: Vec<String> = rows.into_iter().map(|(_, row)| row).collect();
@@ -843,6 +845,9 @@ fn map_find(map: &Map, tag: i32, bits: i64) -> Option<usize> {
 }
 
 fn map_equal(left: &Map, right: &Map, ordered: bool) -> bool {
+    if ordered && std::ptr::eq(left, right) {
+        return true;
+    }
     if left.set != right.set || left.entries.len() != right.entries.len() {
         return false;
     }
@@ -889,11 +894,12 @@ pub unsafe extern "C" fn __faber_clif_v1_ledger_eq(
     i8::from(map_equal(unsafe { &*left }, unsafe { &*right }, true))
 }
 
-/// New empty map (flag 0) or set (flag 1).
+/// New empty map (flag 0), set (flag 1), or ledger (flag 2).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_map_new(arena: *const Arena, set: i32) -> *mut Map {
     arena.put(Map {
-        set: set != 0,
+        set: set != 0 && set != 2,
+        ledger: set == 2,
         entries: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -2897,6 +2903,7 @@ pub unsafe extern "C" fn __faber_clif_v1_set_algebra(
     }
     arena.put(Map {
         set: true,
+        ledger: false,
         entries: ArenaBuf::from_slice(arena, &entries),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -3046,6 +3053,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_to_set(
 ) -> *mut Map {
     let mut set = Map {
         set: true,
+        ledger: false,
         entries: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -3745,7 +3753,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 .collect();
             (TAG_LIST, list_new_from(arena, &items) as i64)
         }
-        TAG_MAP => {
+        TAG_MAP | TAG_LEDGER => {
             let map = unsafe { &*(bits as *const Map) };
             // Match the runner's `Value::Map`: entries carry their values
             // directly, not as an optional/open-data box. Map projection
@@ -3753,9 +3761,10 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             // maps; boxing only this producer made nested values unreadable.
             let entries = map.entries.as_slice().to_vec();
             (
-                TAG_MAP,
+                tag,
                 arena.put(Map {
                     set: map.set,
+                    ledger: map.ledger,
                     entries: ArenaBuf::from_slice(arena, &entries),
                     slots: ArenaBuf::new(),
                     index_mask: 0,
@@ -3927,6 +3936,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
     let source = unsafe { &*source };
     let mut converted = Map {
         set: false,
+        ledger: false,
         entries: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -4003,6 +4013,7 @@ fn scalar_map_from(arena: *const Arena, map: &Map, kind: i32) -> *mut Map {
     }
     arena.put(Map {
         set: false,
+        ledger: false,
         entries: ArenaBuf::from_slice(arena, &entries),
         slots: ArenaBuf::new(),
         index_mask: 0,
@@ -4094,6 +4105,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map(
     }
     arena.put(Map {
         set: source.set,
+        ledger: source.ledger,
         entries: ArenaBuf::from_slice(arena, &entries),
         slots: ArenaBuf::new(),
         index_mask: 0,

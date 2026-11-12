@@ -2373,3 +2373,108 @@ fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
         assert!(crate::abi::device::collects_tensors(symbol));
     }
 }
+
+#[test]
+fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = ty(&types, Primitive::Numerus);
+    let boolean = ty(&types, Primitive::Bivalens);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let ledger = MirType::semantic(types.intern(Type::Ledger(text, number.semantic_id())));
+    let mut interner = Interner::new();
+    let key = MirOperand::Constant(MirConstant::String(interner.intern("a")));
+    let projected = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Index(key.clone())],
+    };
+    let mut statements: Vec<_> = (0..2)
+        .map(|id| MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(id)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Map,
+                    ty: ledger,
+                    fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                        key: key.clone(),
+                        value: MirOperand::Constant(MirConstant::Int(1)),
+                    }]),
+                },
+            },
+            span: sample_span(),
+        })
+        .collect();
+    statements.push(MirStatement {
+        kind: MirStatementKind::Assign {
+            place: projected.clone(),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(3))),
+                ty: number,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    });
+    statements.push(runtime_call(
+        MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+        vec![MirOperand::Place(projected)],
+        None,
+        vacuum,
+    ));
+    for (id, op) in [(1, MirBinOp::Eq), (2, MirBinOp::NotEq)] {
+        statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(2)),
+                value: MirValue {
+                    id: MirValueId(id),
+                    kind: MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    },
+                    ty: boolean,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        });
+    }
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, ledger), local(1, ledger), local(2, boolean)],
+        temps: Vec::new(),
+        statements,
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = crate::capability::classify_with_types(&program, &types);
+    assert!(verdict.is_capable(), "{verdict:?}");
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("ledger operations lower");
+    for symbol in [
+        crate::abi::MAP_NEW,
+        crate::abi::MAP_SET,
+        crate::abi::MAP_GET,
+        crate::abi::LEDGER_EQ,
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(symbol.name.len())
+                .any(|window| window == symbol.name.as_bytes()),
+            "missing {}",
+            symbol.name
+        );
+    }
+}
