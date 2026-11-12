@@ -1,0 +1,19 @@
++++ toml
+term = "nullable type suffix"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "concrete_type", "intersection_type", "owned_type", "base_type", "type_head", "qualified_type", "block_stmt", "redde_stmt", "expression", "literal"]
+category = "type"
+canonical = false
+summary = "The retired postfix nullable type spelling is rejected with the canonical union form."
+syntax = "T? — rejected; write T ∪ none"
+related = ["∪", "none"]
+locale = "en"
+diagnostics = ["PARSE040:nullable_type_suffix_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn find() → int? {
+    return null
+}

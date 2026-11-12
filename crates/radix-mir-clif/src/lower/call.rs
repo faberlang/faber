@@ -1005,15 +1005,20 @@ impl FunctionLower<'_, '_> {
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),
-            MirIntrinsic::ReadLine => {
+            MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("read_line shape"));
+                    return Err(Decline::new("stdin read shape"));
                 };
                 // Reading stdin is an observable host effect; deliver any pending device work
                 // before crossing into the runtime, as the MIR runner does.
                 self.device_barrier()?;
-                let line = self.call_runtime(&abi::READ_LINE, &[])?;
-                self.define_result(destination, line, Rep::Opt)
+                let symbol = if matches!(call.intrinsic, MirIntrinsic::ReadAll) {
+                    &abi::READ_ALL
+                } else {
+                    &abi::READ_LINE
+                };
+                let input = self.call_runtime(symbol, &[])?;
+                self.define_result(destination, input, Rep::Opt)
             }
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {

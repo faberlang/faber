@@ -363,6 +363,12 @@ pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: Some(Ptr),
 };
+/// Read all remaining stdin bytes as UTF-8 text, returning none when already at EOF.
+pub const READ_ALL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_read_all",
+    params: &[],
+    ret: Some(Ptr),
+};
 /// Allocate a present optional payload: (tag, bits) -> non-null optional handle.
 /// Absence is represented separately by a null handle, not by any particular payload bits.
 pub const OPT_SOME: RuntimeSymbol = RuntimeSymbol {
@@ -1277,6 +1283,13 @@ pub const INF_INT: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
+/// An inf from a finite binary float after a rounding mode (0 floor, 1 ceil, 2 half-even, 3 trunc).
+/// A non-finite source returns null and sets [`PARSE_STATUS`] to a nonzero status.
+pub const INF_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_float",
+    params: &[F64, I32],
+    ret: Some(Ptr),
+};
 /// An exact 128-bit intermediate (low, high) as an `inf` handle.
 pub const INF_WIDE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_wide",
@@ -2109,6 +2122,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_RECORD,
     PRINT_TEXT,
     READ_LINE,
+    READ_ALL,
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,
@@ -2176,6 +2190,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_BYTES,
     DYN_SCALAR_LIST,
     INF_INT,
+    INF_FROM_FLOAT,
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,

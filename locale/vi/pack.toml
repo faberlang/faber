@@ -394,6 +394,10 @@ help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn
 message = "không thể tái phát sinh mã nguồn"
 help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "có chu trình trong quá trình khởi tạo hằng số C: {cycle}"
+help = "phá vỡ chu trình để mỗi hằng số được khởi tạo sau các hằng số mà nó đọc"
+
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
 help = "sửa lỗi lexer trước; quá trình phân tích tiếp tục từ các token sạch"
@@ -985,6 +989,10 @@ help = "viết `{bare}` thay vì `{form}`; dấu hiệu độ rộng tự nó l�
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "phạm vi cần cả hai đầu mút"
 help = "viết cả hai đầu mút, ví dụ 0 ‥ 8 hoặc 0 … 7; dùng ∞ hoặc -∞ khi một phía không giới hạn"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "Hậu tố kiểu `?` không biểu thị kiểu nullable; hãy viết `{replacement}`"
+help = "Kiểu nullable dùng dạng hợp `{replacement}`"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "kiểu '{type}' không được khai báo trên bề mặt ngôn ngữ đọc này"
