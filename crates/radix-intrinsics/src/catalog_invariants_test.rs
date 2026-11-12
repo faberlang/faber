@@ -52,6 +52,8 @@ fn macro_rows_keep_default_policy_unless_named() {
         // Q-B3: the text window reports on `⇥` exactly like the list window.
         (IntrinsicReceiver::Textus, "sectio", 2),
         (IntrinsicReceiver::Tensor, "accipe", 1),
+        (IntrinsicReceiver::Tensor, "sectio", 2),
+        (IntrinsicReceiver::Tensor, "sectio", 3),
         (IntrinsicReceiver::Tensor, "ponde", 2),
         (IntrinsicReceiver::Tensor, "formata", 0),
         (IntrinsicReceiver::Tensor, "rope_norm", 2),
@@ -936,6 +938,21 @@ fn length_is_the_element_count_and_rank_and_norm_are_named_rows() {
         vector_norm.return_kind,
         IntrinsicReturnKind::Inner
     ));
+}
+
+#[test]
+fn tensor_slice_rows_are_failable_and_keep_the_tensor_slice_operation() {
+    for arity in [2, 3] {
+        let row =
+            lookup_method(IntrinsicReceiver::Tensor, "sectio", arity).expect("tensor sectio row");
+        assert!(row.failable);
+        assert_eq!(row.range_checked_arg, None);
+        assert_eq!(mir_collection_op(row), Some(MirCollectionOp::TensorSlice));
+        assert!(matches!(
+            row.return_kind,
+            IntrinsicReturnKind::SameAsReceiver
+        ));
+    }
 }
 
 /// Q-B3: the text window reports on `⇥` like the list window, so its row is

@@ -1,10 +1,10 @@
 +++ toml
 term = "name-hole"
 kind = "feature"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "sit_decl", "name_slot", "parameter", "clausura_param", "array_destruct", "array_pattern", "array_pattern_element", "itera_stmt", "itera_binding", "varia_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "array_literal", "argument_list", "argument", "assignment", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "binding_decl", "sit_decl", "name_slot", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "assignment", "place", "additive_expr", "expression", "primary", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "array_destruct", "array_pattern", "array_pattern_element", "array_literal", "clausura_param", "itera_stmt", "itera_binding", "varia_decl", "literal", "nota_stmt"]
 category = "binding"
 canonical = true
-summary = "Discards positional name slots with ? while preserving _ for type holes."
+summary = "Discards positional name slots with ? while preserving and evaluating their initializers exactly once; _ remains for type holes."
 syntax = "let T ? ← e | fn(T ?) | let [?, name, ?] ← e | for from e ?"
 related = ["let", "for", "ex"]
 locale = "en"
@@ -12,19 +12,29 @@ locale = "en"
 +++ faber
 # Name holes in positional binding slots
 
-fn ignored(float ?) → float { return 1.0 }
+fn ignored(float ?) → float {
+    return 1.0
+}
+
+fn increment(mut int count) → int {
+    count ← count + 1
+    return count
+}
 
 main {
     let float ? ← 7.0
+    let int ? ← 7
     let size ? ← 6
+    mut int evaluations ← 0
+    let int ? ← increment(mut evaluations)
     let _ closure ← float ? ∴ 2.0
     let [?, middle, ?] ← [1, 2, 3]
     mut int count ← 0
     for from [4, 5] ? {
         count ← count + 1
     }
-    print ignored(9.0), closure(1.0), middle, count
+    print ignored(9.0), closure(1.0), middle, count, evaluations
 }
 
 +++ text stdout
-1.0 2.0 2 2
+1.0 2.0 2 2 1

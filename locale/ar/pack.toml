@@ -366,6 +366,10 @@ help = "ضع التعليق بعد تعليمة مكتملة أو قوس فتح 
 message = "تعذرت إعادة إصدار المصدر"
 help = "أصلح مشكلة إعادة الإصدار قبل التنسيق أو التحويل"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "يوجد اعتماد دائري في تهيئة ثوابت C: {cycle}"
+help = "اكسر الدورة لتهيئة كل ثابت بعد الثوابت التي يقرأها"
+
 [diagnostics.PARSE000]
 message = "خطأ في المحلل المعجمي أثناء التحليل"
 help = "أصلح خطأ المحلل المعجمي أولا؛ يستمر التحليل من الرموز النظيفة"
@@ -949,6 +953,10 @@ help = "اكتب `{bare}` بدلا من `{form}`؛ علامة العرض هي ن
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "يحتاج النطاق إلى طرفين"
 help = "اكتب الطرفين، مثل 0 ‥ 8 أو 0 … 7، واستخدم ∞ أو -∞ حين لا يكون لجهة حدّ"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "اللاحقة `?` ليست صيغة لنوع قابل للقيمة الفارغة؛ اكتب `{replacement}`"
+help = "تستخدم الأنواع القابلة للقيمة الفارغة صيغة الاتحاد `{replacement}`"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "النوع '{type}' غير معلن على سطح القارئ هذا"
@@ -4896,3 +4904,11 @@ help = "تحقق من توفر المورد على هذا النظام."
 [diagnostics.ERR015]
 message = "أُلغيت العملية"
 help = "لا تُعِد المحاولة إلا إذا كان تكرار العملية آمنًا."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'هذا الاختزال له قيمة هوية، لذلك لا يأخذ قيمة `{vel}`'
+help = 'أزل قيمة `{vel}`؛ فهذا الخيار متاح فقط لاختزالات `{maxima}` و`{minima}` و`{argmaxima}` و`{argminima}`.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'قيمة `{vel}` لا تطابق نوع نتيجة الاختزال'
+help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'

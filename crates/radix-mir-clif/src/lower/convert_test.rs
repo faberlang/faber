@@ -391,8 +391,13 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let value = f.primitive(Primitive::Valor);
     let text = f.primitive(Primitive::Textus);
     let float = f.primitive(Primitive::Fractus);
+    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
     assert!(f.supported(u64_, inf));
+    assert!(f.supported(float, inf));
+    assert!(f.supported(decimal, inf));
+    assert!(f.supported(text, regex));
     assert!(f.supported(inf, u8_));
     assert!(f.supported(inf, float));
     assert!(f.supported(inf, value));
@@ -493,5 +498,152 @@ fn text_bivalens_lowers_to_the_word_parse_row() {
     assert!(
         !names("__faber_clif_v1_text_len"),
         "the object does not test the text length"
+    );
+}
+
+#[test]
+fn flat_matrix_to_tensor_preserves_elements_and_uses_target_extents() {
+    let mut table = TypeTable::new();
+    let float = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let integer = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let rows = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = table.intern(Type::Matrix(float, shape));
+    let tensor = table.intern(Type::Tensor(float, shape));
+    let integers = table.intern(Type::Tensor(integer, shape));
+    assert_eq!(
+        super::flat_tensor_conversion(&table, matrix, tensor),
+        Some(float)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&table, matrix, integers),
+        None
+    );
+    assert_eq!(super::flat_tensor_conversion(&table, tensor, matrix), None);
+}
+
+#[test]
+fn text_tensors_use_boxed_storage_not_a_numeric_byte_decoder() {
+    let mut table = TypeTable::new();
+    let text = table.primitive(Primitive::Textus);
+    let size = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
+    let tensor = table.intern(Type::Tensor(text, shape));
+    let list = table.array(text);
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    assert_eq!(
+        super::super::tensor_kind_code(&table, text),
+        Some(crate::abi::device::TENSOR_KIND_TEXT)
+    );
+    assert_eq!(super::super::dense_kind_code(&table, text), None);
+    assert_eq!(
+        super::flat_tensor_conversion(&table, list, tensor),
+        Some(text)
+    );
+    assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+    assert_eq!(
+        rep_of(&table, MirType::semantic(tensor)),
+        Ok(super::super::Rep::Tensor)
+    );
+}
+
+#[test]
+fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    for (width, code) in [
+        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
+        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
+    ] {
+        let element = table.sized_numeric(Primitive::Numerus, width);
+        let tensor = table.intern(Type::Tensor(element, shape));
+        assert_eq!(super::super::tensor_kind_code(&table, element), Some(code));
+        assert_eq!(super::super::dense_kind_code(&table, element), None);
+        assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+        assert_eq!(
+            rep_of(&table, MirType::semantic(tensor)),
+            Ok(super::super::Rep::Tensor)
+        );
+    }
+}
+
+#[test]
+fn integer_tensor_store_rejects_explicit_float_and_policy_changing_conversions() {
+    let mut table = TypeTable::new();
+    let narrow = table.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let wide = table.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let float = table.primitive(Primitive::Fractus);
+    let wrapping = table.intern(Type::ModularWord(NumericWidth::I8));
+    let size = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
+    let tensor = table.intern(Type::Tensor(wide, shape));
+    let mut conversion = MirConversion {
+        store: Some(radix_hir::HirStoreSite {
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: None,
+            inferred_from: None,
+            inferred_text: None,
+        }),
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: MirType::semantic(tensor),
+        target_ty: MirType::semantic(table.intern(Type::Tensor(narrow, shape))),
+        params: Vec::new(),
+        recovery: None,
+        struct_defaults: Vec::new(),
+    };
+    assert_eq!(
+        super::tensor_integer_store(&table, &conversion),
+        Some(NumericWidth::I8)
+    );
+    for element in [float, wrapping] {
+        conversion.target_ty = MirType::semantic(table.intern(Type::Tensor(element, shape)));
+        assert_eq!(super::tensor_integer_store(&table, &conversion), None);
+    }
+    conversion.target_ty = MirType::semantic(table.intern(Type::Tensor(narrow, shape)));
+    conversion.store = None;
+    assert_eq!(super::tensor_integer_store(&table, &conversion), None);
+    assert!(crate::abi::device::collects_tensors(
+        &crate::abi::device::TENSOR_STORE
+    ));
+}
+
+#[test]
+fn tensor_representation_changes_require_matching_elements_and_shapes() {
+    use super::tensor_representation_conversion;
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let dense = types.intern(Type::Tensor(float, two));
+    // Index expressions are structural identities, not interned IDs.
+    let other_two = types.intern_index(IndexExpr::Literal(2));
+    assert_ne!(two, other_two);
+    let sparse = types.sparsa_with_shape(float, other_two);
+    let wrong_element = types.sparsa_with_shape(integer, two);
+    let wrong_shape = types.sparsa_with_shape(float, three);
+    assert!(tensor_representation_conversion(&types, dense, sparse));
+    assert!(tensor_representation_conversion(&types, sparse, dense));
+    assert!(!tensor_representation_conversion(
+        &types,
+        dense,
+        wrong_element
+    ));
+    assert!(!tensor_representation_conversion(
+        &types,
+        dense,
+        wrong_shape
+    ));
+    assert!(!tensor_representation_conversion(&types, dense, dense));
+    assert_eq!(
+        rep_of(&types, MirType::semantic(sparse)).expect("sparse carrier"),
+        super::Rep::Tensor
     );
 }

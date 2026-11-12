@@ -42,6 +42,29 @@ fn symbol_names_and_values_are_unique() {
 }
 
 #[test]
+fn new_runtime_rows_have_their_stable_link_names() {
+    use super::{
+        SYMBOL_ASCII_I64, SYMBOL_FORMAT_I64_I64_I64_I64, SYMBOL_SCALAR_MATH_LN,
+        SYMBOL_SERMO_RELEASE_STORAGE,
+    };
+
+    for (name, symbol) in [
+        ("SYMBOL_ASCII_I64", SYMBOL_ASCII_I64),
+        (
+            "SYMBOL_FORMAT_I64_I64_I64_I64",
+            SYMBOL_FORMAT_I64_I64_I64_I64,
+        ),
+        ("SYMBOL_SERMO_RELEASE_STORAGE", SYMBOL_SERMO_RELEASE_STORAGE),
+        ("SYMBOL_SCALAR_MATH_LN", SYMBOL_SCALAR_MATH_LN),
+    ] {
+        assert!(
+            all_rows().any(|(row_name, row_symbol)| *row_name == name && *row_symbol == symbol),
+            "missing {name} ({symbol}) from ABI symbol rows"
+        );
+    }
+}
+
+#[test]
 fn escape_and_match_accessors_have_one_spelling() {
     let count = |symbol: &str| all_rows().filter(|(_, value)| *value == symbol).count();
     for shared in [

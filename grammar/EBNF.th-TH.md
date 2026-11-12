@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'ขณะ' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? ('แปร' itera_binding | 'กำหนด'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? ('แปร' itera_binding | 'กำหนด'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('ออก' | 'ช่วง') expression ('และ' expression)*
 # [146] itera_binding
@@ -2537,7 +2537,7 @@ prefer sugar. Choose per module or file.
 
 
 - `ขณะ` = while
-- `วน` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ออก`/`from` clause, one or more list sources are joined lockstep by `และ`/`and`, with one same-clause binder per source joined by `และ`/`and`. An `ช่วง`/`range` clause is one range; joining ranges with `และ` is refused by name. `ที่`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `แปร`/`let mut` makes every head binder mutable; the write-once `กำหนด`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`และ` is the source separator. `จาก` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `ต่อ` belongs to a range expression, as in `วน ช่วง 0 ‥ 10 ต่อ 2 กำหนด i { บันทึก i }`.
+- `วน` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ออก`/`from` clause, one or more list sources are joined lockstep by `และ`/`and`, with one same-clause binder per source joined by `และ`/`and`. An `ช่วง`/`range` clause is one range; joining ranges with `และ` is refused by name. `ที่`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `แปร`/`let mut` makes every head binder mutable; the write-once `กำหนด`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`และ` is the source separator. `จาก` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `ต่อ` belongs to a range expression, as in `วน ช่วง 0 ‥ 10 ต่อ 2 กำหนด i { บันทึก i }`.
 - In an `วน ... เส้นใย` lane body, `คืน เส้นใย` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `คืน` stays forbidden there; `คืน เส้นใย` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `ไปต่อ` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `ต่อ`).** The bounds alone pick the

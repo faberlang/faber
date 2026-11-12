@@ -4105,7 +4105,18 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
 fn legacy_question_mark_in_function_return_rejected() {
     assert_parse_error_matches_la(
         r"functio find() → textus? { redde nulla }",
-        ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
+        ParseExpectation::Args(&[
+            ("issue", "nullable_type_suffix_retired"),
+            ("replacement", "T ∪ nihil"),
+        ]),
+    );
+}
+
+#[test]
+fn adjacent_question_mark_after_parameter_type_is_not_a_name_hole() {
+    assert_parse_error_matches_la(
+        "functio find(numerus?) → vacuum {}",
+        ParseExpectation::Issue("nullable_type_suffix_retired"),
     );
 }
 
