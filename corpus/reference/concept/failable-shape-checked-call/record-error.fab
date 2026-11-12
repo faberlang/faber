@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+term = "failable-shape-checked-call"
+kind = "concept"
+category = "function"
+canonical = false
+summary = "A failable call whose size parameter is bound by several tensor arguments checks their shapes first; it runs even when the error type is a genus."
+
++++ faber
+# =============================================================================
+# failable shape-checked call — a genus error channel
+# =============================================================================
+#
+# What this teaches:
+#   • `first_sum(a, b)` binds its size parameter N from both arguments, so the
+#     call checks that their extents agree before it runs
+#   • The callee's error channel is a genus (`Fault`): a recovered failure is
+#     the thrown value, read through `err.why`
+#   • The shape check does not stop such a call from running — only arguments
+#     whose extents actually disagree would end the run
+#
+# See also: generic-call-size-arguments, failable-method
+# =============================================================================
+
+class Fault {
+    let string why
+}
+
+fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 ⇥ Fault {
+    if a.length() ≡ 0 {
+        throw Fault { why = "empty" }
+    }
+    return a[[0]] + b[[0]]
+}
+
+fn outer(int n) → f32 ⇥ Fault {
+    let size N ← n
+    let tensor<f32, [N]> a ← tf32[N] {}
+    let tensor<f32, [N]> b ← tf32[N] {}
+    return first_sum(a, b)
+}
+
+main {
+    do {
+        print outer(3)
+        print outer(0)
+    }
+    catch err {
+        print err.why
+    }
+}
+
++++ text stdout
+0.0
+empty

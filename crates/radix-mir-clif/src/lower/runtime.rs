@@ -17,18 +17,25 @@ impl FunctionLower<'_, '_> {
             let next = self.builder.create_block();
             self.builder.ins().brif(failed, failing, &[], next, &[]);
             self.builder.switch_to_block(failing);
-            let length = self
-                .builder
-                .ins()
-                .load(types::I64, MemFlagsData::new(), error, 0);
-            let bytes = self
-                .builder
-                .ins()
-                .iadd_imm_s(error, abi::TEXT_HEADER as i64);
-            self.call_runtime(&abi::TRAP, &[bytes, length])?;
-            self.builder.ins().trap(TrapCode::unwrap_user(1));
+            self.trap_with_text(error)?;
             self.builder.switch_to_block(next);
         }
+        Ok(())
+    }
+
+    /// End the program with `error`, a bridge-created text handle, as the trap message. The
+    /// current block is terminated.
+    pub(super) fn trap_with_text(&mut self, error: Value) -> Lowered<()> {
+        let length = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), error, 0);
+        let bytes = self
+            .builder
+            .ins()
+            .iadd_imm_s(error, abi::TEXT_HEADER as i64);
+        self.call_runtime(&abi::TRAP, &[bytes, length])?;
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
 }

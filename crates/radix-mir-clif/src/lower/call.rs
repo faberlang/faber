@@ -809,11 +809,18 @@ impl FunctionLower<'_, '_> {
                 .brif(failed, error_branch, &[], call_block, &[]);
 
             self.builder.switch_to_block(error_branch);
-            let (variable, slot_rep) = self.place_slot(error_place)?;
-            let error = self.coerce(shape_error, Rep::Text, error_rep)?;
-            let error = self.coerce(error, error_rep, slot_rep)?;
-            self.define_slot(variable, error);
-            self.builder.ins().jump(error_target, &[]);
+            if matches!(error_rep, Rep::Text | Rep::Char | Rep::Opt) {
+                let (variable, slot_rep) = self.place_slot(error_place)?;
+                let error = self.coerce(shape_error, Rep::Text, error_rep)?;
+                let error = self.coerce(error, error_rep, slot_rep)?;
+                self.define_slot(variable, error);
+                self.builder.ins().jump(error_target, &[]);
+            } else {
+                // The callee's error channel cannot carry the shape failure's text (a
+                // record or enum error type): the failure is fatal, as on the MIR runner,
+                // which fails the run only when the shapes actually disagree.
+                self.trap_with_text(shape_error)?;
+            }
         } else {
             self.builder.ins().jump(call_block, &[]);
         }
