@@ -409,8 +409,14 @@ impl FunctionLower<'_, '_> {
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
                     // Divide reduced representatives first; only then reduce the result (`-128 /
                     // -1` wraps).
-                    MirBinOp::Div => self.floor_div(a, b, false)?,
-                    MirBinOp::Mod => self.floor_div(a, b, true)?,
+                    // Modular arithmetic reports the language-level word operation, rather
+                    // than leaking the underlying signed numerus carrier's trap wording.
+                    MirBinOp::Div => {
+                        self.floor_div_with_message(a, b, false, "modulus division failed")?
+                    }
+                    MirBinOp::Mod => {
+                        self.floor_div_with_message(a, b, true, "modulus division failed")?
+                    }
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
                     MirBinOp::BitXor => self.builder.ins().bxor(a, b),
@@ -627,6 +633,14 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
+        let is_modular = |ty: MirType| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::ModularWord(_)
+            )
+        };
+        let modular_word = self.operand_type(lhs).is_ok_and(is_modular)
+            || self.operand_type(rhs).is_ok_and(is_modular);
         if (a_rep == Rep::Dec || b_rep == Rep::Dec || result == Rep::Dec)
             && op != MirBinOp::Coalesce
             && a_rep != Rep::Opt
@@ -643,6 +657,16 @@ impl FunctionLower<'_, '_> {
             && b_rep != Rep::Opt
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
+        }
+        if modular_word
+            && matches!(op, MirBinOp::Div | MirBinOp::Mod)
+            && a_rep == Rep::Int
+            && b_rep == Rep::Int
+        {
+            return Ok((
+                self.floor_div_with_message(a, b, op == MirBinOp::Mod, "modulus division failed")?,
+                Rep::Int,
+            ));
         }
         if matches!(
             (a_rep, b_rep),
@@ -1098,9 +1122,20 @@ impl FunctionLower<'_, '_> {
     /// Guard zero, substitute safe divisor for -1, then adjust to floor. Guarded negation checks
     /// `MIN / -1` even for remainder.
     pub(super) fn floor_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        self.floor_div_with_message(a, b, remainder, "numerus division failed")
+    }
+
+    /// Perform floor division using a caller-specific zero-divisor diagnostic.
+    pub(super) fn floor_div_with_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, zero_message)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         let one = self.builder.ins().iconst(types::I64, 1);
