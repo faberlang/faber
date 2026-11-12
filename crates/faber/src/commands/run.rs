@@ -458,13 +458,18 @@ fn default_engine_route(
                         artifact = artifact
                             .with_engine("clif-jit", None, kernel_engine)
                             .with_cold_start(run_stats::ColdStartMetadata {
+                                host_compile_ns: device.host_compile_ns,
                                 package_analysis_ns: device.package_analysis_ns,
                                 mir_lowering_ns: device.mir_lowering_ns,
+                                image_kernel_construction_ns: device
+                                    .image_kernel_construction_ns
+                                    .clone(),
                                 image_build_ns: device.image_build_ns,
                                 image_kernel_count: device.image_kernel_count,
                                 image_build_ns_per_kernel: device.image_build_ns_per_kernel,
                                 emission_ns: device.image_emission_ns,
                                 ptx_compile_ns: device.image_ptx_compile_ns,
+                                metal_library_compile_ns: device.metal_library_compile_ns,
                                 metal_pipeline_compile_ns: device.metal_pipeline_compile_ns,
                                 module_compile_ns: device.module_compile_ns,
                                 execution_ns: device.execution_ns,
@@ -726,13 +731,16 @@ fn interpret_path(
                     )
                     .with_engine(host_engine, None, None)
                     .with_cold_start(run_stats::ColdStartMetadata {
+                        host_compile_ns: 0,
                         package_analysis_ns: outcome.timing.package_analysis_ns,
                         mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_kernel_construction_ns: std::collections::BTreeMap::new(),
                         image_build_ns: 0,
                         image_kernel_count: 0,
                         image_build_ns_per_kernel: 0,
                         emission_ns: 0,
                         ptx_compile_ns: 0,
+                        metal_library_compile_ns: 0,
                         metal_pipeline_compile_ns: 0,
                         module_compile_ns: 0,
                         execution_ns: 0,
@@ -851,13 +859,16 @@ fn interpret_path(
                     )
                     .with_engine(host_engine, None, None)
                     .with_cold_start(run_stats::ColdStartMetadata {
+                        host_compile_ns: 0,
                         package_analysis_ns: outcome.timing.package_analysis_ns,
                         mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_kernel_construction_ns: std::collections::BTreeMap::new(),
                         image_build_ns: 0,
                         image_kernel_count: 0,
                         image_build_ns_per_kernel: 0,
                         emission_ns: 0,
                         ptx_compile_ns: 0,
+                        metal_library_compile_ns: 0,
                         metal_pipeline_compile_ns: 0,
                         module_compile_ns: 0,
                         execution_ns: 0,

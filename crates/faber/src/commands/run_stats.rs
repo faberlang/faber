@@ -143,17 +143,24 @@ pub(crate) struct RunStatsArtifact {
 /// Copied from the package phase receipt. These phases describe preparation as well as execution,
 /// not GPU-only time. Package analysis and MIR lowering are separate source-preparation windows.
 /// `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
-/// `metal_pipeline_compile_ns` is the `DeviceSession::compile` window nested in `module_compile_ns`;
-/// it is a backend attribution, not another interval to sum.
+/// Metal library compilation and pipeline creation are disjoint backend-observed sub-windows
+/// nested in `module_compile_ns`, not additional totals to sum with it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColdStartMetadata {
+    /// Host JIT emission/compilation wall time; zero when the host is interpreted.
+    #[serde(default)]
+    pub(crate) host_compile_ns: u64,
     /// Wall nanoseconds spent in package semantic analysis.
     #[serde(default)]
     pub(crate) package_analysis_ns: u64,
     /// Wall nanoseconds in qualification, linking, MIR lowering, and MIR validation.
     #[serde(default)]
     pub(crate) mir_lowering_ns: u64,
+    /// Exclusive construction windows by source kernel in the final successful build.
+    /// Shared shape folding, wiring, validation, and backend emission are excluded.
+    #[serde(default)]
+    pub(crate) image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
     /// Wall nanoseconds spent constructing the complete device image.
     pub(crate) image_build_ns: u64,
     /// Emitted kernel-unit count over which image construction is amortized.
@@ -166,8 +173,11 @@ pub(crate) struct ColdStartMetadata {
     pub(crate) emission_ns: u64,
     /// PTX compilation wall nanoseconds reported during image preparation.
     pub(crate) ptx_compile_ns: u64,
-    /// Host wall time in Metal's `DeviceSession::compile` call, which includes module loading and
-    /// compute-pipeline creation; zero elsewhere. A sub-window of `module_compile_ns`.
+    /// Metal source-to-library compilation; zero on other or unobserved backends.
+    #[serde(default)]
+    pub(crate) metal_library_compile_ns: u64,
+    /// Metal compute-pipeline creation, excluding source compilation and entry lookup.
+    /// Zero on other or unobserved backends. A sub-window of `module_compile_ns`.
     #[serde(default)]
     pub(crate) metal_pipeline_compile_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.

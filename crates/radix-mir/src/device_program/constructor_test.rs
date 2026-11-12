@@ -502,6 +502,25 @@ fn device_program_composed_body_materializes_four_generic_children() {
     )
     .expect("the composed MLP body materializes through the generic path");
 
+    let mut observations = Vec::new();
+    let (observed, observed_semantics, _) = super::build_device_program_with_options_and_observer(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+        &super::DeviceProgramBuildOptions::default(),
+        Some(&mut |id, elapsed| observations.push((id, elapsed))),
+    )
+    .expect("observing construction preserves admission");
+    assert_eq!(observed, program, "observation must not change the image");
+    assert_eq!(observed_semantics, semantics);
+    assert_eq!(observations.len(), 1, "one source kernel, not four units");
+    assert_eq!(observations[0].0, MirFunctionId(0));
+    assert!(!observations[0].1.is_zero());
+
     // Four children with deterministic entries and plans by position: the
     // gate matmul, the up matmul, the elementwise SiLU join, the down matmul.
     assert_eq!(program.kernels.len(), 4);

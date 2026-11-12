@@ -578,6 +578,43 @@ pub fn build_device_program_with_options(
     device_function_metadata: &MirDeviceFunctionMetadataMap,
     options: &DeviceProgramBuildOptions,
 ) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
+    build_device_program_with_options_and_observer(
+        validated,
+        interner,
+        companions,
+        training,
+        lifetime,
+        declared_steps,
+        device_function_metadata,
+        options,
+        None,
+    )
+}
+
+/// Construct the same image while observing each source kernel's construction window.
+///
+/// The observer is diagnostic only: it runs once per selected function, after all its units
+/// have been built. Shared shape folding, wiring, final validation, and backend emission are
+/// outside these windows. `None` reads no per-kernel clocks. Partial observations on failure
+/// do not describe a successful image.
+///
+/// # Errors
+/// Returns the same structured construction failures as [`build_device_program`].
+///
+/// # Panics
+/// Inherits the preconditions of [`build_device_program`]; an observer may itself panic.
+#[allow(clippy::too_many_arguments)]
+pub fn build_device_program_with_options_and_observer(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    companions: &MirCompanionMap,
+    training: Option<&DeviceTrainingFacts>,
+    lifetime: DeviceProgramLifetime,
+    declared_steps: u32,
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
+    options: &DeviceProgramBuildOptions,
+    mut observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
+) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
     let program = validated.program();
     // Host-launched synthetic closures: the physical launch fact is a
     // remaining direct call edge from a host-side (non-device-stage) caller.
@@ -718,7 +755,11 @@ pub fn build_device_program_with_options(
         let function = folded
             .function_by_id(*function_id)
             .expect("selected function ids came from the validated MIR");
+        let started = observer.as_ref().map(|_| std::time::Instant::now());
         builder.build_function(function, *options)?;
+        if let (Some(observer), Some(started)) = (observer.as_mut(), started) {
+            observer(*function_id, started.elapsed());
+        }
     }
 
     // A known result slot sharing host storage with any parameter slot is treated as consumed.

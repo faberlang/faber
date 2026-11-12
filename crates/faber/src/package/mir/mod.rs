@@ -492,17 +492,19 @@ impl DeviceGpuTiming {
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRunReceipt {
+    /// Host JIT code emission/compilation time, or zero on the interpreted host route.
+    pub host_compile_ns: u64,
     /// Time spent opening and admitting the device session, in nanoseconds.
     pub admit_ns: u64,
     /// Wall time preparing the analyzed, lowered, argument-bound package, in nanoseconds;
     /// includes binding and revalidation before device-image construction.
     pub prepare_ns: u64,
-    /// Host JIT compilation wall time before execution; zero on interpreted host routes.
-    pub host_compile_ns: u64,
     /// Package semantic-analysis time, or zero when not supplied by a source preparation receipt.
     pub package_analysis_ns: u64,
     /// Qualification/linking/MIR-lowering/validation time, or zero when unavailable.
     pub mir_lowering_ns: u64,
+    /// Exclusive source-kernel construction windows within the final successful image build.
+    pub image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
     /// Time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
     /// Emitted device-image kernel-unit count.
@@ -513,7 +515,9 @@ pub struct DeviceRunReceipt {
     pub image_emission_ns: u64,
     /// PTX compilation time inside image building; zero outside CUDA.
     pub image_ptx_compile_ns: u64,
-    /// Metal module and compute-pipeline construction wall time; zero on other backends.
+    /// Metal source-to-library compilation wall time; zero on other backends.
+    pub metal_library_compile_ns: u64,
+    /// Metal compute-pipeline creation wall time; zero on other backends.
     pub metal_pipeline_compile_ns: u64,
     /// Wall time constructing the dispatcher and compiling its session modules, in nanoseconds;
     /// includes resource-layout preparation immediately before dispatcher construction.
@@ -1065,11 +1069,15 @@ pub struct DeviceRunPhases {
     /// Image-build wall time spent compiling the emitted NVVM module to PTX, in nanoseconds;
     /// zero when no PTX compilation occurs, including Metal and CPU images.
     pub image_ptx_compile_ns: u64,
+    /// Exclusive source-kernel construction windows; shared work and emission are separate.
+    pub image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
     /// Number of emitted kernel units included in the image build.
     pub image_kernel_count: u64,
     /// Amortized image-build time per emitted kernel unit; shared image work is included.
     pub image_build_ns_per_kernel: u64,
-    /// Metal module/pipeline construction wall time within dispatcher setup; zero for other routes.
+    /// Metal source-to-library compilation wall time within dispatcher setup.
+    pub metal_library_compile_ns: u64,
+    /// Metal compute-pipeline creation wall time within dispatcher setup; zero for other routes.
     pub metal_pipeline_compile_ns: u64,
     /// Dispatcher setup and session-module compilation wall time, in nanoseconds, including
     /// the resource-layout preparation immediately before construction.
@@ -1097,16 +1105,18 @@ impl DeviceRunPhases {
             DeviceGpuTiming::Partial
         };
         DeviceRunReceipt {
+            host_compile_ns: 0,
             admit_ns: self.admit_ns,
             prepare_ns: self.prepare_ns,
-            host_compile_ns: 0,
             package_analysis_ns: self.package_analysis_ns,
             mir_lowering_ns: self.mir_lowering_ns,
             image_build_ns: self.image_build_ns,
+            image_kernel_construction_ns: self.image_kernel_construction_ns.clone(),
             image_kernel_count: self.image_kernel_count,
             image_build_ns_per_kernel: self.image_build_ns_per_kernel,
             image_emission_ns: self.image_emission_ns,
             image_ptx_compile_ns: self.image_ptx_compile_ns,
+            metal_library_compile_ns: self.metal_library_compile_ns,
             metal_pipeline_compile_ns: self.metal_pipeline_compile_ns,
             module_compile_ns: self.module_compile_ns,
             execution_ns: self.execution_ns,
@@ -1149,6 +1159,7 @@ pub(crate) struct SessionDispatcher {
     pub(crate) image_build_ns: u64,
     pub(crate) image_timing: super::device::DeviceImageTiming,
     pub(crate) image_kernel_count: u64,
+    pub(crate) metal_library_compile_ns: u64,
     pub(crate) metal_pipeline_compile_ns: u64,
     pub(crate) module_compile_ns: u64,
 }
@@ -1401,14 +1412,9 @@ on the CPU device",
         records,
     )
     .map_err(|error| vec![host_error_diagnostic(&error)])?;
-    let metal_pipeline_compile_ns = if matches!(
-        backend,
-        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
-    ) {
-        dispatcher.borrow().module_compile_ns()
-    } else {
-        0
-    };
+    let compile_timing = dispatcher.borrow().module_compile_timing();
+    let metal_library_compile_ns = compile_timing.library_compile_ns;
+    let metal_pipeline_compile_ns = compile_timing.pipeline_compile_ns;
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     // Emission may omit/refuse only some kernels. Keep their source-facing names so reaching
@@ -1476,6 +1482,7 @@ on the CPU device",
         image_build_ns,
         image_timing,
         image_kernel_count,
+        metal_library_compile_ns,
         metal_pipeline_compile_ns,
         module_compile_ns,
     })
@@ -1559,6 +1566,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
         image_build_ns,
         image_timing,
         image_kernel_count,
+        metal_library_compile_ns,
         metal_pipeline_compile_ns,
         module_compile_ns,
     } = built;
@@ -1638,6 +1646,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
         mir_lowering_ns: preparation_timing.mir_lowering_ns,
         image_build_ns,
         image_emission_ns: image_timing.emission_ns,
+        image_kernel_construction_ns: image_timing.kernel_construction_ns,
         image_ptx_compile_ns: image_timing.ptx_compile_ns,
         image_kernel_count,
         image_build_ns_per_kernel: if image_kernel_count == 0 {
@@ -1645,6 +1654,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
         } else {
             image_build_ns / image_kernel_count
         },
+        metal_library_compile_ns,
         metal_pipeline_compile_ns,
         module_compile_ns,
         execution_ns,

@@ -3426,3 +3426,94 @@ fn strict_jit_metal_bf16_gemv_prints_the_corpus_oracle() {
     assert_eq!(metal.status, Some(0), "strict Metal: {metal:?}");
     assert_eq!(metal.stdout, expected.as_bytes(), "strict Metal: {metal:?}");
 }
+
+/// Exercise the public route, not just the interpreted/fake-session statistics seam.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
+    let directory = tempfile::tempdir().expect("stats directory");
+    let package = root().join("corpus/simulations/rocket-nozzle-flow");
+    let fixture = package.join("fixtures/p89.json");
+    for device in ["reference", "cpu", "metal"] {
+        if device == "metal" && !metal_device_available() {
+            eprintln!("SKIP rocket cold-start Metal: no Metal device");
+            continue;
+        }
+        let stats_path = directory.path().join(format!("{device}.json"));
+        let result = outcome(
+            faber()
+                .args(["run", "--device", device, "--stats-file"])
+                .arg(&stats_path)
+                .arg(&package)
+                .arg("--")
+                .arg(&fixture)
+                .args(["--segment-steps", "1"]),
+        );
+        assert_eq!(result.status, Some(0), "{device}: {result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("q1d_trace,version,1"));
+        let stats: serde_json::Value =
+            serde_json::from_slice(&fs::read(stats_path).expect("cold-start stats file"))
+                .expect("cold-start stats JSON");
+        let cold = &stats["cold_start"];
+        let ns = |field: &str| {
+            cold[field]
+                .as_u64()
+                .unwrap_or_else(|| panic!("missing {field}: {cold}"))
+        };
+        assert!(ns("package_analysis_ns") > 0);
+        assert!(ns("mir_lowering_ns") > 0);
+        if device == "reference" {
+            assert_eq!(stats["host_engine"], "runner");
+            assert_eq!(ns("host_compile_ns"), 0);
+            for field in [
+                "image_build_ns",
+                "image_kernel_count",
+                "image_build_ns_per_kernel",
+                "metal_library_compile_ns",
+                "metal_pipeline_compile_ns",
+                "module_compile_ns",
+            ] {
+                assert_eq!(ns(field), 0, "reference has no device image: {field}");
+            }
+            assert!(
+                cold["image_kernel_construction_ns"]
+                    .as_object()
+                    .expect("kernel rows")
+                    .is_empty()
+            );
+        } else {
+            assert_eq!(stats["host_engine"], "clif-jit");
+            assert!(ns("host_compile_ns") > 0);
+            let count = ns("image_kernel_count");
+            assert!(count > 1, "the q1D image contains multiple kernels");
+            assert_eq!(
+                ns("image_build_ns_per_kernel"),
+                ns("image_build_ns") / count
+            );
+            assert!(ns("emission_ns") > 0);
+            let rows = cold["image_kernel_construction_ns"]
+                .as_object()
+                .expect("kernel rows");
+            assert!(rows.len() > 1);
+            let total: u64 = rows
+                .values()
+                .map(|value| value.as_u64().expect("kernel ns"))
+                .sum();
+            assert!(
+                total > 0 && total < ns("image_build_ns"),
+                "shared image work stays outside kernel windows"
+            );
+            if device == "metal" {
+                assert!(ns("metal_library_compile_ns") > 0);
+                assert!(ns("metal_pipeline_compile_ns") > 0);
+                assert!(
+                    ns("metal_library_compile_ns") + ns("metal_pipeline_compile_ns")
+                        <= ns("module_compile_ns")
+                );
+            } else {
+                assert_eq!(ns("metal_library_compile_ns"), 0);
+                assert_eq!(ns("metal_pipeline_compile_ns"), 0);
+            }
+        }
+    }
+}

@@ -208,8 +208,10 @@ pub(super) fn run_default_kernel_package(
 type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
 /// Preparation and image-build clocks retained by the JIT bridge until device completion.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct JitBuildPhases {
+    host_compile_ns: u64,
+    image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
     prepare_ns: u64,
     package_analysis_ns: u64,
     mir_lowering_ns: u64,
@@ -218,6 +220,7 @@ struct JitBuildPhases {
     image_build_ns_per_kernel: u64,
     image_emission_ns: u64,
     image_ptx_compile_ns: u64,
+    metal_library_compile_ns: u64,
     metal_pipeline_compile_ns: u64,
     module_compile_ns: u64,
 }
@@ -351,16 +354,16 @@ fn run_clif_jit_on_device_with(
     let prepare_started = Instant::now();
     let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
-    let preparation_started = std::time::Instant::now();
     let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         &input_path,
         &mut host,
         &crate::package::mir::faber_mir_seams(),
         |lowered, validated, exit_code, _host, preparation_timing| {
-            let prepare_ns =
-                u64::try_from(preparation_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            if !crate::package::mir::lowered_declares_kernels(lowered) {
+            let prepare_ns = wall_nanoseconds(prepare_started);
+            if !crate::package::mir::lowered_declares_kernels(lowered)
+                || !has_reachable_kernels(validated)
+            {
                 if matches!(
                     &route,
                     Route::Default {
@@ -433,7 +436,6 @@ fn run_clif_jit_on_device_with(
                 &route,
                 emit,
                 preparation_timing,
-                prepare_ns,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
                 Err(BoundFailure::Failed(diagnostics)) => Ok(DeviceJitOutcome::Failed(diagnostics)),
@@ -543,7 +545,6 @@ fn run_bound_clif_jit_on_device(
     route: &Route<'_>,
     emit: EmitHost,
     preparation_timing: radix::program::mir::MirPreparationTiming,
-    prepare_ns: u64,
 ) -> Result<Infallible, BoundFailure> {
     let PreparedJitHost {
         validated,
@@ -611,7 +612,8 @@ fn run_bound_clif_jit_on_device(
         BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
     })?;
     let image_kernel_count = dispatcher.image_kernel_count;
-    let build_phases = JitBuildPhases {
+    let mut build_phases = JitBuildPhases {
+        host_compile_ns: 0,
         prepare_ns,
         package_analysis_ns: preparation_timing.package_analysis_ns,
         mir_lowering_ns: preparation_timing.mir_lowering_ns,
@@ -623,7 +625,9 @@ fn run_bound_clif_jit_on_device(
             dispatcher.image_build_ns / image_kernel_count
         },
         image_emission_ns: dispatcher.image_timing.emission_ns,
+        image_kernel_construction_ns: dispatcher.image_timing.kernel_construction_ns,
         image_ptx_compile_ns: dispatcher.image_timing.ptx_compile_ns,
+        metal_library_compile_ns: dispatcher.metal_library_compile_ns,
         metal_pipeline_compile_ns: dispatcher.metal_pipeline_compile_ns,
         module_compile_ns: dispatcher.module_compile_ns,
     };
@@ -658,6 +662,7 @@ fn run_bound_clif_jit_on_device(
         }
     };
     let host_compile_ns = wall_nanoseconds(host_compile_started);
+    build_phases.host_compile_ns = host_compile_ns;
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
         eprintln!("engine: clif-jit");
@@ -1468,7 +1473,7 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::Runner
             &receipt,
             state.timing.as_ref(),
             error.exit_status(),
-            state.build_phases,
+            &state.build_phases,
         );
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
@@ -4364,7 +4369,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, state.build_phases);
+            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, &state.build_phases);
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -4373,13 +4378,13 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
-/// host-side counters after the final flush; it performs no additional device I/O or timing probes.
+/// host-side counters after the final flush, including GPU durations when statistics armed sampling.
 fn emit_jit_device_stats(
     reporter: &JitStatsReporter,
     receipt: &super::device::DispatcherReceipt,
     timing: Option<&JitRunTiming>,
     exit: i32,
-    phases: JitBuildPhases,
+    phases: &JitBuildPhases,
 ) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
@@ -4392,14 +4397,16 @@ fn emit_jit_device_stats(
     let device_receipt = DeviceRunReceipt {
         admit_ns: timing.map_or(0, |timing| timing.admit_ns),
         prepare_ns: timing.map_or(phases.prepare_ns, |timing| timing.prepare_ns),
-        host_compile_ns: timing.map_or(0, |timing| timing.host_compile_ns),
+        host_compile_ns: timing.map_or(phases.host_compile_ns, |timing| timing.host_compile_ns),
         package_analysis_ns: phases.package_analysis_ns,
         mir_lowering_ns: phases.mir_lowering_ns,
         image_build_ns: timing.map_or(phases.image_build_ns, |timing| timing.image_build_ns),
         image_kernel_count: phases.image_kernel_count,
         image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
         image_emission_ns: phases.image_emission_ns,
+        image_kernel_construction_ns: phases.image_kernel_construction_ns.clone(),
         image_ptx_compile_ns: phases.image_ptx_compile_ns,
+        metal_library_compile_ns: phases.metal_library_compile_ns,
         metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
         module_compile_ns: timing.map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
         execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
