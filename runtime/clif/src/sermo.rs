@@ -295,6 +295,26 @@ impl Conversation {
         }
     }
 
+    /// A list of integer replies, used to materialize a generator as `lista<numerus>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route for a non-integer item.
+    pub fn ints(&mut self) -> Result<Vec<i64>, Fault> {
+        let route = self.route.clone();
+        let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
+        match self.materialize()? {
+            Reply::List(values) => values
+                .iter()
+                .map(|value| match value {
+                    Reply::Int(value) => Ok(*value),
+                    _ => Err(invalid()),
+                })
+                .collect(),
+            _ => Err(invalid()),
+        }
+    }
+
     /// A list-of-strings reply.
     ///
     /// # Errors
@@ -912,6 +932,34 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
                 )
             })
             .collect::<Vec<(i32, i64)>>(),
+    )
+}
+
+/// Materialize a generator conversation as a `lista<numerus>`, or use `fallback`.
+///
+/// A leaf fault is recorded on the slot; a reply with a non-integer item fails closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let values = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::ints).ok(),
+        None => None,
+    };
+    let Some(values) = values else {
+        return fallback;
+    };
+    super::list_new_from(
+        arena,
+        &values
+            .iter()
+            .map(|value| (super::TAG_INT, *value))
+            .collect::<Vec<_>>(),
     )
 }
 

@@ -185,6 +185,7 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
             Some(Num::Float(*width))
         }
+        Type::PolicyFloat(_, width) if width.is_float() => Some(Num::Float(*width)),
         Type::Primitive(Primitive::Bivalens) => Some(Num::Bool),
         Type::Primitive(Primitive::Textus | Primitive::Ascii) => Some(Num::Text),
         Type::Primitive(Primitive::Littera) => Some(Num::Char),
@@ -285,7 +286,14 @@ pub(crate) fn numeric_conversion(
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
-        (Num::Text | Num::Inf, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
+        (Num::Text, Num::Int(to))
+            if to.policy == IntPolicy::Trap && to.width == NumericWidth::U64 =>
+        {
+            true
+        }
+        (Num::Text | Num::Inf | Num::Dyn, Num::Int(to)) => {
+            to.policy == IntPolicy::Trap && carrier_exact(to)
+        }
         (Num::Float(_), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
@@ -298,8 +306,6 @@ pub(crate) fn numeric_conversion(
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
         (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
-        // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
-        (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
         // carrier until the low bits are extracted by conversion_source_int.
@@ -426,6 +432,10 @@ pub(crate) enum Seq {
     /// A list of unit patterns to text; modes 8 and 16 decode UTF-8 and UTF-16,
     /// mode 1 requires ASCII bytes, and all other modes use UTF-32. A malformed list fails.
     Decode(u32),
+    /// An unbounded integer encoded in minimal two's-complement bytes.
+    InfBytes,
+    /// A byte list decoded as an unbounded two's-complement integer.
+    BytesInf,
     /// Text into a bounded text or ascii; a source of more scalars than the
     /// capacity fails.
     BoundText { capacity: u64 },
@@ -774,6 +784,23 @@ pub(crate) fn sequence_conversion(
         {
             read_scalar(scalar)
         }
+        (Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf), Type::Array(to))
+            if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8)) =>
+        {
+            Some(Seq::InfBytes)
+        }
+        (
+            Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::BoundedOcteti { .. }
+            | Type::Primitive(Primitive::Octeti),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf),
+        ) if list_element(table, source).is_some_and(|element| {
+            matches!(resolve(table, element), Type::Bits(BitsWidth::B8))
+        }) =>
+        {
+            Some(Seq::BytesInf)
+        }
         // A list of floats bulk-encoded as bytes: each element becomes its own IEEE `bytes`
         // in the hint's byte order, into one unbounded byte list (`list<f32> ↦ list<b8> via
         // Le|Be`). Integer elements are a bit regroup and keep the rewidth arm below. The
@@ -787,14 +814,14 @@ pub(crate) fn sequence_conversion(
         }
         (Type::SizedNumeric(kind, width), Type::BoundedOcteti { capacity }) => {
             let seq = match (kind, width) {
+                (Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => (1, false),
                 (Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => (2, false),
                 (Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32) => (4, false),
-                (Primitive::Numerus, NumericWidth::I64) => (8, false),
+                (Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64) => (8, false),
                 (Primitive::Fractus, NumericWidth::F32) => (4, true),
                 (Primitive::Fractus, NumericWidth::F64) => (8, true),
                 _ => return None,
             };
-            byte_element(table)?;
             (literal(capacity)? == u64::from(seq.0)).then_some(Seq::WriteScalar {
                 bytes: seq.0,
                 float: seq.1,
@@ -942,6 +969,67 @@ pub(super) enum Failure {
 type SequenceValue = (Value, Option<(Value, Failure)>, Rep);
 
 impl FunctionLower<'_, '_> {
+    /// Unwrap an optional scalar, convert its payload, and treat absence as conversion failure.
+    /// Open-data optionals use the dynamic box itself as their nullable carrier, so they must not
+    /// be unwrapped as an additional `Present` layer.
+    pub(super) fn optional_numeric_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        boxed: Value,
+        plan: Plan,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let Type::Option(inner) =
+            resolve(self.state.input.types, conversion.source_ty.semantic_id())
+        else {
+            return Err(Decline::new("optional conversion source"));
+        };
+        let dynamic = matches!(
+            resolve(self.state.input.types, *inner),
+            Type::Primitive(Primitive::Json | Primitive::Valor)
+        );
+        let payload = if dynamic {
+            boxed
+        } else {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let bits = self
+                .call_runtime(&abi::OPT_BITS_OR, &[boxed, zero])?
+                .ok_or_else(|| Decline::new("optional conversion payload"))?;
+            let source_rep = rep_of(self.state.input.types, MirType::semantic(*inner))?;
+            self.element_value(bits, source_rep)
+        };
+        let (converted, numeric_failure) = self.numeric_value(plan, conversion, payload)?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let absent = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
+        let (failed, failure) = match numeric_failure {
+            Some((numeric_failed, failure)) => {
+                (self.builder.ins().bor(absent, numeric_failed), failure)
+            }
+            None => (
+                absent,
+                Failure::Static("optional numeric conversion failed"),
+            ),
+        };
+        let want = match plan.target {
+            Num::Int(_) => Rep::Int,
+            Num::Float(_) => Rep::Float,
+            Num::Inf => Rep::Inf,
+            Num::Bool => Rep::Bool,
+            Num::Bits(width) => Rep::Bits(width),
+            _ => return Err(Decline::new("optional numeric conversion target")),
+        };
+        let converted =
+            self.finish_conversion(converted, Some((failed, failure)), recovery, want, region)?;
+        let (variable, _) = self.place_slot(destination)?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Emit an admitted scalar plan and define `variable` with its result or selected recovery.
     ///
     /// `value` must use the plan's source representation; the destination variable must already
@@ -959,12 +1047,23 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
         variable: Variable,
+        wide: bool,
     ) -> Lowered<()> {
         let region = self.recovery_region(conversion);
         // A region produces its fallback only on failure; reading its temp here would use the
         // initial slot value and lose the fallback's effects. Only an eager operand is read now.
         let recovery = match (&conversion.recovery, region) {
-            (Some(operand), None) => Some(self.scalar(operand)?),
+            (Some(operand), None) => {
+                let (default, rep) = self.scalar(operand)?;
+                Some((
+                    if wide && rep == Rep::Int {
+                        self.widen(default)
+                    } else {
+                        default
+                    },
+                    rep,
+                ))
+            }
             _ => None,
         };
         let (converted, failed) = self.numeric_value(plan, conversion, value)?;
@@ -1009,6 +1108,26 @@ impl FunctionLower<'_, '_> {
         value: Value,
     ) -> Lowered<Value> {
         let table = self.state.input.types;
+        if matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::ModularWord(NumericWidth::U64)
+        ) && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, _)
+                | Type::PolicyFloat(_, _)
+        ) {
+            return Ok(value);
+        }
+        if matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::BoundedOcteti { .. }
+        ) && matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        ) {
+            return Ok(self.builder.ins().ireduce(types::I64, value));
+        }
         if !self.is_wide(value) {
             return Ok(value);
         }
@@ -1204,6 +1323,22 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("list encode result"))?;
                 (encoded, None, Rep::List)
             }
+            Seq::InfBytes => {
+                let big = self.byte_order_flag(conversion, "inf encode without a byte order")?;
+                let big = self.builder.ins().iconst(types::I32, big);
+                let bytes = self
+                    .call_runtime(&abi::INF_TO_BYTES, &[value, big])?
+                    .ok_or_else(|| Decline::new("inf byte write result"))?;
+                (bytes, None, Rep::List)
+            }
+            Seq::BytesInf => {
+                let big = self.byte_order_flag(conversion, "inf read without a byte order")?;
+                let big = self.builder.ins().iconst(types::I32, big);
+                let integer = self
+                    .call_runtime(&abi::INF_FROM_BYTES, &[value, big])?
+                    .ok_or_else(|| Decline::new("inf byte read result"))?;
+                (integer, None, Rep::Inf)
+            }
             Seq::Release => (value, None, Rep::Text),
             Seq::BoundText { capacity } => self.sequence_bound_text(value, capacity)?,
             Seq::Pack { capacity } => self.sequence_pack(conversion, value, capacity)?,
@@ -1396,15 +1531,18 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         argument: &MirOperand,
     ) -> Lowered<()> {
-        if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
-            return Err(Decline::new("byte list read as u64"));
+        if !self.bit_pattern_ok {
+            return Err(Decline::new("byte list read as u64 without exact flow"));
+        }
+        if !self.wide_slots.contains(&Self::base_slot(destination)) {
+            return Err(Decline::new("byte list read as u64 without exact slot"));
         }
         if conversion.recovery.is_some() {
             return Err(Decline::new("byte list read as u64 with recovery"));
         }
         let (list, rep) = self.scalar(argument)?;
         if rep != Rep::List {
-            return Err(Decline::new("byte list read as u64"));
+            return Err(Decline::new(format!("byte list read as u64 from {rep:?}")));
         }
         let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
         let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
@@ -2825,6 +2963,8 @@ impl FunctionLower<'_, '_> {
             // Rounded once, nearest-even, straight from the integer.
             let narrow = convert(self, types::F32);
             self.builder.ins().fpromote(types::F64, narrow)
+        } else if unsigned {
+            self.builder.ins().fcvt_from_uint(types::F64, value)
         } else {
             convert(self, types::F64)
         };
@@ -3657,6 +3797,7 @@ impl FunctionLower<'_, '_> {
         // The failure flag owns range/NaN handling. A saturating instruction keeps even rejected
         // payloads defined, so recovery can select a default without a hardware conversion trap.
         let converted = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
+
         Ok((
             converted,
             Some((
@@ -3746,6 +3887,18 @@ impl FunctionLower<'_, '_> {
         to: IntKind,
         value: Value,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        if to.width == NumericWidth::U64 {
+            let radix = self.radix_hint(conversion);
+            let radix = self.builder.ins().iconst(types::I32, radix);
+            let parsed = self
+                .call_runtime(&abi::PARSE_U64, &[value, radix])?
+                .ok_or_else(|| Decline::new("parse u64 result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            let exact = self.builder.ins().uextend(types::I128, parsed);
+            return Ok((exact, Some((failed, Failure::Code(status)))));
+        }
         let radix = self.radix_hint(conversion);
         let radix = self.builder.ins().iconst(types::I32, radix);
         let low = self.builder.ins().iconst(types::I64, to.low);

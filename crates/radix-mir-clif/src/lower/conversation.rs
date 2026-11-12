@@ -49,6 +49,7 @@ impl FunctionLower<'_, '_> {
             Bool,
             Text,
             Bytes,
+            Ints,
             Strs,
             Valor,
             Instant,
@@ -74,6 +75,7 @@ impl FunctionLower<'_, '_> {
                 match resolve(types, *element) {
                     Type::Primitive(Primitive::Textus) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
+                    Type::Primitive(Primitive::Numerus) => Reply::Ints,
                     _ => return Err(Decline::new("sermo materialization target")),
                 }
             }
@@ -144,6 +146,15 @@ impl FunctionLower<'_, '_> {
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
+                    Rep::List,
+                )
+            }
+            Reply::Ints => {
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
+                list_fallback = Some(fallback);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_INTS, &[handle, fallback])?,
                     Rep::List,
                 )
             }

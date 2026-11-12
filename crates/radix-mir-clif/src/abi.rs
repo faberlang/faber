@@ -677,6 +677,13 @@ pub const TRAP_STORE: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, I64, I8],
     ret: None,
 };
+/// Trap on a failed trapping-float store: (original value, suffix pointer, suffix byte length).
+/// Never returns; the runtime renders the value using the language's float display format.
+pub const TRAP_FLOAT_STORE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_float_store",
+    params: &[F64, Ptr, I64],
+    ret: None,
+};
 /// Print one signed integer line for an exact intermediate beyond the 64-bit
 /// carrier: (stream, low half, high half).
 pub const PRINT_WIDE: RuntimeSymbol = RuntimeSymbol {
@@ -896,6 +903,12 @@ pub const SET_DISPLAY_TOKENS: RuntimeSymbol = RuntimeSymbol {
 pub const PARSE_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_int",
     params: &[Ptr, I32, I64, I64],
+    ret: Some(I64),
+};
+/// Parse an unsigned 64-bit integer over its full range: (text, radix) -> raw 64-bit pattern.
+pub const PARSE_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_parse_u64",
+    params: &[Ptr, I32],
     ret: Some(I64),
 };
 /// Parse a text as a float: (text) -> value, with [`PARSE_STATUS`] 0 on success or 3 if malformed.
@@ -1322,6 +1335,18 @@ pub const DYN_NESTED_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32],
     ret: Some(Ptr),
 };
+/// Convert `list<valor>` to `list<numerus>`, substituting the fallback cell at each failed index.
+pub const DYN_LIST_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_list_int_default",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `map<K, valor>` to `map<K, numerus>`, substituting fallback values by key.
+pub const DYN_MAP_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map_int_default",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
 
 /// Element tag of an `inf` handle.
 pub const TAG_INF: i64 = 16;
@@ -1419,6 +1444,24 @@ pub const INF_TEXT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_text",
     params: &[Ptr],
     ret: Some(Ptr),
+};
+/// Minimal two's-complement bytes from an `inf`: (value, big-endian flag) -> byte list.
+pub const INF_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Decode a byte list as two's-complement `inf`: (list, big-endian flag) -> integer handle.
+pub const INF_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An `inf` as an IEEE binary64 value, rounded by the bignum implementation.
+pub const INF_TO_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_float",
+    params: &[Ptr],
+    ret: Some(F64),
 };
 /// An inf as an integer in inclusive [low, high]. Sets [`PARSE_STATUS`] to 0 on
 /// success or 6 on range failure; failure returns zero, not a usable narrowed value.
@@ -1620,6 +1663,12 @@ pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
 /// faults or the handle is unknown. Null is a failure placeholder, not a live list.
 pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_bytes",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a generator conversation as `lista<numerus>`: (handle, fallback) -> a fresh list or fallback.
+pub const SERMO_MATERIALIZE_INTS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_ints",
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
@@ -2331,7 +2380,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TRAP,
     TRAP_CONVERSION,
     TRAP_STORE,
+    TRAP_FLOAT_STORE,
     PARSE_INT,
+    PARSE_U64,
     PARSE_F64,
     PARSE_STATUS,
     CONVERT_MESSAGE,
@@ -2383,6 +2434,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_MAP,
     DYN_RECORD_LIST,
     DYN_NESTED_SCALAR_LIST,
+    DYN_LIST_INT_DEFAULT,
+    DYN_MAP_INT_DEFAULT,
     DYN_JSON,
     DYN_BYTES,
     DYN_SCALAR_LIST,
@@ -2401,6 +2454,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     INF_NEG,
     INF_COMPARE,
     INF_TEXT,
+    INF_TO_BYTES,
+    INF_FROM_BYTES,
+    INF_TO_FLOAT,
     INF_TO_INT,
     INF_BOX,
     INF_UNBOX,
@@ -2427,6 +2483,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_MATERIALIZE_F64,
     SERMO_MATERIALIZE_TEXT,
     SERMO_MATERIALIZE_BYTES,
+    SERMO_MATERIALIZE_INTS,
     SERMO_MATERIALIZE_STRS,
     SERMO_MATERIALIZE_VALOR,
     SERMO_FAULT_RECORD,
