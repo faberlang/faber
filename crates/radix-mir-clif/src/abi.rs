@@ -377,7 +377,7 @@ pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: Some(Ptr),
 };
-/// Read all remaining stdin bytes as UTF-8 text, returning none when already at EOF.
+/// Read all remaining stdin bytes as UTF-8 text, returning none only when the stream has no bytes.
 pub const READ_ALL: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_read_all",
     params: &[],

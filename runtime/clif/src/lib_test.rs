@@ -302,12 +302,17 @@ fn read_line_preserves_blank_lines_and_distinguishes_eof() {
 }
 
 #[test]
-fn read_all_preserves_every_byte_and_returns_none_at_empty_eof() {
-    let mut input = std::io::Cursor::new(b"first\nsecond\n");
-    assert_eq!(
-        read_all_from(&mut input).unwrap().as_deref(),
-        Some("first\nsecond\n")
-    );
+fn read_all_preserves_every_byte_and_distinguishes_empty_input() {
+    for (bytes, expected) in [
+        (&b"one\ntwo\n"[..], "one\ntwo\n"),
+        (&b"first\nsecond\n"[..], "first\nsecond\n"),
+    ] {
+        let mut input = std::io::Cursor::new(bytes);
+        assert_eq!(
+            read_all_from(&mut input).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
     let mut empty = std::io::Cursor::new(b"");
     assert_eq!(read_all_from(&mut empty).unwrap(), None);
 }
