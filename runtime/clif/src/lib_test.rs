@@ -989,3 +989,32 @@ fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
         assert!(__faber_clif_v1_text_index_opt(arena, ascii, 99).is_null());
     }
 }
+
+#[test]
+fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
+    let arena = crate::test_arena_ptr();
+    let first = __faber_clif_v1_map_new(arena, 0);
+    let second = __faber_clif_v1_map_new(arena, 0);
+    let ledger_first = __faber_clif_v1_map_new(arena, 0);
+    let ledger_second = __faber_clif_v1_map_new(arena, 0);
+    unsafe {
+        for map in [first, ledger_first] {
+            __faber_clif_v1_map_set(arena, map, TAG_INT, 1, TAG_INT, 10);
+            __faber_clif_v1_map_set(arena, map, TAG_INT, 2, TAG_INT, 20);
+        }
+        for map in [second, ledger_second] {
+            __faber_clif_v1_map_set(arena, map, TAG_INT, 2, TAG_INT, 20);
+            __faber_clif_v1_map_set(arena, map, TAG_INT, 1, TAG_INT, 10);
+        }
+    }
+    assert_eq!(unsafe { __faber_clif_v1_map_eq(arena, first, second) }, 1);
+    assert_eq!(
+        unsafe { __faber_clif_v1_ledger_eq(arena, ledger_first, ledger_second) },
+        0
+    );
+    assert!(!element_equal(
+        TAG_LEDGER,
+        ledger_first as i64,
+        ledger_second as i64
+    ));
+}

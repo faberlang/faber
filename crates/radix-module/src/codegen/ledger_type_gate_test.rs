@@ -1,7 +1,6 @@
-//! Need (unit L1): the ledger type `tabulae<K, V>` has no carrier on
-//! any emitter yet. Every emitter rejects a module that names one with the
-//! named `ledger_type_unsupported_on_target` diagnostic before emission; the
-//! Faber source emitter keeps it.
+//! The HIR source emitters reject the type with the named
+//! `ledger_type_unsupported_on_target` diagnostic before emission; the Faber
+//! source emitter and Cranelift native route support their respective paths.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -55,6 +54,12 @@ fn typescript_emitter_refuses_a_ledger_type() {
 #[test]
 fn swift_emitter_refuses_a_ledger_type() {
     assert_eq!(issues(Target::HirSwift), vec!["ledger_type_unsupported_on_target".to_owned()]);
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_backend_admits_a_ledger_type() {
+    assert_eq!(issues(Target::MirClif), Vec::<String>::new());
 }
 
 #[cfg(feature = "hir-faber")]

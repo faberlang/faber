@@ -316,7 +316,9 @@ impl FunctionLower<'_, '_> {
     /// Require a map and recover semantic key/value types.
     pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::Map(key, value) => Ok((MirType::semantic(*key), MirType::semantic(*value))),
+            Type::Map(key, value) | Type::Ledger(key, value) => {
+                Ok((MirType::semantic(*key), MirType::semantic(*value)))
+            }
             _ => Err(Decline::new("key access of a non-map")),
         }
     }
@@ -467,7 +469,7 @@ impl FunctionLower<'_, '_> {
         match projection {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
-                    Type::Map(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,
@@ -545,6 +547,9 @@ impl FunctionLower<'_, '_> {
 
     /// Narrow float tags preserve runtime display/ordering width.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
+        if matches!(resolve(table, ty.semantic_id()), Type::Ledger(..)) {
+            return Ok(abi::TAG_LEDGER);
+        }
         Ok(match rep {
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
             rep => Self::element_tag(rep)?,
