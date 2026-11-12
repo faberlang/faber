@@ -16,6 +16,7 @@ fn ignored(float ?) → float { return 1.0 }
 
 main {
     let float ? ← 7.0
+    let int ? ← 7
     let size ? ← 6
     let _ closure ← float ? ∴ 2.0
     let [?, middle, ?] ← [1, 2, 3]

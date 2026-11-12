@@ -650,6 +650,10 @@ help = "Place the comment after a complete statement or opening brace; do not pu
 message = "source re-emission failed"
 help = "repair the source re-emission issue before formatting or conversion"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "cycle in C constant initialization: {cycle}"
+help = "break the cycle so each constant is initialized after the constants it reads"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
