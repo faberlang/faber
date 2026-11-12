@@ -61,8 +61,9 @@ These holes occupy different slots and never substitute for each other.
 - In particular, `let _ x ← expr` infers `x`'s type; it does not discard the
   name. Conversely, `let int ? ← expr` discards the value but does not infer
   its type. `_` is retired as a loop binder and as an array-pattern element;
-  use `?` in those name slots. `let` may be omitted from a `for` head (`for
-  from xs x` is equivalent to `for from xs let x`).
+  use `?` in those name slots. `let` may be omitted from every `for` head; the
+  entire binder series may also be omitted to discard all loop values, as in
+  `for from xs { … }`. A written binder series covers the complete head.
 
 The question mark has other punctuation uses outside a name slot, including
 optional access (`x?.field`); those are not name holes.
