@@ -650,3 +650,21 @@ fn tensor_representation_changes_require_matching_elements_and_shapes() {
         super::Rep::Tensor
     );
 }
+
+#[test]
+fn array_cursor_conversions_reuse_the_list_carrier() {
+    let mut f = Fixture::new();
+    let integer = f.primitive(Primitive::Numerus);
+    let array = f.types.array(integer);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(3));
+    let bounded = f.types.intern(Type::BoundedArray {
+        element: integer,
+        capacity,
+    });
+    let cursor = f.types.intern(Type::Cursor(integer));
+    let expected = Some(Seq::Copy { capacity: None });
+
+    assert_eq!(sequence_conversion(&f.types, array, cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, bounded, cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, cursor, array), expected);
+}

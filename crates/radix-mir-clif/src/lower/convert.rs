@@ -875,6 +875,7 @@ pub(crate) fn sequence_conversion(
             _,
             Type::Array(_)
             | Type::BoundedArray { .. }
+            | Type::Cursor(_)
             | Type::BoundedOcteti { .. }
             | Type::Primitive(Primitive::Octeti),
         ) => sequence_copy(table, source, target_type),
@@ -889,7 +890,7 @@ pub(crate) fn sequence_conversion(
 fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Option<Seq> {
     let rep_ok = |id: TypeId| rep_of(table, MirType::semantic(id)).is_ok();
     let to = &match target_type {
-        Type::Array(to) | Type::BoundedArray { element: to, .. } => *to,
+        Type::Array(to) | Type::BoundedArray { element: to, .. } | Type::Cursor(to) => *to,
         _ => byte_element(table)?,
     };
     let from = list_element(table, source)?;
