@@ -1947,6 +1947,11 @@ impl FunctionLower<'_, '_> {
                         abi::TAG_MAP,
                     )
                 }
+                _ if matches!(field_rep, Rep::Int | Rep::Float | Rep::Bool) => (
+                    self.zero(field_rep)
+                        .ok_or_else(|| Decline::new("valor primitive default"))?,
+                    Self::cell_tag(self.state.input.types, field_rep, field_ty)?,
+                ),
                 _ => {
                     return Err(Decline::new(
                         "runtime call Convert Runtime explicit Valor->Struct",

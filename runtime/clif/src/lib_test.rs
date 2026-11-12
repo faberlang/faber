@@ -84,6 +84,38 @@ fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
 }
 
 #[test]
+fn typed_tuple_display_preserves_nested_tuple_identity() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"a");
+    let nested = list_new_from(
+        arena,
+        &[(TAG_FLOAT, 0.5_f64.to_bits().cast_signed()), (TAG_BOOL, 1)],
+    );
+    let tuple = list_new_from(
+        arena,
+        &[(TAG_TEXT, text as i64), (TAG_TUPLE, nested as i64)],
+    );
+    assert_eq!(
+        format!("{} {}", tokens().tuple, list_text(unsafe { list_ref(tuple) })),
+        "tuple [\"a\", tuple [0.5, true]]"
+    );
+}
+
+#[test]
+fn duplicate_preserves_optional_tuple_payloads() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"kept");
+    let tuple = list_new_from(arena, &[(TAG_TEXT, text as i64)]);
+    let original = arena.put(Present {
+        tag: TAG_TUPLE,
+        bits: tuple as i64,
+    });
+    let copied = duplicate(arena, TAG_OPT, original as i64) as *const Present;
+    assert_ne!(unsafe { (*copied).bits }, tuple as i64);
+    assert_eq!(unsafe { (*copied).tag }, TAG_TUPLE);
+}
+
+#[test]
 fn dynamic_list_failure_selects_the_whole_fallback() {
     let arena = crate::test_arena_ptr();
 

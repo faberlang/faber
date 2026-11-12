@@ -465,6 +465,7 @@ const TAG_BOOL: i32 = 2;
 const TAG_TEXT: i32 = 3;
 const TAG_BITS: i32 = 4;
 const TAG_LIST: i32 = 8;
+const TAG_TUPLE: i32 = 22;
 const TAG_STRUCT: i32 = 9;
 const TAG_OPT: i32 = 10;
 const TAG_MAP: i32 = 11;
@@ -564,6 +565,11 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_LIST | TAG_TENSOR_VALUE => {
             list_text_in(unsafe { list_ref(bits as *const List) }, dynamic)
         }
+        TAG_TUPLE => format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(bits as *const List) }, false)
+        ),
         TAG_STRUCT => record_text_in(unsafe { &*(bits as *const Record) }, dynamic),
         TAG_TENSOR if dynamic => list_text_in(unsafe { list_ref(bits as *const List) }, true),
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
@@ -656,7 +662,7 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
             }) as i64,
             None => 0,
         },
-        TAG_LIST => {
+        TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
             let items: Vec<(i32, i64)> = source
                 .items
@@ -1571,7 +1577,7 @@ fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         TAG_STRUCT => unsafe {
             record_equal(&*(left as *const Record), &*(right as *const Record))
         },
-        TAG_LIST => unsafe {
+        TAG_LIST | TAG_TUPLE => unsafe {
             let (left, right) = (
                 list_ref(left as *const List),
                 list_ref(right as *const List),
@@ -1659,7 +1665,7 @@ fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Ordering {
         TAG_BITS..=7 => {
             u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
         }
-        TAG_LIST => unsafe {
+        TAG_LIST | TAG_TUPLE => unsafe {
             list_order(
                 list_ref(left as *const List),
                 list_ref(right as *const List),
@@ -3755,7 +3761,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),
         },
-        TAG_LIST => {
+        TAG_LIST | TAG_TUPLE => {
             let list = unsafe { list_ref(bits as *const List) };
             let items: Vec<(i32, i64)> = list
                 .items
@@ -3767,7 +3773,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                     box_open_element(arena, tag, bits)
                 })
                 .collect();
-            (TAG_LIST, list_new_from(arena, &items) as i64)
+            (tag, list_new_from(arena, &items) as i64)
         }
         TAG_MAP | TAG_LEDGER => {
             let map = unsafe { &*(bits as *const Map) };
@@ -3825,7 +3831,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
     handle: *const Present,
 ) -> *mut List {
     match unsafe { handle.as_ref() } {
-        Some(present) if present.tag == TAG_LIST => {
+        Some(present) if present.tag == TAG_LIST || present.tag == TAG_TUPLE => {
             let items: Vec<(i32, i64)> = unsafe { list_ref(present.bits as *const List) }
                 .items
                 .iter()
@@ -4214,7 +4220,7 @@ fn json_cell_is_finite(tag: i32, bits: i64) -> bool {
         tag if is_float_tag(tag) => {
             f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())).is_finite()
         }
-        TAG_LIST => unsafe { list_ref(bits as *const List) }
+        TAG_LIST | TAG_TUPLE => unsafe { list_ref(bits as *const List) }
             .items
             .iter()
             .all(|&(tag, bits)| json_cell_is_finite(tag, bits)),

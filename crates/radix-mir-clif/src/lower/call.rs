@@ -1016,8 +1016,6 @@ impl FunctionLower<'_, '_> {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("stdin read shape"));
                 };
-                // Reading stdin is an observable host effect; deliver any pending device work
-                // before crossing into the runtime, as the MIR runner does.
                 self.device_barrier()?;
                 let symbol = if matches!(call.intrinsic, MirIntrinsic::ReadAll) {
                     &abi::READ_ALL

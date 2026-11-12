@@ -151,6 +151,8 @@ pub const TAG_UNIT: i64 = 20;
 pub const TAG_TENSOR_VALUE: i64 = 22;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
+/// Tagged-cell discriminator for a tuple handle, kept distinct for recursive typed display.
+pub const TAG_TUPLE: i64 = 22;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
 /// Tagged-cell discriminator for a runtime map or set handle.

@@ -612,7 +612,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Runtime tag; tuples/functions share the list tag, unit declines.
+    /// Runtime tag; tuple handles retain a separate tag for typed recursive display.
     pub(super) fn element_tag(rep: Rep) -> Lowered<i64> {
         Ok(match rep {
             Rep::Int => abi::TAG_INT,
@@ -642,6 +642,9 @@ impl FunctionLower<'_, '_> {
         }
         Ok(match rep {
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
+            Rep::Tuple if matches!(resolve(table, ty.semantic_id()), Type::Tuple(_)) => {
+                abi::TAG_TUPLE
+            }
             rep => Self::element_tag(rep)?,
         })
     }
