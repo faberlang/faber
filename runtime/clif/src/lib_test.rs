@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn list_encode_bytes_does_not_suppress_cast_lints() {
+    let source = include_str!("lib.rs");
+    let encoder_doc = source
+        .find("/// Every element of a list written as its own bytes")
+        .expect("list encoder documentation exists");
+    let attributes_start = source[..encoder_doc]
+        .rfind("\n\n")
+        .map_or(0, |offset| offset + 2);
+    let declaration_start = source[encoder_doc..]
+        .find("pub unsafe extern \"C\" fn __faber_clif_v1_list_encode_bytes")
+        .map(|offset| encoder_doc + offset)
+        .expect("list encoder declaration exists");
+    let declaration = &source[attributes_start..declaration_start];
+
+    assert!(
+        !declaration.contains("#[allow") && !declaration.contains("clippy::cast_possible"),
+        "the list byte encoder must not suppress cast lints"
+    );
+}
+
+#[test]
+fn f64_to_f32_bits_rounds_nearest_even_at_binary32_boundaries() {
+    assert_eq!(f64_to_f32_bits(1.0), 1.0_f32.to_bits());
+    assert_eq!(f64_to_f32_bits(1.0 + 2.0_f64.powi(-24)), 1.0_f32.to_bits());
+    assert_eq!(
+        f64_to_f32_bits(1.0 + 3.0 * 2.0_f64.powi(-24)),
+        1.0_f32.to_bits() + 2
+    );
+    assert_eq!(f64_to_f32_bits(2.0_f64.powi(-149)), 1);
+    assert_eq!(f64_to_f32_bits(2.0_f64.powi(-150)), 0);
+    assert_eq!(f64_to_f32_bits(-2.0_f64.powi(-150)), 0x8000_0000);
+    assert_eq!(f64_to_f32_bits(f64::from(f32::MAX)), f32::MAX.to_bits());
+    assert_eq!(f64_to_f32_bits(f64::INFINITY), f32::INFINITY.to_bits());
+    assert!(f32::from_bits(f64_to_f32_bits(f64::NAN)).is_nan());
+}
+
+#[test]
+fn list_encode_bytes_preserves_integer_bits_and_narrows_float_cells() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+    let floats = list_new_from(arena, &[(TAG_FLOAT, 1.5_f64.to_bits().cast_signed())]);
+    let encoded = unsafe { __faber_clif_v1_list_encode_bytes(arena, floats, 4, 4) };
+    assert_eq!(
+        unsafe { list_ref(encoded) }.items.as_slice(),
+        &[
+            (TAG_BITS, 0),
+            (TAG_BITS, 0),
+            (TAG_BITS, 192),
+            (TAG_BITS, 63)
+        ]
+    );
+
+    let integers = list_new_from(arena, &[(TAG_INT, -1)]);
+    let encoded = unsafe { __faber_clif_v1_list_encode_bytes(arena, integers, 8, 0) };
+    assert_eq!(
+        unsafe { list_ref(encoded) }.items.as_slice(),
+        &[(TAG_BITS, 255); 8]
+    );
+}
+
+#[test]
 fn stepped_interval_query_and_materialization_honor_stride() {
     let arena = crate::test_arena_ptr();
     let interval = list_new_from(
