@@ -236,8 +236,8 @@ impl FunctionLower<'_, '_> {
         {
             return self.struct_json_convert(conversion, value, variable);
         }
-        // An open-data document decoded as a struct: one field walk with the interpreter's
-        // missing-field policy.
+        // Decode an open-data document as a struct, or unwrap a value already carrying that
+        // exact nominal record. Collection-only records keep their stricter field-tag decoder.
         if rep == Rep::Opt
             && slot_rep == Rep::Record
             && matches!(
@@ -249,12 +249,11 @@ impl FunctionLower<'_, '_> {
                 Type::Struct(_)
             )
         {
-            let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
             let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
-            // Keep the dedicated valor collection decoder on its original path: it implements
-            // collection-valued defaults and validates matching collection tags in the source map.
-            if matches!(source, Type::Primitive(Primitive::Valor))
-                && let Type::Struct(def) = target
+            if matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Valor)
+            ) && let Type::Struct(def) = target
                 && self
                     .state
                     .input
@@ -273,6 +272,15 @@ impl FunctionLower<'_, '_> {
                 return self.valor_struct_convert(conversion, value, variable);
             }
             return self.struct_json_decode(conversion, value, variable);
+        }
+        if rep == Rep::Tensor
+            && slot_rep == Rep::Opt
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Primitive(Primitive::Valor)
+            )
+        {
+            return self.tensor_valor_convert(conversion, value, variable);
         }
         // The operand carrier, not its declared open-data type, selects the payload tag.
         if rep != Rep::Opt
@@ -347,30 +355,9 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Opt
             && slot_rep == Rep::List
             && matches!(source, Type::Primitive(Primitive::Valor))
-            && matches!(
-                target,
-                Type::Array(element)
-                    if matches!(
-                        resolve(self.state.input.types, *element),
-                        Type::Primitive(Primitive::Valor)
-                    )
-            )
+            && matches!(target, Type::Array(_))
         {
             return self.open_list_convert(conversion, value, variable);
-        }
-        if rep == Rep::Opt
-            && slot_rep == Rep::List
-            && matches!(source, Type::Primitive(Primitive::Valor))
-            && matches!(
-                target,
-                Type::Array(element)
-                    if matches!(
-                        resolve(self.state.input.types, *element),
-                        Type::Bits(BitsWidth::B8)
-                    )
-            )
-        {
-            return self.open_bytes_convert(conversion, value, variable);
         }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,

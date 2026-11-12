@@ -859,6 +859,32 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
+        let struct_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
+        let tensor_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Tensor(..)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
         // The same box unboxed as a map: the payload tag decides at run time
         // (`value.get`'s narrowing, the `processus:lege` carrier read).
         let open_map = matches!(
@@ -944,7 +970,16 @@ impl<'a> ClifCapability<'a> {
                         Type::Array(element)
                             if matches!(
                                 self.types.get(self.resolve_alias(*element)),
-                                Type::Primitive(Primitive::Valor)
+                                Type::Primitive(
+                                    Primitive::Valor
+                                        | Primitive::Numerus
+                                        | Primitive::Fractus
+                                        | Primitive::Bivalens
+                                        | Primitive::Textus
+                                        | Primitive::Ascii
+                                ) | Type::Bits(BitsWidth::B8)
+                                    | Type::Struct(_)
+                                    | Type::Array(_)
                             )
                     )
         );
@@ -1003,6 +1038,8 @@ impl<'a> ClifCapability<'a> {
                     )
         );
         open_data
+            || struct_to_valor
+            || tensor_to_valor
             || open_identity
             || json_as_value
             || value_as_json

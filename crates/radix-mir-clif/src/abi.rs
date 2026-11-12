@@ -1262,6 +1262,13 @@ pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Unwrap stored open-data cells in a raw map carrier: (map) -> fresh map or null.
+pub const DYN_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+
 /// Whether an open-data box is a json document: (box) -> 1 for an object root whose numbers
 /// are all finite, 0 for an absent box, another root kind or a non-finite number.
 pub const DYN_JSON: RuntimeSymbol = RuntimeSymbol {
@@ -1285,6 +1292,20 @@ pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
 /// `json`/`value` document decoded into a scalar-list struct field.
 pub const DYN_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_scalar_list",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
+/// An open-data list of records with one nominal name: (box, name) -> list handle, or null.
+pub const DYN_RECORD_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_record_list",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
+/// An open-data list of scalar lists: (box, element kind) -> nested list handle, or null.
+pub const DYN_NESTED_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_nested_scalar_list",
     params: &[Ptr, I32],
     ret: Some(Ptr),
 };
@@ -2217,6 +2238,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_TO_INT,
     DYN_BOX,
     DYN_LIST,
+    DYN_MAP,
+    DYN_RECORD_LIST,
+    DYN_NESTED_SCALAR_LIST,
     DYN_JSON,
     DYN_BYTES,
     DYN_SCALAR_LIST,
