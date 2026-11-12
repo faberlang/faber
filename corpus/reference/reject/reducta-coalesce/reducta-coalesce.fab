@@ -1,0 +1,16 @@
++++ toml
+term = "reducta-coalesce"
+kind = "reject"
+locale = "la"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op"]
+summary = "The retired fallback on a first reduction is refused during parsing."
+diagnostics = ["PARSE030:reducta_identity_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio cum_identitate(tf32[4] x) → fractus {
+    redde reducta via prima ex x vel 0.0
+}

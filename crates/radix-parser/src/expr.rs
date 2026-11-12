@@ -1029,6 +1029,15 @@ impl Parser {
         let mut left = self.parse_unary_inner()?;
 
         while self.check_keyword_ident(TokenKind::Vel) {
+            let mut operand = &left;
+            while let ExprKind::Paren(inner) = &operand.kind {
+                operand = inner;
+            }
+            if self.reducta_source_at == Some(self.expression_contexts)
+                || matches!(operand.kind, ExprKind::Reducta(_))
+            {
+                return Err(self.reducta_identity_retired_error(self.current_span()));
+            }
             self.advance();
             let right = self.parse_vel_rhs()?;
             left = self.binary_expr(start, left, BinOp::Coalesce, right)?;
@@ -2214,7 +2223,11 @@ impl Parser {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
-        let source = self.parse_expression()?;
+        let previous_source_at = self.reducta_source_at;
+        self.reducta_source_at = Some(self.expression_contexts.saturating_add(1));
+        let source = self.parse_expression();
+        self.reducta_source_at = previous_source_at;
+        let source = source?;
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
@@ -2225,8 +2238,8 @@ impl Parser {
             let group = if self.check(&TokenKind::LBracket) {
                 self.parse_primary()?
             } else {
-                // GRAMMAR: group_key := unary. Stopping above `vel` leaves
-                // the reduction's optional identity for `reducta_identity`.
+                // GRAMMAR: group_key := unary. A trailing `vel` is not
+                // part of the key and is refused below as a retired clause.
                 self.parse_unary_inner()?
             };
             Some(Box::new(group))
@@ -2250,28 +2263,10 @@ impl Parser {
             (AstMutability::Immutable, None, None)
         };
         if self.is_keyword_key("vel") {
-            let span = self.current_span();
-            self.advance();
-            self.parse_expression()?;
-            return Err(self.reducta_identity_retired_error(span));
+            return Err(self.reducta_identity_retired_error(self.current_span()));
         }
-        // An unparenthesized coalesce parsed as part of a plain source is
-        // ambiguous with the former trailing reduction identity. Keep source
-        // coalescing available when it is explicitly grouped, but refuse the
-        // retired clause by name.
-        if body.is_none()
-            && group.is_none()
-            && apud.is_empty()
-            && matches!(
-                source.kind,
-                ExprKind::Binary(BinaryExpr {
-                    op: BinOp::Coalesce,
-                    ..
-                })
-            )
-        {
-            return Err(self.reducta_identity_retired_error(source.span));
-        }
+        // Source coalescing remains available inside explicit parentheses;
+        // unparenthesized coalescing was refused at the source's expression depth.
         let identity = None;
         Ok(Expr {
             id: self.next_id(),

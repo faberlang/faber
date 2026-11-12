@@ -113,3 +113,56 @@ fn extrema_head_call_receiver_and_mid_expression_stay_ordinary() {
         assert_parse_ok(&parse_en(source), source);
     }
 }
+
+#[test]
+fn retired_clause_names_coalesce_even_without_a_valid_fallback() {
+    for source in [
+        "reduce via max from w coalesce",
+        "reduce via max from w coalesce )",
+        "reduce via max from w at [i] coalesce",
+        "reduce via max from w at [i] per k[i] coalesce )",
+        "(reduce via max from w) coalesce 0.0",
+        "((reduce via min from w)) coalesce",
+        "reduce via max from w coalesce fallback at [i]",
+    ] {
+        let result = parse_en(source);
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected retired clause for {source:?}: {:?}",
+                    result.errors
+                )
+            });
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "coalesce")
+        );
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            "coalesce"
+        );
+    }
+}
+
+#[test]
+fn optional_sources_and_unrelated_coalescing_remain_available() {
+    for source in [
+        "reduce via max from (w coalesce fallback)",
+        "reduce via max from (w coalesce fallback) at [i]",
+        "reduce via max from make(w coalesce fallback) at [i]",
+        "reduce via max from w\nx coalesce fallback",
+        "reduce via max from (reduce via min from (w coalesce fallback))",
+    ] {
+        assert_parse_ok(&parse_en(source), source);
+    }
+}

@@ -6631,7 +6631,7 @@ help = "return a boolean value from the reduction body"
 
 [diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
 message = "this reduction can produce no value"
-help = "provide a `{vel}` value or use a reduction with a guaranteed result"
+help = "use a reduction over a provably non-empty source when a plain result is required; reduction coalesce clauses are retired"
 
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "a grouped reduction key must be an integer"

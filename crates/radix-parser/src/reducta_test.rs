@@ -175,3 +175,38 @@ fn scan_refuses_the_first_operator() {
     );
     assert!(!result.success(), "scan admits only value-prefix operators");
 }
+
+#[test]
+fn no_reduction_operator_accepts_a_fallback_clause() {
+    for op in [
+        "summa",
+        "factum",
+        "maxima",
+        "minima",
+        "argmaxima",
+        "argminima",
+        "omnia",
+        "quilibet",
+        "numeratio",
+        "prima",
+    ] {
+        for tail in [
+            "vel 0",
+            "apud [i] vel 0",
+            "sit x { redde x } vel",
+            "apud [i] filum f sit x { redde x } vel 0",
+            "pro [0] sit x { redde x } vel 0",
+        ] {
+            let source = format!("reducta via {op} ex xs {tail}");
+            let result = parse_program_la(&source);
+            assert!(
+                result.errors.iter().any(|error| error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
+                "{source}: {:?}",
+                result.errors
+            );
+        }
+    }
+}

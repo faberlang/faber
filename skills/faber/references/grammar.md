@@ -477,7 +477,7 @@ Banned:
   ```
 
 - concrete patterns bind in `match`/`case` clauses, `for` binders, and `←` destructuring: `_` remains the catch-all in `case _`; literals, `ID as alias`, multi-bind `(let|mut) a as b, c as d`, arrays `[a, ?, rest tail]`, objects `{ f, f as alias, rest … }` (`pattern`, `array_pattern`, `object_pattern`). `?` is the name hole in positional name slots and binds nothing; `_` array-pattern elements are retired.
-- `reduce via op from expr at? per? (thread? (let | mut) binder { … } | coalesce identity)?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
+- `reduce via op from expr at? per? (thread? (let | mut) binder { … })?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
 - `guard { if cond … }` — guard
 - `c ✓ a ✗ b` — the one value conditional ("`a` when `c` holds, else `b`"); replaces the retired
   `?:`/`sic … secus` ternary, which now reports a migration diagnostic
@@ -625,7 +625,7 @@ Grounded in `EBNF.md` and probes against the built binary.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the
   success value and the result type is the success type united with every escaping error type
   (`let r ← trap { f() }`); success and error types that coincide are rejected.
-- `reduce via max from t at? (coalesce identity)?` / `reduce via min from t …` (la `reducta via maxima ex t apud? (vel identity)?` / `reducta via minima ex t …`) — extrema over a shaped tensor or matrix, not a `list`.
+- `reduce via max from t at?` / `reduce via min from t …` (la `reducta via maxima ex t apud?` / `reducta via minima ex t …`) — extrema over a shaped tensor or matrix, not a `list`. Reduction `coalesce` (`vel`) clauses are retired and refused by name; a plain extremum requires a provably non-empty source.
 - `reduce via first from t at? let x { return pred }` (la `reducta via prima ex t apud? sit x { redde pred }`) — first element of a shaped tensor or matrix whose predicate holds, as `T ∪ none` (none for no match or an empty source; `corpus/reference/concept/reducta-first-en/reducta-first-en.fab`); the former dedicated first-match form is retired, and a `list` is not a source.
 - Mixing plain (`§`, `§{name}`) and numbered (`§0`) holes is legal but warns `WARN035 mixed_plain_numbered_template_holes`; plain holes count from 0 independently (`"§0 and §"("a")` renders `a and a`), so number every hole.
 - `"§"(a)` renders a template; `format("§!", x)` (la `scriptum`) is its explicit desugaring. `read` / `read line` (la `lege` / `lege lineam`) are builtin read expressions (a user binding of the same spelling wins).
