@@ -1382,6 +1382,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorReshape
+                        | MirCollectionOp::TensorMean
+                        | MirCollectionOp::TensorMath(_)
+                        | MirCollectionOp::TensorRelu
+                        | MirCollectionOp::TensorGelu
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul

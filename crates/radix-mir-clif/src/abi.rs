@@ -1691,6 +1691,26 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Dense tensor mean as a widened binary64 scalar (handle) -> float.
+    pub const TENSOR_MEAN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_mean",
+        params: &[I64],
+        ret: Some(F64),
+    };
+    /// Share tensor storage under a checked reshape: (handle, shape-list) -> handle.
+    pub const TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_reshape",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Apply a unary tensor operation with an explicit output backing kind:
+    /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
+    /// catalogued tensor math functions; 100..101 are relu and gelu.
+    pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_map",
+        params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
     /// The empty tensor: () -> handle. The aggregate construction form carries
     /// no elements by construction (the interpreter admits only vacua), so this
     /// is the whole construction surface.
@@ -1913,6 +1933,8 @@ pub mod device {
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
             TENSOR_MATMUL.name,
+            TENSOR_RESHAPE.name,
+            TENSOR_MAP.name,
             TENSOR_DUPLICATE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,

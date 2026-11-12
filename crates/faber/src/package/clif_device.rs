@@ -1245,6 +1245,9 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::FRAME_LEAVE.name, frame_leave as *const u8),
         (device::TENSOR_LIFT.name, tensor_lift as *const u8),
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
+        (device::TENSOR_MEAN.name, tensor_mean as *const u8),
+        (device::TENSOR_RESHAPE.name, tensor_reshape as *const u8),
+        (device::TENSOR_MAP.name, tensor_map as *const u8),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
@@ -2301,6 +2304,148 @@ fn lift_result_value(
         },
         DenseKind::Bool => trap(arena, "tensor lift element type mismatch"),
     }
+}
+
+/// Compute the host runner's tensor mean: (handle) -> binary64 bits.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; `handle` names a registered tensor.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_mean(arena: *const Arena, handle: i64) -> f64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let values = tensor
+            .borrow()
+            .logical_values()
+            .unwrap_or_else(|| trap(arena, "tensor mean layout is invalid"));
+        let mut sum = 0.0;
+        for value in &values {
+            sum += match value {
+                Value::Float(value) => *value,
+                Value::Int(value) => *value as f64,
+                Value::UInt(value) => *value as f64,
+                _ => trap(arena, "tensor mean element type mismatch"),
+            };
+        }
+        sum / values.len() as f64
+    })
+}
+
+/// Reshape by sharing the source tensor's storage and affine layout.
+///
+/// # Safety
+///
+/// The arena pointer and shape list are live for the call; `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_reshape(arena: *const Arena, handle: i64, shape: *mut List) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let shape = extents_from_list(arena, shape);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let reshaped = source
+            .borrow()
+            .reshaped_view(shape)
+            .unwrap_or_else(|| trap(arena, "tensor reshape requires a layout-preserving view"));
+        tensor_handle(state, &Rc::new(RefCell::new(reshaped)))
+    })
+}
+
+/// Apply a unary math or activation operation and preserve the tensor's declared backing kind.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; `handle` names a registered tensor.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let output_kind = tensor_kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let mapped = values
+            .into_iter()
+            .map(|value| {
+                let result = match (op, value) {
+                    (0, Value::Float(value)) => Value::Float(value.abs()),
+                    (0, Value::Int(value)) => Value::Int(
+                        value
+                            .checked_abs()
+                            .unwrap_or_else(|| trap(arena, "numerus overflow")),
+                    ),
+                    (0, Value::UInt(value)) => Value::UInt(value),
+                    (100, Value::Float(value)) => {
+                        Value::Float(if value < 0.0 { 0.0 } else { value })
+                    }
+                    (100, Value::Int(value)) => Value::Int(value.max(0)),
+                    (101, Value::Float(value)) => {
+                        let alpha = (2.0 / std::f64::consts::PI).sqrt();
+                        let beta = 0.044_715;
+                        Value::Float(
+                            0.5 * value * (1.0 + (alpha * (value + beta * value.powi(3))).tanh()),
+                        )
+                    }
+                    (op @ 1..=17, Value::Float(value)) => {
+                        let result = match op {
+                            1 => value.sqrt(),
+                            2 => value.cbrt(),
+                            3 => value.exp(),
+                            4 => value.ln(),
+                            5 => value.log10(),
+                            6 => value.sin(),
+                            7 => value.cos(),
+                            8 => value.tan(),
+                            9 => value.asin(),
+                            10 => value.acos(),
+                            11 => value.atan(),
+                            12 => value.sinh(),
+                            13 => value.cosh(),
+                            14 => value.tanh(),
+                            15 => value.asinh(),
+                            16 => value.acosh(),
+                            _ => value.atanh(),
+                        };
+                        Value::Float(result)
+                    }
+                    _ => trap(arena, "tensor unary element type mismatch"),
+                };
+                match (output_kind, result) {
+                    (Some(DenseKind::F32), Value::Float(value)) => {
+                        Value::Float(f64::from(value as f32))
+                    }
+                    (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
+                        Value::UInt(u64::from(
+                            u32::try_from(value)
+                                .unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                        ))
+                    }
+                    (Some(DenseKind::U64), Value::Int(value)) if value >= 0 => Value::UInt(
+                        u64::try_from(value).unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                    ),
+                    (_, result) => result,
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
 }
 
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:

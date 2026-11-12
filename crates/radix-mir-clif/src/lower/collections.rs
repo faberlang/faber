@@ -391,6 +391,15 @@ impl FunctionLower<'_, '_> {
                 let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
                 self.finish_collection(destination, (count, Rep::Int))
             }
+            (MirCollectionOp::TensorMean, Rep::Tensor) => {
+                if args.len() != 1 {
+                    return Err(Decline::new("tensor mean arity"));
+                }
+                let mean = self
+                    .call_runtime(&abi::device::TENSOR_MEAN, &[handle])?
+                    .ok_or_else(|| Decline::new("tensor mean result"))?;
+                self.finish_collection(destination, (Some(mean), Rep::Float))
+            }
             (MirCollectionOp::Sum, Rep::Tensor) => {
                 let element = self.tensor_element_type(receiver)?;
                 let element_ty = MirType::semantic(element);
@@ -2344,6 +2353,23 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         match op {
+            MirCollectionOp::TensorReshape => {
+                let [receiver, shape] = args else {
+                    return Err(Decline::new("tensor reshape arity"));
+                };
+                let Some(destination) = destination else {
+                    return Err(Decline::new("tensor reshape without destination"));
+                };
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                let (shape, shape_rep) = self.scalar(shape)?;
+                if handle_rep != Rep::Tensor || shape_rep != Rep::List {
+                    return Err(Decline::new("tensor reshape operands"));
+                }
+                let reshaped = self
+                    .call_runtime(&abi::device::TENSOR_RESHAPE, &[handle, shape])?
+                    .ok_or_else(|| Decline::new("tensor reshape result"))?;
+                self.define_result(destination, Some(reshaped), Rep::Tensor)
+            }
             MirCollectionOp::TensorCopyInto => {
                 let [destination, source] = args else {
                     return Err(Decline::new("tensor copy-into arity"));
@@ -2714,6 +2740,60 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::device::TENSOR_MATMUL, &[left, right, kind])?
             .expect("tensor matmul returns a handle");
         self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Lower unary tensor math/activation calls through the host tensor bridge.
+    pub(super) fn tensor_map(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor unary operation shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor unary receiver"));
+        }
+        let operation = match op {
+            MirCollectionOp::TensorMath(function) => match function {
+                MirMathFunction::Abs => 0,
+                MirMathFunction::Sqrt => 1,
+                MirMathFunction::Cbrt => 2,
+                MirMathFunction::Exp => 3,
+                MirMathFunction::Ln => 4,
+                MirMathFunction::Log10 => 5,
+                MirMathFunction::Sin => 6,
+                MirMathFunction::Cos => 7,
+                MirMathFunction::Tan => 8,
+                MirMathFunction::Asin => 9,
+                MirMathFunction::Acos => 10,
+                MirMathFunction::Atan => 11,
+                MirMathFunction::Sinh => 12,
+                MirMathFunction::Cosh => 13,
+                MirMathFunction::Tanh => 14,
+                MirMathFunction::Asinh => 15,
+                MirMathFunction::Acosh => 16,
+                MirMathFunction::Atanh => 17,
+            },
+            MirCollectionOp::TensorRelu => 100,
+            MirCollectionOp::TensorGelu => 101,
+            _ => return Err(Decline::new("tensor unary operator")),
+        };
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor unary result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element)
+            .ok_or_else(|| Decline::new("tensor unary result element"))?;
+        let operation = self.builder.ins().iconst(types::I64, operation);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor unary result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
     }
 
     /// Apply one elementwise lift operator over a tensor and a tensor or
