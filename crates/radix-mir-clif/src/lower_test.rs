@@ -632,53 +632,101 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     }
 }
 
-#[test]
-fn tensor_index_projection_uses_the_device_bridge() {
-    let mut types = TypeTable::new();
-    let element_id = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
-    let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
+/// A projection fixture whose imports expose accidental per-element list allocation.
+fn tensor_projection_program(types: &mut TypeTable, element_id: radix_types::TypeId) -> MirProgram {
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, shape)));
     let element = MirType::semantic(element_id);
-    let vacuum = ty(&types, Primitive::Vacuum);
     let index = MirOperand::Constant(MirConstant::Int(2));
-    let program = single_function(FunctionShape {
+    let mut statements: Vec<_> = [
+        MirProjection::Index(index.clone()),
+        MirProjection::ProvenIndex(index),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(id, projection)| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(u32::try_from(id).unwrap()),
+                kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                    base: MirPlaceBase::Local(MirLocalId(0)),
+                    projections: vec![projection],
+                })),
+                ty: element,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    })
+    .collect();
+    statements.insert(
+        0,
+        MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Tensor,
+                    ty: tensor,
+                    fields: MirAggregateFields::Ordered(Vec::new()),
+                },
+            },
+            span: sample_span(),
+        },
+    );
+    single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, tensor), local(1, element)],
         temps: Vec::new(),
-        statements: vec![
-            MirStatement {
-                kind: MirStatementKind::Construct {
-                    destination: MirPlace::local(MirLocalId(0)),
-                    aggregate: MirAggregate {
-                        kind: MirAggregateKind::Tensor,
-                        ty: tensor,
-                        fields: MirAggregateFields::Ordered(Vec::new()),
-                    },
-                },
-                span: sample_span(),
-            },
-            MirStatement {
-                kind: MirStatementKind::Assign {
-                    place: MirPlace::local(MirLocalId(1)),
-                    value: MirValue {
-                        id: MirValueId(0),
-                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
-                            base: MirPlaceBase::Local(MirLocalId(0)),
-                            projections: vec![MirProjection::ProvenIndex(index)],
-                        })),
-                        ty: element,
-                        span: sample_span(),
-                    },
-                },
-                span: sample_span(),
-            },
-        ],
+        statements,
         terminator: MirTerminatorKind::Return(None),
-        return_ty: vacuum,
+        return_ty: ty(types, Primitive::Vacuum),
         error_ty: None,
         is_async: false,
         is_generator: false,
-    });
+    })
+}
+
+#[test]
+fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
+    let mut types = TypeTable::new();
+    let elements = [
+        types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
+        types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)),
+        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)),
+        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)),
+        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)),
+        types.primitive(Primitive::Bivalens),
+    ];
+    for element in elements {
+        let program = tensor_projection_program(&mut types, element);
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let object = lower_program(&input).expect("scalar tensor index projection lowers");
+        assert!(names(&object, crate::abi::device::TENSOR_INDEX.name));
+        assert!(!names(&object, crate::abi::device::TENSOR_GET.name));
+        assert!(!names(&object, crate::abi::LIST_NEW.name));
+        assert!(!names(&object, crate::abi::LIST_PUSH.name));
+    }
+}
+
+#[test]
+fn vector_tensor_index_projection_declines_before_using_a_scalar_carrier() {
+    let mut types = TypeTable::new();
+    let lane = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let lanes = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let element = types.intern(Type::Vector(lane, lanes));
+    let program = tensor_projection_program(&mut types, element);
     let interner = Interner::new();
     let route = crate::capability::DeviceRoute::default();
     let input = ProgramInput {
@@ -690,8 +738,8 @@ fn tensor_index_projection_uses_the_device_bridge() {
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
         device: Some(&route),
     };
-    let object = lower_program(&input).expect("rank-one tensor index projection lowers");
-    assert!(names(&object, crate::abi::device::TENSOR_GET.name));
+    let error = lower_program(&input).expect_err("vector elements need a non-scalar bridge");
+    assert_eq!(error.shape, "tensor index element representation");
 }
 
 #[test]

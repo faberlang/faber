@@ -2401,17 +2401,17 @@ impl FunctionLower<'_, '_> {
                 else {
                     return Err(Decline::new("index of a non-tensor"));
                 };
+                if tensor_kind_code(self.state.input.types, *element).is_none() {
+                    return Err(Decline::new("tensor index element representation"));
+                }
                 let (index, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::Int {
                     return Err(Decline::new("tensor index representation"));
                 }
-                let coordinates = self
-                    .call_runtime(&abi::LIST_NEW, &[])?
-                    .ok_or_else(|| Decline::new("tensor coordinate list"))?;
-                let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
-                self.call_runtime(&abi::LIST_PUSH, &[coordinates, tag, index])?;
+                // A MIR index projection is a linear logical index, not a coordinate list.
+                // Keep residency/view handling in the bridge without allocating a list per lane.
                 let bits = self
-                    .call_runtime(&abi::device::TENSOR_GET, &[current, coordinates])?
+                    .call_runtime(&abi::device::TENSOR_INDEX, &[current, index])?
                     .ok_or_else(|| Decline::new("tensor projection result"))?;
                 let bits =
                     if rep_of(self.state.input.types, MirType::semantic(*element))? == Rep::Dec {
@@ -2446,26 +2446,6 @@ impl FunctionLower<'_, '_> {
                     self.call_runtime(&abi::MAP_GET_OPEN, &[current, tag, key])?
                 } else {
                     self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
-                }
-            }
-            MirProjection::Index(index) | MirProjection::ProvenIndex(index)
-                if current_rep == Rep::Tensor =>
-            {
-                let (index, index_rep) = self.scalar(index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("tensor index representation"));
-                }
-                let bits = self
-                    .call_runtime(&abi::device::TENSOR_GET_RANK1, &[current, index])?
-                    .ok_or_else(|| Decline::new("tensor indexed value result"))?;
-                let Type::Tensor(element, _) = resolve(self.state.input.types, ty.semantic_id())
-                else {
-                    return Err(Decline::new("index of a non-tensor"));
-                };
-                if rep_of(self.state.input.types, MirType::semantic(*element))? == Rep::Dec {
-                    Some(self.decimal_operand(bits, Rep::Int, true)?)
-                } else {
-                    Some(bits)
                 }
             }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {

@@ -33,9 +33,9 @@
 
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION,
-    ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
-    tensor_flat_offset, tensor_shape_element_count,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
+    ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX,
+    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
@@ -591,6 +591,30 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
         (Some(lanes), Some(offset)) => list_new_from(arena, &lanes[offset]) as i64,
         (None, Some(offset)) => tensor.load_cell(offset),
         _ => exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic),
+    }
+}
+
+/// Checked linear logical read, sharing the coordinate read's scalar carrier contract.
+/// No index list or shape decoding is needed for a scalar MIR projection.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_index(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: the live arena owns the registry and tensor handle.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let offset = usize::try_from(index)
+        .ok()
+        .filter(|&offset| offset < tensor.logical_len())
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    match tensor.lanes.as_ref() {
+        Some(lanes) => list_new_from(arena, &lanes[offset]) as i64,
+        None => tensor.load_cell(offset),
     }
 }
 

@@ -1850,6 +1850,15 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Checked linear logical read (handle, index) -> element bits, with the same carrier and
+    /// host-coherence contract as [`TENSOR_GET`]. Unlike a coordinate read this accepts one
+    /// row-major logical index at any rank, preserving view strides and edge policies.
+    /// No runtime coordinate list is constructed for scalar MIR projections.
+    pub const TENSOR_INDEX: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_index",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
     /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
     /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
@@ -2566,6 +2575,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     // route (the JIT bridge serves the same names from the embedder's table).
     device::TENSOR_CREATE,
     device::TENSOR_GET,
+    device::TENSOR_INDEX,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
     device::TENSOR_COPY_INTO,

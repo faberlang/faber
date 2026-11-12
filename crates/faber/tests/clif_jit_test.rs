@@ -126,6 +126,56 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
+fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, element, tensor, values, expected) in [
+        (
+            "f32",
+            "f32",
+            "tf32[4]",
+            "[1.25, -2.5, 0.0, 4.0]",
+            "1.25\n-2.5\n0.0\n4.0\n",
+        ),
+        (
+            "f64",
+            "f64",
+            "tf64[4]",
+            "[1.25, -2.5, 0.0, 4.0]",
+            "1.25\n-2.5\n0.0\n4.0\n",
+        ),
+        (
+            "i32",
+            "i32",
+            "ti32[4]",
+            "[-2147483648, -1, 0, 2147483647]",
+            "-2147483648\n-1\n0\n2147483647\n",
+        ),
+        (
+            "bool",
+            "bool",
+            "tensor<bool, [3]>",
+            "[true, false, true]",
+            "true\nfalse\ntrue\n",
+        ),
+    ] {
+        let source = write(
+            dir.path(),
+            name,
+            &format!(
+                "main {{\n    let list<{element}> flat ← {values}\n    let {tensor} t ← flat ↦ {tensor}\n    for from t let x {{\n        print x\n    }}\n}}\n"
+            ),
+        );
+        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+        assert_eq!(runner.status, Some(0), "{name}: {runner:?}");
+        assert_eq!(runner.stdout, expected, "{name}: reference oracle");
+        assert_eq!(jit.status, Some(0), "{name}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{name}: scalar payload decode");
+    }
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
 fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

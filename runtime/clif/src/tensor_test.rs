@@ -42,6 +42,55 @@ fn element(arena: *const Arena, handle: i64, index: &[i64]) -> f64 {
     f64::from_bits(bits as u64)
 }
 
+/// Linear projections preserve scalar carriers at every rank and allocate no arena cells.
+#[test]
+fn tensor_linear_index_matches_coordinate_reads_without_allocating() {
+    let arena = arena();
+    for (kind, tag, fill) in [
+        (0, TAG_FLOAT, f64::to_bits(1.25) as i64),
+        (1, TAG_FLOAT, f64::to_bits(-2.5) as i64),
+        (2, TAG_INT, i64::from(i32::MIN)),
+        (3, TAG_INT, i64::MIN),
+        (4, TAG_INT, 255),
+        (5, TAG_INT, i64::from(u32::MAX)),
+        (6, TAG_INT, -1),
+        (7, super::TAG_BOOL, 1),
+    ] {
+        // SAFETY: the test arena and newly allocated shape list are live.
+        let handle = unsafe {
+            __faber_clif_v1_tensor_create(arena, tag, fill, shape_list(arena, &[2, 3]), kind)
+        };
+        for i in 0..6 {
+            // SAFETY: the tensor and coordinates are live; both values fit the cell kind.
+            unsafe {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    handle,
+                    shape_list(arena, &[i / 3, i % 3]),
+                    tag,
+                    if i % 2 == 0 { fill } else { 0 },
+                );
+            }
+        }
+        let expected: Vec<_> = (0..6)
+            .map(|i| {
+                // SAFETY: all coordinates and the tensor handle are live and in bounds.
+                unsafe {
+                    __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[i / 3, i % 3]))
+                }
+            })
+            .collect();
+        // SAFETY: this test owns the arena for the whole call.
+        let allocations = unsafe { &*arena }.allocations();
+        for (i, expected) in expected.into_iter().enumerate() {
+            // SAFETY: the tensor handle is live and the linear index is in bounds.
+            let bits = unsafe { super::__faber_clif_v1_tensor_index(arena, handle, i as i64) };
+            assert_eq!(bits, expected, "kind {kind}, linear index {i}");
+        }
+        assert_eq!(unsafe { &*arena }.allocations(), allocations);
+    }
+}
+
 /// A collection is due after enough registrations; force one for the test.
 fn force_collection(host: &mut TensorHost) {
     host.registered_since_collection = usize::MAX;
@@ -354,4 +403,33 @@ fn nested_lane_copies_keep_independent_collectible_buffers() {
     assert_eq!(host.get(source).lanes.as_ref().unwrap()[0][0].1, 7);
     assert_eq!(host.get(copy).lanes.as_ref().unwrap()[0][0].1, 99);
     assert_eq!(host.get(copy).lanes.as_ref().unwrap()[1][0].1, 7);
+}
+
+/// A checked scalar projection must not read backing storage for negative or past-end indexes.
+#[test]
+fn tensor_linear_index_rejects_out_of_bounds() {
+    const CHILD_INDEX: &str = "FABER_TEST_TENSOR_LINEAR_INDEX";
+    if let Ok(index) = std::env::var(CHILD_INDEX) {
+        let arena = arena();
+        let shape: &[i64] = if index == "0" { &[0] } else { &[2, 3] };
+        let handle = f64_tensor(arena, 1.0, shape);
+        // SAFETY: the arena and tensor are live; the checked ABI rejects this invalid index.
+        unsafe { super::__faber_clif_v1_tensor_index(arena, handle, index.parse().unwrap()) };
+        panic!("out-of-range tensor index returned");
+    }
+    for index in [-1, 0, 6, i64::MAX] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::tensor_linear_index_rejects_out_of_bounds",
+            ])
+            .env(CHILD_INDEX, index.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(70),
+            "invalid linear index {index}"
+        );
+    }
 }

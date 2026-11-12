@@ -1144,3 +1144,96 @@ fn rank_one_projection_avoids_coordinate_allocation_timings() {
     // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+/// Exercise the bridge directly: view operators have separate JIT admission gaps, but
+/// linear projections must still honor signed strides, offsets, ranks and residency.
+#[test]
+fn tensor_index_reads_logical_views_and_makes_device_storage_host_current() {
+    // SAFETY: the test entry accepts the runtime arena, returns normally, and keeps no arena
+    // handles beyond the call. It has the same C signature as the JIT's incipit.
+    let status = unsafe { faber_rt_clif::run_program(Vec::new(), tensor_index_view_entry) };
+    assert_eq!(status, 0, "logical view reads and residency downloads");
+}
+
+unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> i32 {
+    use radix_mir_runner::dense::DenseStorage;
+    use radix_mir_runner::kernel_dispatch::{DeviceToken, ElementRange, ResidencyHook};
+
+    struct DownloadCount(Rc<Cell<usize>>);
+
+    impl KernelDispatcher for DownloadCount {
+        fn dispatch(
+            &mut self,
+            _function: radix_mir::MirFunctionId,
+            _args: &mut [Value],
+            _span: Span,
+        ) -> Result<Option<Value>, radix_mir_runner::RunnerError> {
+            Ok(None)
+        }
+
+        fn make_host_current(
+            &mut self,
+            _token: DeviceToken,
+            _range: ElementRange,
+        ) -> Result<(), radix_mir_runner::RunnerError> {
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+    }
+
+    let arena = arena.cast::<Arena>();
+    // SAFETY: run_program owns this arena throughout the callback.
+    let arena_ref = unsafe { &*arena };
+    install_host_tensors(
+        Vec::new(),
+        PathBuf::from("tensor-index-view"),
+        FailureRendering {
+            mode: radix::services::DiagnosticMode::Normal,
+            pack: None,
+        },
+    );
+    let downloads = Rc::new(Cell::new(0));
+    let hook: ResidencyHook = Rc::new(RefCell::new(DownloadCount(Rc::clone(&downloads))));
+    let Some(base) = TensorValue::try_contiguous_typed(
+        DenseStorage::F32(vec![1.0, 2.0, 4.0, 8.0, 16.0, 32.0]),
+        vec![2, 3],
+    ) else {
+        return 1;
+    };
+    base.mark_device_resident(DeviceToken(7), hook, false);
+    let Some(view) = base.view(vec![2, 2], vec![3, -1], 2) else {
+        return 2;
+    };
+    let tensor = Rc::new(RefCell::new(view));
+    let handle = with_bridge(arena_ref, |state| tensor_handle(state, &tensor));
+    let mut status = 0;
+    for (index, expected) in (0_i64..).zip([4.0_f64, 2.0, 32.0, 16.0]) {
+        // SAFETY: the arena and registered tensor are live throughout this callback.
+        let bits = unsafe { tensor_index(arena, handle, index) };
+        if u64::from_ne_bytes(bits.to_ne_bytes()) != expected.to_bits() {
+            status = 3;
+        }
+    }
+    if downloads.get() == 0 {
+        status = 4;
+    }
+    // Build the unsigned boundary cells directly: source-level materialization of u64
+    // literals beyond i64 has a separate admission gap, not a projection carrier gap.
+    let unsigned =
+        TensorValue::try_contiguous_typed(DenseStorage::U64(vec![0, 1 << 63, u64::MAX]), vec![3]);
+    if let Some(unsigned) = unsigned {
+        let tensor = Rc::new(RefCell::new(unsigned));
+        let handle = with_bridge(arena_ref, |state| tensor_handle(state, &tensor));
+        for (index, expected) in (0_i64..).zip([0_u64, 1 << 63, u64::MAX]) {
+            // SAFETY: the arena and registered tensor remain live.
+            let bits = unsafe { tensor_index(arena, handle, index) };
+            if u64::from_ne_bytes(bits.to_ne_bytes()) != expected {
+                status = 5;
+            }
+        }
+    } else {
+        status = 6;
+    }
+    BRIDGE.with(|bridge| drop(bridge.borrow_mut().take()));
+    status
+}

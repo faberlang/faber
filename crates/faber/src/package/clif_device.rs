@@ -47,8 +47,8 @@ use radix_mir_runner::{
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
-    tensor_shape_element_count,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
+    tensor_flat_offset, tensor_shape_element_count,
 };
 
 use super::clif_jit::{FailureRendering, run_image};
@@ -1294,6 +1294,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
+        (device::TENSOR_INDEX.name, tensor_index as *const u8),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
@@ -2118,6 +2119,30 @@ unsafe extern "C" fn tensor_get_rank1(arena: *const Arena, handle: i64, index: i
             None => match tensor.take_residency_error() {
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
+            },
+        }
+    })
+}
+
+/// Read one element by linear logical index, without building a coordinate list.
+/// `value_at` retains view addressing, edge policies and device-to-host coherence.
+///
+/// # Safety
+///
+/// `arena` is the live run arena and `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, index: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_INDEX_OUT_OF_BOUNDS));
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        match borrow.value_at(index) {
+            Some(value) => value_cell(arena, state, &value).1,
+            None => match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
             },
         }
     })
