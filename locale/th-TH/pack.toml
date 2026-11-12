@@ -4798,3 +4798,11 @@ help = "ตรวจสอบว่าทรัพยากรพร้อมใ
 [diagnostics.ERR015]
 message = "ยกเลิกการดำเนินการแล้ว"
 help = "ลองใหม่เมื่อทำซ้ำได้อย่างปลอดภัย"
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'การลดค่านี้มีค่าเอกลักษณ์ จึงไม่รับค่า `{vel}`'
+help = 'นำค่า `{vel}` ออก เพราะใช้ได้เฉพาะการลดค่า `{maxima}`, `{minima}`, `{argmaxima}` และ `{argminima}`'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'ค่า `{vel}` ไม่ตรงกับชนิดผลลัพธ์ของการลดค่า'
+help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับผลลัพธ์ของการลดค่า'
