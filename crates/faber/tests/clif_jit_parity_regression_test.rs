@@ -25,6 +25,7 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+#[cfg(feature = "device-runtime")]
 fn run_device(source: &Path, device: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["run", "--device", device])

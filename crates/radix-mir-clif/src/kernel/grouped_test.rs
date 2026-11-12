@@ -72,3 +72,29 @@ fn integer_sums_check_overflow_and_counts_add_one_per_true_term() {
         faber_grouped_free(state);
     }
 }
+
+#[test]
+fn scan_buckets_allocate_only_observed_keys_even_for_a_large_domain() {
+    let state = faber_grouped_new(OP_SCAN_SUM, 1, i64::MAX);
+    assert!(!state.is_null());
+    // SAFETY: the state is live throughout the block; the scalar output is writable.
+    unsafe {
+        let mut out = -1.0;
+        assert_eq!(faber_grouped_result_f64(state, 42, &raw mut out), OK);
+        assert_eq!(out, 0.0, "an exclusive prefix starts at zero");
+        for value in [1.0e20, 1.0, -1.0e20] {
+            assert_eq!(faber_grouped_add_f64(state, 42, value), OK);
+        }
+        assert_eq!(faber_grouped_result_f64(state, 42, &raw mut out), OK);
+        assert_eq!(out, 1.0);
+        assert_eq!(faber_grouped_result_f64(state, 43, &raw mut out), OK);
+        assert_eq!(out, 0.0, "keys never share an accumulator");
+        assert_eq!(faber_grouped_add_f64(state, i64::MAX, 1.0), INVALID);
+        assert_eq!(faber_grouped_add_f64(state, -1, 1.0), INVALID);
+        let GroupedState::SparseFloatSum { sums, .. } = &*state else {
+            panic!("scan uses sparse state");
+        };
+        assert_eq!(sums.len(), 1);
+        faber_grouped_free(state);
+    }
+}

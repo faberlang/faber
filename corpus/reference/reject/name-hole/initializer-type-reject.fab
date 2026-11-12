@@ -1,0 +1,21 @@
++++ toml
+term = "name-hole"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "name_slot", "type_annotation", "owned_type", "base_type", "expression", "assignment", "primary", "literal"]
+category = "type"
+canonical = false
+summary = "A name-hole binding still checks the initializer against its declared type."
+syntax = "let int ? ← true — rejected by type checking"
+related = ["let"]
+locale = "en"
+diagnostics = ["SEM010:initializer_annotation_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# A name hole discards only the binding name; it does not skip type checking.
+
+main {
+    let int ? ← true
+}

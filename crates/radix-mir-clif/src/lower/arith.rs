@@ -697,9 +697,15 @@ impl FunctionLower<'_, '_> {
         }
         if matches!(
             (a_rep, b_rep),
-            (Rep::Record, Rep::Record) | (Rep::List, Rep::List) | (Rep::Tuple, Rep::Tuple)
+            (Rep::Record, Rep::Record)
+                | (Rep::List, Rep::List)
+                | (Rep::Tuple, Rep::Tuple)
+                | (Rep::Map, Rep::Map)
         ) && matches!(op, MirBinOp::Eq | MirBinOp::NotEq)
         {
+            if a_rep == Rep::Map {
+                return self.map_structural_equal(op, a, b, lhs, rhs);
+            }
             return self.structural_equal(op, a, b, a_rep);
         }
         if let Some(width) = [a_rep, b_rep, result]
@@ -765,6 +771,43 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("instant comparison result"))?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Use map equality independently of ledger equality and invert for inequality.
+    pub(super) fn map_structural_equal(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+    ) -> Lowered<(Value, Rep)> {
+        let left_ty = self.operand_type(lhs)?;
+        let right_ty = self.operand_type(rhs)?;
+        let left_ledger = matches!(
+            resolve(self.state.input.types, left_ty.semantic_id()),
+            Type::Ledger(..)
+        );
+        let right_ledger = matches!(
+            resolve(self.state.input.types, right_ty.semantic_id()),
+            Type::Ledger(..)
+        );
+        if left_ledger != right_ledger {
+            return Err(Decline::new("mixed map and ledger equality"));
+        }
+        let symbol = if left_ledger {
+            &abi::LEDGER_EQ
+        } else {
+            &abi::MAP_EQ
+        };
+        let same = self
+            .call_runtime(symbol, &[a, b])?
+            .ok_or_else(|| Decline::new("map equality result"))?;
+        if op == MirBinOp::Eq {
+            return Ok((same, Rep::Bool));
+        }
+        let one = self.builder.ins().iconst(types::I8, 1);
+        Ok((self.builder.ins().bxor(same, one), Rep::Bool))
     }
 
     /// Recursive record/list/tuple equality; invert for inequality.

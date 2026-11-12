@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('變值' itera_binding | '設為'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('變值' itera_binding | '設為'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('取自' | '範圍') expression ('且' expression)*
 # [146] itera_binding
@@ -2537,7 +2537,7 @@ prefer sugar. Choose per module or file.
 
 
 - `當` = while
-- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `範圍`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `變值`/`let mut` makes every head binder mutable; the write-once `設為`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
+- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `範圍`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `變值`/`let mut` makes every head binder mutable; the write-once `設為`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `每`).** The bounds alone pick the

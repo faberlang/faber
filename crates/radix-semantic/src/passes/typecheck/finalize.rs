@@ -57,17 +57,19 @@ impl TypeChecker<'_> {
         self.visit_program_mut(hir);
     }
 
-    /// Normalize semantic type witnesses in the matching module's authored-type sidecar.
+    /// Normalize semantic type witnesses in the matching module's authored-type and discard
+    /// binding sidecars.
     ///
-    /// Call after semantic checking, with presentation from the same lowering run. Rewrites
-    /// each form's `ty` and nested type arguments, preserving authored structure and size
-    /// arguments. An empty authored-type list is a no-op. This uses the canonicalization cache
-    /// but emits no diagnostics: unresolved witnesses can remain on an erroneous analysis.
-    /// It does not walk HIR or alter the authored spelling, and is not a replacement for
-    /// `finalize_hir`. In particular, authored size arguments are not canonicalized here.
+    /// Call after semantic checking with presentation from the same lowering run. Canonicalizes
+    /// authored types and resolves typed-discard slots while preserving authored syntax. Unresolved
+    /// witnesses may remain on an erroneous analysis. This does not walk HIR or replace
+    /// `finalize_hir`; authored size arguments are not canonicalized here.
     pub fn finalize_authored_forms(&mut self, presentation: &mut HirPresentation) {
         for authored in &mut presentation.authored_types {
             self.canonicalize_form(&mut authored.form);
+        }
+        for discard in &mut presentation.discard_binding_stmts {
+            self.resolve_optional_type(&mut discard.ty);
         }
     }
 

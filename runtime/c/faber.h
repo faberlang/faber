@@ -4557,7 +4557,8 @@ enum {
     FABER_CONV_TEXT_BOOL = 4,
     FABER_CONV_ASCII_PACK = 5,
     FABER_CONV_BYTES_TEXT = 6,
-    FABER_CONV_CHAR_INT = 7
+    FABER_CONV_CHAR_INT = 7,
+    FABER_CONV_BYTES_ASCII = 8
 };
 
 static inline const char *faber_conv_reason(int kind, int why) {
@@ -4574,6 +4575,8 @@ static inline const char *faber_conv_reason(int kind, int why) {
                                           : "ascii_pack_width_overflow";
     case FABER_CONV_BYTES_TEXT:
         return "list<b8> to textus conversion failed";
+    case FABER_CONV_BYTES_ASCII:
+        return "list<b8> to ascii conversion failed";
     case FABER_CONV_CHAR_INT:
         return "littera to numerus conversion failed";
     case FABER_CONV_INT_INT:
@@ -4742,6 +4745,21 @@ static inline faber_text faber_try_bytes_text(faber_arena *arena, const faber_li
     }
     text[length] = '\0';
     return faber_text_seal(buffer, length, faber_text_count_cps(text, length));
+}
+
+static inline faber_text faber_try_bytes_ascii(faber_arena *arena, const faber_list_b8 *bytes,
+                                               int *why) {
+    size_t length = (size_t)bytes->len;
+    size_t at;
+    for (at = 0; at < length; at++) {
+        /* C's counted-text carrier cannot preserve an embedded NUL. */
+        if (bytes->items[at] == 0 || bytes->items[at] >= 0x80) {
+            *why = FABER_CONV_RANGE;
+            return NULL;
+        }
+    }
+    *why = FABER_CONV_OK;
+    return faber_text_make(arena, (const char *)bytes->items, length, (int64_t)length);
 }
 
 /* `string ↦ lista<b8>`: the UTF-8 encode, the header's byte count copied out.

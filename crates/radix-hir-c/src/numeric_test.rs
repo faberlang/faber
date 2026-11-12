@@ -125,6 +125,31 @@ fn a_plain_wrapping_u64_sum_is_checked_when_printed_or_compared() {
 }
 
 #[test]
+fn modular_zero_divisors_keep_their_failure_in_printed_and_compared_expressions() {
+    let code = emitted(
+        "fn print_div(wrapping<u8> n, wrapping<u8> d) {\n    print n / d\n}\nfn print_rem(wrapping<u8> n, wrapping<u8> d) {\n    print n % d\n}\nfn compare_div(wrapping<u8> n, wrapping<u8> d) {\n    print n / d ≡ 1\n}\nmain {\n    print_div(7, 0)\n    print_rem(7, 0)\n    compare_div(7, 0)\n}",
+    );
+    assert_eq!(
+        code.matches("faber_div_wide(((int64_t)p_n), ((int64_t)p_d))")
+            .count(),
+        2,
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_rem_wide(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("faber_div(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("faber_rem(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+}
+
+#[test]
 fn division_checks_a_wide_wrapping_sum_before_using_it() {
     let code = emitted(
         "fn divide_sum(wrapping<u64> a, wrapping<u64> b) {\n    let _ quotient ← (a + b) / 2\n    print quotient\n}\nmain {\n    divide_sum(18446744073709551600, 32)\n}",

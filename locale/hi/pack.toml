@@ -366,6 +366,10 @@ help = "comment को पूरी statement या opening brace के बा
 message = "source को फिर से emit नहीं किया जा सका"
 help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "C constant initialization में चक्र है: {cycle}"
+help = "चक्र तोड़ें ताकि हर constant उन constants के बाद initialize हो जिन्हें वह पढ़ता है"
+
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"
 help = "पहले lexer error ठीक करें; parsing साफ tokens से जारी रहती है"
@@ -949,6 +953,10 @@ help = "`{form}` की जगह `{bare}` लिखें; width marker स्�
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "रेंज के दोनों सिरे चाहिए"
 help = "दोनों सिरे लिखें, जैसे 0 ‥ 8 या 0 … 7; किसी ओर सीमा न हो तो ∞ या -∞ लिखें"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` nullable प्रकार का प्रत्यय नहीं है; `{replacement}` लिखें"
+help = "nullable प्रकार union रूप `{replacement}` का उपयोग करते हैं"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "type '{type}' इस reader surface पर घोषित नहीं है"

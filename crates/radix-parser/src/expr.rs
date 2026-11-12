@@ -2920,6 +2920,7 @@ impl Parser {
                 {
                     constructor
                 } else if self.check(&TokenKind::LBrace)
+                    && !self.empty_brace_starts_loop_body()
                     && self.looks_like_typed_constructor_fields()
                 {
                     let type_span = ident.span;
@@ -3613,7 +3614,7 @@ impl Parser {
     /// of the type grammar. Duplicate parameter names are not checked here.
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
-        let ty = self.parse_type()?;
+        let ty = self.parse_type_before_name()?;
         let name = if self.check(&TokenKind::Question) {
             let span = self.advance().span;
             Ident {
@@ -4317,6 +4318,14 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::LBrace)
             && matches!(self.peek_at(1).kind, TokenKind::String(_))
             && matches!(self.peek_at(2).kind, TokenKind::Colon)
+    }
+
+    /// Empty braces after an iteration source introduce its body, not an empty
+    /// typed constructor. Parentheses preserve an empty constructor in that slot.
+    fn empty_brace_starts_loop_body(&self) -> bool {
+        self.itera_source_and_barred_at == Some(self.expression_contexts)
+            && self.check(&TokenKind::LBrace)
+            && self.peek_at(1).kind == TokenKind::RBrace
     }
 
     /// Apply field-list lookahead at the current brace, without consuming it.
