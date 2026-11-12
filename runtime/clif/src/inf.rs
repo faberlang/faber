@@ -7,8 +7,9 @@
 //! only a zero divisor fails.
 
 use super::magnus::{Magnus, Radix};
-use super::{exact_trap, text_new};
+use super::{exact_trap, exit_trap, text_new};
 use crate::arena::ArenaPointer;
+use radix_runtime_contract::trap::TrapKind;
 use std::cmp::Ordering;
 
 fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
@@ -58,33 +59,6 @@ pub(crate) unsafe fn text(handle: *const u8) -> String {
 /// `handle` came from this module.
 pub(crate) unsafe fn as_i64(handle: *const u8) -> Option<i64> {
     unsafe { big(handle) }.to_i64()
-}
-
-/// A non-negative unbounded integer as fixed-width, zero-padded digits.
-/// Returns null when the value is negative, too wide, or the radix is unsupported.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_inf_pack(
-    arena: *const super::Arena,
-    value: *const u8,
-    width: i64,
-    radix: i32,
-) -> *const u8 {
-    let value = unsafe { big(value) };
-    if value.is_negative() {
-        return std::ptr::null();
-    }
-    let radix = match radix {
-        16 => Radix::Hex,
-        8 => Radix::Oct,
-        2 => Radix::Bin,
-        _ => return std::ptr::null(),
-    };
-    let digits = value.to_string_radix(radix);
-    let width = usize::try_from(width).unwrap_or(0);
-    if digits.len() > width {
-        return std::ptr::null();
-    }
-    super::text_new(arena, format!("{digits:0>width$}").as_bytes())
 }
 
 /// A finite float rounded to an integral binary value using the conversion mode.
@@ -226,6 +200,222 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
     };
     make(arena, value)
+}
+
+/// Shift an inf left (0) or right (1), enforcing the runner's shift errors and size ceiling.
+///
+/// # Safety
+///
+/// Both handles came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_shift(
+    arena: *const super::Arena,
+    value: *const u8,
+    count: *const u8,
+    direction: i32,
+) -> *const u8 {
+    let (value, count) = unsafe { (big(value), big(count)) };
+    if count.is_negative() {
+        exact_trap("negative shift count");
+    }
+    let shifted = match direction {
+        0 => {
+            if value.is_zero() {
+                Magnus::zero()
+            } else {
+                const BIT_CEILING: u64 = 1 << 31;
+                let count = count
+                    .to_u64()
+                    .unwrap_or_else(|| exact_trap("inf size exhausted in shift"));
+                value
+                    .shl_within(count, BIT_CEILING)
+                    .unwrap_or_else(|_| exact_trap("inf size exhausted in shift"))
+            }
+        }
+        1 => value.shr(count.to_u64().unwrap_or(u64::MAX)),
+        _ => exact_trap("invalid inf shift operation"),
+    };
+    make(arena, shifted)
+}
+
+/// An inf as an IEEE float. Width codes are 0 `f64`, 1 `f32`, 2 `f16`, 3 `bf16`.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_float(
+    _arena: *const super::Arena,
+    value: *const u8,
+    width: i32,
+) -> f64 {
+    let value = unsafe { big(value) };
+    match width {
+        1 | 3 =>
+        {
+            #[allow(clippy::cast_possible_truncation)]
+            f64::from(to_f64_round_to_odd(value) as f32)
+        }
+        2 => {
+            if value
+                .abs()
+                .to_u64()
+                .is_none_or(|magnitude| magnitude >= 65_520)
+            {
+                if value.is_negative() {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                }
+            } else {
+                value.to_f64()
+            }
+        }
+        _ => value.to_f64(),
+    }
+}
+
+/// Intermediate used to avoid double-rounding an exact integer through `f64` and then `f32`.
+fn to_f64_round_to_odd(value: &Magnus) -> f64 {
+    let length = value.bit_len();
+    if length <= 53 {
+        return value.to_f64();
+    }
+    let sign = if value.is_negative() { -1.0 } else { 1.0 };
+    if length > 1024 {
+        return sign * f64::INFINITY;
+    }
+    let drop = length - 53;
+    let magnitude = value.abs();
+    let top = magnitude.shr(drop);
+    let sticky = top.shl(drop).map_or(true, |rebuilt| rebuilt != magnitude);
+    let mut mantissa = top.to_u64().unwrap_or(0);
+    if sticky {
+        mantissa |= 1;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let scaled = mantissa as f64 * f64::from_bits((1023 + drop) << 52);
+    sign * scaled
+}
+
+/// Compare an inf handle with a decimal handle exactly; the result is -1, 0, or 1.
+///
+/// # Safety
+///
+/// Both handles came from their respective runtime modules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_dec_compare(
+    _arena: *const super::Arena,
+    integer: *const u8,
+    decimal: *const u8,
+) -> i32 {
+    let integer = unsafe { big(integer) };
+    let (carrier, scale) = unsafe { crate::dec::raw(decimal) };
+    let divisor = 10_i128.checked_pow(scale);
+    let (whole, remainder) = divisor.map_or((0, carrier), |divisor| {
+        (carrier / divisor, carrier % divisor)
+    });
+    match integer.cmp(&Magnus::from_i128(whole)) {
+        Ordering::Less => -1,
+        Ordering::Greater => 1,
+        Ordering::Equal => match remainder.cmp(&0) {
+            Ordering::Less => 1,
+            Ordering::Equal => 0,
+            Ordering::Greater => -1,
+        },
+    }
+}
+
+/// Compare an inf handle with an f64 exactly; 2 denotes an unordered NaN.
+///
+/// # Safety
+///
+/// `integer` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_float_compare(
+    _arena: *const super::Arena,
+    integer: *const u8,
+    float: f64,
+) -> i32 {
+    let integer = unsafe { big(integer) };
+    if float.is_nan() {
+        return 2;
+    }
+    if float == f64::INFINITY {
+        return -1;
+    }
+    if float == f64::NEG_INFINITY {
+        return 1;
+    }
+    let truncated = float.trunc();
+    let Ok(whole) = Magnus::from_f64(truncated) else {
+        return 2;
+    };
+    match integer.cmp(&whole) {
+        Ordering::Less => -1,
+        Ordering::Greater => 1,
+        Ordering::Equal if float > truncated => -1,
+        Ordering::Equal if float < truncated => 1,
+        Ordering::Equal => 0,
+    }
+}
+
+/// A nonnegative inf as fixed-width, zero-padded lowercase digits in radix 2, 8 or 16.
+/// Returns null for negative values, unsupported radices or a digit count beyond `width`.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_pack(
+    arena: *const super::Arena,
+    value: *const u8,
+    width: i64,
+    radix: i32,
+) -> *const u8 {
+    let value = unsafe { big(value) };
+    if value.is_negative() {
+        return std::ptr::null();
+    }
+    let radix = match radix {
+        2 => Radix::Bin,
+        8 => Radix::Oct,
+        16 => Radix::Hex,
+        _ => return std::ptr::null(),
+    };
+    let digits = value.to_string_radix(radix);
+    let width = usize::try_from(width).unwrap_or(0);
+    if digits.len() > width {
+        return std::ptr::null();
+    }
+    text_new(arena, format!("{digits:0>width$}").as_bytes())
+}
+
+/// Trap an inf store with the same exact value and contextual suffix as a bounded integer store.
+///
+/// # Safety
+///
+/// `value` is a live inf handle; `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_store_inf(
+    _arena: *const super::Arena,
+    value: *const u8,
+    suffix: *const u8,
+    length: i64,
+    unsigned_slot: i8,
+) -> ! {
+    let number = unsafe { big(value) };
+    let length = usize::try_from(length).unwrap_or(0);
+    let bytes = if suffix.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(suffix, length) }
+    };
+    let mut message = format!("{}{}", number, String::from_utf8_lossy(bytes));
+    if number.is_negative() && unsigned_slot != 0 {
+        message.push_str(" (a negative value cannot be stored in an unsigned slot)");
+    }
+    exit_trap(&message, TrapKind::ProgramLogic)
 }
 
 /// `-value`.

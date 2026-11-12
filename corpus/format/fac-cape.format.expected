@@ -4,12 +4,14 @@ locale = "la"
 +++ faber
 functio fallax() → numerus ⇥ textus {
     varia numerus v
+
     fac {
         v ← 42
     }
     cape err {
         redde 0
     }
+
     redde v
 }
 
@@ -18,6 +20,7 @@ functio tuta(numerus x) → numerus ⇥ textus {
         si x ≺ 0 {
             iace "negativa"
         }
+
         redde x
     }
     cape err {

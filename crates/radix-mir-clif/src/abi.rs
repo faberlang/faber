@@ -1094,12 +1094,6 @@ pub const TEXT_PACK: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
-/// An unbounded integer as fixed-width zero-padded digits in radix 2, 8 or 16.
-pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
-    name: "__faber_clif_v1_inf_pack",
-    params: &[Ptr, I64, I32],
-    ret: Some(Ptr),
-};
 /// A list of unit patterns to text: mode 8, 16 or 32 decodes UTF-8, UTF-16 or
 /// UTF-32, mode 1 narrows bytes to ascii. Null when the list is malformed.
 pub const LIST_DECODE: RuntimeSymbol = RuntimeSymbol {
@@ -1179,6 +1173,12 @@ pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
 pub const DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_compare",
     params: &[Ptr, Ptr],
+    ret: Some(I32),
+};
+/// Exact decimal/binary64 order: -1, 0, 1, or 2 for unordered NaN.
+pub const DEC_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_float_compare",
+    params: &[Ptr, F64],
     ret: Some(I32),
 };
 /// A decimal rounded half-even to a scale-8 `d64` slot, or null if its scaled
@@ -1356,6 +1356,43 @@ pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
+};
+/// Exact arithmetic shifts: (inf value, inf count, direction) -> inf; direction 0 is left, 1 right.
+/// Negative counts trap, and left-shift resource exhaustion matches the runner.
+pub const INF_SHIFT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_shift",
+    params: &[Ptr, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An inf converted to the float width code (0 `f64`, 1 `f32`, 2 `f16`, 3 `bf16`).
+pub const INF_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float",
+    params: &[Ptr, I32],
+    ret: Some(F64),
+};
+/// Exact three-way comparison between an inf and a decimal handle.
+pub const INF_DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_dec_compare",
+    params: &[Ptr, Ptr],
+    ret: Some(I32),
+};
+/// Exact comparison between an inf and an f64; result 2 means unordered (NaN).
+pub const INF_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float_compare",
+    params: &[Ptr, F64],
+    ret: Some(I32),
+};
+/// Nonnegative inf to fixed-width radix text: (inf, digits, radix) -> text or null.
+pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_pack",
+    params: &[Ptr, I64, I32],
+    ret: Some(Ptr),
+};
+/// Trap an unbounded integer store using its exact decimal spelling and contextual suffix.
+pub const TRAP_STORE_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_store_inf",
+    params: &[Ptr, Ptr, I64, I8],
+    ret: None,
 };
 /// Exact text parse into an inf: (text, radix) -> handle, radix 2, 8, 10 or 16. Malformed
 /// text sets [`PARSE_STATUS`] to 1 and returns null; success sets 0. A token longer than the
@@ -1543,6 +1580,12 @@ pub const SERMO_SET_OPENER_VALOR: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: None,
 };
+/// Render a conversation's route without materializing it.
+pub const SERMO_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_text",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// Materialize a conversation as a `number`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_I64: RuntimeSymbol = RuntimeSymbol {
@@ -1715,6 +1758,13 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// Checked rank-one projection (handle, index) -> element carrier bits.
+    /// The embedder reads the cell directly, without allocating a coordinate list.
+    pub const TENSOR_GET_RANK1: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_rank1",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
     /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
     /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
@@ -1750,6 +1800,24 @@ pub mod device {
         name: "__faber_clif_v1_tensor_reshape",
         params: &[I64, Ptr],
         ret: Some(I64),
+    };
+    /// Embedder-only zero-copy broadcast view: (handle, shape list) -> handle.
+    pub const TENSOR_EXPAND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_expand",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
+    pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_transpose",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only integer tensor mean, accumulated in the runner's binary64 order.
+    pub const TENSOR_MEAN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_mean",
+        params: &[I64],
+        ret: Some(F64),
     };
     /// Embedder-only logical materialization into fresh storage: (handle) -> handle.
     pub const TENSOR_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
@@ -2031,6 +2099,8 @@ pub mod device {
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
             TENSOR_RESHAPE.name,
+            TENSOR_EXPAND.name,
+            TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
@@ -2123,6 +2193,19 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
     })
 }
 
+/// Enter a host function, enforcing the run-local call depth limit.
+pub const CALL_ENTER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_enter",
+    params: &[],
+    ret: None,
+};
+/// Leave a host function on either normal or recoverable error return.
+pub const CALL_LEAVE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_leave",
+    params: &[],
+    ret: None,
+};
+
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
 /// Lowering declares only the symbols it uses, not this whole slice. Catalogue order is
@@ -2132,6 +2215,8 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
 /// The [`device`] bridge symbols are deliberately absent: no `runtime/clif` export
 /// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
+    CALL_ENTER,
+    CALL_LEAVE,
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
@@ -2206,7 +2291,6 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REMOVE_LAST,
     LIST_REVERSE_IN_PLACE,
     TEXT_INDEX_OPT,
-    MAP_EQ,
     LEDGER_EQ,
     MAP_HAS,
     MAP_REMOVE,
@@ -2272,7 +2356,6 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REWIDTH,
     TEXT_ENCODE,
     TEXT_PACK,
-    INF_PACK,
     LIST_DECODE,
     UNION_HAS_TAG,
     UNION_IS_STRUCT,
@@ -2284,6 +2367,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SUM_DEC,
     DEC_NEG,
     DEC_COMPARE,
+    DEC_FLOAT_COMPARE,
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,
@@ -2307,6 +2391,12 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,
+    INF_SHIFT,
+    INF_FLOAT,
+    INF_DEC_COMPARE,
+    INF_FLOAT_COMPARE,
+    INF_PACK,
+    TRAP_STORE_INF,
     INF_PARSE,
     INF_NEG,
     INF_COMPARE,
@@ -2328,6 +2418,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INF,
     FORMAT_INS,
     SERMO_OPEN,
+    SERMO_TEXT,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,

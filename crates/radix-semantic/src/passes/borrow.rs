@@ -477,10 +477,10 @@ struct BorrowChecker<'a> {
     errors: Vec<SemanticError>,
 }
 
-/// Collect call-argument positions that are the direct sources of every
-/// explicit value return in a function body. Any return from a local, call, or
-/// other expression leaves the summary unavailable so call-site analysis keeps
-/// its conservative type-based fallback.
+/// Collect call-argument positions that can supply every explicit value return
+/// in a function body. Straight-line name bindings and rebindings are followed;
+/// control-flow rebindings and returns from other expressions leave the summary
+/// unavailable so call-site analysis keeps its conservative type-based fallback.
 fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
     let parameters = func
@@ -488,40 +488,94 @@ fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
         .iter()
         .enumerate()
         .map(|(index, param)| (param.def_id, index))
+        .collect::<FxHashMap<_, _>>();
+    let bindings = parameters
+        .iter()
+        .map(|(def_id, index)| {
+            let mut source = FxHashSet::default();
+            source.insert(*index);
+            (*def_id, source)
+        })
         .collect();
-    let mut complete = ReturnedParameterCollector {
-        parameters,
+    let mut collector = ReturnedParameterCollector {
+        bindings,
         complete: true,
         ..ReturnedParameterCollector::default()
     };
-    complete.visit_block(body);
-    (complete.saw_value_return && complete.complete).then_some(complete.sources)
+    collector.visit_block(body);
+    (collector.saw_value_return && collector.complete).then_some(collector.sources)
 }
 
 #[derive(Default)]
 struct ReturnedParameterCollector {
-    parameters: FxHashMap<DefId, usize>,
+    /// Current parameter-source possibilities for named bindings. Straight-line
+    /// assignments replace the prior set; nested rebindings invalidate the
+    /// summary rather than pretending visitor order is control-flow order.
+    bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
     saw_value_return: bool,
-    /// Every value return seen so far was a direct parameter place.
+    /// Every value return seen so far resolved to a tracked parameter source.
     complete: bool,
+    /// Root function body is depth one; deeper blocks may execute conditionally.
+    block_depth: usize,
+}
+
+impl ReturnedParameterCollector {
+    fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
+        let root = BorrowChecker::root_def_id(expression)?;
+        self.bindings.get(&root).cloned()
+    }
+
+    fn update_binding(&mut self, binding: DefId, value: &HirExpression) {
+        if let Some(sources) = self.expression_sources(value) {
+            self.bindings.insert(binding, sources);
+        } else {
+            self.bindings.remove(&binding);
+        }
+    }
 }
 
 impl HirVisitor for ReturnedParameterCollector {
+    fn visit_block(&mut self, block: &HirBlock) {
+        self.block_depth += 1;
+        radix_hir::visit::walk_block(self, block);
+        self.block_depth -= 1;
+    }
+
     fn visit_stmt(&mut self, statement: &HirStatement) {
-        if let HirStatementKind::Redde(value) = &statement.kind {
-            if let Some(value) = value {
-                self.saw_value_return = true;
-                if let Some(index) = BorrowChecker::root_def_id(value)
-                    .and_then(|root| self.parameters.get(&root).copied())
+        match &statement.kind {
+            HirStatementKind::Local(local) => {
+                if let Some(init) = &local.init {
+                    self.update_binding(local.def_id, init);
+                } else {
+                    self.bindings.remove(&local.def_id);
+                }
+            }
+            HirStatementKind::Expr(expression)
+                if let HirExpressionKind::Assign(target, value) = &expression.kind
+                    && self.block_depth == 1 =>
+            {
+                if let Some((binding, path)) = BorrowChecker::place_key(target)
+                    && path.is_empty()
                 {
-                    self.sources.insert(index);
+                    self.update_binding(binding, value);
+                }
+                self.visit_expr(value);
+                return;
+            }
+            HirStatementKind::Redde(value) => {
+                if let Some(value) = value {
+                    self.saw_value_return = true;
+                    if let Some(sources) = self.expression_sources(value) {
+                        self.sources.extend(sources);
+                    } else {
+                        self.complete = false;
+                    }
                 } else {
                     self.complete = false;
                 }
-            } else {
-                self.complete = false;
             }
+            _ => {}
         }
         radix_hir::visit::walk_stmt(self, statement);
     }
@@ -529,6 +583,11 @@ impl HirVisitor for ReturnedParameterCollector {
     fn visit_expr(&mut self, expression: &HirExpression) {
         if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
             return;
+        }
+        if matches!(expression.kind, HirExpressionKind::Assign(..)) {
+            // An assignment nested in a branch, expression, or non-root block
+            // cannot be applied in visitor order without a control-flow join.
+            self.complete = false;
         }
         walk_expr(self, expression);
     }

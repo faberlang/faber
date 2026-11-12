@@ -18,9 +18,7 @@
 
 use radix_runtime_contract::trap::TrapKind;
 use std::alloc::{Layout, alloc, dealloc};
-#[cfg(test)]
-use std::cell::Cell;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 
 /// One arena chunk: a fixed header followed by `capacity` bump bytes.
 struct Chunk {
@@ -61,6 +59,7 @@ pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
 /// a shared reference; Faber programs on this target are single-threaded
 /// (device steps are declined), so no locking is needed.
 pub struct Arena {
+    pub(crate) call_depth: Cell<usize>,
     current: UnsafeCell<*mut Chunk>,
     drops: UnsafeCell<*mut DropNode>,
     /// Recyclable bump blocks for the collectible tensor host.
@@ -86,6 +85,7 @@ pub(crate) fn test_arena_ptr() -> *const Arena {
 impl Arena {
     pub(crate) fn new() -> Self {
         Self {
+            call_depth: Cell::new(0),
             current: UnsafeCell::new(std::ptr::null_mut()),
             drops: UnsafeCell::new(std::ptr::null_mut()),
             tensor_region: crate::arena_region::Region::new(),

@@ -308,7 +308,8 @@ impl FunctionLower<'_, '_> {
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. }
             | Type::Vector(element, _)
-            | Type::Matrix(element, _) => Ok(MirType::semantic(*element)),
+            | Type::Matrix(element, _)
+            | Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 convert::byte_element(self.state.input.types)
                     .map(MirType::semantic)
