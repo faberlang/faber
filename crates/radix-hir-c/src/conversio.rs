@@ -499,9 +499,8 @@ impl Emitter<'_> {
 
     /// Convert a text wire to the C instant carrier at its declared precision.
     ///
-    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid wires
-    /// and values outside its signed nanosecond range trap in the header helper. Recovery is
-    /// deliberately rejected until the C runtime exposes a recoverable instant parser.
+    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid text
+    /// from a dynamic value follows the active error channel or the local recovery expression.
     fn instans_conversion(
         &mut self,
         source: &HirExpression,
@@ -509,9 +508,6 @@ impl Emitter<'_> {
         source_precision: Option<u8>,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        if recovery.is_some() {
-            return Err(unsupported("time instant type"));
-        }
         let value = self.expr(source)?;
         if let Some(_source_precision) = source_precision {
             if value.value != Value::Int {
@@ -527,11 +523,25 @@ impl Emitter<'_> {
         if value.value == Value::Valor {
             self.support.need(Helper::Valor);
             self.support.need_ints();
+            let temp = format!("faber_instans_result_{}", self.temps);
+            self.temps += 1;
+            let failure = if let Some(recovery) = recovery {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::Int {
+                    return Err(unsupported("time instant recovery value"));
+                }
+                format!("{temp} = {};", fallback.text)
+            } else {
+                self.fault_route("\"valor to instans conversion failed\"")
+            };
             return Ok(Operand::new(
-                format!("faber_instans_from_valor({}, {precision})", value.text),
+                format!(
+                    "(__extension__ ({{ int64_t {temp} = 0; if (!faber_instans_try_from_valor({}, {precision}, &{temp})) {{ {failure} }} {temp}; }}))",
+                    value.text
+                ),
                 Value::Int,
             )
-            .with_effect(value.effect));
+            .with_effect(true));
         }
         if value.value != Value::Text && value.value != Value::Valor {
             return Err(unsupported("time instant type"));

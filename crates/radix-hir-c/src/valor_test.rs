@@ -40,6 +40,40 @@ fn a_byte_list_boxes_each_unsigned_byte_as_dynamic_integer() {
 }
 
 #[test]
+fn valor_to_instans_uses_recoverable_parser_and_error_channel() {
+    let recovery = emitted_latin_source(
+        r#"functio parse(valor v, instans epoch) → instans {
+    redde v ↦ instans ⊥ epoch
+}
+incipit {
+    sit instans epoch ← "1970-01-01T00:00:00Z" ↦ instans
+    sit valor bad ← "not-a-datetime"
+    parse(bad, epoch)
+}"#,
+    );
+    assert!(
+        recovery.contains("faber_instans_try_from_valor("),
+        "{recovery}"
+    );
+    assert!(
+        recovery.contains("if (!faber_instans_try_from_valor"),
+        "{recovery}"
+    );
+    assert!(recovery.contains("= p_epoch;"), "{recovery}");
+
+    let failable = emitted_latin_source(
+        r#"functio parse(valor v) → instans ⇥ textus {
+    redde v ↦ instans
+}"#,
+    );
+    assert!(
+        failable.contains("faber_instans_try_from_valor("),
+        "{failable}"
+    );
+    assert!(failable.contains("faber_fail"), "{failable}");
+}
+
+#[test]
 fn scalar_dynamic_extraction_checks_the_tag_instead_of_parsing_text() {
     let code = emitted_latin_source(
         "incipit {\n    sit valor dynamicText ← \"5\"\n    nota dynamicText ↦ numerus ⊥ 0\n}",

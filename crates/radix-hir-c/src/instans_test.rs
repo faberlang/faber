@@ -23,7 +23,7 @@ main {
 "#,
     );
 
-    assert!(code.contains("faber_instans_from_valor("), "{code}");
+    assert!(code.contains("faber_instans_try_from_valor("), "{code}");
     assert_eq!(code.matches("faber_instans_compare(").count(), 4, "{code}");
     assert!(code.contains("l_whole, 0, l_half, 1"), "{code}");
     assert!(code.contains("== 0)"), "{code}");

@@ -1020,6 +1020,20 @@ int main(int argc, char **argv) {
         check_int("push_all empty len", target->len, 600);
     }
 
+    /* Dynamic instant conversion is recoverable and rejects invalid text without trapping. */
+    {
+        int64_t nanos = 0;
+        faber_valor *valid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "1979-05-27T07:32:00Z", 20, 20));
+        faber_valor *invalid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "not-a-datetime", 14, 14));
+        check_int("valor instant parse succeeds",
+                  faber_instans_try_from_valor(valid, 0, &nanos), true);
+        check_int("valor instant epoch seconds", nanos, INT64_C(296638320000000000));
+        check_int("valor instant parse failure is recoverable",
+                  faber_instans_try_from_valor(invalid, 0, &nanos), false);
+    }
+
     if (failures != 0) {
         fprintf(stderr, "faber_test: %d failed\n", failures);
         return 1;
