@@ -5052,3 +5052,11 @@ help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
 [diagnostics.ERR015]
 message = "thao tác đã bị hủy"
 help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'Phép rút gọn này có phần tử đơn vị nên không nhận giá trị `{vel}`'
+help = 'Bỏ giá trị `{vel}`; chỉ các phép rút gọn `{maxima}`, `{minima}`, `{argmaxima}` và `{argminima}` mới nhận giá trị này.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'Giá trị `{vel}` không khớp với kiểu kết quả của phép rút gọn'
+help = 'Dùng giá trị `{vel}` có kiểu kết quả của phép rút gọn.'

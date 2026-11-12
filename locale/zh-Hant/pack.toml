@@ -4780,3 +4780,11 @@ help = "检查此资源在系统上是否可用。"
 [diagnostics.ERR015]
 message = "操作已取消"
 help = "仅在操作可安全重复时重试。"
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = '此歸約具有單位元，因此不接受 `{vel}` 值'
+help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` 和 `{argminima}` 歸約才接受此值。'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = '`{vel}` 值與歸約結果型別不相符'
+help = '請使用與歸約結果型別相符的 `{vel}` 值。'
