@@ -1035,6 +1035,33 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::OPT_BITS, &[computed])?
                     .ok_or_else(|| Decline::new("narrowing result"))?;
                 self.element_value(bits, slot_rep)
+            } else if let (Rep::Bits(width), Rep::Int) = (rep, slot_rep) {
+                let source_ty = match &value.kind {
+                    MirValueKind::Operand(operand) => self.operand_type(operand)?,
+                    _ => value.ty,
+                };
+                let target_ty = self.place_type(place)?;
+                if numeric_conversion(
+                    self.state.input.types,
+                    source_ty.semantic_id(),
+                    target_ty.semantic_id(),
+                )
+                .is_some()
+                {
+                    let signed = matches!(
+                        resolve(self.state.input.types, target_ty.semantic_id()),
+                        Type::SizedNumeric(
+                            Primitive::Numerus,
+                            NumericWidth::I8
+                                | NumericWidth::I16
+                                | NumericWidth::I32
+                                | NumericWidth::I64
+                        )
+                    );
+                    self.extend_pattern(computed, width, signed)
+                } else {
+                    self.coerce(computed, rep, slot_rep)?
+                }
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };

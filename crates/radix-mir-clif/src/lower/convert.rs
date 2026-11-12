@@ -1324,7 +1324,11 @@ impl FunctionLower<'_, '_> {
                 let retagged = self
                     .call_runtime(&abi::LIST_RETAG, &[value, tag])?
                     .ok_or_else(|| Decline::new("retag result"))?;
-                let failed = self.over_capacity(value, capacity)?;
+                let failed = self.over_capacity(
+                    value,
+                    capacity,
+                    "lista conversion exceeds the bounded capacity",
+                )?;
                 (retagged, failed, Rep::List)
             }
             Seq::Encode(width) => {
@@ -1402,7 +1406,26 @@ impl FunctionLower<'_, '_> {
                 let copied = self
                     .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
                     .ok_or_else(|| Decline::new("copy result"))?;
-                let failed = self.over_capacity(value, capacity)?;
+                let bounded_bytes_failure = matches!(
+                    resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                    Type::BoundedOcteti { .. }
+                ) && matches!(
+                    resolve(
+                        self.state.input.types,
+                        conversion.source_ty.semantic_id()
+                    ),
+                    Type::Array(element) | Type::BoundedArray { element, .. }
+                        if matches!(
+                            resolve(self.state.input.types, *element),
+                            Type::Bits(BitsWidth::B8)
+                        )
+                );
+                let failure = if bounded_bytes_failure {
+                    "list<b8> to bounded list<b8> conversion failed"
+                } else {
+                    "lista conversion exceeds the bounded capacity"
+                };
+                let failed = self.over_capacity(value, capacity, failure)?;
                 (copied, failed, Rep::List)
             }
             Seq::RangedCopy { min, max } => {
@@ -2882,6 +2905,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         list: Value,
         capacity: Option<u64>,
+        message: &'static str,
     ) -> Lowered<Option<(Value, Failure)>> {
         let Some(capacity) = capacity else {
             return Ok(None);
@@ -2897,10 +2921,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .icmp(IntCC::SignedGreaterThan, length, bound);
-        Ok(Some((
-            over,
-            Failure::Static("lista conversion exceeds the bounded capacity"),
-        )))
+        Ok(Some((over, Failure::Static(message))))
     }
 
     /// Emit a scalar payload plus an optional failure flag/message, without choosing recovery.
@@ -3714,7 +3735,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// The low `width` bits of `value`, zero-extended.
-    fn mask_pattern(&mut self, value: Value, width: BitsWidth) -> Value {
+    pub(super) fn mask_pattern(&mut self, value: Value, width: BitsWidth) -> Value {
         if width.bits() == 64 {
             return value;
         }
@@ -3726,7 +3747,12 @@ impl FunctionLower<'_, '_> {
     }
 
     /// A `width`-bit pattern read as an integer: sign-extended when signed.
-    fn extend_pattern(&mut self, pattern: Value, width: BitsWidth, signed: bool) -> Value {
+    pub(super) fn extend_pattern(
+        &mut self,
+        pattern: Value,
+        width: BitsWidth,
+        signed: bool,
+    ) -> Value {
         if width.bits() == 64 || !signed {
             return pattern;
         }

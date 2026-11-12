@@ -52,8 +52,29 @@ impl FunctionLower<'_, '_> {
                 rep,
             ));
         }
+        if matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::ModularWord(NumericWidth::U64)
+        ) && matches!(operand, MirOperand::Constant(MirConstant::UInt(_)))
+        {
+            return Ok((
+                self.bits_constant(match operand {
+                    MirOperand::Constant(constant) => constant,
+                    _ => unreachable!("matched constant above"),
+                })?,
+                rep,
+            ));
+        }
         if let (Rep::Bits(_), MirOperand::Constant(constant)) = (rep, operand) {
             return Ok((self.bits_constant(constant)?, rep));
+        }
+        if let Rep::Bits(width) = rep {
+            let (value, have) = self.scalar(operand)?;
+            if have == Rep::Int {
+                return Ok((self.mask_pattern(value, width), rep));
+            }
+            let value = self.coerce(value, have, rep)?;
+            return Ok((value, rep));
         }
         let (value, have) = self.scalar(operand)?;
         let value = self.coerce(value, have, rep)?;
@@ -92,6 +113,18 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::TEXT_INDEX, &[current, index])?
                     .ok_or_else(|| Decline::new("text index result"))?;
                 continue;
+            }
+            if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::List) =
+                (projection, current_rep)
+            {
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep == Rep::Tuple {
+                    current = self
+                        .call_runtime(&abi::LIST_RANGE, &[current, index])?
+                        .ok_or_else(|| Decline::new("list window result"))?;
+                    current_rep = Rep::List;
+                    continue;
+                }
             }
             let next = self.projected_type(ty, projection)?;
             let next_rep = match projection {

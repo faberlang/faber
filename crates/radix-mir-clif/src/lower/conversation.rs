@@ -209,7 +209,11 @@ impl FunctionLower<'_, '_> {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
                 _ => None,
             };
-            let failed = self.over_capacity(value, list_capacity)?;
+            let failed = self.over_capacity(
+                value,
+                list_capacity,
+                "lista conversion exceeds the bounded capacity",
+            )?;
             self.finish_conversion(value, failed, recovery, Rep::List, region)?
         } else {
             value

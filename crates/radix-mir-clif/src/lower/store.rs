@@ -200,6 +200,25 @@ impl FunctionLower<'_, '_> {
                 self.wide_slots.contains(&Self::base_slot(destination)),
             );
         }
+        if let Some(plan) = sequence_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let (mut value, rep) = self.scalar_wide(argument)?;
+            if matches!(plan, super::convert::Seq::WriteScalar { .. })
+                && rep == Rep::Int
+                && self.is_wide(value)
+                && matches!(
+                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                )
+            {
+                value = self.u64_pattern(value)?;
+            }
+            let (variable, _) = self.place_slot(destination)?;
+            return self.sequence_convert(plan, conversion, value, variable);
+        }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Bits(BitsWidth::B64)
@@ -546,6 +565,22 @@ impl FunctionLower<'_, '_> {
             let big = self.inf_operand(value, rep)?;
             self.builder.def_var(variable, big);
             return Ok(());
+        }
+        if matches!(rep, Rep::Bits(_))
+            && slot_rep == Rep::Int
+            && let Some(plan) = numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.numeric_convert(
+                plan,
+                conversion,
+                value,
+                variable,
+                self.wide_slots.contains(&Self::base_slot(destination)),
+            );
         }
         let wide_slot = self.wide_slots.contains(&Self::base_slot(destination));
         let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {

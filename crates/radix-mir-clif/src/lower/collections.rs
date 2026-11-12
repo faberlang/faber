@@ -1272,7 +1272,7 @@ impl FunctionLower<'_, '_> {
 
     /// Guard literal capacity before any append-like operation; computed capacities decline.
     fn guard_bounded_append(&mut self, receiver: &MirOperand, handle: Value) -> Lowered<()> {
-        if let Type::BoundedArray { capacity, .. } = resolve(
+        if let Type::BoundedArray { capacity, .. } | Type::BoundedOcteti { capacity } = resolve(
             self.state.input.types,
             self.operand_type(receiver)?.semantic_id(),
         ) {

@@ -482,10 +482,13 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
     f.bits(BitsWidth::B8);
     let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
     let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
     let two = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let four = f.types.intern_index(radix_types::IndexExpr::Literal(4));
+    let eight = f.types.intern_index(radix_types::IndexExpr::Literal(8));
     let bytes2 = f.types.bounded_octeti(two);
     let bytes4 = f.types.bounded_octeti(four);
+    let bytes8 = f.types.bounded_octeti(eight);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
     assert_eq!(
         plan(&f, u16_, bytes2),
@@ -499,6 +502,13 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
         Some(Seq::WriteScalar {
             bytes: 4,
             float: true
+        })
+    );
+    assert_eq!(
+        plan(&f, u64_, bytes8),
+        Some(Seq::WriteScalar {
+            bytes: 8,
+            float: false
         })
     );
     // The capacity must equal the scalar's width.
