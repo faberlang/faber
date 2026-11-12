@@ -802,6 +802,72 @@ fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
 }
 
 #[test]
+fn transpose_shares_storage_and_materialize_copies_logical_order() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-transpose-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_runner::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+                vec![2, 3],
+            )
+            .expect("typed tensor"),
+        ));
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        // SAFETY: handles remain live in this run's arena and bridge registry.
+        let (view, copy) = unsafe {
+            let view = tensor_transpose(arena, handle);
+            let copy = tensor_materialize(arena, view);
+            (view, copy)
+        };
+        with_bridge(arena, |state| {
+            let view = lookup_tensor(arena, state, view);
+            let copy = lookup_tensor(arena, state, copy);
+            let expected = [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+                .into_iter()
+                .map(Value::Float)
+                .collect::<Vec<_>>();
+            assert_eq!(view.borrow().shape, [3, 2]);
+            assert_eq!(
+                (0..6)
+                    .map(|index| view.borrow().value_at(index).expect("view cell"))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(copy.borrow().shape, [3, 2]);
+            assert_eq!(copy.borrow().strides, [2, 1]);
+            assert!(copy.borrow().is_contiguous());
+            assert_eq!(
+                (0..6)
+                    .map(|index| copy.borrow().value_at(index).expect("materialized cell"))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert!(std::sync::Arc::ptr_eq(
+                &source.borrow().data,
+                &view.borrow().data
+            ));
+            assert!(!std::sync::Arc::ptr_eq(
+                &source.borrow().data,
+                &copy.borrow().data
+            ));
+        });
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn tensor_extrema_keep_nonzero_ties_and_order_adjacent_values() {
     let values = [
         f64::NEG_INFINITY,

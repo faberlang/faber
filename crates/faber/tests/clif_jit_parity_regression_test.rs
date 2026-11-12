@@ -511,6 +511,53 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
 }
 
 #[test]
+fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
+    for (case, expected) in [
+        (
+            "lazy-cursor/materialized-cursor-still-collects-every-yield",
+            "[1, 2]\n2\n3\n",
+        ),
+        (
+            "borrow-region/tensor-view-base-write-is-allowed-after-last-view-use",
+            "4\n",
+        ),
+        (
+            "borrow-region/tensor-view-ternary-can-be-consumed-by-materialize",
+            "4\n",
+        ),
+        (
+            "borrow-region/ternary-of-equal-shape-view-calls-joins-by-shape",
+            "6\n",
+        ),
+    ] {
+        let source = root().join("corpus/behavior").join(case).join("main.fab");
+        // The borrow-region cases are check-only semantic fixtures. Run their
+        // bodies here as well, so admission cannot stand in for runtime proof.
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
+        assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+        assert_eq!(runner.stdout, expected.as_bytes(), "{case}: reference");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: native execution");
+    }
+}
+#[test]
+fn effectful_and_infinite_cursors_still_decline_before_execution() {
+    for case in [
+        "generator-consuming-an-infinite-generator-stays-lazy",
+        "infinite-async-cursor-with-early-break-terminates",
+        "infinite-sync-cursor-with-early-break-terminates",
+        "sync-cursor-step-interleaves-producer-and-consumer",
+    ] {
+        let source = root()
+            .join("corpus/behavior/lazy-cursor")
+            .join(case)
+            .join("main.fab");
+        assert_refused(&source, "stepped cursor stream");
+    }
+}
+
+#[test]
 fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     let dir = tempfile::tempdir().expect("scratch");
     let path = dir.path().join("decimal-order.fab");
