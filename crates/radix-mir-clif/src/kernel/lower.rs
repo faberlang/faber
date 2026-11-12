@@ -1155,14 +1155,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 operand,
             } = &value.kind
         {
-            let call = MirRuntimeCall {
-                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMath(
-                    MirMathFunction::Exp,
-                )),
-                args: vec![operand.clone()],
-                return_ty: value.ty,
-            };
-            return self.lower_tensor_expression(Some(place), &call);
+            return self.lower_tensor_exp(place, operand);
         }
         if place.projections.is_empty()
             && let MirValueKind::Operand(operand) = &value.kind
@@ -2248,7 +2241,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 | MirCollectionOp::TensorMul
                 | MirCollectionOp::TensorDiv
                 | MirCollectionOp::TensorNeg
-                | MirCollectionOp::TensorMath(_),
+                | MirCollectionOp::TensorMath(_)
+                | MirCollectionOp::TensorTranspose,
             ) => self.lower_tensor_expression(destination, call),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.lower_matmul(destination, &call.args)

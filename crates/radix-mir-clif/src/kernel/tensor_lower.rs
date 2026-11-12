@@ -1,21 +1,29 @@
 //! Straight-line dense tensor expressions, fused into their destination loop.
 //!
-//! Scalar broadcasts are captured when the MIR call executes; each DAG node retains its
-//! declared element rounding, so fusion removes allocation, not intermediate stores' semantics.
+//! Scalar broadcasts are captured when the MIR call executes. Typed lifts/math retain
+//! element rounding; legacy collection arithmetic and unary exp keep f64 intermediates,
+//! just like the runner. Fusion removes allocation, not semantic store boundaries.
 //! Control-flow joins require tensor phi values and deliberately remain a named decline.
 
 use std::rc::Rc;
 
 use super::{
-    InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp, MirIntrinsic, MirMathFunction,
-    MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType, Scalar,
-    SemanticType, SlotKey, TensorBinding, Value, carrier_of, cell_carrier, intrinsic_variant_name,
-    owned_binding, rounds_f32, types,
+    FloatCC, InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp, MirIntrinsic,
+    MirMathFunction, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType,
+    Scalar, SemanticType, SlotKey, TensorBinding, Value, carrier_of, cell_carrier,
+    intrinsic_variant_name, owned_binding, rounds_f32, types,
 };
 
 pub(super) enum TensorExpression {
     Source(TensorBinding),
     Scalar(Scalar),
+    /// MIR unary exp maps logical f64 values without a typed element store.
+    Exp(Rc<TensorExpression>),
+    Transpose {
+        source: TensorBinding,
+        rows: Value,
+        cols: Value,
+    },
     Operation {
         intrinsic: MirIntrinsic,
         args: Vec<Rc<TensorExpression>>,
@@ -26,14 +34,49 @@ pub(super) enum TensorExpression {
 impl TensorExpression {
     fn source(&self) -> Option<&TensorBinding> {
         match self {
-            Self::Source(binding) => Some(binding),
+            Self::Source(binding)
+            | Self::Transpose {
+                source: binding, ..
+            } => Some(binding),
+            Self::Exp(input) => input.source(),
             Self::Scalar(_) => None,
             Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
         }
     }
 }
 
+impl TensorExpression {
+    /// Logical output axes, which may differ from the underlying snapshot's axes.
+    fn extent_args(&self) -> Option<Vec<usize>> {
+        match self {
+            Self::Source(source) => Some(source.extent_args.clone()),
+            Self::Transpose { source, .. } => {
+                Some(source.extent_args.iter().rev().copied().collect())
+            }
+            Self::Scalar(_) => None,
+            Self::Exp(input) => input.extent_args(),
+            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.extent_args()),
+        }
+    }
+}
+
 impl KernelLowerer<'_, '_> {
+    pub(super) fn lower_tensor_exp(
+        &mut self,
+        destination: &MirPlace,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        self.check_tensor_flow()?;
+        let input = self
+            .tensor_operand(operand)
+            .ok_or("kernel tensor exp source")?;
+        self.tensor_values.insert(
+            Self::slot_key(destination),
+            Rc::new(TensorExpression::Exp(input)),
+        );
+        Ok(())
+    }
+
     /// New bulk reads must not silently observe an old launch snapshot after a body
     /// write. Scratch-read dominance and cross-lane dependencies are separate proofs.
     pub(super) fn require_unchanged_snapshot(&self, source: &TensorBinding) -> Result<(), String> {
@@ -134,6 +177,36 @@ impl KernelLowerer<'_, '_> {
         if !carrier_of(self.types, element)?.is_float() {
             return Err("kernel tensor expression requires float elements".to_owned());
         }
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) {
+            let [MirOperand::Place(input)] = call.args.as_slice() else {
+                return Err("kernel transpose requires a dense binding".to_owned());
+            };
+            let source = self
+                .tensor_binding_of(input)
+                .filter(|source| input.projections.is_empty() && source.extent_args.len() == 2)
+                .map(owned_binding)
+                .ok_or("kernel transpose requires a rank-2 dense binding")?;
+            self.require_unchanged_snapshot(&source)?;
+            let rows = self.load_u32_binding(source.extent_args[0]);
+            let rows = self.builder.ins().uextend(types::I64, rows);
+            let cols = self.load_u32_binding(source.extent_args[1]);
+            let cols = self.builder.ins().uextend(types::I64, cols);
+            let cells = self.builder.ins().imul(rows, cols);
+            let width = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::from(source.codec.width()));
+            let (bytes, overflow) = self.builder.ins().umul_overflow(cells, width);
+            self.branch_if(overflow, self.fatal_bounds);
+            let len = self.binding_len(source.binding);
+            let mismatch = self.builder.ins().icmp(IntCC::NotEqual, bytes, len);
+            self.branch_if(mismatch, self.fatal_bounds);
+            self.tensor_values.insert(
+                Self::slot_key(destination),
+                Rc::new(TensorExpression::Transpose { source, rows, cols }),
+            );
+            return Ok(());
+        }
         let mut args = Vec::with_capacity(call.args.len());
         for operand in &call.args {
             args.push(if let Some(expression) = self.tensor_operand(operand) {
@@ -147,10 +220,10 @@ impl KernelLowerer<'_, '_> {
             args,
             element,
         });
-        let source = expression
-            .source()
+        let axes = expression
+            .extent_args()
             .ok_or("kernel tensor expression has no tensor")?;
-        self.check_expression_shapes(&expression, source)?;
+        self.check_expression_shapes(&expression, &axes)?;
         self.tensor_values
             .insert(Self::slot_key(destination), expression);
         Ok(())
@@ -159,16 +232,18 @@ impl KernelLowerer<'_, '_> {
     fn check_expression_shapes(
         &mut self,
         expression: &TensorExpression,
-        domain: &TensorBinding,
+        domain: &[usize],
     ) -> Result<(), String> {
         match expression {
             TensorExpression::Scalar(_) => Ok(()),
-            TensorExpression::Source(source) => {
+            TensorExpression::Exp(input) => self.check_expression_shapes(input, domain),
+            TensorExpression::Source(source) | TensorExpression::Transpose { source, .. } => {
                 self.require_unchanged_snapshot(source)?;
-                if source.extent_args.len() != domain.extent_args.len() {
+                let axes = expression.extent_args().ok_or("kernel tensor axes")?;
+                if axes.len() != domain.len() {
                     return Err("kernel tensor operand rank mismatch".to_owned());
                 }
-                for (a, b) in source.extent_args.iter().zip(&domain.extent_args) {
+                for (a, b) in axes.iter().zip(domain) {
                     let a = self.load_u32_binding(*a);
                     let b = self.load_u32_binding(*b);
                     let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
@@ -191,7 +266,8 @@ impl KernelLowerer<'_, '_> {
         expression: &TensorExpression,
     ) -> Result<(), String> {
         let source = expression.source().ok_or("kernel tensor copy source")?;
-        self.check_expression_shapes(expression, source)?;
+        let axes = expression.extent_args().ok_or("kernel tensor copy axes")?;
+        self.check_expression_shapes(expression, &axes)?;
         let count = self.total_elements(source);
         let output_count = self.total_elements(target);
         let mismatch = self
@@ -200,7 +276,7 @@ impl KernelLowerer<'_, '_> {
             .icmp(IntCC::NotEqual, count, output_count);
         self.branch_if(mismatch, self.fatal_bounds);
         if !target.extent_args.is_empty() {
-            self.check_expression_shapes(expression, target)?;
+            self.check_expression_shapes(expression, &target.extent_args)?;
         }
         let index = self.builder.declare_var(types::I64);
         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -231,6 +307,28 @@ impl KernelLowerer<'_, '_> {
     ) -> Result<Scalar, String> {
         match expression {
             TensorExpression::Source(source) => Ok(self.load_tensor_cell(source, index)),
+            TensorExpression::Transpose { source, rows, cols } => {
+                // The enclosing loop excludes empty tensors, so rows is nonzero here.
+                let row = self.builder.ins().urem(index, *rows);
+                let col = self.builder.ins().udiv(index, *rows);
+                let offset = self.builder.ins().imul(row, *cols);
+                let offset = self.builder.ins().iadd(offset, col);
+                Ok(self.load_tensor_cell(source, offset))
+            }
+            TensorExpression::Exp(input) => {
+                let (value, carrier) = self.tensor_element(input, index)?;
+                let value = self.widen_to_f64(value, carrier)?;
+                let value = self.libm_unary(self.libm.exp, value);
+                let magnitude = self.builder.ins().fabs(value);
+                let infinity = self.builder.ins().f64const(f64::INFINITY);
+                let invalid = self.builder.ins().fcmp(
+                    FloatCC::UnorderedOrGreaterThanOrEqual,
+                    magnitude,
+                    infinity,
+                );
+                self.branch_if(invalid, self.fatal_arithmetic);
+                Ok((value, super::Carrier::Float))
+            }
             TensorExpression::Scalar(scalar) => Ok(*scalar),
             TensorExpression::Operation {
                 intrinsic,
@@ -293,7 +391,17 @@ impl KernelLowerer<'_, '_> {
                         }
                     }
                 };
-                Ok(self.round_result(value, *element))
+                Ok(
+                    if matches!(
+                        intrinsic,
+                        MirIntrinsic::TensorLift(_)
+                            | MirIntrinsic::Collection(MirCollectionOp::TensorMath(_))
+                    ) {
+                        self.round_result(value, *element)
+                    } else {
+                        (value, super::Carrier::Float)
+                    },
+                )
             }
         }
     }
