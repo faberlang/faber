@@ -28,6 +28,8 @@
 //! `abi.rs` defines the imported signatures; `runtime/clif` implements parsing, encoding, boxing,
 //! formatting, and traps. `jit.rs` packages the generated definitions into an object or JIT image.
 
+use std::fmt::Write as _;
+
 use radix_mir::{MirPlace, MirTypeCheckOp};
 use radix_types::FloatPolicy;
 
@@ -1041,6 +1043,14 @@ pub(super) enum Failure {
     /// A runtime symbol that takes no operands and returns the failure text, called only on the
     /// failure branch.
     Call(&'static abi::RuntimeSymbol),
+}
+
+/// Context shared by field recursion while decoding one open-data record.
+#[derive(Clone, Copy)]
+struct StructDecodeContext<'a> {
+    json_origin: bool,
+    defaults: &'a [radix_mir::MirStructFieldDefaults],
+    depth: usize,
 }
 
 /// A generated payload, optional `(failed flag, message source)`, and payload representation.
@@ -2460,6 +2470,11 @@ impl FunctionLower<'_, '_> {
         depth: usize,
         defaults: &[radix_mir::MirStructFieldDefaults],
     ) -> Lowered<(Value, Value, Value)> {
+        let StructDecodeContext {
+            json_origin,
+            defaults,
+            depth,
+        } = context;
         let zero_bits = self.builder.ins().iconst(types::I64, 0);
         let int_tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
         let zero8 = self.builder.ins().iconst(types::I8, 0);
@@ -2689,16 +2704,32 @@ impl FunctionLower<'_, '_> {
                 let list = match resolve(self.state.input.types, *element) {
                     Type::Bits(BitsWidth::B8) => self.call_runtime(&abi::DYN_BYTES, &[entry])?,
                     Type::Struct(def) => {
-                        let name = self
-                            .state
-                            .input
-                            .structs
-                            .names
-                            .get(def)
-                            .cloned()
-                            .ok_or_else(|| Decline::new("struct json list record name"))?;
-                        let name = self.text_literal(name.as_bytes())?;
-                        self.call_runtime(&abi::DYN_RECORD_LIST, &[entry, name])?
+                        let (name, schema) = if json_origin {
+                            self.json_record_schema(*def)?
+                        } else {
+                            let name = self
+                                .state
+                                .input
+                                .structs
+                                .names
+                                .get(def)
+                                .cloned()
+                                .ok_or_else(|| Decline::new("struct json list record name"))?;
+                            (
+                                self.text_literal(name.as_bytes())?,
+                                self.builder.ins().iconst(types::I64, 0),
+                            )
+                        };
+                        let symbol = if json_origin {
+                            &abi::DYN_JSON_RECORD_LIST
+                        } else {
+                            &abi::DYN_RECORD_LIST
+                        };
+                        if json_origin {
+                            self.call_runtime(symbol, &[entry, name, schema])?
+                        } else {
+                            self.call_runtime(symbol, &[entry, name])?
+                        }
                     }
                     Type::Array(inner) => {
                         let kind = self
@@ -2731,8 +2762,86 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
                 Ok((bits, tag, failure))
             }
+            Type::Map(key, value) if json_origin => {
+                let Type::Struct(def) = resolve(self.state.input.types, *value) else {
+                    return Err(Decline::new("struct json map value kind"));
+                };
+                if !matches!(
+                    resolve(self.state.input.types, *key),
+                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                ) {
+                    return Err(Decline::new("struct json map key kind"));
+                }
+                let (name, schema) = self.json_record_schema(*def)?;
+                let map = self
+                    .call_runtime(&abi::DYN_JSON_RECORD_MAP, &[entry, name, schema])?
+                    .ok_or_else(|| Decline::new("struct json record map result"))?;
+                let null = self.builder.ins().icmp(IntCC::Equal, map, zero_bits);
+                let flag = self.builder.ins().iconst(types::I32, 0);
+                let empty = self
+                    .call_runtime(&abi::MAP_NEW, &[flag])?
+                    .ok_or_else(|| Decline::new("struct json empty record map result"))?;
+                let bits = self.builder.ins().select(null, empty, map);
+                let failed = if json_origin {
+                    null
+                } else {
+                    self.builder.ins().band(null, not_absent)
+                };
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
+                Ok((bits, tag, failed))
+            }
             _ => Err(Decline::new("struct json field kind")),
         }
+    }
+
+    /// Encode the scalar field shape needed to materialize JSON objects as records in collection
+    /// fields. Lengths are hexadecimal byte counts so field names and JSON keys need no escaping.
+    fn json_record_schema(&mut self, def: radix_hir::DefId) -> Lowered<(Value, Value)> {
+        let meta = self.state.input.structs;
+        let name = meta
+            .names
+            .get(&def)
+            .cloned()
+            .ok_or_else(|| Decline::new("struct json list record name"))?;
+        let order = meta
+            .order
+            .get(&def)
+            .ok_or_else(|| Decline::new("struct json record fields"))?;
+        let fields = meta
+            .fields
+            .get(&def)
+            .ok_or_else(|| Decline::new("struct json record field types"))?;
+        let mut schema = String::new();
+        for field in order {
+            let field_ty = fields
+                .get(field)
+                .copied()
+                .ok_or_else(|| Decline::new("struct json record field type"))?;
+            let kind = match resolve(self.state.input.types, field_ty.semantic_id()) {
+                Type::Primitive(Primitive::Numerus)
+                | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => 'i',
+                Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => 'd',
+                Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => 'f',
+                Type::Primitive(Primitive::Bivalens) => 'b',
+                Type::Primitive(Primitive::Textus | Primitive::Ascii) => 's',
+                _ => return Err(Decline::new("struct json record field kind")),
+            };
+            let field_name = self.state.input.interner.resolve(*field);
+            let json_key = meta
+                .json_keys
+                .get(&def)
+                .and_then(|keys| keys.get(field))
+                .map_or(field_name, String::as_str);
+            schema.push(kind);
+            write!(schema, "{:08x}{:08x}", field_name.len(), json_key.len())
+                .map_err(|_| Decline::new("struct json record schema"))?;
+            schema.push_str(field_name);
+            schema.push_str(json_key);
+        }
+        let name = self.text_literal(name.as_bytes())?;
+        let schema = self.text_literal(schema.as_bytes())?;
+        Ok((name, schema))
     }
 
     /// The `dyn_scalar_list` element kind (0 integer, 1 float, 2 boolean, 3 text) of a field

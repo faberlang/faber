@@ -1372,6 +1372,20 @@ pub const DYN_RECORD_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// JSON object maps in an open-data list decoded as records using a static field schema.
+pub const DYN_JSON_RECORD_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_json_record_list",
+    params: &[Ptr, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
+/// A JSON object map decoded as a typed map of records using a static field schema.
+pub const DYN_JSON_RECORD_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_json_record_map",
+    params: &[Ptr, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
 /// An open-data list of scalar lists: (box, element kind) -> nested list handle, or null.
 pub const DYN_NESTED_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_nested_scalar_list",
@@ -2547,6 +2561,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_LIST,
     DYN_MAP,
     DYN_RECORD_LIST,
+    DYN_JSON_RECORD_LIST,
+    DYN_JSON_RECORD_MAP,
     DYN_NESTED_SCALAR_LIST,
     DYN_LIST_INT_DEFAULT,
     DYN_MAP_INT_DEFAULT,

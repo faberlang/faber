@@ -4169,6 +4169,159 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_record_list(
     list_new_from(arena, &output)
 }
 
+/// Convert a JSON object map into one nominal record using an encoded scalar-field schema.
+/// The descriptor rows are kind, two eight-digit hexadecimal byte lengths, field name, JSON key.
+#[allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss
+)]
+fn dyn_json_record(
+    arena: *const Arena,
+    source: *const Map,
+    name: *const u8,
+    schema: *const u8,
+) -> Option<*mut Record> {
+    let source = unsafe { source.as_ref() }?;
+    if source.set {
+        return None;
+    }
+    let bytes = unsafe { text_bytes(schema) };
+    let record = unsafe { __faber_clif_v1_record_new(arena, name, 0) };
+    let mut cursor = 0;
+    let mut field_index = 0_i64;
+    while cursor < bytes.len() {
+        let kind = *bytes.get(cursor)?;
+        cursor += 1;
+        let field_len = usize::from_str_radix(
+            std::str::from_utf8(bytes.get(cursor..cursor + 8)?).ok()?,
+            16,
+        )
+        .ok()?;
+        cursor += 8;
+        let key_len = usize::from_str_radix(
+            std::str::from_utf8(bytes.get(cursor..cursor + 8)?).ok()?,
+            16,
+        )
+        .ok()?;
+        cursor += 8;
+        let field_bytes = bytes.get(cursor..cursor.checked_add(field_len)?)?;
+        cursor += field_len;
+        let key_bytes = bytes.get(cursor..cursor.checked_add(key_len)?)?;
+        cursor += key_len;
+        let key = text_new(arena, key_bytes);
+        let at = map_find(source, TAG_TEXT, key as i64)?;
+        let (_, _, tag, bits) = source.entries[at];
+        let (tag, bits) = dyn_cell(tag, bits)?;
+        let (tag, bits) = match (kind, tag) {
+            (b'i', TAG_INT) => (TAG_INT, bits),
+            (b'd', TAG_INT) => (TAG_FLOAT, (bits as f64).to_bits().cast_signed()),
+            (b'd', TAG_FLOAT) => (TAG_FLOAT, bits),
+            (b'd', TAG_FLOAT32) => {
+                let value = f64::from(f64::from_bits(bits.cast_unsigned()) as f32);
+                (TAG_FLOAT, value.to_bits().cast_signed())
+            }
+            (b'f', TAG_INT) => {
+                let value = f64::from(bits as f64 as f32);
+                (TAG_FLOAT32, value.to_bits().cast_signed())
+            }
+            (b'f', TAG_FLOAT | TAG_FLOAT32) => {
+                let value = f64::from(f64::from_bits(bits.cast_unsigned()) as f32);
+                (TAG_FLOAT32, value.to_bits().cast_signed())
+            }
+            (b'b', TAG_BOOL) => (TAG_BOOL, bits),
+            (b's', TAG_TEXT) => (TAG_TEXT, bits),
+            _ => return None,
+        };
+        let field = text_new(arena, field_bytes);
+        unsafe {
+            __faber_clif_v1_record_set(arena, record, field_index, field, tag, bits);
+        }
+        field_index = field_index.checked_add(1)?;
+    }
+    Some(record)
+}
+
+/// Convert an open-data list of JSON objects into typed records of one nominal genus.
+/// Any absent, non-object, missing-field, wrong-kind or wrong-name row fails the whole list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload; `name` and `schema` are text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_json_record_list(
+    arena: *const Arena,
+    handle: *const Present,
+    name: *const u8,
+    schema: *const u8,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let source = unsafe { list_ref(present.bits as *const List) };
+    let mut output = Vec::with_capacity(source.items.len());
+    for &(tag, bits) in &source.items {
+        let Some((tag, bits)) = dyn_cell(tag, bits) else {
+            return std::ptr::null_mut();
+        };
+        if tag != TAG_MAP {
+            return std::ptr::null_mut();
+        }
+        let Some(record) = dyn_json_record(arena, bits as *const Map, name, schema) else {
+            return std::ptr::null_mut();
+        };
+        output.push((TAG_STRUCT, record as i64));
+    }
+    list_new_from(arena, &output)
+}
+
+/// Convert an open-data map of JSON objects into a typed map of nominal records.
+/// Map keys are retained; an invalid object value fails the whole conversion.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload; `name` and `schema` are text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_json_record_map(
+    arena: *const Arena,
+    handle: *const Present,
+    name: *const u8,
+    schema: *const u8,
+) -> *mut Map {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_MAP)
+    else {
+        return std::ptr::null_mut();
+    };
+    let source = unsafe { &*(present.bits as *const Map) };
+    if source.set {
+        return std::ptr::null_mut();
+    }
+    let mut entries = Vec::with_capacity(source.entries.len());
+    for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
+        if key_tag != TAG_TEXT {
+            return std::ptr::null_mut();
+        }
+        let Some((value_tag, value_bits)) = dyn_cell(value_tag, value_bits) else {
+            return std::ptr::null_mut();
+        };
+        if value_tag != TAG_MAP {
+            return std::ptr::null_mut();
+        }
+        let Some(record) = dyn_json_record(arena, value_bits as *const Map, name, schema) else {
+            return std::ptr::null_mut();
+        };
+        entries.push((key_tag, key_bits, TAG_STRUCT, record as i64));
+    }
+    arena.put(Map {
+        set: false,
+        entries: ArenaBuf::from_slice(arena, &entries),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    })
+}
+
 /// An open-data list whose elements are scalar lists, materialized as a list of typed lists.
 ///
 /// # Safety

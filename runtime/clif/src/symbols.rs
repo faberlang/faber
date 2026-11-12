@@ -45,6 +45,8 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_dyn_map_int_default),
         sym!(root, __faber_clif_v1_dyn_nested_scalar_list),
         sym!(root, __faber_clif_v1_dyn_record_list),
+        sym!(root, __faber_clif_v1_dyn_json_record_list),
+        sym!(root, __faber_clif_v1_dyn_json_record_map),
         sym!(root, __faber_clif_v1_f16_from_bits),
         sym!(root, __faber_clif_v1_f16_to_bits),
         sym!(root, __faber_clif_v1_float_atan2),
