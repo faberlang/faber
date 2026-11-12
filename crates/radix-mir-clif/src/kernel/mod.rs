@@ -206,3 +206,7 @@ pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernel
 #[cfg(test)]
 #[path = "matmul_test.rs"]
 mod matmul_tests;
+
+#[cfg(test)]
+#[path = "collective_test.rs"]
+mod collective_tests;
